@@ -68,6 +68,7 @@ fn activation_settings(rules: &WorldRules) -> ActivationSettings {
                 max_interval: rules.dynamic_activation.max_interval,
                 distance_shift: rules.dynamic_activation.distance_shift,
             }),
+        crowd_interval: rules.mobs.crowd_interval,
     }
 }
 

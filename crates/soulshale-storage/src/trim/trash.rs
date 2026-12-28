@@ -7,6 +7,12 @@
 //! their count and an xxh3 checksum of everything before it; it is written to a temporary
 //! file, synced and renamed, so it is complete or absent. A damaged batch is refused as a
 //! whole.
+//!
+//! While chunks of a batch are on their way out of the world or back into it, a note beside it
+//! (`r.<x>.<z>[.<n>].doubt`, their positions) says that they may be in both. It is on the disk
+//! before the world changes and goes once the world's files have the change and the batch holds
+//! only what the world does not. One that a crash left is settled when the world opens
+//! ([`super::run::settle`]).
 
 use soulshale_platform::fs;
 use soulshale_platform::time::UNIX_EPOCH;
@@ -15,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use soulshale_base::ChunkPos;
+use soulshale_base::hash::FxHashSet;
 use soulshale_chunk::store::{RecordMeta, Stream};
 
 const MAGIC: &[u8; 8] = b"SSTRASH1";
@@ -23,6 +30,14 @@ const END: &[u8; 4] = b"END1";
 const ENTRY_HEAD: usize = 1 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 4;
 /// The file of a run's plan and progress.
 pub const RUN_FILE: &str = "run.json";
+/// The extension of the notes beside batch files ([`mark_doubt`]).
+const DOUBT: &str = "doubt";
+/// The key of `run.json` with the UUID of the world the records are from; runs of older servers
+/// have none. The folder only has the world's name, which another world can get.
+pub const WORLD_KEY: &str = "world-uuid";
+/// The keys of `run.json` only the server writes: the world format of the records, the plugin
+/// that made the run and its world.
+pub const SERVER_KEYS: [&str; 3] = ["format", "plugin", WORLD_KEY];
 
 /// A removed record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,9 +63,9 @@ fn invalid(path: &Path, what: &str) -> io::Error {
 fn encode(entries: &[Entry]) -> Vec<u8> {
     let size = entries
         .iter()
-        .map(|e| ENTRY_HEAD + e.bytes.len())
+        .map(|e| ENTRY_HEAD.saturating_add(e.bytes.len()))
         .sum::<usize>();
-    let mut out = Vec::with_capacity(MAGIC.len() + size + 16);
+    let mut out = Vec::with_capacity(size.saturating_add(MAGIC.len()).saturating_add(16));
     out.extend_from_slice(MAGIC);
     for e in entries {
         out.push(e.stream as u8);
@@ -205,6 +220,43 @@ impl RunDir {
         out
     }
 
+    /// Whether it was made in the world with the UUID `world`, or nobody knows in which one of
+    /// its name (runs of older servers, a damaged `run.json`).
+    ///
+    /// # Errors
+    /// When `run.json` cannot be read.
+    pub fn is_of(&self, world: &str) -> io::Result<bool> {
+        match self.read_meta() {
+            Ok(meta) => Ok(meta
+                .get(WORLD_KEY)
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|w| w == world)),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Tells its `run.json` that its world has the key `dimension` now. A damaged one stays.
+    ///
+    /// # Errors
+    /// When the file cannot be read or written.
+    pub fn rename_dimension(&self, dimension: &str) -> io::Result<()> {
+        let mut meta = match self.read_meta() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let Some(name) = meta.get_mut("dimension") else {
+            return Ok(());
+        };
+        if name.as_str() == Some(dimension) {
+            return Ok(());
+        }
+        *name = dimension.into();
+        self.write_meta(&meta)?;
+        crate::files::sync_parent(&self.path.join(RUN_FILE))
+    }
+
     /// Its id (the folder name).
     pub fn id(&self) -> String {
         self.path
@@ -241,15 +293,10 @@ impl RunDir {
         crate::files::write_atomic(&self.path.join(RUN_FILE), &text, false)
     }
 
-    /// Writes the records removed from one region, durably (synced, renamed, folder synced);
-    /// returns the file's bytes.
-    ///
-    /// # Errors
-    /// When the file cannot be written; then nothing may be removed.
-    pub fn write_batch(&self, region: (i32, i32), entries: &[Entry]) -> io::Result<u64> {
-        let bytes = encode(entries);
-        let mut n = 0;
-        let path = loop {
+    /// The next free batch file of a region.
+    pub(crate) fn next_batch(&self, region: (i32, i32)) -> PathBuf {
+        let mut n = 0u32;
+        loop {
             let name = if n == 0 {
                 format!("r.{}.{}.trash", region.0, region.1)
             } else {
@@ -257,14 +304,26 @@ impl RunDir {
             };
             let path = self.path.join(name);
             if !path.exists() {
-                break path;
+                return path;
             }
-            n += 1;
-        };
-        crate::files::write_atomic(&path, &bytes, false)?;
-        #[cfg(unix)]
-        fs::File::open(&self.path)?.sync_all()?;
-        Ok(bytes.len() as u64)
+            n = n.saturating_add(1);
+        }
+    }
+
+    /// The batch files with chunks that may be in the world as well ([`mark_doubt`]).
+    ///
+    /// # Errors
+    /// When the folder cannot be listed.
+    pub(crate) fn in_doubt(&self) -> io::Result<Vec<PathBuf>> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&self.path)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == DOUBT) {
+                out.push(path.with_extension("trash"));
+            }
+        }
+        out.sort();
+        Ok(out)
     }
 
     /// Its batch files, in the order they were written within each region.
@@ -310,6 +369,109 @@ impl RunDir {
     }
 }
 
+/// Removes the run folders of `dimension` that a crash left before their `run.json` was written:
+/// no list has them, so nobody else could. One that holds anything but the unfinished
+/// `run.json` stays.
+pub fn remove_unfinished(root: &Path, dimension: &str) {
+    let Ok(entries) = fs::read_dir(dimension_dir(root, dimension)) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        if let Err(e) = remove_if_unfinished(&path) {
+            log::warn!("Cannot remove the unfinished trim {}: {e}", path.display());
+        }
+    }
+}
+
+fn remove_if_unfinished(run: &Path) -> io::Result<()> {
+    let mut left = Vec::new();
+    for entry in fs::read_dir(run)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let unfinished = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(RUN_FILE))
+            .is_some_and(|n| n.starts_with('.') && n.ends_with(".tmp"));
+        if !unfinished || !entry.file_type()?.is_file() {
+            return Ok(());
+        }
+        left.push(entry.path());
+    }
+    for file in left {
+        fs::remove_file(file)?;
+    }
+    // Not with its contents: it is empty now, or somebody else's.
+    fs::remove_dir(run)
+}
+
+/// Writes `entries` as the batch file `path`, durably (synced, renamed, folder synced); the file
+/// stays when it holds none any more, since the files of a run are counted.
+///
+/// # Errors
+/// When the file cannot be written; an older version of it is still there then.
+pub fn replace_batch(path: &Path, entries: &[Entry]) -> io::Result<()> {
+    crate::files::write_atomic(path, &encode(entries), false)?;
+    crate::files::sync_parent(path)
+}
+
+/// Notes durably that the chunks `positions` of the batch file `batch` may be in the world as
+/// well from now on.
+///
+/// # Errors
+/// When the note cannot be written; then the world may not be changed.
+pub(crate) fn mark_doubt(batch: &Path, positions: &[ChunkPos]) -> io::Result<()> {
+    let positions: Vec<(i32, i32)> = positions.iter().map(|p| (p.x, p.z)).collect();
+    let text = serde_json::to_vec(&positions).map_err(io::Error::other)?;
+    let path = batch.with_extension(DOUBT);
+    crate::files::write_atomic(&path, &text, false)?;
+    crate::files::sync_parent(&path)
+}
+
+/// The chunks a note of [`mark_doubt`] names.
+///
+/// # Errors
+/// When it cannot be read.
+pub(crate) fn doubted(batch: &Path) -> io::Result<FxHashSet<ChunkPos>> {
+    let path = batch.with_extension(DOUBT);
+    let positions: Vec<(i32, i32)> =
+        serde_json::from_slice(&fs::read(&path)?).map_err(|e| invalid(&path, &e.to_string()))?;
+    Ok(positions
+        .into_iter()
+        .map(|(x, z)| ChunkPos::new(x, z))
+        .collect())
+}
+
+/// Takes the chunks `in_world` out of the batch file `batch` and then its note of
+/// [`mark_doubt`] away, durably. A batch file that was never written needs only the latter.
+///
+/// # Errors
+/// When a file cannot be read or written; the note is still there then.
+pub(crate) fn settle_batch(batch: &Path, in_world: &FxHashSet<ChunkPos>) -> io::Result<()> {
+    if !in_world.is_empty() && batch.try_exists()? {
+        match read_batch(batch) {
+            Ok(mut entries) => {
+                let all = entries.len();
+                entries.retain(|e| !in_world.contains(&e.pos));
+                if entries.len() < all {
+                    replace_batch(batch, &entries)?;
+                }
+            }
+            // Nothing comes back from a damaged file.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => log::error!("Trim undo: {e}"),
+            Err(e) => return Err(e),
+        }
+    }
+    let note = batch.with_extension(DOUBT);
+    match fs::remove_file(&note) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => crate::files::sync_parent(&note),
+    }
+}
+
 /// Reads a batch file.
 ///
 /// # Errors
@@ -322,6 +484,43 @@ pub fn read_batch(path: &Path) -> io::Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A crash before `run.json` leaves a folder no list has: it goes, but nothing that holds
+    /// data does.
+    #[test]
+    fn only_empty_run_folders_are_removed() {
+        let dir = std::env::temp_dir().join(format!("soulshale-unfinished-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let name = "minecraft:overworld";
+        let run = |files: &[&str]| {
+            let run = RunDir::create(&dir, name).unwrap();
+            for file in files {
+                fs::write(run.path.join(file), "x").unwrap();
+            }
+            run.path
+        };
+        let gone = [run(&[]), run(&["run.json.2191777-1.tmp"])];
+        let kept = [
+            run(&["run.json"]),
+            run(&["r.0.0.trash"]),
+            run(&["r.0.0.doubt", "run.json.2191777-1.tmp"]),
+            run(&["r.0.0.trash.2191777-2.tmp"]),
+        ];
+        remove_unfinished(&dir, name);
+        assert_eq!(gone.map(|p| p.exists()), [false; 2]);
+        for path in kept {
+            let files = fs::read_dir(&path).unwrap().count();
+            assert_eq!(
+                files,
+                if path.join("r.0.0.doubt").exists() {
+                    2
+                } else {
+                    1
+                }
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn batches_round_trip_and_refuse_damage() {
@@ -343,12 +542,15 @@ mod tests {
                 bytes: Arc::from(vec![i; 100 + usize::from(i)]),
             })
             .collect();
-        run.write_batch((-1, 0), &entries).unwrap();
-        run.write_batch((-1, 0), &entries[..2]).unwrap();
+        replace_batch(&run.next_batch((-1, 0)), &entries).unwrap();
+        replace_batch(&run.next_batch((-1, 0)), &entries[..2]).unwrap();
         let files = run.batches().unwrap();
         assert_eq!(files.len(), 2, "{files:?}");
         assert_eq!(read_batch(&files[0]).unwrap(), entries);
         assert_eq!(read_batch(&files[1]).unwrap(), entries[..2].to_vec());
+        replace_batch(&files[1], &[]).unwrap();
+        assert_eq!(read_batch(&files[1]).unwrap(), []);
+        assert_eq!(run.batches().unwrap(), files);
         let mut bytes = fs::read(&files[0]).unwrap();
         bytes[20] ^= 1;
         fs::write(&files[0], &bytes).unwrap();

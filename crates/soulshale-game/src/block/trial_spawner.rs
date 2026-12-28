@@ -469,12 +469,15 @@ fn bad_omen_to_trial_omen(level: &mut Level, player: EntityId) {
     if let Some(p) = level.entities.player_mut(player) {
         p.survival.effects.remove(MobEffect::BAD_OMEN);
     }
-    level.entities.add_effect(
-        level_data.as_deref(),
-        player,
-        EffectInstance::new(MobEffect::TRIAL_OMEN, duration, 0),
-        true,
-    );
+    level.with_lent_entities(|level, ents| {
+        ents.add_effect(
+            level_data.as_deref(),
+            Some(level),
+            player,
+            EffectInstance::new(MobEffect::TRIAL_OMEN, duration, 0),
+            true,
+        )
+    });
 }
 
 /// `tryDetectPlayers`.
@@ -585,7 +588,7 @@ fn apply_ominous(level: &mut Level, pos: BlockPos) {
                 equipped.emit(level, id);
                 super::drops::spawn_item_moving(level, at, stack, None, 10, None);
             }
-            level.despawn(id);
+            level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
         }
     }
     mark_updated(level, pos);

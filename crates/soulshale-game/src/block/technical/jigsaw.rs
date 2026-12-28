@@ -177,7 +177,6 @@ pub fn handle_generate(level: &mut Level, p: &JigsawGenerate, editor: &Editor<'_
             return;
         }
     };
-    let mut pieces = pieces;
     let (mut min, mut max) = (start.chunk(), start.chunk());
     for piece in &pieces {
         let bb = piece.bounding_box();
@@ -187,11 +186,11 @@ pub fn handle_generate(level: &mut Level, p: &JigsawGenerate, editor: &Editor<'_
     // `poolPiece.place(level, …, level.getRandom(), …)`: the pieces draw from the level
     // random itself.
     let mut random = soulshale_base::random::DecorationRandom::legacy(level.random().clone());
-    let mut area = crate::place_area::PlaceArea::copy(level, &generator, min, max);
-    area.run(&generator, |region| {
+    let mut area = crate::place_area::PlaceArea::copy_pieces(level, &generator, min, max);
+    area.run_pieces(level, &generator, |region| {
         wgp::place_jigsaw(
             &generator,
-            &mut pieces,
+            &pieces,
             region,
             &mut random,
             start,
@@ -200,6 +199,9 @@ pub fn handle_generate(level: &mut Level, p: &JigsawGenerate, editor: &Editor<'_
     });
     if let Some(r) = random.into_legacy() {
         *level.random() = r;
+    }
+    if editor.sandboxed_packet(p) {
+        area.mark_commands();
     }
     area.apply(level);
 }

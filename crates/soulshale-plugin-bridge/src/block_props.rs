@@ -1,10 +1,10 @@
 //! The block position properties of blocks 1.6 and 1.7: the height adjusted temperature, a
 //! sign's editor, a container lid a plugin keeps open, whether a chest or ender chest is
 //! blocked, and the Paper state of furnaces, campfires, brewing stands, sculk sensors and
-//! creaking hearts.
+//! creaking hearts; the seed and the records of a container's loot (blocks 1.16).
 
 use soulshale_abi::blocks::block_prop;
-use soulshale_abi::{BlockPos, Uuid, Value, value_tag};
+use soulshale_abi::{BlockPos, Uuid, Value, status, value_tag};
 use soulshale_game::block;
 use soulshale_game::level::{BlockEntity, Level};
 use soulshale_nbt::Tag;
@@ -26,7 +26,7 @@ pub(super) fn get(w: &impl ReadWorld, pos: BlockPos, prop: u32) -> Result<Value>
     let level = w.level()?;
     let pos = at(pos);
     if level.loaded_block(pos).is_none() {
-        return Err(Error::not_found("the chunk is not loaded"));
+        return Err(Error::new(status::NOT_LOADED, "the chunk is not loaded"));
     }
     match prop {
         block_prop::TEMPERATURE => {
@@ -50,11 +50,21 @@ pub(super) fn get(w: &impl ReadWorld, pos: BlockPos, prop: u32) -> Result<Value>
             if level.block_entity(pos).is_none() {
                 return Err(no_prop());
             }
-            Ok(flag(soulshale_game::block::chest_blocked(level, pos)))
+            Ok(flag(soulshale_game::block::chest_blocked(
+                level,
+                w.entities()?,
+                pos,
+            )))
         }
+        block_prop::CREAKING_HEART_CREAKING => block::creaking_of(level, w.entities()?, pos)
+            .map(|c| uuid(c.unwrap_or(0)))
+            .ok_or_else(no_prop),
         _ => paper_state(level, pos, prop),
     }
 }
+
+/// The properties of a container's loot (blocks 1.16).
+const LOOT: std::ops::RangeInclusive<u32> = block_prop::LOOT_SEED..=block_prop::LOOT_NEXT_REFILL;
 
 /// The Paper state of block entities (blocks 1.7).
 fn paper_state(level: &Level, pos: soulshale_base::BlockPos, prop: u32) -> Result<Value> {
@@ -70,13 +80,18 @@ fn paper_state(level: &Level, pos: soulshale_base::BlockPos, prop: u32) -> Resul
         (block_prop::SCULK_LISTENER_RANGE, Some(BlockEntity::SculkSensor(s))) => {
             Ok(int(i64::from(s.listener_radius())))
         }
-        (block_prop::CREAKING_HEART_CREAKING, _) => block::creaking_of(level, pos)
-            .map(|c| uuid(c.unwrap_or(0)))
-            .ok_or_else(no_prop),
         // `EnderChestBlock.useWithoutItem`: a block that conducts redstone above it.
         (block_prop::ENDER_CHEST_BLOCKED, Some(BlockEntity::EnderChest { .. })) => Ok(flag(
             Level::is_redstone_conductor(level.block(pos.offset(0, 1, 0))),
         )),
+        (_, Some(entity)) if LOOT.contains(&prop) => {
+            let loot = block::loot_ref(entity).ok_or_else(no_prop)?;
+            Ok(int(match prop {
+                block_prop::LOOT_SEED => loot.map_or(0, |l| l.seed),
+                block_prop::LOOT_LAST_FILLED => loot.map_or(-1, |l| l.last_fill),
+                _ => loot.map_or(-1, |l| l.next_refill),
+            }))
+        }
         _ => Err(no_prop()),
     }
 }
@@ -86,7 +101,7 @@ pub(super) fn set(w: &mut impl LevelWrite, pos: BlockPos, prop: u32, value: &Val
     let level = w.level_mut()?;
     let pos = at(pos);
     if level.loaded_block(pos).is_none() {
-        return Err(Error::not_found("the chunk is not loaded"));
+        return Err(Error::new(status::NOT_LOADED, "the chunk is not loaded"));
     }
     match prop {
         block_prop::CLEAR_CUSTOM_NAME..=block_prop::CLEAR_FLOWER => {
@@ -157,6 +172,14 @@ fn set_paper_state(
     prop: u32,
     value: &Value,
 ) -> Result<()> {
+    if prop == block_prop::LOOT_SEED || prop == block_prop::LOOT_NEXT_REFILL {
+        let v = super::vehicle_props::long(value).map_err(|_| Error::invalid("not an integer"))?;
+        let entity = level.block_entity_mut(pos).ok_or_else(no_prop)?;
+        let loot = block::loot_mut(entity).ok_or_else(no_prop)?;
+        super::vehicle_props::set_loot(loot, prop == block_prop::LOOT_SEED, v);
+        level.block_entities.touch(pos.chunk());
+        return Ok(());
+    }
     let level_data = level.game_data_arc().cloned();
     let (key, tag) = match (prop, level.block_entity_mut(pos)) {
         (block_prop::FURNACE_COOK_SPEED, Some(BlockEntity::Furnace(f))) => {

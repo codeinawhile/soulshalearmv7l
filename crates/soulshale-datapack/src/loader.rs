@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -75,7 +75,31 @@ pub struct LoadedPacks {
     packs: Vec<OpenedPack>,
 }
 
+/// Which data packs something was made from: the registries and tags of a [`LoadedPacks`], which
+/// its clones share. It keeps neither alive.
+#[derive(Clone, Debug)]
+pub struct PacksIdentity {
+    registries: Weak<Vec<DynamicRegistry>>,
+    tags: Weak<Tags>,
+}
+
+impl PacksIdentity {
+    /// Whether `packs` has these registries and tags.
+    pub fn is_of(&self, packs: &LoadedPacks) -> bool {
+        std::ptr::eq(self.registries.as_ptr(), Arc::as_ptr(&packs.registries))
+            && std::ptr::eq(self.tags.as_ptr(), Arc::as_ptr(&packs.tags))
+    }
+}
+
 impl LoadedPacks {
+    /// Which data packs these are.
+    pub fn identity(&self) -> PacksIdentity {
+        PacksIdentity {
+            registries: Arc::downgrade(&self.registries),
+            tags: Arc::downgrade(&self.tags),
+        }
+    }
+
     /// The dynamic registry `name` (e.g. `minecraft:worldgen/biome`).
     pub fn registry(&self, name: &str) -> Option<&DynamicRegistry> {
         self.registries.iter().find(|r| r.name == name)
@@ -84,6 +108,30 @@ impl LoadedPacks {
     /// All loaded dynamic registries, in Vanilla's load order.
     pub fn registries(&self) -> &[DynamicRegistry] {
         self.registries.as_slice()
+    }
+
+    /// Adds entries (id and JSON) behind those of the packs, so no protocol id changes. Only
+    /// before these packs are shared; ids the registry has already are left as they are.
+    pub fn add_entries(
+        &mut self,
+        registry: &str,
+        added: Vec<(String, Box<RawValue>)>,
+    ) -> Result<(), Error> {
+        let registry = Arc::get_mut(&mut self.registries)
+            .and_then(|all| all.iter_mut().find(|r| r.name == registry))
+            .ok_or_else(|| Error::Unknown(format!("{registry} takes no more entries")))?;
+        for (id, json) in added {
+            if registry.index.contains_key(&id) {
+                continue;
+            }
+            registry.index.insert(id.clone(), registry.entries.len());
+            registry.entries.push(Entry {
+                id,
+                json,
+                known: false,
+            });
+        }
+        Ok(())
     }
 
     /// Tags of a registry: tag id → resolved entry ids.
@@ -284,17 +332,17 @@ fn compact_json(text: &str) -> String {
             b'"' => {
                 // Copies the string with its escapes unchanged.
                 let start = i;
-                i += 1;
+                i = i.saturating_add(1);
                 while i < bytes.len() && bytes[i] != b'"' {
-                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    i = i.saturating_add(if bytes[i] == b'\\' { 2 } else { 1 });
                 }
-                i = (i + 1).min(bytes.len());
+                i = i.saturating_add(1).min(bytes.len());
                 out.extend_from_slice(&bytes[start..i]);
             }
             b' ' | b'\t' | b'\n' | b'\r' => {
                 let start = i;
                 while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                    i += 1;
+                    i = i.saturating_add(1);
                 }
                 let before = out.last().copied();
                 let after = bytes.get(i).copied();
@@ -304,7 +352,7 @@ fn compact_json(text: &str) -> String {
             }
             _ => {
                 out.push(b);
-                i += 1;
+                i = i.saturating_add(1);
             }
         }
     }

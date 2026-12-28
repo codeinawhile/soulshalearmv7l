@@ -2,6 +2,7 @@
 
 use soulshale_base::jcast;
 use soulshale_data::names;
+use soulshale_nbt::json::as_bool;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
@@ -67,13 +68,13 @@ impl FlatSettings {
                 .and_then(Value::as_u64)
                 .filter(|h| *h <= 4064)
                 .ok_or_else(|| Error::new(format!("flat layer: bad height in {layer}")))?;
+            // `validateHeight`: the layers fit `DimensionType.Y_SIZE`.
+            if layers.len() + height as usize > 4064 {
+                return Err(Error::new("flat settings: layers higher than 4064"));
+            }
             layers.extend(std::iter::repeat_n(block.default_state(), height as usize));
         }
-        // `validateHeight`: the layers fit `DimensionType.Y_SIZE`.
-        if layers.len() > 4064 {
-            return Err(Error::new("flat settings: layers higher than 4064"));
-        }
-        let flag = |name: &str| json.get(name).and_then(Value::as_bool).unwrap_or(false);
+        let flag = |name: &str| json.get(name).and_then(as_bool).unwrap_or(false);
         let structure_overrides = match json.get("structure_overrides") {
             None => None,
             Some(Value::String(name)) => Some(vec![name.clone()]),
@@ -143,5 +144,19 @@ impl FlatTerrain {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layers_above_the_height_limit_are_refused_while_they_are_read() {
+        let layer = serde_json::json!({ "block": "minecraft:stone", "height": 4064 });
+        let settings = |n: usize| serde_json::json!({ "layers": vec![layer.clone(); n] });
+        let one = FlatSettings::from_json(&settings(1)).unwrap();
+        assert_eq!(one.layers.len(), 4064);
+        assert!(FlatSettings::from_json(&settings(100_000)).is_err());
     }
 }

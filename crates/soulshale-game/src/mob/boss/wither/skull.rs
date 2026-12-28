@@ -6,35 +6,16 @@ use super::can_destroy;
 use crate::effect::{EffectInstance, MobEffect};
 use crate::level::explosion::BlockResistance;
 use crate::mob::physics::{self, Blocks};
-use crate::mob::{ExplosionRequest, MobData, WorldAction, atan2_deg, combat, living};
+use crate::mob::{ExplosionRequest, MobData, WorldAction, combat, living};
 use crate::rules::Difficulty;
 use crate::state::Entities;
 use crate::state::damage::DamageSource;
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_nbt::{Compound, Tag};
-use soulshale_world::entity::{EntityId, Rotation};
+use soulshale_world::entity::EntityId;
 
 pub use crate::state::mob::boss::wither::skull::Skull;
-
-/// `ProjectileUtil.rotateTowardsMovement(this, 0.2F)`.
-fn rotate_towards_movement(rot: &mut Rotation, v: Vec3) {
-    let hd = (v.x * v.x + v.z * v.z).sqrt();
-    let x_target = (atan2_deg(v.y, hd) as f32) - 90.0;
-    let y_target = (atan2_deg(v.z, v.x) as f32) + 90.0;
-    let lerp = |old: f32, new: f32| {
-        let mut old = old;
-        while new - old < -180.0 {
-            old -= 360.0;
-        }
-        while new - old >= 180.0 {
-            old += 360.0;
-        }
-        old + (new - old) * 0.2
-    };
-    rot.x_rot = lerp(rot.x_rot, x_target);
-    rot.y_rot = lerp(rot.y_rot, y_target);
-}
 
 /// Whether the skull can hit `other` (`Projectile.canHitEntity`).
 fn can_hit(ents: &Entities, skull: &Skull, id: EntityId, other: EntityId) -> bool {
@@ -50,9 +31,11 @@ fn segment_box(from: Vec3, to: Vec3, b: &Aabb) -> Option<f64> {
 /// `WitherSkull.tick` (`AbstractHurtingProjectile.tick`).
 pub fn tick_skull(t: &mut SpecialTick<'_, '_>) {
     let id = t.id;
-    let Some(SpecialData::WitherSkull(skull)) = t.ents.special(id) else {
+    let Some(SpecialData::WitherSkull(skull)) = t.ents.special_mut(id) else {
         return;
     };
+    // `tickNonPassenger`: counted before the tick, whose events read the entity.
+    skull.tick_count += 1;
     let mut skull = (**skull).clone();
     let Some(e) = t.ents.store.get(id) else {
         return;
@@ -61,7 +44,6 @@ pub fn tick_skull(t: &mut SpecialTick<'_, '_>) {
     let mut velocity = e.velocity();
     let mut rot = e.rot();
     let aabb = e.aabb();
-    skull.tick_count += 1;
     let block = BlockPos::containing(pos.x, pos.y, pos.z);
     // `applyInertia`; `isInWater()`: what the last tick's `baseTick` saw.
     let inertia = if skull.fluids.in_water {
@@ -84,7 +66,13 @@ pub fn tick_skull(t: &mut SpecialTick<'_, '_>) {
     skull.owner = crate::mob::missile::resolve_owner(t.ents, skull.owner, skull.owner_uuid)
         .filter(|&o| t.ents.mob(o).is_none_or(|m| !m.removed));
     if !t.level.is_loaded(block) {
-        t.cx.discarded.push(id);
+        t.cx.discard_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
+        return;
+    }
+    // `killIfTooHigh`: it explodes there.
+    if crate::mob::missile::too_high(t.level, pos) {
+        explode(t, &skull, pos);
+        t.cx.discard_for(id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
         return;
     }
     // `ProjectileUtil.getHitResultOnMoveVector` with the collider clip.
@@ -128,7 +116,7 @@ pub fn tick_skull(t: &mut SpecialTick<'_, '_>) {
         (None, Some((_, at))) => at,
         (None, None) => to,
     };
-    rotate_towards_movement(&mut rot, velocity);
+    crate::mob::projectile::rotate_towards_movement(&mut rot, velocity);
     pos = new_pos;
     if let Some(mut e) = t.ents.store.get_mut(id) {
         e.set_pos(pos);
@@ -203,11 +191,20 @@ fn skull_hit(
         crate::mob::missile::land_event(t.env.out, t.level, id, skull.owner, Some(block), at);
     }
     // `onHit`: the explosion, then the skull is gone.
+    explode(t, skull, pos);
+    t.cx.discard_hit(id);
+}
+
+/// `WitherSkull.explode` at `pos`.
+fn explode(t: &mut SpecialTick<'_, '_>, skull: &Skull, pos: Vec3) {
+    let id = t.id;
     // `getIndirectSourceEntity`: the living owner.
     let indirect = skull
         .owner
         .filter(|&o| t.ents.mob(o).is_some() || t.ents.player(o).is_some());
-    if let Some((radius, fire)) = crate::gameplay_actions::explosion_prime(t.ents, id, 1.0, false) {
+    if let Some((radius, fire)) =
+        crate::gameplay_actions::explosion_prime(Some(t.level), t.ents, id, 1.0, false)
+    {
         t.cx.actions.push(WorldAction::Explode(ExplosionRequest {
             source: Some(id),
             indirect,
@@ -222,7 +219,6 @@ fn skull_hit(
             fire,
         }));
     }
-    t.cx.discard_hit(id);
 }
 
 /// `WitherSkull.onHitEntity`.
@@ -251,8 +247,7 @@ fn skull_hit_entity(t: &mut SpecialTick<'_, '_>, skull: &Skull, target: EntityId
         }
         hurt
     } else {
-        let mut source = DamageSource::of(t.env.types.magic);
-        source.event_damager = Some(id);
+        let source = DamageSource::shown_by(t.env.types.magic, id);
         combat::hurt(t.level, t.ents, t.env, t.cx, target, source, 5.0)
     };
     let living = t.ents.mob(target).is_some() || t.ents.player(target).is_some();
@@ -267,6 +262,7 @@ fn skull_hit_entity(t: &mut SpecialTick<'_, '_>, skull: &Skull, target: EntityId
                 .or(Some(id));
             crate::effect::living::add_detached_by(
                 t.level.game_data(),
+                Some(t.level),
                 t.ents,
                 target,
                 effect,

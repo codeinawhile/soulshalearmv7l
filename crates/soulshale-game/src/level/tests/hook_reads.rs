@@ -10,11 +10,13 @@ use crate::hooks::{Event, GameHooks, HookWorld, NewText};
 use crate::level::explosion::BlockInteraction;
 
 /// Records per event the block at the event's position as read through the lent level
-/// and the event text; empties the block list of explosions when `keep_blocks`.
+/// and the event text; empties the block list of explosions when `keep_blocks`, cancels
+/// retracting pistons when `keep_extended`.
 #[derive(Default)]
 pub(super) struct Reads {
-    seen: Mutex<Vec<(crate::hooks::EventKind, Option<BlockState>, String)>>,
+    pub(super) seen: Mutex<Vec<(crate::hooks::EventKind, Option<BlockState>, String)>>,
     pub(super) keep_blocks: bool,
+    pub(super) keep_extended: bool,
 }
 
 impl Reads {
@@ -48,6 +50,9 @@ impl GameHooks for Reads {
         if event.kind == crate::hooks::EventKind::EntityExplode && self.keep_blocks {
             event.text_out = Some(NewText::Plain(String::new()));
         }
+        if event.kind == crate::hooks::EventKind::BlockPiston && event.cause == 0 {
+            event.cancelled = self.keep_extended;
+        }
     }
 }
 
@@ -80,6 +85,60 @@ fn explosion_names_its_blocks_and_a_plugin_can_keep_them() {
         "the plugin kept every block"
     );
     assert!(level.block(BlockPos::new(0, -61, 0)).is(ids::GRASS_BLOCK));
+}
+
+/// Records the blocks of [`EventKind::ExplosionBlocks`] and keeps `kept`; listens to damage.
+///
+/// [`EventKind::ExplosionBlocks`]: crate::hooks::EventKind::ExplosionBlocks
+struct Blast {
+    kept: BlockPos,
+    seen: Mutex<Vec<usize>>,
+}
+
+impl GameHooks for Blast {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        use crate::hooks::EventKind;
+        matches!(kind, EventKind::ExplosionBlocks | EventKind::EntityDamage)
+    }
+
+    fn event_level(&self, _: &mut crate::hooks::LentLevel<'_>, event: &mut Event) {
+        self.seen.lock().unwrap().push(event.blocks.len());
+        for block in &mut event.blocks {
+            block.keep = block.pos != self.kept;
+        }
+        event.amount = 0.0;
+    }
+}
+
+/// The event of an explosion's blocks waits for the damage (Paper's order), and does not come
+/// for an explosion that leaves the blocks alone. A lying item takes its damage where plugins
+/// see it.
+#[test]
+fn explosion_blocks_come_after_the_damage() {
+    let mut level = flat_level();
+    let (kept, gone) = (BlockPos::new(0, -61, 0), BlockPos::new(1, -61, 0));
+    let hooks = std::sync::Arc::new(Blast {
+        kept,
+        seen: Mutex::default(),
+    });
+    level.set_hooks(hooks.clone());
+    let center = Vec3::new(0.5, -59.5, 0.5);
+    let stack = crate::item::ItemStack::new(ids::STONE.0, 1);
+    let item = crate::block::drops::spawn_item_moving(&mut level, center, stack, None, 0, None);
+    level.explode(None, None, center, 3.0, BlockInteraction::Keep);
+    assert_eq!(level.output.explosion_hurts.len(), 1);
+    assert_eq!(level.output.explosion_hurts[0].target, item.unwrap());
+    level.explode(None, None, center, 3.0, BlockInteraction::Destroy);
+    assert!(hooks.seen.lock().unwrap().is_empty());
+    level.finish_explosion();
+    assert!(matches!(hooks.seen.lock().unwrap()[..], [n] if n > 1));
+    assert!(level.block(kept).is(ids::GRASS_BLOCK));
+    assert!(level.block(gone).is_air());
+    assert_eq!(
+        level.entities.store.len(),
+        1,
+        "nothing drops with a chance of 0"
+    );
 }
 
 /// A command block a neighbour powers fires Bukkit's `BlockRedstoneEvent` (0 to 15).
@@ -178,13 +237,19 @@ impl GameHooks for Bolts {
         kind == crate::hooks::EventKind::LightningStrike
     }
 
-    fn event(&self, _world: HookWorld<'_>, event: &mut Event) {
+    fn event_level(&self, lent: &mut crate::hooks::LentLevel<'_>, event: &mut Event) {
         self.0.lock().unwrap().push(event.entity);
+        let entities = &mut lent.level.entities;
+        let bolt = entities.store.by_uuid(event.entity).unwrap();
+        assert_eq!(entities.unadded, [bolt]);
+        entities.bolt_mut(bolt).unwrap().flashes = 9;
+        event.cancelled = event.cause == 1;
     }
 }
 
 /// A plugin's queued strike gave out its bolt's UUID: its `LightningStrikeEvent` names that bolt,
-/// which then enters the world with it (Paper's event holds the bolt it adds).
+/// which handlers change and which then enters the world with it (Paper's event holds the bolt it
+/// adds). A refused bolt is gone.
 #[test]
 fn queued_strike_names_the_bolt_it_adds() {
     let mut level = flat_level();
@@ -192,8 +257,18 @@ fn queued_strike_names_the_bolt_it_adds() {
     level.set_hooks(hooks.clone());
     let at = Vec3::new(0.5, -59.0, 0.5);
     let uuid = 0x5eed_b017;
-    assert!(crate::lightning::may_strike_as(&level, at, true, 0, uuid));
-    let bolt = crate::lightning::spawn_as(&mut level, at, true, uuid);
-    assert_eq!(*hooks.0.lock().unwrap(), [uuid]);
+    let strike = |cause| crate::lightning::Bolt {
+        uuid: Some(uuid),
+        ..crate::lightning::Bolt::of(true, cause)
+    };
+    assert_eq!(
+        crate::lightning::strike_at(&mut level, at, strike(1)),
+        Err(uuid)
+    );
+    assert_eq!(level.entities.store.by_uuid(uuid), None);
+    let bolt = crate::lightning::strike_at(&mut level, at, strike(0)).unwrap();
+    assert_eq!(*hooks.0.lock().unwrap(), [uuid, uuid]);
     assert_eq!(level.entities.store.get(bolt).map(|e| e.uuid()), Some(uuid));
+    assert_eq!(level.entities.bolt(bolt).map(|b| b.flashes), Some(9));
+    assert_eq!(level.entities.unadded, []);
 }

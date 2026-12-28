@@ -125,7 +125,7 @@ fn float_in_liquid_while_ridden(t: &mut Tick<'_, '_>) {
     }
     if t.mob_ref().fluids.water_height > fluid_jump_threshold(t) {
         let v = t.velocity();
-        t.set_velocity(Vec3::new(v.x, v.y + f64::from(0.04_f32), v.z));
+        t.set_velocity(v + Vec3::new(0.0, f64::from(0.04_f32), 0.0));
     }
 }
 
@@ -267,8 +267,6 @@ fn travel_in_fluid(t: &mut Tick<'_, '_>, input: Vec3) {
             m,
             names::attribute::WATER_MOVEMENT_EFFICIENCY,
             m.attrs.water_movement_efficiency,
-            0.0,
-            1.0,
         ) as f32;
         if !t.on_ground() {
             walker *= 0.5;

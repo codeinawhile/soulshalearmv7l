@@ -23,6 +23,7 @@ soulshale_abi::soulshale_translations!(crate::api::generate::host_interface {
 });
 
 use soulshale_abi::status;
+use soulshale_abi::translations::FoundPattern;
 
 use crate::api::{Error, HostCall, Result};
 use crate::packets::translations::{Refused, locale_name};
@@ -77,5 +78,18 @@ impl TranslationsHost for HostCall<'_> {
             .pattern(key, &locale)
             .map(|p| p.raw().to_owned())
             .ok_or_else(|| Error::not_found("no plugin has a pattern of the key"))
+    }
+
+    fn find(&self, key: &str, locale: &str, out: &mut dyn FnMut(&FoundPattern)) -> Result<()> {
+        let locale = locale_name(locale).ok_or_else(|| Error::invalid("invalid locale"))?;
+        let catalog = self.inner.packets.translations.catalog();
+        if let Some((from, pattern)) = catalog.find(key, &locale) {
+            out(&FoundPattern {
+                size: soulshale_abi::size_of::<FoundPattern>(),
+                pattern: soulshale_abi::Str::new(pattern.raw()),
+                locale: soulshale_abi::Str::new(from),
+            });
+        }
+        Ok(())
     }
 }

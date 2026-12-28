@@ -49,6 +49,8 @@ pub struct ValuesSetup {
     pub separate_time: bool,
     /// Paper or Spigot plugins run on this server.
     pub java_plugins: bool,
+    /// A native plugin asks for values per world (`separate-values` in its `plugin.toml`).
+    pub wanted: bool,
     /// The folders of the default world's other dimensions.
     pub dimensions: Vec<PathBuf>,
     /// The server folder, for extra worlds in folders of their own.
@@ -61,6 +63,7 @@ impl Default for ValuesSetup {
             separate: Some(false),
             separate_time: true,
             java_plugins: false,
+            wanted: false,
             dimensions: Vec::new(),
             server_dir: None,
         }

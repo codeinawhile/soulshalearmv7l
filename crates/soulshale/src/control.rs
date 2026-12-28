@@ -436,6 +436,11 @@ impl Control {
         self.listener.as_fd()
     }
 
+    /// Whether a client asked for a stop.
+    pub fn stop_requested(&self) -> bool {
+        self.stop_requested.load(Ordering::SeqCst)
+    }
+
     fn event(&self, event: Value) {
         let _ = lock(&self.out).send(Out::Event(event));
     }

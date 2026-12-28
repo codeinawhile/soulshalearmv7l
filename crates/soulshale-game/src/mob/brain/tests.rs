@@ -65,6 +65,7 @@ pub(crate) fn with_tick<R>(
             level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             ahead: &[],
+            packet_at: None,
             lend: None,
         };
         let mut cx = MobContext {
@@ -243,6 +244,41 @@ fn manhattan_order_matches_vanilla() {
     assert_eq!(&seen[1..4], &[(-1, 0, 0), (0, -1, 0), (0, 0, 1)]);
     assert_eq!(seen[4], (0, 0, -1));
     assert_eq!(seen.len(), 27);
+}
+
+#[test]
+fn equal_priorities_run_in_the_order_of_vanillas_hash_map() {
+    let activities = [
+        Activity::Work,
+        Activity::Core,
+        Activity::Rest,
+        Activity::Play,
+    ];
+    let list = activities.map(|a| {
+        let nothing = || Spec::do_nothing(1, 1);
+        ActivitySpec::with_priorities(a, vec![(5, nothing()), (2, nothing()), (5, nothing())])
+    });
+    let b = Brain::new(spec(vec![], list.into()), &mut LegacyRandom::new(1));
+    let order: Vec<(i32, Activity)> = b.by_priority.iter().map(|e| (e.0, e.1)).collect();
+    // `core` and `rest` share a bucket: the one added last is in front.
+    let (play, rest, core, work) = (
+        Activity::Play,
+        Activity::Rest,
+        Activity::Core,
+        Activity::Work,
+    );
+    let mut expected = [play, rest, core, work].map(|a| (2, a)).to_vec();
+    expected.extend(
+        [play, rest, core, work]
+            .into_iter()
+            .flat_map(|a| [(5, a); 2]),
+    );
+    assert_eq!(order, expected);
+    assert!(
+        b.by_priority
+            .windows(2)
+            .all(|w| w[0].1 != w[1].1 || w[0].2 < w[1].2)
+    );
 }
 
 #[test]

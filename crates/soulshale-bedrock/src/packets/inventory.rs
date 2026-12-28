@@ -597,9 +597,12 @@ pub fn container_close(window: u8, kind: i8, server_side: bool) -> Vec<u8> {
     vec![window, kind.to_le_bytes()[0], u8::from(server_side)]
 }
 
-/// Reads `container_close`: the window id.
-pub fn read_container_close(body: &[u8]) -> Result<u8> {
-    Reader::new(body).u8()
+/// Reads `container_close`: the window id and whether it answers a close of the server.
+pub fn read_container_close(body: &[u8]) -> Result<(u8, bool)> {
+    let mut r = Reader::new(body);
+    let window = r.u8()?;
+    let _kind = r.u8()?;
+    Ok((window, r.bool()?))
 }
 
 /// What an `inventory_transaction` (or the item interaction of `player_auth_input`) asks for.

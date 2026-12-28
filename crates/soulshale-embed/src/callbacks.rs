@@ -92,11 +92,11 @@ pub(super) fn wake(wake: WakeFn, user: usize) {
 }
 struct Logger;
 impl log::Log for Logger {
-    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
-        true
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        !soulshale_server::control::left_out(metadata)
     }
     fn log(&self, record: &log::Record<'_>) {
-        if inside() {
+        if inside() || !self.enabled(record.metadata()) {
             return;
         }
         let sink = SINK.read().unwrap_or_else(PoisonError::into_inner);

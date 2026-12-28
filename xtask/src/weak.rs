@@ -215,20 +215,14 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let (bin_dir, base) = if let Some(dir) = &o.prebuilt {
         (dir.clone(), dir.join("loadtest-weak"))
     } else {
-        let mut build = vec!["build", "--locked", "--profile", o.profile, "-p", "loadbot"];
+        let mut build = vec!["-p", "loadbot"];
+        let mut programs = vec!["loadbot"];
         if o.binary.is_none() {
-            // The allocator of the release builds: the memory figures and the memory gate
-            // are those of the server users run.
-            build.extend([
-                "-p",
-                "soulshale",
-                "--features",
-                "soulshale/release-allocator",
-            ]);
+            build.extend(crate::loadtest::SERVER_BUILD);
+            programs.push("soulshale");
         }
-        crate::devenv::run(crate::devenv::cargo(root).args(&build))?;
         (
-            crate::target_dir(root).join(o.profile),
+            crate::devenv::build_programs(root, o.profile, &build, &programs)?,
             crate::target_dir(root).join("loadtest-weak"),
         )
     };
@@ -242,7 +236,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
 
     let commit = git(root, &["rev-parse", "--short=12", "HEAD"]).unwrap_or_default();
     let stamp = command_output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
-    let out = base.join(&stamp);
+    let out = crate::run_dirs::fresh(&base, &stamp)?;
     let dir = out.join("server");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // The Vanilla data pack is downloaded once and shared by all runs.

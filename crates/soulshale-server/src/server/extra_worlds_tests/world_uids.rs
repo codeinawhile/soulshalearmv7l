@@ -101,7 +101,7 @@ fn a_paper_folder_brings_its_uuids() {
     set_paper_uid(&dir, "overworld", PAPER);
     let own = dir.join("Old");
     let key = "minecraft:overworld";
-    crate::world_setup::WorldGen::create_single(&own, (key, key), None, 5, true).unwrap();
+    crate::world_setup::WorldGen::create_single(&own, (key, key), None, 5, (true, false)).unwrap();
     soulshale_storage::level_dat::LevelData::new("Old")
         .write(&own)
         .unwrap();
@@ -144,7 +144,70 @@ fn new_and_copied_worlds_have_uuids_of_their_own() {
     server.open_world(&spec(&server), false).unwrap();
     let copied = uid(&server, "minecraft:copy");
     assert_ne!(copied, lobby);
+    assert_ne!(copied, by_name("minecraft:copy"));
     assert_eq!(paper_uid(&dir, "copy"), Some(copied));
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A world that lost its UUID file, as another map put in its place, gets a random UUID.
+#[test]
+fn a_replaced_folder_without_a_uuid_is_another_world() {
+    let extra = "[extra-worlds.mine]\ngenerator = \"void\"\n";
+    let (dir, server) = start("uid-replaced", extra);
+    let mut seen = vec![by_name("minecraft:mine"), uid(&server, "minecraft:mine")];
+    server.shutdown();
+    for _ in 0..2 {
+        fs::remove_dir_all(metadata(&dir, "mine").join("data/paper")).unwrap();
+        let server = start_in(&dir, extra);
+        let new = uid(&server, "minecraft:mine");
+        server.shutdown();
+        assert!(!seen.contains(&new));
+        assert_eq!(paper_uid(&dir, "mine"), Some(new));
+        seen.push(new);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A world without a UUID file keeps the UUID of its name when an older version saved it, and
+/// when the file could not be read or written before.
+#[test]
+fn an_old_world_without_a_uuid_keeps_the_one_of_its_name() {
+    let extra = "[extra-worlds.mine]\ngenerator = \"void\"\n";
+    let (dir, server) = start("uid-old", extra);
+    server.shutdown();
+    let (folder, key) = (metadata(&dir, "mine"), "minecraft:mine");
+    let paper = folder.join("data/paper");
+    let in_file = |change: Option<bool>| {
+        let mut level = soulshale_storage::level_dat::LevelData::read(&folder)
+            .unwrap()
+            .unwrap();
+        if let Some(to) = change {
+            level.set_uuid_in_file(to);
+            level.write(&folder).unwrap();
+        }
+        level.uuid_in_file()
+    };
+    assert!(in_file(None));
+    in_file(Some(false));
+    fs::remove_dir_all(&paper).unwrap();
+    for _ in 0..2 {
+        let server = start_in(&dir, extra);
+        assert_eq!(uid(&server, key), by_name(key));
+        server.shutdown();
+        assert_eq!(paper_uid(&dir, "mine"), Some(by_name(key)));
+        assert!(in_file(None));
+    }
+    // Neither readable nor writable for one start.
+    fs::remove_dir_all(&paper).unwrap();
+    fs::create_dir_all(paper.join("metadata.dat")).unwrap();
+    let server = start_in(&dir, extra);
+    assert_eq!(uid(&server, key), by_name(key));
+    server.shutdown();
+    assert!(!in_file(None));
+    fs::remove_dir_all(&paper).unwrap();
+    let server = start_in(&dir, extra);
+    assert_eq!(uid(&server, key), by_name(key));
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

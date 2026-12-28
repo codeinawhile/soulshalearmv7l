@@ -61,6 +61,13 @@ fn game_data_of<'scope, 'env>(
     tools.set_block_tags(std::sync::Arc::clone(&tags.blocks));
     install_registry_info(packs);
     let block_transformers = block_transformers(packs);
+    let dispense_behaviors = soulshale_gamedata::dispense::DispenseBehaviors::parse(
+        packs
+            .registry(names::registry::DISPENSE_BEHAVIOR)
+            .into_iter()
+            .flat_map(soulshale_datapack::DynamicRegistry::entries)
+            .filter_map(|e| Some((e.id.as_str(), serde_json::from_str(e.json.get()).ok()?))),
+    );
     let trial_spawner_configs = trial_spawner_configs(packs);
     let instruments = instruments(packs);
     let painting_variants = painting_variants(packs);
@@ -124,6 +131,7 @@ fn game_data_of<'scope, 'env>(
         tags,
         trial_spawner_configs,
         block_transformers,
+        dispense_behaviors,
         enchants,
         recipes: std::sync::Arc::new(recipes),
         enchanting: std::sync::Arc::new(enchanting),
@@ -168,6 +176,25 @@ fn enchantments_of(
     packs: &LoadedPacks,
     loot: &LootTables,
 ) -> soulshale_game::enchant::Enchantments {
+    let damage_types = |entry: &str| {
+        let registry = names::registry::DAMAGE_TYPE;
+        let ids: Vec<u16> = match soulshale_data::registry::HolderSetRef::parse(entry) {
+            soulshale_data::registry::HolderSetRef::Tag(tag) => tag_ids(packs, registry, &tag),
+            soulshale_data::registry::HolderSetRef::Id(id) => packs
+                .registry(registry)
+                .and_then(|r| r.id_of(&id))
+                .and_then(|i| u16::try_from(i).ok())
+                .into_iter()
+                .collect(),
+        };
+        ids.into_iter()
+            .map(soulshale_game::survival::DamageKind)
+            .collect()
+    };
+    let sources = soulshale_game::enchant::EnchantmentSources {
+        loot,
+        damage_types: &damage_types,
+    };
     soulshale_game::enchant::Enchantments::new(
         packs
             .registry(names::registry::ENCHANTMENT)
@@ -176,9 +203,7 @@ fn enchantments_of(
                     .iter()
                     .map(|e| {
                         let json = serde_json::from_str(e.json.get()).unwrap_or_default();
-                        soulshale_game::enchant::Enchantment::parse(&e.id, &json, &|id| {
-                            loot.predicate_json(id)
-                        })
+                        soulshale_game::enchant::Enchantment::parse_in(&e.id, &json, sources)
                     })
                     .collect()
             })
@@ -203,7 +228,19 @@ fn install_registry_info(packs: &LoadedPacks) {
             .unwrap_or_default();
         info.tags.insert(registry.to_owned(), tags);
     }
+    info.selector = Some(selector_parses);
     soulshale_protocol::item::install_registries(info);
+}
+
+/// Whether `pattern` is an entity selector, a name or a UUID and nothing else.
+fn selector_parses(pattern: &str) -> bool {
+    use soulshale_command::{Limits, reader::StringReader, selector::SelectorParser};
+    let limits = Limits::default();
+    let mut reader = StringReader::new(pattern);
+    SelectorParser::new(&mut reader, true, &limits)
+        .parse()
+        .is_ok()
+        && !reader.can_read()
 }
 
 /// The block transformers, with block state providers resolved from the registry.
@@ -727,6 +764,7 @@ pub fn tick_item(
         on_ground: entity.flags().contains(EntityFlags::ON_GROUND),
         network_id: entity.network_id().0,
         min_y,
+        void: level.settings.void_damage,
         lifetime,
         fast_lava: level.settings.fast_lava,
         no_gravity: entity.flags().contains(EntityFlags::NO_GRAVITY),
@@ -766,11 +804,19 @@ pub fn tick_item(
         return burn;
     };
     if ticked.discard {
-        entities.despawn_in(Some(level), id, remove_cause::DISCARD);
+        let empty = entities.item(id).is_none_or(|d| d.stack.is_empty());
+        let cause = if empty {
+            remove_cause::DESPAWN
+        } else {
+            remove_cause::OUT_OF_WORLD
+        };
+        entities.despawn_in(Some(level), id, cause);
         return item_entity::Burn::default();
     }
     let (store, kinds) = entities.split_kinds();
-    let Some(data) = kinds.items.get_mut(row) else {
+    // Handlers of its events may have moved the rows.
+    let row = store.get(id).map(|e| e.kind_row());
+    let Some(data) = row.and_then(|row| kinds.items.get_mut(row)) else {
         return burn;
     };
     let rate = if ticked.moved_block { 2 } else { 40 };
@@ -835,6 +881,7 @@ fn merge_and_age(
     let lifetime = settings.lifetime;
     if merge {
         merge_with_neighbours(
+            level,
             entities,
             id,
             lifetime,
@@ -857,8 +904,8 @@ fn merge_and_age(
 }
 
 /// [`item_entity::tick`] of the item `id` (kind row `row`) in `world` (its blocks, fluids and
-/// fire); on a copy of its data where a plugin listens to its `EntityInsideBlockEvent`
-/// ([`inside_copy`]), written back after. `None` when it has no data.
+/// fire); on a copy of its data where a plugin listens to an event of its tick
+/// ([`lent_copy`]), written back after. `None` when it has no data.
 fn tick_data(
     entities: &mut Entities,
     level: &Level,
@@ -868,7 +915,7 @@ fn tick_data(
     (blocks, fluids, fire): ItemWorld<'_>,
     burn: &mut item_entity::Burn,
 ) -> Option<item_entity::Ticked> {
-    let Some(mut own) = inside_copy(entities, level, id) else {
+    let Some(mut own) = lent_copy(entities, id) else {
         let data = entities.split_kinds().1.items.get_mut(row)?;
         let solid = &scratch.solid;
         return Some(item_entity::tick(
@@ -883,9 +930,15 @@ fn tick_data(
         ));
     };
     let ticked = {
-        let veto = soulshale_game::gameplay_actions::item_inside_veto(level, entities, id);
+        let (inside, damage) = listens(entities);
+        let lent = item_entity::Lent::new(level, entities, id);
+        let veto = |item: item_entity::Moving<'_>, pos| lent.may_enter(item, pos);
+        let harm = |item: item_entity::Moving<'_>, kind, amount, block| {
+            lent.damage(fire.types, item, kind, amount, block)
+        };
         let fire = item_entity::FireWorld {
-            veto: veto.as_ref().map(|v| v as _),
+            veto: inside.then_some(&veto as &item_entity::InsideVeto<'_>),
+            harm: damage.then_some(&harm as &item_entity::DamageVeto<'_>),
             ..*fire
         };
         let solid = &scratch.solid;
@@ -912,16 +965,28 @@ type ItemWorld<'a> = (
 );
 
 /// A copy of the item `id`'s data for its tick where a plugin listens to its
-/// `EntityInsideBlockEvent`: the tick changes the copy, so the handlers read the whole entities
-/// ([`soulshale_game::gameplay_actions::item_inside_veto`]); the caller writes it back.
-fn inside_copy(entities: &Entities, level: &Level, id: EntityId) -> Option<item_entity::ItemData> {
-    let _veto = soulshale_game::gameplay_actions::item_inside_veto(level, entities, id)?;
-    entities.item(id).cloned()
+/// `EntityInsideBlockEvent` or damage: the tick changes the copy, so the handlers get the whole
+/// entities ([`item_entity::Lent`]); the caller writes it back.
+fn lent_copy(entities: &Entities, id: EntityId) -> Option<item_entity::ItemData> {
+    if listens(entities) == (false, false) {
+        return None;
+    }
+    entities.item(id).map(item_entity::lent_copy)
+}
+
+/// Whether a plugin listens to the `EntityInsideBlockEvent` and to the damage of entities.
+fn listens(entities: &Entities) -> (bool, bool) {
+    use soulshale_game::gameplay_actions::{action, kind_of};
+    let listens = |kind| entities.hooks_for(kind).is_some();
+    (
+        listens(kind_of(action::INSIDE_BLOCK)),
+        listens(soulshale_game::hooks::EventKind::EntityDamage),
+    )
 }
 
 /// An item reached its lifetime: Bukkit's `ItemDespawnEvent`, cancelled its age starts again.
 fn despawn_item(entities: &mut Entities, level: &Level, id: EntityId) {
-    if soulshale_game::gameplay_events::item_despawn(entities, id) {
+    if soulshale_game::gameplay_events::item_despawn(level, entities, id) {
         entities.despawn_in(Some(level), id, remove_cause::DESPAWN);
     } else if let Some(d) = entities.item_mut(id) {
         d.age = 0;
@@ -945,23 +1010,22 @@ fn idle(data: &item_entity::ItemData, input: &item_entity::TickInput) -> bool {
 /// `ItemEntity.teleport`: an item that arrived merges with its neighbours at once (when it
 /// can be merged).
 pub(crate) fn merge_after_teleport(level: &mut Level, id: EntityId, settings: ItemSettings) {
-    let entities = &mut level.entities;
-    if !entities
-        .item(id)
-        .is_some_and(|d| d.is_mergable(settings.lifetime))
-    {
+    if !(level.entities.item(id)).is_some_and(|d| d.is_mergable(settings.lifetime)) {
         return;
     }
     let mut near = Vec::new();
     let mut gone = Vec::new();
-    merge_with_neighbours(
-        entities,
-        id,
-        settings.lifetime,
-        settings.merge_radius,
-        &mut near,
-        &mut gone,
-    );
+    level.with_lent_entities(|level, entities| {
+        merge_with_neighbours(
+            level,
+            entities,
+            id,
+            settings.lifetime,
+            settings.merge_radius,
+            &mut near,
+            &mut gone,
+        );
+    });
     for g in gone {
         level.despawn_for(g, remove_cause::MERGE);
     }
@@ -970,6 +1034,7 @@ pub(crate) fn merge_after_teleport(level: &mut Level, id: EntityId, settings: It
 /// `ItemEntity.mergeWithNeighbours` within `radius` (Vanilla 0.5) horizontally and `radius`
 /// minus 0.5 vertically.
 fn merge_with_neighbours(
+    level: &Level,
     entities: &mut Entities,
     id: EntityId,
     lifetime: i16,
@@ -1009,8 +1074,11 @@ fn merge_with_neighbours(
         } else {
             (other, id)
         };
+        if entities.item_waits(id) || entities.item_waits(other) {
+            continue;
+        }
         // Bukkit's `ItemMergeEvent`.
-        if !soulshale_game::gameplay_events::merge(entities, from, to) {
+        if !soulshale_game::gameplay_events::merge(Some(level), entities, from, to) {
             continue;
         }
         let Some(mut from_data) = entities.item(from).cloned() else {
@@ -1019,6 +1087,10 @@ fn merge_with_neighbours(
         let Some(to_data) = entities.item_mut(to) else {
             continue;
         };
+        // A handler may have changed or emptied either stack.
+        if !item_entity::are_mergable(&to_data.stack, &from_data.stack) {
+            continue;
+        }
         *to_data.stack = item_entity::merge_stacks(&to_data.stack, &mut from_data.stack);
         to_data.pickup_delay = to_data.pickup_delay.max(from_data.pickup_delay);
         to_data.age = to_data.age.min(from_data.age);

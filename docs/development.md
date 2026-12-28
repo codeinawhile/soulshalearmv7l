@@ -146,6 +146,7 @@ Tests that fail when a new version brings something nobody handled yet:
 | `soulshale-block` `class` | a block is missing from the generation class table while other blocks of its Vanilla class are listed, or a new Vanilla block class has not been classified |
 | `soulshale-bedrock` `data::tests` | the Bedrock tables do not cover every Java block state and item |
 | `soulshale-multiversion` `steps::every_entity_type_reaches_every_version` | a new entity type has no stand-in for clients of an older supported version |
+| `soulshale-test` `entity_appearance` | a new entity type or synched entry has no case in `EntityAppearanceGoldens` that compares with Vanilla what a client gets when the entity appears |
 
 ## Build profiles
 
@@ -182,10 +183,10 @@ see [Build profiles](#build-profiles)):
 | Bench (package) | What |
 |---|---|
 | `tick` (soulshale-test) | One server tick of typical scenes in the scenario server: `mobs_mixed_1000` (mob AI, movement, collision), `items_500` (item physics), `animals_200` and `animals_200_players_8` (the difference is mostly the entity tracker), `hoppers_busy`, `hoppers_idle`, `redstone_dust_toggle` (block updates, power), `repeaters_toggle` (scheduled ticks), `random_ticks_farm` |
-| `chunk` (soulshale-chunk) | Section block reads and writes per palette, chunk packet encoding |
+| `chunk` (soulshale-chunk) | Section block reads and writes per palette, writes of a section with few to all blocks changed (block by block and at once), chunk packet encoding |
 | `tickets` (soulshale-world) | Chunk ticket levels of a moving player |
 | `light` (soulshale-light) | Recomputing a 3 × 3 chunk area, updates after one and after 40 block changes |
-| `worldgen` (soulshale-worldgen) | Noise biomes of a 3 × 3 area, terrain without and with carvers (the difference is the carver step) |
+| `worldgen` (soulshale-worldgen) | Noise biomes of a 3 × 3 area, terrain without and with carvers (the difference is the carver step), an area of 16 × 16 chunks apart from the world with the memory it needs (`area/16x16`), features planned on an area (`plan`), structures laid out and placed on one (`structure`) |
 | `storage` (soulshale-storage) | Chunk decode and encode (Vanilla's golden chunk), zlib and LZ4, region file record writes and reads |
 | `nbt` (soulshale-nbt) | Binary NBT read and write (file and network), SNBT parsing and printing |
 | `packets` (soulshale-protocol) | Framing movement packets (plain, compressed, encrypted), decoding incoming movement, zlib |
@@ -231,6 +232,21 @@ with `cargo xtask ab`. An optional second machine, `SOULSHALE_NIGHTLY_HOST`, par
 outside its reserved window. Set `SOULSHALE_AB_NOISE` and `SOULSHALE_NIGHTLY_NOISE` to
 describe the measured spread of repeated runs of the same binary on each machine.
 
+`cargo xtask ab` builds both servers with the allocator of the published builds (feature
+`release-allocator`: jemalloc on x86-64), as `cargo xtask bench` and `loadtest` do, and the
+summary names it. `cargo xtask ab <A> <B> --rounds 3 -- loadtest <args>` also compares RAM. Runs
+load different amounts of chunks by chance, so its section "RAM at equal loaded chunks" shows
+the change three ways, each with its 95 % interval:
+
+| Column | Meaning |
+|---|---|
+| as measured | RSS of B against A, whatever the runs had loaded |
+| at equal chunk data | The same with the MiB of loaded chunk data taken out (analysis of covariance); usually the most exact from three rounds on, wide with two |
+| at equal chunk count | The same with the number of loaded chunks taken out; for changes to how chunks are stored, which the column before leaves out |
+
+RAM in summaries without the line "allocator" was measured with glibc's allocator. It is not
+comparable with newer numbers, nor with a release.
+
 ## Benchmarks
 
 Remote benchmarks require an SSH host set by `SOULSHALE_BENCH_HOST` with the
@@ -251,7 +267,7 @@ reads them from there). Nobody copies numbers by hand:
 | File | What |
 |---|---|
 | `benchmarks/README.md` | Generated summary: regressions and improvements of Soulshale against the previous run at the top, then per scenario tables and mermaid charts, with date, dev commit, versions and hardware. Never edit it. |
-| `benchmarks/results/latest.json` | The newest result of every scenario (each with its own date and commit). |
+| `benchmarks/results/latest.json` | The newest result of every scenario (each with its own date and commit). `software` of a server's result names what ran: `version` and `commit` of Soulshale, `version` of Vanilla, `version`, `build` and `channel` of Paper. |
 | `benchmarks/results/history.json` | One line per run: the numbers the regression check compares. |
 | `benchmarks/results/runs/<time>.json` | Every published run as measured, one line per scenario. |
 
@@ -356,9 +372,12 @@ while it is stale, so a new or changed rule only needs its doc comment in the ca
 
 `fuzz/` holds the cargo-fuzz targets of the input decoders (crate `soulshale-fuzz`, its own
 workspace, built with nightly): binary NBT, SNBT, inbound framing and decompression, the framing
-round trip, one target per connection state for the serverbound packet decoders, and item stacks
-with the registries of a running server. An input that takes longer than 10 s fails too. Committed
-seeds are in `fuzz/seeds/<target>`; the growing corpus (`fuzz/corpus`) and crashes
+round trip, one target per connection state for the serverbound packet decoders, item stacks
+with the registries of a running server, texts, and the multi-version layer: the packets of
+clients of every supported older version, translated and then decoded (`multiversion_serverbound`),
+the server's packets translated for them (`multiversion_clientbound`), and the upgrade of single
+records and chunks of older data versions (`record_upgrade`, `chunk_upgrade`). An input that takes longer than 10 s fails too.
+Committed seeds are in `fuzz/seeds/<target>`; the growing corpus (`fuzz/corpus`) and crashes
 (`fuzz/artifacts`) are not committed.
 
 | Command | What |
@@ -369,6 +388,21 @@ seeds are in `fuzz/seeds/<target>`; the growing corpus (`fuzz/corpus`) and crash
 
 A crash becomes a regular regression test next to the exploit tests in
 `crates/<crate>/tests/exploits.rs`, which name the SEC rule of the security research they cover.
+
+## Memory checks
+
+`scripts/memory-check.sh [miri|address]` runs the tests of the crates that hold the plugin ABI's
+unsafe code (`soulshale-abi`, `soulshale-plugin`, `soulshale-plugin-host`) with a nightly toolchain:
+
+| Check | What it sees |
+|---|---|
+| `miri` | The unit tests in the interpreter: breaches of the language's memory model (freed or foreign memory, wrong lifetimes, invalid values, data races). It loads no libraries. |
+| `address` | All tests with the address sanitizer, also those that load real plugin libraries through the C ABI: the examples and the conformance plugins. |
+
+Leaks are not reported: the host keeps every plugin's record until the process ends, on purpose.
+It needs `rustup toolchain install nightly --component miri --component rust-src`. The nightly
+runs both. The count of `unsafe` per crate is held by `unsafe-baseline.toml` (`cargo xtask
+unsafe-count`): a changed count needs its reason there.
 
 ## Parity tests
 
@@ -412,7 +446,9 @@ navigation path and the state of the entity's random (`rng`) and of the level ra
 
 Adding a mob:
 
-1. Map its goals to Vanilla's class names in `goal_name` (`crates/soulshale-test/src/game_world.rs`).
+1. Give its goals their Vanilla class and Paper key in `class_of`
+   (`crates/soulshale-game/src/mob/goals/names.rs`). `mob_goals` in `tests/data_goldens.rs` compares
+   the goals of every new mob with Vanilla's.
 2. Write the scenario and record it: `cargo xtask golden regen mob_<what>` (JDK 25).
 3. Run `SOULSHALE_SCENARIO=mob_<what> cargo test -p soulshale-test --test parity`: it prints the
    first differences with expected and actual values. The first tick where `rng` differs is
@@ -499,7 +535,8 @@ moves it, so a later pre-release never takes `latest` back from a stable.
 does not match them.
 
 The server's update check (`[updates]`, see [Updating](updating.md)) reads GitHub's release list
-and these names. To test it against a fake release, set `SOULSHALE_TEST_RELEASES_URL` to a
+and these names. To test a debug build against a fake release (unsigned; release
+builds ignore it), set `SOULSHALE_TEST_RELEASES_URL` to a
 release list in GitHub's format (`tag_name`, `html_url`, `assets[].name`,
 `assets[].browser_download_url`); the list and its files may then be served over plain HTTP.
 
@@ -529,6 +566,11 @@ first with its "release if changed" workflow when its code changed), and after a
 releases the four plugins for the candidate's head before the server is tagged.
 `scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
 server commit before promotion. The server workflow repeats this check before publishing.
+It also stops when the pinned WebAssembly layer was built from a server with older plugin
+interfaces than the SDK of the release asks for, since plugins made with that SDK would not load.
+`scripts/release/wasm-layer-versions.sh <commit>` checks this at any time, with `main` as second
+argument for the layer's current source. When it fails, soulshale-wasm needs the release's server
+commit in its `Cargo.toml` and a new release.
 
 A release can also leave from a release branch `release/<version>` cut from dev, so dev does not
 have to wait. Its first commit sets the version as above and renames the `## Unreleased` section
@@ -592,7 +634,10 @@ and `retag` it builds nothing and only points the moving tags, as the branch's `
 them, at the published image of that release (`gh workflow run docker.yml --ref dev -f
 release_tag=v0.1.0-beta.3+mc26.3 -f retag=true`). `-f dry_run=true` builds both platforms of the
 ref and checks the image without pushing. `image` (`both`, the default, `server` or `proxy`)
-chooses the images of a run; each runs as a job of its own with the same rules. Publishing runs only from main or dev (environment
+chooses the images of a run; each runs as a job of its own with the same rules. The texts of the
+two Docker Hub pages are in `deploy/docker-hub/`; `release.yml` fills in the versions and sets them
+after each release that moves `latest` (`scripts/release/docker-hub-text.sh`), and `docker.yml` with
+`release_tag` and `texts` sets them in between. Publishing runs only from main or dev (environment
 `docker-hub`), signs the pushed image with keyless cosign and refuses to rebuild a release whose
 version tag (`<version>-mc<minecraft>`) is already on Docker Hub: published version tags never
 change, only `retag` moves the other tags.
@@ -648,9 +693,13 @@ the server's updater reads. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
 server's updater takes dev builds only with `updates.channel = "dev"` ([Updating](updating.md#update-channels)).
 The programs are built with `SOULSHALE_DEV_BUILD=<tag>`: their version line names the tag, the
 updater compares by it, and the Open Bukkit Layer setup takes the layer of that dev build. Dev builds are never marked latest, and only the newest ten are kept (older ones lose
-their pre-release and tag). Windows is signed only when the repository variable
-`DEV_BUILD_SIGNING` is `true` and the `release-signing` environment admits `dev`; otherwise the
-build is unsigned and its notes say so.
+their pre-release and tag). Windows is signed only in a run that publishes, and only
+when the repository variable `DEV_BUILD_SIGNING` is `true`; otherwise the build is unsigned and
+its notes say so. A dry run never gets at the signing account: the job `sign` does not start in it.
+The secrets come from an environment of its own, `dev-signing` (set up like `release-signing`
+[below](#signing-the-windows-build), with the branch `dev` as its only deployment branch), so
+`release-signing` admits release tags only. Create the environment with its rule before setting the
+variable: GitHub creates a missing one without any rule.
 
 ### Signing the Windows build
 
@@ -692,8 +741,9 @@ Setting it up, once:
 2. On GitHub, in the repository: Settings > Environments > New environment, name
    `release-signing`, Configure environment.
 3. Deployment branches and tags: "Selected branches and tags" > Add deployment branch or tag
-   rule > Ref type "Tag", name pattern `v*` > Add rule. Leave "Required reviewers" off, so a
-   tag is signed and published without waiting.
+   rule > Ref type "Tag", name pattern `v*` > Add rule. Never add a branch. "Required reviewers"
+   stays off for the betas, so a tag is signed without waiting; from the first stable version on
+   it is on (see "Approval of stable releases").
 4. Environment secrets > Add environment secret, twice:
    - `CERTUM_SIMPLYSIGN_USER`: the e-mail address of the SimplySign account (the "ID" of the
      SimplySign Desktop login).
@@ -708,6 +758,25 @@ Setting it up, once:
 The next release tag is then signed; check the job "Sign the Windows build" and Properties >
 Digital Signatures of the downloaded `soulshale.exe`.
 
+#### Approval of stable releases
+
+From the first stable version on, every release waits for the approval of the repository owner
+before anything is signed or published. Not for betas. To switch it on, before the first stable
+tag is pushed:
+
+1. Settings > Environments > `release-signing` > "Required reviewers": check it, add the
+   repository owner, Save protection rules. The rule for `v*` tags stays.
+2. Leave "Allow administrators to bypass configured protection rules" off, otherwise an
+   administrator's token skips the approval.
+
+The release run then stops at the job "Sign the Windows build" (after all builds), and GitHub asks
+the reviewer: open the run, "Review deployments", compare the tag and its commit with the release
+branch, then "Approve and deploy". The jobs `jar` and `publish` need that job, so nothing is
+public before; "Reject" ends the run with nothing published, and the approval expires after 30
+days. Check it once with the first stable tag: the run must show "Waiting" at that job. A required
+reviewer of the environment `docker-hub` has the same effect on `docker` and `publish`, in every
+release run, betas included.
+
 #### No signing after publishing
 
 Signing happens only in the release workflow, before the release, SHA256SUMS, the provenance
@@ -719,14 +788,16 @@ fix it and release the next version signed.
 
 `.github/workflows/ci.yml` runs on every push and pull request: format, clippy (`cargo xtask lints`), cargo-deny, the
 binary size check (`cargo xtask size`, see "Binary size"), the
-doc tests with the codegen, egg and golden checks, and the tests in four jobs, all in parallel
+doc tests with the codegen, egg and golden checks, and the tests in five jobs, all in parallel
 with Rust and toolchain caches written by `dev`. The tests are split by crate: the world
 generation goldens (`-p soulshale-worldgen`), the game and world crates (`-p soulshale-game -p
 soulshale-world`, the menu fuzz and chunk level tests), the test harness with the parity
-scenarios (`-p soulshale-test`, built with the world crate at opt-level 1, in three parts by
-`SOULSHALE_SCENARIO_SHARD=<k>/3`) and all
-other crates (`--workspace` with those four excluded). A crate added to the workspace lands in
-the last job by itself.
+scenarios (`-p soulshale-test`, in three parts by `SOULSHALE_SCENARIO_SHARD=<k>/3`), the server
+crate (`-p soulshale-server`, whose tests start whole servers, in three parts) and all
+other crates (`--workspace` with those five excluded, in two parts). A crate added to the
+workspace lands in the last job by itself. The proxy and the plugins of a development build
+compile in a job of their own (`dev-builds`), so that they take no CPU from the server's build in
+the `size` job; `dev-binaries` puts both together for the test servers.
 
 **A change to a workflow is finished only when the changed step has demonstrably done its job in
 a GitHub run** (its asserting step passed, the tool it installs runs in the log): the quick check
@@ -738,13 +809,18 @@ Guards against the mistakes that slip past both checks:
 - `scripts/ci-lint.py` (quick check and the format job): actionlint over the workflows, `rustup
   toolchain install --component` without a toolchain name (rustup then ignores the component;
   use `rustup component add`) and keys Cargo ignores in a `Cargo.toml` (a dependency line a
-  merge moved into a `[[bench]]` table).
+  merge moved into a `[[bench]]` table). It also lints the scripts, for likely mistakes and not
+  for style: Python with ruff (`ruff.toml`), JavaScript with oxlint (`.oxlintrc.json`) and shell
+  with shellcheck. The linters are pinned in the script and downloaded on first use.
 - The train check (`scripts/train-check.sh`) checks what ci.yml
   checks, in four parallel lanes with target directories of their own: the tests, doc tests,
   benchmark smoke runs and the Vanilla light worlds; the quick check over the whole workspace
   with cargo-deny and the licences; the portability builds (`scripts/portability-check.sh`,
   shared with ci.yml); the binary size with the idle-CPU and join stall guards. A step added to
-  ci.yml belongs there too.
+  ci.yml belongs there too. A lane whose jobs passed on GitHub for exactly the same pushed commit
+  is not run a second time: `scripts/ci-verdict.py` waits for that run and names the lanes that
+  are left, those of every job that did not pass and all of them for a commit GitHub does not
+  check. It knows the jobs by name: a job added to ci.yml or renamed there goes into its table.
 
 ### Binary size
 
@@ -764,7 +840,7 @@ first: the release profile stays at opt-level 3 with fat LTO, never opt-level `s
 `.github/workflows/nightly.yml` records missing bulk goldens, makes the Vanilla reference worlds
 (`scripts/reference-worlds.sh`, cached) and runs the ignored bulk tests (with Java 25 and a goldens
 cache), a
-release build and the fuzz targets (`scripts/fuzz.sh`, corpus cached between nights) once a
-night. `.github/workflows/night.yml` starts it and `windows-plugins.yml` each night as runs on
+release build, the fuzz targets (`scripts/fuzz.sh`, corpus cached between nights) and the memory
+checks (`scripts/memory-check.sh`, see [Memory checks](#memory-checks)) once a night. `.github/workflows/night.yml` starts it and `windows-plugins.yml` each night as runs on
 dev: a schedule runs on the default branch main, where a red night would show as a red release
 branch.

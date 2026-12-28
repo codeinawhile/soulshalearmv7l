@@ -17,7 +17,10 @@
 //! that schedules it. A task without such a world, or whose entity is not there when it is due,
 //! goes to the queue [`Queue::Entity`]: the server thread asks every loaded world once between
 //! ticks (a look into its UUID map) for all of them together, and hands each to its world for
-//! the tick that follows.
+//! the tick that follows. The tasks of entities do not keep a world from unloading: those on
+//! its queue go to [`Queue::Entity`] with it ([`Tasks::release_world`]).
+
+mod background;
 
 use crate::lockcheck::{CheckedMutex, CheckedRwLock};
 use soulshale_platform::time::{Duration, Instant};
@@ -30,11 +33,15 @@ use soulshale_abi::{self as abi, Status, status};
 
 use crate::api::{Error, Subject};
 use crate::context::CallCtx;
+use crate::stop::Watched;
 use crate::{GlobalWorlds, Inner, Plugin, SendPtr, Shared};
 
 /// A stop-the-world task slower than this is logged at debug level (Paper reports overload only as
 /// "Can't keep up!").
 const SLOW_EXCLUSIVE: Duration = Duration::from_millis(50);
+/// How long a thread that waits for a chunk lets the world's owner run plugin code: a plugin's
+/// `disable` may wait for that thread, and the chunk is not made meanwhile.
+const AWAY: Duration = Duration::from_millis(200);
 /// After a plugin's slow stop-the-world task is logged, its further ones are counted for this
 /// long and logged as one line (#763).
 const SLOW_REPORT: Duration = Duration::from_secs(30);
@@ -88,6 +95,11 @@ struct Task {
     gone: bool,
     /// Runs on a background thread (waits on the global queue while delayed).
     background: bool,
+    /// Runs without the lock of a serialized plugin (`task_flag::CONCURRENT`).
+    unlocked: bool,
+    /// Scheduled while the plugin worked for a child plugin ([`crate::api::run_sandboxed`]): so
+    /// does the task.
+    sandboxed: bool,
     run: abi::scheduler::TaskFn,
     /// Runs instead of `run` when the entity of an entity task is gone.
     retired: Option<abi::scheduler::TaskFn>,
@@ -100,6 +112,9 @@ struct Task {
 pub struct ChunkRequestDone {
     /// The request's token ([`crate::ServerHost::request_chunk`]).
     pub token: u64,
+    /// The world holds the chunk for the request ([`ChunkRequest::hold`]) until
+    /// [`crate::ServerHost::release_chunks`].
+    pub held: bool,
 }
 
 /// A plugin's chunk request, queued to its world ([`crate::ServerHost::request_chunk`]).
@@ -115,6 +130,8 @@ pub struct ChunkRequest<'a> {
     pub z: i32,
     /// Generate the chunk when it does not exist yet.
     pub generate: bool,
+    /// Keep the chunk loaded, not ticking, after the request ended.
+    pub hold: bool,
     /// Reported back in [`ChunkRequestDone`] once the request ended.
     pub token: u64,
 }
@@ -126,6 +143,7 @@ pub(crate) struct Request {
     generation: Option<u32>,
     entity: Option<u128>,
     background: bool,
+    unlocked: bool,
     delay: u64,
     period: u64,
     run: abi::scheduler::TaskFn,
@@ -141,12 +159,19 @@ impl Request {
         spec: &abi::scheduler::TaskSpec,
         flags: u32,
     ) -> crate::api::Result<Self> {
+        use abi::scheduler::task_flag::{BETWEEN_TICKS, CONCURRENT};
         let owner = &spec.owner;
         let entity = (owner.kind == abi::owner::ENTITY).then(|| owner.entity.to_u128());
-        if flags & !abi::scheduler::task_flag::BETWEEN_TICKS != 0 {
+        if flags & !(BETWEEN_TICKS | CONCURRENT) != 0 {
             return Err(Error::invalid("unknown task flags"));
         }
-        if flags & abi::scheduler::task_flag::BETWEEN_TICKS != 0 {
+        let unlocked = flags & CONCURRENT != 0;
+        if unlocked && owner.kind != abi::owner::BACKGROUND {
+            return Err(Error::invalid(
+                "only a background task runs beside the plugin's other calls",
+            ));
+        }
+        if flags & BETWEEN_TICKS != 0 {
             if spec.delay_ticks != 0 || spec.period_ticks != 0 {
                 return Err(Error::invalid(
                     "a task between ticks runs once at once (no delay, no period)",
@@ -166,6 +191,7 @@ impl Request {
                 generation: None,
                 entity: None,
                 background: false,
+                unlocked: false,
                 delay: 0,
                 period: 0,
                 run: spec.run,
@@ -200,6 +226,7 @@ impl Request {
             generation,
             entity,
             background: owner.kind == abi::owner::BACKGROUND,
+            unlocked,
             delay: spec.delay_ticks,
             period: spec.period_ticks,
             run: spec.run,
@@ -285,7 +312,8 @@ impl Waiting {
         due
     }
 
-    fn drain(&mut self, keep: impl Fn(&Task) -> bool) -> Vec<Task> {
+    /// Takes the tasks not to `keep`, with their due ticks.
+    fn drain(&mut self, keep: impl Fn(&Task) -> bool) -> Vec<(u64, Task)> {
         let ids: Vec<(u64, u64)> = self
             .due
             .iter()
@@ -295,7 +323,7 @@ impl Waiting {
         ids.into_iter()
             .filter_map(|key| {
                 self.at.remove(&key.1);
-                self.due.remove(&key)
+                Some((key.0, self.due.remove(&key)?))
             })
             .collect()
     }
@@ -310,17 +338,42 @@ pub(crate) struct Tasks {
     /// Tasks cancelled while they ran (they are not put back), with a count for the fast path.
     cancelled: CheckedMutex<std::collections::HashSet<u64>>,
     cancelled_count: AtomicUsize,
-    /// Tasks that run once their chunk request ended, by task id ([`Tasks::request_chunk`]).
-    chunk_requests: CheckedMutex<HashMap<u64, Task>>,
+    /// Tasks that run once their chunk request ended, by task id, with the index of its world
+    /// ([`Tasks::request_chunk`]).
+    chunk_requests: CheckedMutex<HashMap<u64, (u32, Task)>>,
+    /// The chunk holds by plugin and request id, with their world: from the request on until it
+    /// ends without the chunk or the plugin releases it. Those of an unloaded world stay until
+    /// the plugin releases them or meets its limit.
+    chunk_holds: CheckedMutex<HashMap<u32, HashMap<u64, abi::WorldHandle>>>,
     /// The chunk requests threads wait for, by token ([`Tasks::await_chunk`]): set and woken
     /// once the request ended.
-    chunk_waits: CheckedMutex<HashMap<u64, (Arc<AtomicBool>, soulshale_handover::Waker)>>,
+    chunk_waits: CheckedMutex<HashMap<u64, ChunkWait>>,
+    /// The server stops: no world ticks any more, so no requested chunk is made.
+    stopping: AtomicBool,
     /// Slow stop-the-world tasks per plugin id since its last log line ([`SLOW_REPORT`]).
     slow: CheckedMutex<HashMap<String, SlowTasks>>,
     /// Tasks wait on the queues between ticks and the server was woken for them.
     between_pending: AtomicBool,
     /// Wakes the server thread for the tasks between ticks ([`Tasks::run_between`]).
     between_waker: OnceLock<BetweenWaker>,
+    /// The background tasks on the threads all plugins share.
+    background: background::Background,
+}
+
+/// A thread that waits for a chunk request.
+#[derive(Debug)]
+struct ChunkWait {
+    /// The index of the request's world.
+    world: u32,
+    ended: Arc<AtomicBool>,
+    waker: soulshale_handover::Waker,
+}
+
+impl ChunkWait {
+    fn end(&self) {
+        self.ended.store(true, Ordering::Release);
+        self.waker.wake();
+    }
 }
 
 /// Wakes the server thread for the tasks between ticks.
@@ -382,11 +435,13 @@ impl crate::PluginHost {
         self.inner.tasks.run_between(&self.inner, worlds);
     }
 
-    /// Reserve an empty world queue for unloading without holding a lock across plugin calls.
+    /// Reserve a world queue for unloading without holding a lock across plugin calls. Only
+    /// tasks of the world itself refuse it: those of entities leave with
+    /// [`Self::release_world`].
     pub fn close_world_queue(&self, index: u32) -> Result<impl Drop + use<>, Status> {
         let queue = self.inner.tasks.queue(Queue::World(index));
         let mut waiting = queue.lock().unwrap_or_else(PoisonError::into_inner);
-        if waiting.closing || !waiting.due.is_empty() {
+        if waiting.closing || waiting.due.values().any(|t| t.entity.is_none()) {
             return Err(status::DENIED);
         }
         waiting.closing = true;
@@ -413,6 +468,16 @@ impl Tasks {
                 .entry(queue)
                 .or_default(),
         )
+    }
+
+    /// Whether tasks wait on the queue of world `world`.
+    pub(crate) fn waits_for_world(&self, world: u32) -> bool {
+        self.existing(Queue::World(world)).is_some_and(|q| {
+            !q.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .due
+                .is_empty()
+        })
     }
 
     /// The queue of an owner if it has one.
@@ -472,6 +537,8 @@ impl Tasks {
             left: None,
             gone: false,
             background: request.background,
+            unlocked: request.unlocked,
+            sandboxed: crate::api::passes_limits_on(plugin),
             run: request.run,
             retired: request.retired,
             drop: request.drop,
@@ -479,8 +546,8 @@ impl Tasks {
         };
         if request.background && request.delay == 0 {
             let server = inner.server().ok_or(status::WRONG_PHASE)?;
-            let host = HostRef(inner.self_arc().ok_or(status::WRONG_PHASE)?);
-            server.spawn_background(Box::new(move || run_background(&host.0, task)));
+            let host = inner.self_arc().ok_or(status::WRONG_PHASE)?;
+            spawn_background(&**server, host, task);
             return Ok(id);
         }
         let queue = self.queue(request.queue);
@@ -539,7 +606,7 @@ impl Tasks {
         }
         let tick = inner.tick.load(Ordering::Acquire);
         for task in self.take_due(Queue::GlobalBetween, u64::MAX) {
-            let ran = run_with(inner, &task, task.run, None);
+            let ran = run_global_task(inner, &task, worlds);
             self.finish(inner, task, Queue::GlobalBetween, tick, ran);
         }
         let due = self.take_due(Queue::ExclusiveBetween, u64::MAX);
@@ -659,8 +726,8 @@ impl Tasks {
         drop_task(inner, task);
     }
 
-    /// Runs the due global tasks (without worlds), then the due exclusive ones, with every
-    /// world lent before the first of those runs; then finds the worlds of the entity tasks
+    /// Runs the due global tasks (without borrowing worlds for them), then the due exclusive ones,
+    /// with every world lent before the first of those runs; then finds the worlds of the entity tasks
     /// that wait for theirs.
     pub(crate) fn run_global(&self, inner: &Inner, tick: u64, worlds: &mut dyn GlobalWorlds) {
         let turn = self.now(inner, Queue::Global);
@@ -668,17 +735,17 @@ impl Tasks {
             if task.background {
                 // A delayed background task: now off to a background thread.
                 if let (Some(server), Some(host)) = (inner.server(), inner.self_arc()) {
-                    let host = HostRef(host);
-                    server.spawn_background(Box::new(move || run_background(&host.0, task)));
+                    spawn_background(&**server, host, task);
                 } else {
                     drop_task(inner, &task);
                 }
                 continue;
             }
-            let ran = run_with(inner, &task, task.run, None);
+            let ran = run_global_task(inner, &task, worlds);
             self.finish(inner, task, Queue::Global, turn, ran);
         }
         self.report_slow(false);
+        self.background.report(inner, turn);
         let due = self.take_due(Queue::Exclusive, turn);
         self.run_exclusive(inner, due, Queue::Exclusive, turn, worlds);
         self.find_entities(inner, tick, worlds);
@@ -702,8 +769,10 @@ impl Tasks {
             let ran = match inner.plugin(task.plugin) {
                 Some(plugin) => {
                     let start = soulshale_platform::time::now();
+                    let watched = watch_manager(inner, &plugin, worlds);
                     let mut ctx = CallCtx::global(worlds, &plugin);
-                    let ran = call_task(&plugin, &task, task.run, &mut ctx);
+                    let ran = call_task(&plugin, &task, task.run, &mut ctx, watched.as_ref());
+                    drop(watched);
                     self.log_exclusive(&plugin, start.elapsed());
                     ran
                 }
@@ -794,37 +863,48 @@ impl Tasks {
                 continue;
             }
             task.gone = false;
+            // Cancelled by a task of this turn that ran before it.
+            if self.was_cancelled(task.id) {
+                drop_task(inner, &task);
+                continue;
+            }
             let ran = run_with(inner, &task, task.run, Some(&mut *world));
             self.finish(inner, task, Queue::World(id), tick, ran);
         }
     }
 
-    /// Requests a chunk of `world` for `plugin`: the server loads (with `generate` also
+    /// Requests a chunk of `world` for `plugin`: the server loads (with `GENERATE` also
     /// generates) it in its parallel chunk pipeline and `spec.run` runs on the world's owner
     /// once the request ended, while the chunk is still loaded (it is not when it never existed
-    /// without `generate` or could not be read). Any thread may call it.
+    /// without `GENERATE` or could not be read); with `HOLD` the plugin's hold keeps it from then
+    /// on. Any thread may call it.
     pub(crate) fn request_chunk(
         &self,
         inner: &Inner,
         plugin: &Plugin,
         world: abi::WorldHandle,
         (x, z): (i32, i32),
-        generate: bool,
+        flags: u32,
         spec: &abi::chunks::ChunkRequestSpec,
-    ) -> Result<u64, Status> {
+    ) -> crate::api::Result<u64> {
+        use abi::chunks::chunk_request_flag::{GENERATE, HOLD};
+        let hold = flags & HOLD != 0;
         let server = inner.server().ok_or(status::WRONG_PHASE)?;
         let queue = self.queue(Queue::World(world.index));
         let waiting = queue.lock().unwrap_or_else(PoisonError::into_inner);
         if waiting.closing {
-            return Err(status::DENIED);
+            return Err(status::DENIED.into());
         }
         if server
             .current_handle(world.index)
             .is_none_or(|h| h.generation != world.generation)
         {
-            return Err(status::NOT_FOUND);
+            return Err(status::NOT_FOUND.into());
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        if hold {
+            self.add_hold(&**server, plugin.local, world, id)?;
+        }
         let task = Task {
             id,
             plugin: plugin.local,
@@ -833,6 +913,8 @@ impl Tasks {
             left: None,
             gone: false,
             background: false,
+            unlocked: false,
+            sandboxed: crate::api::passes_limits_on(plugin),
             run: spec.run,
             retired: None,
             drop: spec.drop,
@@ -841,13 +923,14 @@ impl Tasks {
         self.chunk_requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, task);
+            .insert(id, (world.index, task));
         let request = ChunkRequest {
             world: world.index,
             plugin: plugin.id(),
             x,
             z,
-            generate,
+            generate: flags & GENERATE != 0,
+            hold,
             token: id,
         };
         if let Err(e) = server.request_chunk(request) {
@@ -856,9 +939,96 @@ impl Tasks {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
-            return Err(e);
+            self.end_hold(plugin.local, id);
+            return Err(e.into());
+        }
+        // A plugin disabled meanwhile released its holds, perhaps before this request was queued.
+        if hold && !self.holds(plugin.local, id) {
+            server.release_chunks(world.index, vec![id], false);
         }
         Ok(id)
+    }
+
+    /// Notes the hold `id` of `plugin`; [`status::LIMIT`] when it has too many.
+    fn add_hold(
+        &self,
+        server: &dyn crate::ServerHost,
+        plugin: u32,
+        world: abi::WorldHandle,
+        id: u64,
+    ) -> crate::api::Result<()> {
+        const MAX: usize = abi::chunks::chunk_limits::MAX_HOLDS as usize;
+        let mut all = self
+            .chunk_holds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let holds = all.entry(plugin).or_default();
+        if holds.len() >= MAX {
+            // Those of worlds unloaded since hold nothing.
+            holds.retain(|_, w| {
+                server
+                    .current_handle(w.index)
+                    .is_some_and(|h| h.generation == w.generation)
+            });
+        }
+        if holds.len() >= MAX {
+            return Err(crate::api::Error::new(
+                status::LIMIT,
+                "the plugin holds too many chunks; release some first",
+            ));
+        }
+        holds.insert(id, world);
+        Ok(())
+    }
+
+    /// Whether `plugin` has the hold `id`.
+    fn holds(&self, plugin: u32, id: u64) -> bool {
+        self.chunk_holds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&plugin)
+            .is_some_and(|holds| holds.contains_key(&id))
+    }
+
+    /// Forgets the hold `id` of `plugin`; its world when it had one.
+    fn end_hold(&self, plugin: u32, id: u64) -> Option<abi::WorldHandle> {
+        self.chunk_holds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&plugin)?
+            .remove(&id)
+    }
+
+    /// Ends the hold of the request `id` of `plugin`, if it has one.
+    pub(crate) fn release_chunk(&self, inner: &Inner, plugin: u32, id: u64, unload: bool) {
+        if let Some(world) = self.end_hold(plugin, id)
+            && let Some(server) = inner.server()
+        {
+            server.release_chunks(world.index, vec![id], unload);
+        }
+    }
+
+    /// Ends every hold of a plugin (disabled or reloaded).
+    fn release_all(&self, inner: &Inner, plugin: u32) {
+        let holds = self
+            .chunk_holds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&plugin);
+        let mut worlds: HashMap<u32, Vec<u64>> = HashMap::new();
+        for (id, world) in holds.into_iter().flatten() {
+            worlds.entry(world.index).or_default().push(id);
+        }
+        if let Some(server) = inner.server() {
+            for (world, ids) in worlds {
+                server.release_chunks(world, ids, false);
+            }
+        }
+    }
+
+    /// From now on no thread waits for a requested chunk ([`Tasks::await_chunk`]).
+    pub(crate) fn stopping(&self) {
+        self.stopping.store(true, Ordering::Release);
     }
 
     /// Loads chunk `x`/`z` of `world` for `plugin` (generating it when it never was) and waits
@@ -866,8 +1036,9 @@ impl Tasks {
     /// off-main `getChunk` waits for its chunk system while the main thread ticks on. The chunk
     /// is loaded by the world's parallel chunk pipeline, so the world keeps ticking meanwhile
     /// instead of being lent to this thread for the whole load. Returns early when the world
-    /// unloads, the plugin is disabled or the request is refused; the caller's own load then
-    /// finds the chunk or makes it.
+    /// unloads, the plugin is disabled, the server stops, the request is refused or the world's
+    /// owner stays in plugin code ([`AWAY`]); the caller's own load then finds the chunk or
+    /// makes it.
     pub(crate) fn await_chunk(
         &self,
         inner: &Inner,
@@ -880,25 +1051,39 @@ impl Tasks {
         };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let done = Arc::new(AtomicBool::new(false));
+        let wait = ChunkWait {
+            world: world.index,
+            ended: Arc::clone(&done),
+            waker: soulshale_handover::waker(),
+        };
         self.chunk_waits
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, (Arc::clone(&done), soulshale_handover::waker()));
+            .insert(id, wait);
         let request = ChunkRequest {
             world: world.index,
             plugin: plugin.id(),
             x,
             z,
             generate: true,
+            hold: false,
             token: id,
         };
+        soulshale_handover::refused();
         if server.request_chunk(request).is_ok() {
+            let mut away_since = None;
             soulshale_handover::owner_wait(soulshale_handover::Wait::ChunkRequest, || {
                 let gone = server
                     .current_handle(world.index)
                     .is_none_or(|h| h.generation != world.generation);
-                (done.load(Ordering::Acquire) || gone || !plugin.enabled.load(Ordering::Relaxed))
-                    .then_some(())
+                // A structure of the chunk needs a call this thread cannot make while it waits.
+                let refused = soulshale_handover::refused();
+                let off = !plugin.enabled.load(Ordering::Relaxed)
+                    || self.stopping.load(Ordering::Acquire);
+                let away = (server.handover()).is_some_and(|h| h.is_away(world.index));
+                away_since = away.then(|| away_since.unwrap_or_else(soulshale_platform::time::now));
+                let kept = away_since.is_some_and(|since| since.elapsed() >= AWAY);
+                (done.load(Ordering::Acquire) || gone || refused || off || kept).then_some(())
             });
         }
         self.chunk_waits
@@ -920,9 +1105,8 @@ impl Tasks {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&d.token);
-            if let Some((ended, waker)) = waiting {
-                ended.store(true, Ordering::Release);
-                waker.wake();
+            if let Some(wait) = waiting {
+                wait.end();
                 continue;
             }
             let task = self
@@ -930,26 +1114,70 @@ impl Tasks {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&d.token);
-            if let Some(task) = task {
+            if let Some((_, task)) = task {
+                if !d.held {
+                    self.end_hold(task.plugin, d.token);
+                }
                 run_with(inner, &task, task.run, Some(&mut *world));
                 drop_task(inner, &task);
             }
         }
     }
 
+    /// Lets go of a world that goes. The tasks of entities on its queue keep their due tick and
+    /// look for their entity then. Its open chunk requests end without their chunks, their tasks
+    /// on the global owner: the world has been saved, so nothing may change it any more.
+    pub(crate) fn release_world(&self, inner: &Inner, world: u32) {
+        let entities = self
+            .existing(Queue::World(world))
+            .map_or_else(Vec::new, |q| {
+                q.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .drain(|t| t.entity.is_none())
+            });
+        for (due, mut task) in entities {
+            // Looked for in every world again, and `retired` cannot run in this one any more.
+            task.gone = false;
+            task.left = None;
+            self.forward(inner, Queue::Entity, due, task);
+        }
+        let ended: Vec<Task> = self
+            .chunk_requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extract_if(|_, (w, _)| *w == world)
+            .map(|(_, (_, task))| task)
+            .collect();
+        for task in ended {
+            self.end_hold(task.plugin, task.id);
+            self.push(Queue::Global, 0, task);
+        }
+        let waits: Vec<ChunkWait> = self
+            .chunk_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extract_if(|_, wait| wait.world == world)
+            .map(|(_, wait)| wait)
+            .collect();
+        for wait in waits {
+            wait.end();
+        }
+    }
+
     /// Drops every task of a plugin (disabled or reloaded).
     pub(crate) fn drop_plugin(&self, inner: &Inner, plugin: u32) {
+        self.release_all(inner, plugin);
         let mut removed: Vec<Task> = self
             .chunk_requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .extract_if(|_, t| t.plugin == plugin)
-            .map(|(_, t)| t)
+            .extract_if(|_, (_, t)| t.plugin == plugin)
+            .map(|(_, (_, t))| t)
             .collect();
         removed.extend(self.all().into_iter().flat_map(|q| {
-            q.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain(|t| t.plugin != plugin)
+            let mut waiting = q.lock().unwrap_or_else(PoisonError::into_inner);
+            let tasks = waiting.drain(|t| t.plugin != plugin);
+            tasks.into_iter().map(|(_, task)| task)
         }));
         for task in &removed {
             drop_task(inner, task);
@@ -958,17 +1186,20 @@ impl Tasks {
 
     /// Drops every task (shutdown).
     pub(crate) fn clear(&self, inner: &Inner) {
+        self.chunk_holds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         let mut removed: Vec<Task> = self
             .chunk_requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .drain()
-            .map(|(_, t)| t)
+            .map(|(_, (_, t))| t)
             .collect();
         removed.extend(self.all().into_iter().flat_map(|q| {
-            q.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain(|_| false)
+            let mut waiting = q.lock().unwrap_or_else(PoisonError::into_inner);
+            waiting.drain(|_| false).into_iter().map(|(_, task)| task)
         }));
         for task in &removed {
             drop_task(inner, task);
@@ -988,7 +1219,30 @@ fn run_with(
         return status::NOT_FOUND;
     };
     let mut ctx = CallCtx::new(world, &plugin);
-    call_task(&plugin, task, f, &mut ctx)
+    call_task(&plugin, task, f, &mut ctx, None)
+}
+
+/// A plugin that was asked to turn off one it runs does so in a task on the server's thread: that
+/// one's end may never return, as a `disable`.
+fn watch_manager(inner: &Inner, plugin: &Plugin, worlds: &mut dyn GlobalWorlds) -> Option<Watched> {
+    let name = inner.managed.turning_off(plugin.local)?;
+    worlds.settle();
+    Some(inner.self_arc()?.watch_disable(plugin, Some(name)))
+}
+
+/// Runs a task of the global owner. Its thread may have worlds all the same (dimensions that tick
+/// one after another, the joint input phase): they are open for the task's calls.
+fn run_global_task(inner: &Inner, task: &Task, worlds: &mut dyn GlobalWorlds) -> Status {
+    let Some(plugin) = inner.plugin(task.plugin) else {
+        return status::NOT_FOUND;
+    };
+    let watched = watch_manager(inner, &plugin, worlds);
+    let mut ran = status::NOT_FOUND;
+    worlds.open(&mut || {
+        let mut ctx = CallCtx::new(None, &plugin);
+        ran = call_task(&plugin, task, task.run, &mut ctx, watched.as_ref());
+    });
+    ran
 }
 
 /// Calls one of a task's functions with a context.
@@ -997,23 +1251,34 @@ fn call_task(
     task: &Task,
     f: abi::scheduler::TaskFn,
     ctx: &mut CallCtx<'_, '_>,
+    watched: Option<&Watched>,
 ) -> Status {
-    plugin.call_in(ctx, "a scheduled task", |ctx| {
+    plugin.call_task(ctx, task.background, !task.unlocked, |ctx| {
         crate::context::open_call(ctx, |raw| {
-            // SAFETY: the plugin's task and user data live until its drop function runs.
-            unsafe { f(task.user.0, raw) }
+            crate::api::run_sandboxed(task.sandboxed, || {
+                // SAFETY: the plugin's task and user data live until its drop function runs.
+                let run = || unsafe { f(task.user.0, raw) };
+                watched.map_or_else(run, |watched| watched.call(&run))
+            })
         })
     })
 }
 
-/// A host reference for a background job.
-struct HostRef(Arc<Inner>);
+/// Hands a background task that is due to the threads all plugins share.
+fn spawn_background(server: &dyn crate::ServerHost, host: Arc<Inner>, task: Task) {
+    let entry = background::Entry::waits(host, task.id, task.plugin);
+    server.spawn_background(Box::new(move || run_background(entry, task)));
+}
 
 /// Runs a background task; a periodic one waits on the global queue for its next run.
-fn run_background(inner: &Inner, task: Task) {
+fn run_background(entry: background::Entry, task: Task) {
+    let inner = &*Arc::clone(&entry.host);
+    entry.runs();
     IN_BACKGROUND.set(true);
     let ran = run_with(inner, &task, task.run, None);
     IN_BACKGROUND.set(false);
+    // Before the next run of a periodic task lists itself under the same id.
+    drop(entry);
     let turn = inner.tasks.now(inner, Queue::Global);
     inner.tasks.finish(inner, task, Queue::Global, turn, ran);
 }
@@ -1090,6 +1355,8 @@ mod tests {
             left: None,
             gone: false,
             background: false,
+            unlocked: false,
+            sandboxed: false,
             run: no_task,
             retired: None,
             drop: None,
@@ -1117,8 +1384,8 @@ mod tests {
             &mut self,
             _creator: &crate::WorldCreator<'_>,
             _create: bool,
-        ) -> Result<u32, Status> {
-            Err(status::UNSUPPORTED)
+        ) -> crate::api::Result<u32> {
+            Err(crate::api::Error::unsupported())
         }
 
         fn entity_world(&mut self, _entity: u128) -> Option<u32> {
@@ -1127,7 +1394,7 @@ mod tests {
     }
 
     /// `BETWEEN_TICKS` is only for a task that runs once at once on the global or exclusive
-    /// owner, and unknown flags are refused.
+    /// owner, `CONCURRENT` only for a background task, and unknown flags are refused.
     #[test]
     fn tasks_between_ticks_are_checked() {
         let host = crate::PluginHost::empty();
@@ -1151,7 +1418,10 @@ mod tests {
         assert!(queue(&spec(abi::owner::GLOBAL, 0, 1), between).is_err());
         assert!(queue(&spec(abi::owner::WORLD, 0, 0), between).is_err());
         assert!(queue(&spec(abi::owner::BACKGROUND, 0, 0), between).is_err());
-        assert!(queue(&spec(abi::owner::GLOBAL, 0, 0), 2).is_err());
+        assert!(queue(&spec(abi::owner::GLOBAL, 0, 0), 4).is_err());
+        let concurrent = abi::scheduler::task_flag::CONCURRENT;
+        assert!(queue(&spec(abi::owner::GLOBAL, 0, 0), concurrent).is_err());
+        assert!(queue(&spec(abi::owner::BACKGROUND, 5, 5), concurrent).is_ok());
     }
 
     /// Tasks between ticks wake the server once for all of them, and a run takes them all,

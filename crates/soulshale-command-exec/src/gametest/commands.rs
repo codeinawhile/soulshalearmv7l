@@ -684,7 +684,13 @@ pub fn reset(
         let mut feedback = |m: Component| source.send_system(global, m);
         for info in &infos {
             if let Some(pos) = info.pos {
-                reset_test(&registry, step.env.level, pos, &mut feedback);
+                reset_test(
+                    &registry,
+                    step.env.level,
+                    pos,
+                    source.sandboxed,
+                    &mut feedback,
+                );
             }
         }
         if infos.is_empty() {
@@ -758,6 +764,13 @@ pub fn create(
         return Err(CommandError::new(
             "commands.test.error.too_large",
             vec![ErrArg::Int(48)],
+        ));
+    }
+    // Vanilla takes any smaller number and clears the box it spans the other way.
+    if let Some(&low) = size.iter().find(|s| **s < 1) {
+        return Err(CommandError::new(
+            "argument.integer.low",
+            vec![ErrArg::Int(1), ErrArg::Int(low)],
         ));
     }
     let pos = test_position_around(env, source);

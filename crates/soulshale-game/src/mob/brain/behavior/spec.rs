@@ -2,7 +2,7 @@
 
 use super::super::memory::MemoryType as M;
 use super::super::{MemoryStatus, MemoryType, Tick};
-use super::{Behavior, Cond, EntityPred, FamBehavior, Finder, PanicMode, Spec, StrollMode};
+use super::{Behavior, Cond, FamBehavior, Finder, LookFilter, PanicMode, Spec, StrollMode};
 use crate::mob::Kind;
 use crate::state::damage::tag;
 
@@ -184,15 +184,10 @@ impl Spec {
             cooldown,
         })
     }
-    pub fn look_at_entity(filter: Option<EntityPred>, max_dist: f32) -> Spec {
+    pub fn look_at_entity(filter: LookFilter, max_dist: f32) -> Spec {
         Spec::of(Behavior::LookAtEntity { filter, max_dist })
     }
-    pub fn look_at_entity_sometimes(
-        filter: Option<EntityPred>,
-        max_dist: f32,
-        min: i32,
-        max: i32,
-    ) -> Spec {
+    pub fn look_at_entity_sometimes(filter: LookFilter, max_dist: f32, min: i32, max: i32) -> Spec {
         Spec::of(Behavior::LookAtEntitySometimes {
             filter,
             max_dist,

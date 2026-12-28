@@ -27,15 +27,10 @@ pub struct Interact {
 #[derive(Debug, Clone, PartialEq, Packet)]
 #[packet(state = Play, dir = Serverbound, name = "move_vehicle", bucket = "movement")]
 pub struct MoveVehicle {
-    #[field(finite)]
     pub x: f64,
-    #[field(finite)]
     pub y: f64,
-    #[field(finite)]
     pub z: f64,
-    #[field(finite)]
     pub y_rot: f32,
-    #[field(finite)]
     pub x_rot: f32,
     pub on_ground: bool,
 }

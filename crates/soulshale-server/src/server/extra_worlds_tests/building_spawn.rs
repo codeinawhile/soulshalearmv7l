@@ -1,4 +1,5 @@
 use super::*;
+use crate::world_setup::GeneratorSlot;
 
 use soulshale_chunk::slots::{ChunkGeneratorProvider, WorldInfo as GenInfo};
 use soulshale_handover::Refused;
@@ -60,14 +61,17 @@ impl ChunkGeneratorProvider for Placeholder {
 
 fn read_while_built(server: &mut Server, key: &'static str) -> Seen {
     let seen = Seen::default();
-    let inner = std::mem::replace(&mut server.factory.generator, Box::new(Placeholder));
-    server.factory.generator = Box::new(ReadWhileBuilt {
-        inner,
+    let inner = std::mem::replace(
+        &mut server.factory.generator,
+        GeneratorSlot::Other(Box::new(Placeholder)),
+    );
+    server.factory.generator = GeneratorSlot::Other(Box::new(ReadWhileBuilt {
+        inner: Box::new(inner),
         services: server.services(),
         dimensions: server.global.world.dimensions.clone(),
         key,
         seen: Arc::clone(&seen),
-    });
+    }));
     seen
 }
 
@@ -109,8 +113,7 @@ fn a_saved_world_answers_its_saved_spawn_while_it_is_built() {
     services
         .unload(&Caller::server(), handle(&services, arena), true)
         .unwrap();
-    server.step_once();
-    assert!(!server.global.world.dimensions.is_loaded(arena));
+    server.step_until_unloaded(arena);
 
     let seen = read_while_built(&mut server, "minecraft:arena");
     open(&services, "Arena", world_create_flag::EXISTING).unwrap();

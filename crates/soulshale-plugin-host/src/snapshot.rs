@@ -555,6 +555,7 @@ impl api::WorldHandles for GlobalSnapshot {
 
 // Areas a snapshot does not cover: every function answers `UNSUPPORTED`.
 impl api::AdvancementsGlobal for GlobalSnapshot {}
+impl api::AiGlobal for GlobalSnapshot {}
 impl api::BedrockGlobal for GlobalSnapshot {}
 impl api::BlocksGlobal for GlobalSnapshot {}
 impl api::BossBarsGlobal for GlobalSnapshot {}
@@ -573,6 +574,8 @@ impl api::NetworkGlobal for GlobalSnapshot {}
 impl api::RecipesGlobal for GlobalSnapshot {}
 impl api::SchedulerGlobal for GlobalSnapshot {}
 impl api::ScoreboardGlobal for GlobalSnapshot {}
+impl api::TranslationsGlobal for GlobalSnapshot {}
+impl api::BackupsGlobal for GlobalSnapshot {}
 impl api::TrimGlobal for GlobalSnapshot {}
 
 impl ServerHost for GlobalSnapshot {
@@ -610,7 +613,7 @@ impl ServerHost for GlobalSnapshot {
         known
     }
 
-    fn plugin_disabled(&self, plugin: &str) {
+    fn plugin_disabled(&self, plugin: &str, _number: u32) {
         // Like the stop, never dropped at the limit.
         self.writes
             .lock()

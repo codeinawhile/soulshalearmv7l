@@ -17,7 +17,7 @@ pub fn use_lead_on_fence(
     if !is_knot_block(env.data, level.block(pos)) {
         return false;
     }
-    bind_player_mobs(ents, Some(level), env, level.network_ids(), player, pos)
+    bind_player_mobs(ents, level, env, level.network_ids(), player, pos)
 }
 
 /// The mobs `LeadItem.bindPlayerMobs` ties to the knot at `pos`: the player's leashed mobs in
@@ -91,7 +91,7 @@ pub fn binds_player_mobs(ents: &Entities, player: EntityId, pos: BlockPos) -> bo
 /// `LeadItem.bindPlayerMobs`: whether any mob got tied (`SUCCESS_SERVER`, else `PASS`).
 pub fn bind_player_mobs(
     ents: &mut Entities,
-    level: Option<&crate::state::Level>,
+    level: &crate::state::Level,
     env: &mut Env<'_>,
     network_ids: &NetworkIds,
     player: EntityId,
@@ -111,13 +111,18 @@ pub fn bind_player_mobs(
     let knots = ents.knot_count();
     let knot = knot_at(ents, network_ids, pos, uuid);
     if ents.knot_count() > knots
-        && (!crate::gameplay_actions::knot_placed(ents, knot, player, pos)
-            || !ents.spawned(level, knot, crate::hooks::codes::spawn_reason::DEFAULT, 0))
+        && (!crate::gameplay_actions::knot_placed(level, ents, knot, player, pos)
+            || !ents.spawned(
+                Some(level),
+                knot,
+                crate::hooks::codes::spawn_reason::DEFAULT,
+                0,
+            ))
     {
         return false;
     }
     for m in mine {
-        if crate::gameplay_actions::leash(ents, m, knot, player, 0) {
+        if crate::gameplay_actions::leash(level, ents, m, knot, player, 0) {
             set_leashed_to(ents, env, m, knot);
         }
     }

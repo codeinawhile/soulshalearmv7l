@@ -46,6 +46,12 @@ const MAX_CONNECTIONS: usize = 1 << 20;
 /// Bytes of a connection's unhandled input at most (the frame limit).
 #[cfg(target_os = "linux")]
 const MAX_PENDING: usize = 8 << 20;
+/// End of a package that has an [index](write_index) of its connections.
+#[cfg(target_os = "linux")]
+const INDEX: &[u8; 4] = b"SSHI";
+/// Longest name of a player in the index.
+#[cfg(target_os = "linux")]
+const MAX_NAME: usize = 64;
 
 /// Whether this platform can hand connections over.
 pub const SUPPORTED: bool = soulshale_platform::process::HANDOVER;
@@ -60,6 +66,8 @@ pub(crate) struct Handed {
     pub(crate) protocol: i32,
     pub(crate) info: ClientInfo,
     pub(crate) brand: Option<String>,
+    /// The mods it sent.
+    pub(crate) mods: Option<crate::ClientMods>,
     pub(crate) standing: Option<Standing>,
     /// The client's own protocol number, as a Soulshale proxy told it.
     pub(crate) client_version: Option<i32>,
@@ -114,6 +122,8 @@ pub struct Package {
     pub(crate) bedrock: Option<BedrockSockets>,
     /// Unix milliseconds at which the old server stopped serving the players.
     pub(crate) started: u64,
+    /// The players whose connection could not be read, and why.
+    pub(crate) lost: Vec<String>,
 }
 
 /// What a package left unused tells its players.
@@ -259,7 +269,9 @@ impl Package {
         out.extend_from_slice(&udp.to_be_bytes());
         out.extend_from_slice(&signaling.to_be_bytes());
         write_len(&mut out, self.connections.len());
+        let mut lengths = Vec::with_capacity(self.connections.len());
         for c in &self.connections {
+            let start = out.len();
             out.extend_from_slice(&c.stream.as_raw_fd().to_be_bytes());
             c.profile.encode(&mut out);
             write_str(&mut out, &c.address.to_string());
@@ -277,17 +289,31 @@ impl Package {
             write_len(&mut out, c.pending.len());
             out.extend_from_slice(&c.pending);
             write_str(&mut out, c.virtual_host.as_deref().unwrap_or_default());
+            lengths.push(out.len().saturating_sub(start));
         }
         // After everything else: programs that do not know it leave it unread.
         for c in &self.connections {
             out.extend_from_slice(&c.client_version.unwrap_or(-1).to_be_bytes());
         }
+        // The mods of each client, empty for one that sent no list.
+        for c in &self.connections {
+            let mods = c
+                .mods
+                .as_ref()
+                .map(crate::ClientMods::encode)
+                .unwrap_or_default();
+            write_len(&mut out, mods.len());
+            out.extend_from_slice(&mods);
+        }
+        let names = self.connections.iter().map(|c| c.profile.name.as_str());
+        write_index(&mut out, lengths.into_iter().zip(names));
         out
     }
 
     /// Reads a package; takes every descriptor it names through `take` (which refuses
     /// standard input, output and error and those taken before) even if a later part is
-    /// invalid, so none stays open unowned.
+    /// invalid, so none stays open unowned. A connection that cannot be read is closed and
+    /// named in [`Self::lost`]; the others stay.
     #[cfg(target_os = "linux")]
     fn decode(
         data: &[u8],
@@ -308,6 +334,7 @@ impl Package {
             connections: Vec::new(),
             started: crate::conn::unix_millis(),
             bedrock: None,
+            lost: Vec::new(),
         };
         if !v1 {
             package.started = u64::from_be_bytes(r.array::<8>().map_err(bad)?);
@@ -319,20 +346,118 @@ impl Package {
             });
         }
         let count = r.varint().map_err(bad)?;
-        for _ in 0..usize::try_from(count).unwrap_or(0).min(MAX_CONNECTIONS) {
-            let Some(stream) = take(r.i32().map_err(bad)?) else {
-                return Err("invalid handover: a connection's descriptor".to_owned());
+        let count = usize::try_from(count).unwrap_or(0).min(MAX_CONNECTIONS);
+        // Missing in packages of versions before 0.1.0-beta.38.
+        let mut index = read_index(r.rest(), count).map(Vec::into_iter);
+        let mut connections = Vec::new();
+        for i in 0..count {
+            let entry = index.as_mut().and_then(Iterator::next);
+            let mut own = match &entry {
+                Some((len, _)) => Reader::new(r.take(*len).map_err(bad)?),
+                None => r.clone(),
             };
-            package
-                .connections
-                .push(read_connection(&mut r, stream.into(), v1).map_err(bad)?);
+            let stream = own.i32().map(&mut take);
+            let name = entry.map(|(_, name)| name).or_else(|| {
+                let profile = GameProfile::decode(&mut own.clone());
+                profile.ok().map(|p| p.name)
+            });
+            let read = read_connection(&mut own, v1);
+            let end = read.is_err();
+            let why = match (stream, read) {
+                (Ok(Some(stream)), Ok(connection)) => {
+                    connections.push(Some(connection(stream.into())));
+                    None
+                }
+                (Ok(None), Ok(_)) => Some("its socket was not handed over".to_owned()),
+                (Err(e), _) | (_, Err(e)) => Some(e.to_string()),
+            };
+            if let Some(why) = why {
+                connections.push(None);
+                let name = name.as_deref().unwrap_or("a player");
+                package.lost.push(format!("{}: {why}", name.escape_debug()));
+            }
+            if index.is_none() {
+                if end {
+                    // Where the next one starts is unknown.
+                    let rest = count.saturating_sub(i).saturating_sub(1);
+                    if rest > 0 {
+                        package.lost.push(format!("{rest} more players after it"));
+                    }
+                    r = Reader::new(&[]);
+                    break;
+                }
+                r = own;
+            }
         }
         // Missing in packages of versions before 0.1.0-beta.38.
-        for c in &mut package.connections {
-            c.client_version = r.i32().ok().filter(|v| *v >= 0);
+        for c in &mut connections {
+            let version = r.i32().ok().filter(|v| *v >= 0);
+            if let Some(c) = c {
+                c.client_version = version;
+            }
         }
+        // Missing in packages of versions before 0.1.0-beta.39.
+        let mut r = Reader::new(before_index(r.rest()));
+        for c in &mut connections {
+            let mods = r
+                .len_prefix("mod list", usize::MAX, 1)
+                .and_then(|len| r.take(len))
+                .unwrap_or_default();
+            if let Some(c) = c
+                && !mods.is_empty()
+            {
+                c.mods = crate::ClientMods::decode(mods).ok();
+            }
+        }
+        package.connections = connections.into_iter().flatten().collect();
         Ok(package)
     }
+}
+
+/// Writes the index at the end of a package, after everything older programs read: the length
+/// of each connection's part and the player's name, then the length of the index and
+/// [`INDEX`]. With it, a connection that cannot be read is skipped.
+#[cfg(target_os = "linux")]
+fn write_index<'a>(out: &mut Vec<u8>, connections: impl Iterator<Item = (usize, &'a str)>) {
+    let start = out.len();
+    for (len, name) in connections {
+        write_len(out, len);
+        let name: String = name.chars().take(MAX_NAME).collect();
+        write_str(out, &name);
+    }
+    let len = out.len().saturating_sub(start);
+    out.extend_from_slice(&u32::try_from(len).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(INDEX);
+}
+
+/// `data`, the end of a package, without the index.
+#[cfg(target_os = "linux")]
+fn before_index(data: &[u8]) -> &[u8] {
+    data.strip_suffix(INDEX)
+        .and_then(|d| d.split_last_chunk::<4>())
+        .and_then(|(head, len)| {
+            let len = usize::try_from(u32::from_be_bytes(*len)).ok()?;
+            head.get(..head.len().checked_sub(len)?)
+        })
+        .unwrap_or_default()
+}
+
+/// The index of `count` connections at the end of `data`, which starts with the connections;
+/// `None` when it has none that fits.
+#[cfg(target_os = "linux")]
+fn read_index(data: &[u8], count: usize) -> Option<Vec<(usize, String)>> {
+    let (head, len) = data.strip_suffix(INDEX)?.split_last_chunk::<4>()?;
+    let len = usize::try_from(u32::from_be_bytes(*len)).ok()?;
+    let (body, index) = head.split_at_checked(head.len().checked_sub(len)?)?;
+    let mut r = Reader::new(index);
+    let mut entries = Vec::new();
+    let mut total = 0usize;
+    for _ in 0..count {
+        let len = usize::try_from(r.varint().ok()?).ok()?;
+        total = total.checked_add(len)?;
+        entries.push((len, r.string(MAX_NAME).ok()?.to_owned()));
+    }
+    (total <= body.len() && r.remaining() == 0).then_some(entries)
 }
 
 /// Longest `host:port` of a connection: a client may send a host of 1024 characters, one with
@@ -340,13 +465,14 @@ impl Package {
 #[cfg(target_os = "linux")]
 const MAX_HOST_PORT: usize = crate::bungee::MAX_HOST + ":65535".len();
 
-/// One connection of a package after its descriptor.
+/// One connection of a package after its descriptor, still without its socket.
 #[cfg(target_os = "linux")]
 fn read_connection(
     r: &mut Reader<'_>,
-    stream: soulshale_platform::net::blocking::TcpStream,
     v1: bool,
-) -> soulshale_protocol::Result<Handed> {
+) -> soulshale_protocol::Result<
+    impl FnOnce(soulshale_platform::net::blocking::TcpStream) -> Handed + use<>,
+> {
     use soulshale_protocol::Error;
     let profile = GameProfile::decode(r)?;
     let address = r
@@ -379,13 +505,14 @@ fn read_connection(
     } else {
         String::decode_limited(r, MAX_HOST_PORT)?
     };
-    Ok(Handed {
+    Ok(move |stream| Handed {
         stream,
         profile,
         address,
         protocol,
         info,
         brand: (!brand.is_empty()).then_some(brand),
+        mods: None,
         standing: (standing != 0xFF).then(|| Standing::from_bits(standing)),
         client_version: None,
         threshold,

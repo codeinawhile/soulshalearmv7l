@@ -4,7 +4,10 @@ use std::io;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use super::{FileKey, RegionStore, StoreInner, Work, lock};
+use soulshale_base::ChunkPos;
+use soulshale_chunk::store::{Stream, Token};
+
+use super::{FileKey, RegionStore, StoreInner, Work, lock, region};
 
 impl RegionStore {
     /// Writes and syncs everything submitted so far, on this thread. Returns the files whose
@@ -30,6 +33,28 @@ impl RegionStore {
 }
 
 impl StoreInner {
+    /// Whether a write of the chunk was refused, or would be.
+    pub(super) fn refuses(&self, pos: ChunkPos) -> bool {
+        self.blocked.refused(pos) || self.check(pos).is_err()
+    }
+
+    /// [`soulshale_chunk::store::ChunkStore::unsaved_since`] of the region files: a write of the
+    /// chunk waits or failed, or its files are not committed (then the oldest batch in them
+    /// counts, also one of another chunk).
+    pub(super) fn unsaved_since(&self, pos: ChunkPos) -> Option<Token> {
+        let (x, z) = pos.region();
+        let slot = region::slot(pos);
+        let oldest = |stream| {
+            let key = (stream, x, z);
+            let state = lock(&self.shard(key).state);
+            let file = state.files.get(&key)?;
+            let dirty = file.dirty.then(|| file.dirty_since.unwrap_or(Token(0)));
+            let waits = file.writes.get(&slot).map(|write| write.since);
+            waits.into_iter().chain(dirty).min()
+        };
+        Stream::ALL.into_iter().filter_map(oldest).min()
+    }
+
     pub(super) fn run_commit(self: &Arc<Self>, upto: u64) -> io::Result<()> {
         self.commit_round(upto).1.map_or(Ok(()), Err)
     }
@@ -124,7 +149,7 @@ impl StoreInner {
                     .get_mut(&fk)
                     .expect("a busy file stays in the table");
                 file.busy = false;
-                file.dirty = !ok;
+                file.synced(ok);
                 file.region = Some(region);
                 let requeue =
                     (file.has_work() && file.queued.is_none()).then(|| file.best_priority());
@@ -139,7 +164,7 @@ impl StoreInner {
             }
         }
         let unwritten = self.unwritten();
-        if unwritten + failed.len() == 0 {
+        if unwritten == 0 && failed.is_empty() {
             lock(&self.backoff).reset();
             self.pool.health().report(&self.source(), 0, None);
         } else {

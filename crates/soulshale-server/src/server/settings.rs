@@ -15,6 +15,7 @@ pub(crate) fn structure_searches(
         trade_maps_find_discovered: s.trade_maps_find_discovered,
         loot_maps_find_discovered: s.loot_maps_find_discovered.map(|find| find),
         dolphin_treasure: s.dolphin_treasure,
+        in_background: s.in_background,
     }
 }
 
@@ -32,6 +33,22 @@ pub(super) fn command_limits(config: &Config) -> soulshale_command::limits::Limi
         max_selector_options: size(c.max_selector_options),
         max_message_selectors: size(c.max_message_selectors),
         max_redirect_depth: size(c.max_redirect_depth),
+    }
+}
+
+/// The name and colours of the server's own messages (`chat.design`).
+fn look(design: &soulshale_config::ChatDesignRules) -> soulshale_protocol::text::style::Look {
+    use soulshale_protocol::text::Color;
+    use soulshale_protocol::text::style::{self, Look};
+    // The configuration takes only what `Color::parse` knows.
+    let color = |c: &soulshale_config::ChatColor, or| Color::parse(c.as_str()).unwrap_or(or);
+    Look {
+        name: design.name.trim().to_owned(),
+        accent: color(&design.accent, style::ACCENT),
+        marks: color(&design.marks, style::MARKS),
+        text: color(&design.text, style::TEXT),
+        values: color(&design.values, style::VALUE),
+        errors: color(&design.errors, style::ERROR),
     }
 }
 
@@ -62,6 +79,7 @@ pub(super) fn chat_settings(
         book_resolution_for_everyone: config.server.commands.book_resolution_for_everyone,
         joined_parse_error: config.server.commands.joined_parse_error,
         max_data_bytes: usize::try_from(config.server.commands.max_data_bytes).unwrap_or(0),
+        look: look(&config.server.chat_design),
     }
 }
 
@@ -96,6 +114,34 @@ impl super::Server {
             &net.resource_packs,
         ));
         warnings
+    }
+
+    /// Reads the certificate for HTTPS on the game port again; the old one stays when it cannot
+    /// be used.
+    pub(super) fn reload_http_tls(&self) -> Option<Result<(), String>> {
+        let net = self.net.as_ref()?;
+        match crate::net::load_http_tls(&self.config, &self.dir) {
+            Ok(tls) => {
+                let on = tls.is_some();
+                net.network.http_tls().set(tls);
+                on.then_some(Ok(()))
+            }
+            Err(e) => {
+                log::error!("The certificate for HTTPS was not loaded, the old one stays: {e}");
+                Some(Err(e))
+            }
+        }
+    }
+
+    /// Gives every world the game data a reload just installed. A world with a thread of its own
+    /// takes it there, before its next message.
+    pub(crate) fn share_game_data(&mut self) {
+        if let super::Worlds::Sequential(worlds) = &mut self.worlds {
+            for world in worlds.iter_mut().flatten() {
+                let data = self.global.world.game();
+                world.level_mut().set_game_data(Some(data));
+            }
+        }
     }
 
     /// The server owner's stand-in blocks for older clients, while the network runs.
@@ -134,7 +180,9 @@ pub(super) fn changed_rules<R: RuleSet>(
             Some(w) => format!("{w}/{}", info.key),
             None => info.key.to_owned(),
         };
-        let list = if info.restart {
+        let list = if world.is_some_and(|w| soulshale_config::edit::applies_on_load(w, info.key)) {
+            &mut report.on_load
+        } else if info.restart {
             &mut report.restart
         } else {
             &mut report.applied

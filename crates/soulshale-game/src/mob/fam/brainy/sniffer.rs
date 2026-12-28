@@ -9,7 +9,7 @@ use soulshale_world::entity::EntityId;
 use super::{spec, state, state_mut};
 use crate::entity_data::DataWriter;
 use crate::mob::animal::Interaction;
-use crate::mob::brain::behavior::{self as bh, Shape, Spec};
+use crate::mob::brain::behavior::{self as bh, LookFilter, Shape, Spec};
 use crate::mob::brain::memory::MemoryStatus as S;
 use crate::mob::brain::{
     self, Activity, ActivitySpec, Brain, BrainSpec, GlobalPos, MemValue, MemoryStatus,
@@ -48,10 +48,6 @@ fn sn(b: Behavior, min: i32, max: i32) -> Spec {
     let mut s = spec(super::Behavior::Sniffer(b));
     s.set_duration(min, max);
     s
-}
-
-fn is_player(t: &Tick<'_, '_>, id: EntityId) -> bool {
-    t.ents.player(id).is_some()
 }
 
 /// `SnifferAi.resetSniffing`.
@@ -93,7 +89,7 @@ pub(super) fn brain_spec() -> BrainSpec {
                     (Spec::walk_to_look_target(1.0, 3), 2),
                     (sn(Behavior::Scenting, 40, 80), 1),
                     (sn(Behavior::Sniffing, 40, 80), 1),
-                    (Spec::look_at_entity(Some(is_player), 6.0), 1),
+                    (Spec::look_at_entity(LookFilter::Player, 6.0), 1),
                     (Spec::stroll(1.0), 1),
                     (Spec::do_nothing(5, 20), 2),
                 ]),
@@ -400,12 +396,15 @@ pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
 
 /// `Sniffer.spawnChildFromBreeding`: a sniffer egg instead of a baby.
 pub fn spawn_child_from_breeding(t: &mut Tick<'_, '_>, partner: EntityId) {
-    super::finalize_child_from_breeding(t, partner);
+    // The item entity is made before the experience orb and added after it.
+    let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(&t.level.seeds);
+    let pos = t.pos();
+    if !super::finalize_child_from_breeding(t, partner) {
+        return;
+    }
     let r = &mut t.mob().random;
     let pitch = (r.next_float() - r.next_float()) * 0.2 + 0.5;
     crate::mob::kinds::play_sound(t, names::sound_event::BLOCK_SNIFFER_EGG_PLOP, 1.0, pitch);
-    let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(&t.level.seeds);
-    let pos = t.pos();
     t.env.out.push(crate::output::Effect::DropItem {
         dropper: None,
         random: item_random,

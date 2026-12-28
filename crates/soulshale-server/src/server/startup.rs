@@ -15,7 +15,9 @@ impl Server {
     /// the first tick, so it runs in the first tick like Vanilla's console input (a `tick
     /// freeze` then stops the game from the second tick on).
     pub(super) fn take_startup_messages(&mut self) {
-        while let Ok(msg) = self.receiver.try_recv() {
+        // Only what waits now: a task may queue the next one each time it runs.
+        let waiting: Vec<_> = std::iter::from_fn(|| self.receiver.try_recv().ok()).collect();
+        for msg in waiting {
             self.dispatch(msg);
         }
     }
@@ -138,6 +140,7 @@ pub(super) fn initial_spawn(
     // Nobody else can lend the world yet: its generator threads' calls on it are declined.
     let _owned = crate::plugins::own_worlds(global, std::iter::once(&*world));
     let spawn = world.search_initial_spawn(flat_height, plugin_generator);
+    world.place_bonus_chest(global, spawn);
     log::info!(
         "Spawn of the new world: {}, {}, {}",
         spawn.x,
@@ -177,8 +180,11 @@ impl Drop for WorldLock {
 }
 
 /// Locks the world folder for this process (`session.lock`, like Vanilla): a second server on
-/// the same folder fails to start instead of corrupting it.
+/// the same folder fails to start instead of corrupting it. A folder with symbolic links is
+/// refused first, as nothing may be written through them.
 pub(crate) fn lock_world(level_dir: &Path) -> Result<WorldLock, StartError> {
+    soulshale_storage::files::refuse_links(level_dir)
+        .map_err(|e| StartError::Io(format!("world \"{}\": {e}", level_dir.display())))?;
     fs::create_dir_all(level_dir).map_err(|e| StartError::io(level_dir, &e))?;
     let path = level_dir.join("session.lock");
     let mut file = File::options()
@@ -197,4 +203,11 @@ pub(crate) fn lock_world(level_dir: &Path) -> Result<WorldLock, StartError> {
         .and_then(|()| file.write_all("\u{2603}".as_bytes()))
         .map_err(|e| StartError::io(&path, &e))?;
     Ok(WorldLock(file))
+}
+
+/// Finishes what was interrupted in the world folder `level`: a published save, then the move of
+/// an extra world to another name.
+pub(crate) fn recover_world(dir: &Path, level: &Path) -> Result<(), StartError> {
+    soulshale_storage::journal::recover(dir, level).map_err(|e| StartError::io(level, &e))?;
+    crate::worlds::finish_move(dir, level)
 }

@@ -3,6 +3,7 @@
 
 use soulshale_base::ChunkPos;
 use soulshale_plugin_host::ServerHost;
+use soulshale_plugin_host::api::ServerGlobal;
 use std::sync::atomic::AtomicBool;
 
 use super::super::*;
@@ -66,6 +67,7 @@ fn plugin_chunk_requests_resume_a_paused_server() {
             x: pos.x,
             z: pos.z,
             generate: true,
+            hold: false,
             token: 1,
         })
         .expect("the request is queued");
@@ -84,6 +86,105 @@ fn plugin_chunk_requests_resume_a_paused_server() {
         "the request resumed the server"
     );
     drop(server);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An edit without players: the chunk it holds stays loaded, not ticking, from the read to the
+/// write, while requests of other chunks go on. The hold does not keep the server from pausing;
+/// its release does resume it, and the chunk unloads with its changes saved.
+#[test]
+fn a_held_chunk_is_loaded_once_and_does_not_stop_the_pause() {
+    use soulshale_base::BlockPos;
+    use soulshale_data::block::ids;
+    use soulshale_game::level::update;
+
+    let dir = std::env::temp_dir().join(format!("soulshale-pause-hold-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
+    fs::write(
+        dir.join("server.properties"),
+        "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=3\nlevel-type=flat\n",
+    )
+    .unwrap();
+    fs::write(dir.join(SOULSHALE_FILE), "profile = \"vanilla\"\n").unwrap();
+    let mut builder = ServerBuilder::new(&dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    builder.harness = true;
+    let mut server = builder.start().expect("server starts");
+    let services = crate::plugins::services(
+        &server.frame,
+        &server.compute,
+        &server.config,
+        &server.dir,
+        &server.player_store,
+    );
+    let request = |x: i32, hold: bool, token: u64| {
+        let request = soulshale_plugin_host::ChunkRequest {
+            world: 0,
+            plugin: "test",
+            x,
+            z: 40,
+            generate: token != 2,
+            hold,
+            token,
+        };
+        services.request_chunk(request).expect("it is queued");
+    };
+    let step_until = |server: &mut Server, pos, full| {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while server.overworld_has_full(pos) != full {
+            assert!(Instant::now() < deadline, "{pos:?} full: {full}");
+            server.pause_test_step();
+        }
+    };
+    let pos = ChunkPos::new(40, 40);
+    let block = BlockPos::new(pos.x * 16 + 3, 100, pos.z * 16 + 3);
+    let stone = ids::STONE.default_state();
+    request(pos.x, true, 1);
+    step_until(&mut server, pos, true);
+    services.release_chunks(0, vec![1], true);
+    step_until(&mut server, pos, false);
+
+    // Saved now: the edit reads it, waits and writes.
+    request(pos.x, true, 2);
+    step_until(&mut server, pos, true);
+    for i in 0..50 {
+        request(60 + 3 * i, false, 10 + u64::from(i.unsigned_abs()));
+        server.pause_test_step();
+        assert!(server.overworld_has_full(pos), "still loaded after {i}");
+    }
+    let Worlds::Sequential(worlds) = &mut server.worlds else {
+        unreachable!("sequential test server")
+    };
+    let level = worlds[0].as_mut().expect("the overworld").level_mut();
+    assert!(!level.chunks.is_block_ticking(pos), "a hold does not tick");
+    assert!(level.set_block(block, stone, update::CLIENTS));
+
+    let mut ticks = server.tick_count;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        server.pause_test_step();
+        if server.tick_count == ticks {
+            break;
+        }
+        ticks = server.tick_count;
+        assert!(Instant::now() < deadline, "the empty server pauses");
+    }
+    assert!(server.overworld_has_full(pos), "held through the pause");
+    services.release_chunks(0, vec![2], true);
+    step_until(&mut server, pos, false);
+    assert!(server.tick_count > ticks, "the release resumed the server");
+
+    request(pos.x, true, 3);
+    step_until(&mut server, pos, true);
+    let Worlds::Sequential(worlds) = &server.worlds else {
+        unreachable!("sequential test server")
+    };
+    let level = worlds[0].as_ref().expect("the overworld").level();
+    assert_eq!(level.block(block), stone, "the change was saved");
+    // A stop does not wait for the hold.
+    server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -111,15 +212,126 @@ fn a_restart_scheduled_while_paused_stops_the_server() {
     server.pause_test_step();
     assert_eq!(server.tick_count, paused_at, "an empty server pauses");
 
-    assert!(crate::operator::restart::schedule(
-        &server.global,
-        &server.frame,
-        0,
-        "test"
-    ));
+    assert!(crate::operator::restart::schedule(&mut server, 0, "test"));
     server.pause_test_step();
     assert!(!server.running, "the paused server stops for the restart");
     assert!(server.frame.operator.restart.restarting());
+    drop(server);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_pause_that_a_plugin_allows_late_saves_first() {
+    let dir = std::env::temp_dir().join(format!("soulshale-pause-late-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
+    fs::write(
+        dir.join("server.properties"),
+        "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=0\n",
+    )
+    .unwrap();
+    fs::write(dir.join(SOULSHALE_FILE), "profile = \"vanilla\"\n").unwrap();
+    let mut builder = ServerBuilder::new(&dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    builder.harness = true;
+    let mut server = builder.start().expect("server starts");
+    for _ in 0..30 {
+        server.pause_test_step();
+    }
+    // Empty for longer than the new time already: it pauses at once, and saves before.
+    server.set_pause_when_empty(1);
+    let (ticks, until_save) = (server.tick_count, server.ticks_until_autosave);
+    server.pause_test_step();
+    assert_eq!(server.tick_count, ticks, "the server pauses");
+    assert!(server.ticks_until_autosave > until_save, "the pause saves");
+    // Once per pause.
+    let until_save = server.ticks_until_autosave;
+    server.pause_test_step();
+    assert_eq!(server.ticks_until_autosave, until_save);
+    drop(server);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn plugins_read_the_pause_and_the_planned_restart() {
+    let dir = std::env::temp_dir().join(format!("soulshale-pause-read-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
+    fs::write(
+        dir.join("server.properties"),
+        "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=1\n",
+    )
+    .unwrap();
+    fs::write(dir.join(SOULSHALE_FILE), "profile = \"vanilla\"\n").unwrap();
+    let mut builder = ServerBuilder::new(&dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    builder.harness = true;
+    let mut server = builder.start().expect("server starts");
+    let services = crate::plugins::services(
+        &server.frame,
+        &server.compute,
+        &server.config,
+        &server.dir,
+        &server.player_store,
+    );
+    let caller = soulshale_plugin_host::api::Caller::server();
+    let planned = || {
+        let mut found = Vec::new();
+        services
+            .planned_restart(&caller, &mut |r| {
+                let reason = soulshale_plugin_bridge::field_str(r, r.reason).unwrap();
+                let reason = reason.to_owned();
+                found.push((r.seconds, r.running != 0, reason));
+            })
+            .unwrap();
+        found
+    };
+
+    assert_eq!(services.pause_when_empty(&caller).unwrap(), 1);
+    services.set_pause_when_empty(&caller, 0).unwrap();
+    assert_eq!(services.pause_when_empty(&caller).unwrap(), 0);
+    for _ in 0..30 {
+        server.pause_test_step();
+    }
+    let ticks = server.tick_count;
+    server.pause_test_step();
+    assert_eq!(server.tick_count, ticks + 1, "the server does not pause");
+    // Empty for longer than the new time already: it pauses at once, and saves before.
+    services.set_pause_when_empty(&caller, 1).unwrap();
+    let until_save = server.ticks_until_autosave;
+    server.pause_test_step();
+    assert_eq!(server.tick_count, ticks + 1, "the server pauses");
+    assert!(server.ticks_until_autosave > until_save, "the pause saves");
+    let until_save = server.ticks_until_autosave;
+    server.pause_test_step();
+    assert_eq!(server.ticks_until_autosave, until_save);
+    services.set_pause_when_empty(&caller, 0).unwrap();
+    server.pause_test_step();
+    assert_eq!(server.tick_count, ticks + 2, "the server goes on");
+
+    assert_eq!(planned(), []);
+    services.schedule_restart(&caller, 3600, "update").unwrap();
+    server.pause_test_step();
+    let [(seconds, false, reason)] = &planned()[..] else {
+        panic!("one planned restart: {:?}", planned());
+    };
+    assert!((3500..=3600).contains(seconds), "{seconds}");
+    assert_eq!(reason, "update");
+    assert!(services.cancel_restart(&caller).unwrap());
+    server.pause_test_step();
+    assert_eq!(planned(), [], "a cancelled restart is none");
+
+    services.schedule_restart(&caller, 0, "now").unwrap();
+    server.pause_test_step();
+    server.pause_test_step();
+    assert!(!server.running, "the server stops for the restart");
+    assert_eq!(planned(), [(0, true, "now".to_owned())]);
+    // Nothing takes it back any more.
+    assert!(!services.cancel_restart(&caller).unwrap());
+    server.pause_test_step();
+    assert_eq!(planned(), [(0, true, "now".to_owned())]);
     drop(server);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -149,9 +361,9 @@ fn a_save_while_paused_finishes_without_ticks() {
     let saved = Arc::new(AtomicBool::new(false));
     let done = Arc::clone(&saved);
     server.save_everything(
-        false,
         true,
-        Some(Box::new(move |ok| done.store(ok, Ordering::SeqCst))),
+        true,
+        Some(Box::new(move |ok| done.store(ok.is_ok(), Ordering::SeqCst))),
     );
     let deadline = Instant::now() + Duration::from_secs(60);
     while !saved.load(Ordering::SeqCst) && Instant::now() < deadline {

@@ -17,7 +17,7 @@ use soulshale_protocol::text::Component;
 use super::functions::Instantiated;
 use super::prepared::Prepared;
 use super::source::CommandSource;
-use super::{Env, SignedArguments, dispatch, execute, functions};
+use super::{Env, SignedArguments, dispatch, execute, functions, handover};
 
 /// Vanilla's `MAX_QUEUE_DEPTH`.
 const MAX_QUEUE: usize = 10_000_000;
@@ -659,7 +659,7 @@ impl Engine {
     ) -> Option<(Vec<CommandSource>, Mods)> {
         let parsed = &line.parsed;
         loop {
-            sources = forward_remote(sources, line, stage, mods, env);
+            sources = handover::forward_remote(sources, line, stage, mods, env);
             let Some(st) = parsed.stages.get(stage) else {
                 break;
             };
@@ -1097,6 +1097,7 @@ impl Engine {
         let mut tracker = super::tracker::Tracker::<String>::default();
         let mut function_source = source.clone();
         function_source.silent = true;
+        function_source.attended = false;
         function_source.level = function_source.level.min(crate::syntax::level::GAMEMASTERS);
         let function_source = function_source.with_callback(Callback::Empty);
         for function in &found {
@@ -1268,52 +1269,33 @@ impl Engine {
     }
 }
 
-/// Sources in another world than the execution's (after `execute in`, or a player that moved)
-/// stay in this execution when that world is at hand ([`Env::at`], Vanilla's order). The
-/// others continue there: the rest of the line from `stage` runs on that world's thread in an
-/// execution of its own, without waiting, as cross-world work does. Their results still reach
-/// `execute store` through their callbacks; a `return` there ends only that execution.
-fn forward_remote(
-    sources: Vec<CommandSource>,
-    line: &Line,
+/// Goes on with `line` from `stage` for `source` in an execution of its own, in the world of
+/// `env`, which is the source's.
+pub(crate) fn go_on(
+    line: Line,
     stage: usize,
     mods: Mods,
-    env: &Env<'_>,
-) -> Vec<CommandSource> {
-    if sources.iter().all(|s| env.has(s.world)) {
-        return sources;
+    source: CommandSource,
+    env: &mut Env<'_>,
+) {
+    let changing = crate::Changing::of(&line, &source, env);
+    let mut engine = functions::new_engine(env.global, env.world);
+    let frame = engine.top_frame(Callback::Empty);
+    engine.queue_next(Entry {
+        frame,
+        action: Action::Build(Build {
+            line,
+            stage,
+            original: Box::new(source.clone()),
+            sources: vec![source],
+            later: None,
+            mods,
+        }),
+    });
+    engine.run(env);
+    if let Some(changing) = changing {
+        changing.publish(env);
     }
-    let (local, remote): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| env.has(s.world));
-    for source in remote {
-        let line = line.clone();
-        let world = source.world;
-        env.frame.run_in_world(world, move |w| {
-            let (level, server_frame) = w.level_and_frame();
-            let global = server_frame.parts();
-            let mut engine = super::functions::new_engine(&global, world);
-            let frame = engine.top_frame(Callback::Empty);
-            engine.queue_next(Entry {
-                frame,
-                action: Action::Build(Build {
-                    line,
-                    stage,
-                    original: Box::new(source.clone()),
-                    sources: vec![source],
-                    later: None,
-                    mods,
-                }),
-            });
-            let mut env = Env {
-                frame: server_frame,
-                level,
-                global: &global,
-                world,
-                others: crate::OtherLevels::none(),
-            };
-            engine.run(&mut env);
-        });
-    }
-    local
 }
 
 /// Whether neither a modifier of the line nor its command works on the queue other than by
@@ -1352,15 +1334,28 @@ fn is_custom_modifier(modifier: CommandId) -> bool {
     )
 }
 
+/// Whether `command` is one of Soulshale's own, which answers in its name (`tps` and `mspt` are
+/// Paper's).
+fn is_own(command: CommandId) -> bool {
+    use crate::syntax::SoulshaleOp::{Mspt, Tps};
+    matches!(command, CommandId::Soulshale(op) if !matches!(op, Tps | Mspt))
+}
+
 /// `ExecuteCommand.execute`: runs the command for one source; the result goes to its callback.
 fn run_command(line: &Line, source: &CommandSource, mods: Mods, env: &mut Env<'_>) {
+    if handover::read_away(line, source, mods, env) {
+        return;
+    }
     let empty = SignedArguments::new();
     let signed = line.signed.as_deref().unwrap_or(&empty);
     let result = env.at(source.world, |env| {
-        let result = match line.prepared.as_deref().and_then(|p| p.run(source, env)) {
-            Some(result) => result,
-            None => dispatch::execute(source, env, &line.parsed, signed),
-        };
+        // What plugins and data of the command do counts for whoever runs it.
+        let result = soulshale_plugin_host::api::run_sandboxed(source.sandboxed, || {
+            match line.prepared.as_deref().and_then(|p| p.run(source, env)) {
+                Some(result) => result,
+                None => dispatch::execute(source, env, &line.parsed, signed),
+            }
+        });
         // The scores of what the command destroyed go at once, like `onDestroyed`.
         crate::scoreboard::entities_destroyed(env.global, &mut env.level.entities);
         result
@@ -1369,7 +1364,12 @@ fn run_command(line: &Line, source: &CommandSource, mods: Mods, env: &mut Env<'_
         Ok(result) => source.callback.fire(env, true, result),
         Err(e) => {
             source.callback.fire(env, false, 0);
-            if !mods.forked {
+            if mods.forked {
+                return;
+            }
+            if is_own(line.parsed.command) {
+                source.refuse(env.global, super::error_message(&e));
+            } else {
                 handle_error(source, env, &e, false);
             }
         }

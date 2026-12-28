@@ -481,6 +481,27 @@ fn varint(body: &[u8]) -> u64 {
     value
 }
 
+/// The zigzag `VarInt` at the start of `body`. The top flag (eating) makes a flags word negative.
+fn zigzag(body: &[u8]) -> i64 {
+    let value = varint(body);
+    (value >> 1).cast_signed() ^ -(value & 1).cast_signed()
+}
+
+/// Whether the entity data in `body` shows a mob sitting; `None` without flags.
+fn sits(body: &[u8]) -> Option<bool> {
+    let at = body.windows(3).position(|w| w == [0, 7, 7])?;
+    Some(zigzag(&body[at + 3..]) & (1 << 24) != 0)
+}
+
+/// Camels also graze while they sit.
+#[test]
+fn an_eating_mob_sits() {
+    let eating = [
+        3, 0, 7, 7, 255, 255, 255, 239, 255, 253, 255, 252, 255, 1, 16, 7, 7, 64,
+    ];
+    assert_eq!(sits(&eating), Some(true));
+}
+
 /// Waits for a `set_actor_data` that `f` accepts. The client plays the sounds of a mob's
 /// animations itself: none of `sounds` may arrive meanwhile. It stands still and sends its input
 /// like a real client: the server shows entities to players that move.
@@ -554,8 +575,7 @@ async fn pose(c: &mut (Client, [f32; 3]), what: &str, pose: i64) -> u64 {
     watch(c, what, &sounds, |body| {
         // `FLAGS_TWO` (key 92) of type long (7, written twice): a zigzag VarInt.
         let at = body.windows(3).position(|w| w == [92, 7, 7])?;
-        let zigzag = varint(&body[at + 3..]);
-        let flags = (zigzag >> 1).cast_signed() ^ -(zigzag & 1).cast_signed();
+        let flags = zigzag(&body[at + 3..]);
         (flags & (ROARING | EMERGING | SNIFFING | DIGGING) == pose).then(|| varint(body))
     })
     .await
@@ -711,10 +731,6 @@ fn a_camel_sits() {
         .enable_all()
         .build()
         .unwrap();
-    let sits = |body: &[u8]| {
-        let at = body.windows(3).position(|w| w == [0, 7, 7])?;
-        Some((varint(&body[at + 3..]) >> 1) & (1 << 24) != 0)
-    };
     runtime.block_on(async {
         let mut c = join(bedrock_addr, "2535400000000011", "Watcher").await;
         let pose = |tick: i32| {
@@ -757,7 +773,7 @@ fn look(body: &[u8]) -> (Option<f32>, Option<u64>, bool) {
         body.get(at + 3..)
     };
     let scale = entry([38, 3, 3]).and_then(|b| b.first_chunk::<4>());
-    let flags = entry([0, 7, 7]).map_or(0, varint) >> 1;
+    let flags = entry([0, 7, 7]).map_or(0, zigzag);
     (
         scale.map(|b| f32::from_le_bytes(*b)),
         entry([2, 2, 2]).map(|b| varint(b) >> 1),
@@ -918,7 +934,7 @@ fn a_held_button_is_one_use() {
             if p == id::SET_ACTOR_DATA
                 && let Some(at) = body.windows(3).position(|w| w == [92, 7, 7])
             {
-                let flags = varint(&body[at + 3..]) >> 1;
+                let flags = zigzag(&body[at + 3..]);
                 assert_eq!(flags & (1 << (72 - 64)), 0, "the shield stays raised");
             }
         }
@@ -933,8 +949,7 @@ async fn fuse(c: &mut (Client, [f32; 3]), what: &str) -> i64 {
     watch(c, what, &["random.fuse"], |body| {
         // Key 55 of type int (2, written twice): a zigzag `VarInt`.
         let at = body.windows(3).position(|w| w == [55, 2, 2])?;
-        let zigzag = varint(&body[at + 3..]);
-        Some((zigzag >> 1).cast_signed() ^ -(zigzag & 1).cast_signed())
+        Some(zigzag(&body[at + 3..]))
     })
     .await
 }
@@ -992,6 +1007,107 @@ fn a_lit_sulfur_cube_flashes() {
         tokio::join!(burning, late);
         handle.console("data merge entity @e[type=minecraft:sulfur_cube,limit=1] {fuse:-1}".into());
         while fuse(&mut c, "put out").await >= 0 {}
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+#[test]
+fn a_bucket_is_emptied_and_filled() {
+    let version = Version::latest();
+    let mut builder = ServerBuilder::new(test_dir("bucket", version));
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut c = Client::connect_as(bedrock_addr, "2535400000000011", "Fisher", version)
+            .await
+            .expect("Bedrock login");
+        let start = c.recv(id::START_GAME).await.expect("start_game");
+        let (own_id, eye) = client::read_start_game(&start).unwrap();
+        c.send(id::REQUEST_CHUNK_RADIUS, &[8, 8]).await.unwrap();
+        until(&mut c, "spawn", id::PLAY_STATUS, |_| true).await;
+        let own = [u8::try_from(own_id).unwrap()];
+        c.send(id::SET_LOCAL_PLAYER_AS_INITIALIZED, &own)
+            .await
+            .unwrap();
+        // The look is somewhere else, as with a touch.
+        let input = |tick| AuthInput {
+            pitch: -30.0,
+            yaw: 90.0,
+            position: eye,
+            head_yaw: 90.0,
+            move_vector: [0.0; 2],
+            flags: 1 << input_flag::VERTICAL_COLLISION,
+            tick,
+            delta: [0.0; 3],
+        };
+        let mut tick = 0;
+        let mut wait = async |c: &mut Client| {
+            for _ in 0..12 {
+                tick += 1;
+                let body = client::auth_input(&input(tick), version);
+                c.send(id::PLAYER_AUTH_INPUT, &body).await.unwrap();
+            }
+        };
+        wait(&mut c).await;
+        for command in [
+            "gamemode survival .Fisher",
+            "item replace entity .Fisher hotbar.0 with water_bucket",
+        ] {
+            handle.console(command.into());
+        }
+        let item = |b: &[u8]| i16::from_le_bytes([b[4], b[5]]);
+        let slot = |b: &[u8]| b.get(..2) == Some(&[0, 0]);
+        let given = until(&mut c, "bucket given", id::INVENTORY_SLOT, |b| {
+            slot(b) && item(b) != 0
+        })
+        .await;
+        let full = item(&given);
+
+        let feet = [
+            eye[0].floor() as i32,
+            (eye[1] - 1.62).round() as i32,
+            eye[2].floor() as i32,
+        ];
+        let ground = [feet[0] + 2, feet[1] - 1, feet[2]];
+        let above = [ground[0], feet[1], ground[2]];
+        let air = client::air_runtime_id(version);
+        let click = |pos| client::use_item_on(version, pos, 1, 0, [0.5, 1.0, 0.5]);
+        c.send(id::INVENTORY_TRANSACTION, &click(ground))
+            .await
+            .unwrap();
+        until(&mut c, "water", id::UPDATE_BLOCK, |b| {
+            matches!(client::read_update_block(b), Some((p, rid, 0)) if p == above && rid != air)
+        })
+        .await;
+        let emptied = until(&mut c, "empty bucket", id::INVENTORY_SLOT, |b| {
+            slot(b) && item(b) != full
+        })
+        .await;
+        assert_ne!(item(&emptied), 0, "the bucket is left");
+
+        // Bedrock clicks the water itself.
+        wait(&mut c).await;
+        c.send(id::INVENTORY_TRANSACTION, &click(above))
+            .await
+            .unwrap();
+        until(&mut c, "water gone", id::UPDATE_BLOCK, |b| {
+            client::read_update_block(b) == Some((above, air, 0))
+        })
+        .await;
+        until(&mut c, "filled bucket", id::INVENTORY_SLOT, |b| {
+            slot(b) && item(b) == full
+        })
+        .await;
     });
 
     handle.stop();

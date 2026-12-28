@@ -4,10 +4,10 @@
 use soulshale_protocol::codec::{Encode, write_str, write_varint};
 use soulshale_protocol::ids;
 use soulshale_protocol::packets::play::serverbound::{
-    Attack, ClientTickEnd, CommandSuggestion, ContainerClick, ContainerClose, ContainerInput,
-    CustomClickAction, CustomPayload, DigAction, Hand, HashedStack, Input, Interact, MoveFlags,
-    MovePlayerPosRot, PickItemFromBlock, PlayerAction, PlayerActionPacket, PlayerCommand,
-    PlayerInput, Punch, SetCarriedItem, UseItem, UseItemOn,
+    Attack, ClientTickEnd, CommandSuggestion, ContainerButtonClick, ContainerClick, ContainerClose,
+    ContainerInput, CustomClickAction, CustomPayload, DigAction, Hand, HashedStack, Input,
+    Interact, MoveFlags, MovePlayerPosRot, MoveVehicle, PickItemFromBlock, PlayerAction,
+    PlayerActionPacket, PlayerCommand, PlayerInput, Punch, SetCarriedItem, UseItem, UseItemOn,
 };
 use soulshale_protocol::types::{BlockPos, Identifier, LpVec3, RawBytes, Vec3};
 
@@ -56,15 +56,74 @@ fn menu_click(
     })
 }
 
+/// The input of a menu click by its name.
+fn input_named(name: &str) -> Option<ContainerInput> {
+    Some(match name {
+        "pickup" => ContainerInput::Pickup,
+        "quick_move" => ContainerInput::QuickMove,
+        "swap" => ContainerInput::Swap,
+        "clone" => ContainerInput::Clone,
+        "throw" => ContainerInput::Throw,
+        "pickup_all" => ContainerInput::PickupAll,
+        _ => return None,
+    })
+}
+
+/// The hand the word at `i` names: `off`, else the main hand.
+fn hand(words: &[&str], i: usize) -> Hand {
+    if words.get(i) == Some(&"off") {
+        Hand::OffHand
+    } else {
+        Hand::MainHand
+    }
+}
+
+/// `!use <x> <y> <z> [face [main|off [yaw pitch]]]`: a right click on the block. With a look the
+/// item is used right after, as by a client that expects nothing of the block.
+fn use_on(conn: &mut Conn, words: &[&str], pos: BlockPos, sequence: &mut i32) -> BotResult<()> {
+    let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
+    conn.queue(&UseItemOn {
+        hand: hand(words, 5),
+        pos,
+        face: num(4).unwrap_or(1),
+        cursor_x: 0.5,
+        cursor_y: 1.0,
+        cursor_z: 0.5,
+        inside: false,
+        world_border_hit: false,
+        sequence: next(sequence),
+    })?;
+    if let (Some(yaw), Some(pitch)) = (num(6), num(7)) {
+        #[allow(clippy::cast_precision_loss, reason = "whole degrees")]
+        let (y_rot, x_rot) = (yaw as f32, pitch as f32);
+        conn.queue(&UseItem {
+            hand: hand(words, 5),
+            sequence: next(sequence),
+            y_rot,
+            x_rot,
+        })?;
+    }
+    Ok(())
+}
+
 /// Sends one `say` text: a block action (`!dig`, `!use`, `!slot`, `!pick <x> <y> <z>`: a
 /// middle click on the block), a click into the menu
-/// `screen` opened last (`!click <slot> [button]`, `!shift <slot>`, `!drag <slot> ...` of
-/// the stack on the cursor, `!close`), a tab completion
+/// `screen` opened last (`!click <slot> [button]`, `!clicks <slot> ...` at once,
+/// `!button <id>`, `!shift <slot>`, `!number <slot> <key>`
+/// (the key's hotbar slot, 40 the off hand), `!press <input> <slot> <button>` (any click by its
+/// input, see [`input_named`]), `!drag <slot> ...` of the stack on the cursor, `!close`), a tab completion
 /// request (`!tab <line>`, the answer in the view's effects), a dialog's custom click
 /// (`!customclick <id> [key=value ...]`, see [`click_payload`]), a plugin message
-/// (`!payload <channel> [hex]`), the end of the connection (`!leave`), a player action
-/// (see [`player_action`]), a command or chat.
-pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) -> BotResult<()> {
+/// (`!payload <channel> [hex]`), the end of the connection (`!leave`), the death screen (`!lie`: stay on it at
+/// the next death, `!respawn`), a player action (see [`player_action`]), a command or chat.
+pub(crate) fn say(
+    conn: &mut Conn,
+    text: &str,
+    sequence: &mut i32,
+    screen: &mut i32,
+) -> BotResult<()> {
+    let open = screen;
+    let screen = *open;
     let words: Vec<&str> = text.split_whitespace().collect();
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
     if player_action(conn, &words, sequence)? {
@@ -98,17 +157,7 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
         }
         Some("!use") => {
             if let Some(pos) = pos() {
-                conn.queue(&UseItemOn {
-                    hand: Hand::MainHand,
-                    pos,
-                    face: num(4).unwrap_or(1),
-                    cursor_x: 0.5,
-                    cursor_y: 1.0,
-                    cursor_z: 0.5,
-                    inside: false,
-                    world_border_hit: false,
-                    sequence: next(sequence),
-                })?;
+                use_on(conn, &words, pos, sequence)?;
             }
         }
         Some("!slot") => {
@@ -122,10 +171,40 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
                 menu_click(conn, screen, slot, button, ContainerInput::Pickup)?;
             }
         }
+        Some("!clicks") => {
+            for slot in words.iter().skip(1).filter_map(|w| w.parse().ok()) {
+                menu_click(conn, screen, slot, 0, ContainerInput::Pickup)?;
+            }
+        }
+        Some("!button") => {
+            if let Some(button_id) = num(1) {
+                conn.queue(&ContainerButtonClick {
+                    container_id: screen,
+                    button_id,
+                })?;
+            }
+        }
         Some("!shift") => {
             if let Some(slot) = num(1).and_then(|n| i16::try_from(n).ok()) {
                 // A shift-click: the stack moves to the other part of the menu.
                 menu_click(conn, screen, slot, 0, ContainerInput::QuickMove)?;
+            }
+        }
+        Some("!number") => {
+            if let (Some(slot), Some(key)) = (
+                num(1).and_then(|n| i16::try_from(n).ok()),
+                num(2).and_then(|n| i8::try_from(n).ok()),
+            ) {
+                menu_click(conn, screen, slot, key, ContainerInput::Swap)?;
+            }
+        }
+        Some("!press") => {
+            if let (Some(input), Some(slot), Some(button)) = (
+                words.get(1).and_then(|w| input_named(w)),
+                num(2).and_then(|n| i16::try_from(n).ok()),
+                num(3).and_then(|n| i8::try_from(n).ok()),
+            ) {
+                menu_click(conn, screen, slot, button, input)?;
             }
         }
         Some("!drag") => {
@@ -140,9 +219,13 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
             id: 1,
             command: text.strip_prefix("!tab ").unwrap_or_default().to_owned(),
         })?,
-        Some("!close") => conn.queue(&ContainerClose {
-            container_id: screen,
-        })?,
+        Some("!close") => {
+            // The player's own inventory is its menu again.
+            *open = 0;
+            conn.queue(&ContainerClose {
+                container_id: screen,
+            })?;
+        }
         Some("!leave") => return Err("left as told".to_owned()),
         Some("!customclick") => {
             if let Some(id) = words.get(1).and_then(|id| Identifier::new(id).ok()) {
@@ -181,7 +264,8 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
 /// `!attack <entity id>`, `!interact <entity id> [sneak]` (`sneak`: as a sneaking player, whose
 /// interaction the server takes as sneaking), `!rightclick <entity id>` (both hands at once, as a
 /// client clicks an entity that does nothing for the first hand), `!sneak`/`!unsneak`, `!sprint`/`!unsprint`
-/// and `!move x y z [yaw pitch]` (one position update). `false` for other texts.
+/// `!move x y z [yaw pitch]` (one position update) and `!steer x y z [yaw pitch]` (one position of
+/// the vehicle the bot controls). `false` for other texts.
 fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResult<bool> {
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
     let real = |i: usize| words.get(i).and_then(|w| w.parse::<f64>().ok());
@@ -194,6 +278,11 @@ fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResu
         })
     };
     let origin = BlockPos { x: 0, y: 0, z: 0 };
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "angles are f32 on the wire"
+    )]
+    let angle = |i: usize| real(i).unwrap_or(0.0) as f32;
     let input = |shift| Input {
         shift,
         ..Input::default()
@@ -259,17 +348,12 @@ fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResu
         Some("!unsprint") => conn.queue(&command(PlayerAction::StopSprinting))?,
         Some("!move") => {
             if let (Some(x), Some(y), Some(z)) = (real(1), real(2), real(3)) {
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    reason = "angles are f32 on the wire"
-                )]
-                let (y_rot, x_rot) = (real(4).unwrap_or(0.0) as f32, real(5).unwrap_or(0.0) as f32);
                 conn.queue(&MovePlayerPosRot {
                     x,
                     y,
                     z,
-                    y_rot,
-                    x_rot,
+                    y_rot: angle(4),
+                    x_rot: angle(5),
                     flags: MoveFlags {
                         on_ground: true,
                         horizontal_collision: false,
@@ -278,6 +362,18 @@ fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResu
                 // The move is a client tick of its own: two positions in one client tick (with
                 // the bot's position reminder) are an invalid movement to the server.
                 conn.queue(&ClientTickEnd)?;
+            }
+        }
+        Some("!steer") => {
+            if let (Some(x), Some(y), Some(z)) = (real(1), real(2), real(3)) {
+                conn.queue(&MoveVehicle {
+                    x,
+                    y,
+                    z,
+                    y_rot: angle(4),
+                    x_rot: angle(5),
+                    on_ground: true,
+                })?;
             }
         }
         _ => return Ok(false),

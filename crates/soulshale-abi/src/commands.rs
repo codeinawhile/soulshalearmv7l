@@ -18,6 +18,12 @@ decl! {
             request: *const SuggestRequest,
             sink: *const ListSink<Str>,
         ) -> Status;
+        /// Since 1.16. Answers a permission node for a program ([`ProgramSender::permission`]):
+        /// `ALLOW`, `DENY` or `UNDEFINED` of [`permission`]; since 1.19 `UNKNOWN` counts as
+        /// `UNDEFINED`. Everything else denies.
+        pub type ProgramPermissionFn = unsafe extern "C" fn(user: *mut c_void, node: Str) -> u32;
+        /// Since 1.16. Takes the output for a program ([`ProgramSender::output`]).
+        pub type ProgramOutputFn = unsafe extern "C" fn(user: *mut c_void, output: *const ProgramOutput);
     }
     consts {
         /// Command node kinds ([`CommandNode::kind`]).
@@ -165,8 +171,26 @@ decl! {
             /// command as, e.g. through `execute as` ([`Sender::entity`]); its feedback goes to
             /// the console. A player's command stays `PLAYER`, whoever it runs as.
             ENTITY = 3,
+            /// Since 1.16. A program a plugin opened a sender for ([`Commands::open_sender`]):
+            /// [`Sender::answer`] is its id. It is not the console and has only the rights that
+            /// plugin gives it ([`Commands::sender_has_permission`]). A program's command stays
+            /// `PROGRAM`, whoever it runs as. Only command trees with
+            /// [`command_flag::PROGRAMS`] get it.
+            PROGRAM = 4,
         }
-        /// Answers of a permission provider and of `has_permission`.
+        /// Since 1.17. Whether a command line was typed at the server console ([`Sender::typed`]).
+        pub mod typed: u32 {
+            /// The server is older and does not tell.
+            UNKNOWN = 0,
+            /// Someone typed the line at the server console. What `execute ... run` runs of such
+            /// a line is typed too.
+            YES = 1,
+            /// Anything else: players, command blocks, RCON, the control socket, scheduled tasks,
+            /// plugins, programs, every line of a function (also when a typed line called it), and
+            /// a line a handler of `SERVER_COMMAND` set.
+            NO = 2,
+        }
+        /// Answers of a permission provider and of [`Commands::permission_state`].
         pub mod permission: u32 {
             /// Denied.
             DENY = 0,
@@ -174,6 +198,28 @@ decl! {
             ALLOW = 1,
             /// Not decided: the server's default applies (operators and the console).
             UNDEFINED = 2,
+            /// Since 1.10, only from a provider: granted, but only by a default the provider
+            /// keeps for the node itself; nobody gave it to the player. `has_permission` and the
+            /// checks of commands take it as `ALLOW`, `permission_state` answers `UNDEFINED`.
+            /// A host before 1.10 takes it as a denial.
+            ALLOW_BY_DEFAULT = 3,
+            /// Since 1.10, only from a provider: as `ALLOW_BY_DEFAULT`, but denied.
+            DENY_BY_DEFAULT = 4,
+            /// Since 1.19. The provider cannot tell whether somebody set the node, for example
+            /// because the data of an offline player is not loaded. It counts as `UNDEFINED`; only
+            /// [`Commands::permission_states`] with [`permission_flag::KNOWN`] passes it on. A host
+            /// before 1.19 takes it as a failed check, which denies: answer `UNDEFINED` there.
+            UNKNOWN = 5,
+        }
+        /// Flags of [`Commands::permission_states`]. Since 1.15.
+        pub mod permission_flag: u32 {
+            /// The grants of the calling plugin do not count: what the player would have without
+            /// them. Those of other plugins still do.
+            WITHOUT_OWN_GRANTS = 1,
+            /// Since 1.19. A node the permission provider cannot tell about is
+            /// [`permission::UNKNOWN`] instead of `UNDEFINED`. A provider that does not make the
+            /// difference answers `UNDEFINED` for both. A host before 1.19 refuses the flag.
+            KNOWN = 2,
         }
         /// Flags of [`CommandSpec::flags`]. Since 1.4.
         pub mod command_flag: u32 {
@@ -182,6 +228,34 @@ decl! {
             /// tick, on a thread of its own, so a slow provider holds up no world. Providers
             /// never get a world either way.
             ASYNC_SUGGEST = 1,
+            /// Since 1.16. Programs ([`sender::PROGRAM`]) may run the tree's commands, when the
+            /// program has `soulshale.program.<top-level name>` too. Set it only when the plugin
+            /// tells that sender from the console; without it no program reaches the tree. A
+            /// server before 1.16 refuses a tree with this flag ([`status::INVALID_ARGUMENT`]).
+            /// Not for a plugin in a sandbox ([`status::DENIED`]).
+            PROGRAMS = 2,
+        }
+        /// What a [`ProgramOutput`] is. Since 1.16; later versions add kinds.
+        pub mod program_output: u32 {
+            /// A message for the program ([`ProgramOutput::message`]).
+            MESSAGE = 0,
+            /// The line ended ([`ProgramOutput::result`]).
+            DONE = 1,
+            /// The sender is closed: the last call. `user` may be freed.
+            CLOSED = 2,
+        }
+        /// Flags of [`ProgramOutput::flags`]. Since 1.16.
+        pub mod program_flag: u32 {
+            /// `DONE`: the line had more than 1 MiB of messages, the rest is missing.
+            TRUNCATED = 1,
+            /// `MESSAGE`: it came after the `DONE` of its line.
+            LATE = 2,
+            /// `DONE`: something of the line still goes on, after 5 seconds or because the sender
+            /// is closed; `result` is what is known so far.
+            UNFINISHED = 4,
+            /// `DONE`: the line did not get its turn (the sender was closed or its world unloaded
+            /// before); it changed nothing.
+            NOT_RUN = 8,
         }
         /// Who has a registered permission node when no provider decides.
         pub mod permission_default: u32 {
@@ -256,6 +330,19 @@ decl! {
             pub world: WorldHandle,
             /// The sender's position.
             pub pos: Vec3,
+            /// Since 1.9 (a smaller record has none). Where the output for this sender goes when
+            /// the command came from a remote console: the id of the RCON connection (or of the
+            /// control socket's command) for [`Commands::answer`]; 0 for none. `kind` is
+            /// `CONSOLE`, or `ENTITY` after `execute as`. Given to [`Commands::run`] with
+            /// `CONSOLE`, the line runs as that remote console and its feedback joins the
+            /// answer. Ids are never used again while the server runs. Since 1.16 with `PROGRAM`:
+            /// the program's sender ([`Commands::open_sender`]), for [`Commands::answer`] too.
+            pub answer: u64,
+            /// Since 1.17 (a smaller record has none). Whether the line was typed at the server
+            /// console, one of [`typed`]. [`Commands::run`] ignores it: a plugin's line is never
+            /// typed. It holds against operators and against plugins that use this interface; a
+            /// native plugin runs in the server's process and can get around it.
+            pub typed: u32,
         }
         /// A parsed command argument. In an array the arguments are `size` bytes apart.
         pub struct CommandArg {
@@ -316,6 +403,23 @@ decl! {
             pub level: u32,
             /// Non-zero for an alias that redirects to another command.
             pub alias: Bool,
+            /// Since 1.11 (a smaller record ends before it). The id of the plugin that added
+            /// it; empty for the server's own commands. The commands of Java plugins belong to
+            /// the Open Bukkit Layer (`openbukkit`), which adds them.
+            pub owner: Str,
+        }
+        /// Since 1.11. A top-level command name a plugin asked for and does not have.
+        pub struct TakenCommand {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The name the plugin asked for.
+            pub name: Str,
+            /// The id of the plugin that has it (`openbukkit` for a Java plugin's command);
+            /// empty for the server.
+            pub owner: Str,
+            /// The name the plugin's command has instead, `<plugin id>:<name>`; empty when it
+            /// has none.
+            pub given: Str,
         }
         /// A request for suggestions of a custom provider.
         pub struct SuggestRequest {
@@ -339,6 +443,52 @@ decl! {
             /// `remaining` (a character boundary, at most its length) from which its suggestions
             /// replace the typed text; 0 = the argument's start. Other values are ignored.
             pub start: *mut u32,
+            /// Since 1.13. The provider may set it to non-zero when it has chosen its suggestions
+            /// itself: the client gets all of them. Else the server leaves out those the typed
+            /// text does not match: it must be at the beginning of the suggestion or of its path
+            /// (`stone` of `minecraft:stone`), or follow a `.`, `_` or `/` there.
+            pub show_all: *mut u32,
+        }
+        /// Since 1.16. A program a plugin runs commands for ([`Commands::open_sender`]). Its
+        /// functions are called without the lock of a serialized plugin: like a provider's they work
+        /// on data of their own that several threads may use.
+        pub struct ProgramSender {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The permission level (0 to 4) for what `permission` leaves undecided. From 1 on
+            /// the program counts as an operator for the defaults of nodes; entity selectors need
+            /// 2, as for players. 0 is the safe value.
+            pub level: u32,
+            /// Its name in the log, in messages to operators and in `say`: 1 to 64 characters,
+            /// no control characters and no `§`.
+            pub name: Str,
+            /// Answers for its permission nodes, from any thread, also inside the plugin's own
+            /// call of [`Commands::run`]; it must not wait for a world. Without one every node is
+            /// `UNDEFINED`. Any other answer than those three denies.
+            pub permission: Option<ProgramPermissionFn>,
+            /// Takes its messages and how each line ended, in order, on a thread of the server
+            /// that is no world's and only calls this plugin's outputs. Without one they are lost.
+            pub output: Option<ProgramOutputFn>,
+            /// Passed to `permission` and `output`; in use until `CLOSED` was delivered.
+            pub user: *mut c_void,
+        }
+        /// Since 1.16. Something for a program ([`ProgramSender::output`]); valid for the call.
+        pub struct ProgramOutput {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// One of [`program_output`]. Ignore others.
+            pub kind: u32,
+            /// The sender ([`Commands::open_sender`]).
+            pub sender: u64,
+            /// Which line of this sender it belongs to: 1 for the first [`Commands::run`] that
+            /// answered [`status::OK`], 2 for the second and so on. 0 with `CLOSED`.
+            pub line: u64,
+            /// Bits of [`program_flag`].
+            pub flags: u32,
+            /// `MESSAGE`: a text component, as a player would get it; else empty.
+            pub message: Text,
+            /// `DONE`: how the line ended, with what ran in other worlds; else zero.
+            pub result: CommandResult,
         }
     }
 }
@@ -347,12 +497,14 @@ output_by_pointer!(CommandResult);
 
 interface! {
     /// Command trees, running commands and permissions.
-    pub interface Commands = "soulshale.commands" (1, 8), export soulshale_commands {
+    pub interface Commands = "soulshale.commands" (1, 19), export soulshale_commands {
         /// Adds a command tree, also after `load`: the server adds the trees registered during
         /// a tick at its next tick and sends every player its command tree again. A top-level
-        /// name of a server command replaces it (the server's stays as `minecraft:<name>`), one
-        /// of an earlier plugin is skipped. [`Commands::remove`] removes a tree; adding one of
-        /// the name again afterwards replaces it.
+        /// name of a server command replaces it, also `stop` and `op` (the server's stays as
+        /// `minecraft:<name>`); one of an earlier plugin stays with that plugin. Neither is an
+        /// error: [`Commands::taken_commands`] lists the names the plugin did not get.
+        /// [`Commands::remove`] removes a tree; adding one of the name again afterwards replaces
+        /// it.
         fn add(plugin: PluginId, spec: In<CommandSpec>) [host];
         /// Runs a command line (without `/`) as the console in the next global phase.
         fn run_console(plugin: PluginId, line: Str) [global];
@@ -374,10 +526,26 @@ interface! {
         /// `ServerCommandEvent` fires. Commands plugins added during this tick exist already;
         /// a command of the calling plugin the line runs (`execute as @a run <its command>`)
         /// reaches it nested, with its own context. A command run from inside a running
-        /// command nests at most 16 deep, then [`status::ERROR`]. [`status::WRONG_OWNER`] when the context
-        /// does not own `world` (e.g. the read-only view of an event while the world ticks:
-        /// queue the line for the world's owner with the same sender, never as the console);
-        /// [`status::NOT_FOUND`] for a player or entity sender that is not in `world`.
+        /// command nests at most 16 deep, then [`status::ERROR`]. Inside an event of `world` whose
+        /// action can let go of its player and of the world (clicks, interactions, block breaks and
+        /// places, damage, drops, joins) it runs at once like everywhere: its effect is there when
+        /// the call returns, the acting player's slots, carried stack and position included. A menu
+        /// of that player the line's own handlers open or close follows after the event. Inside the
+        /// other events (a step in the middle of the world's tick, read-only views) the line waits
+        /// for the world's next apply point in the same tick: the result tells only whether the
+        /// command is known and parses (`successes` and `result` are 0), and a line that does not
+        /// parse tells the sender at once and never runs. [`status::WRONG_OWNER`] when the context
+        /// does not reach `world`; [`status::NOT_FOUND`] for a player or entity sender that is not
+        /// in `world`.
+        ///
+        /// Since 1.16 as a [`sender::PROGRAM`], [`Sender::answer`] its id: at the world spawn with the
+        /// program's own rights. Each call that answers [`status::OK`] gives the program one `DONE`,
+        /// perhaps before it returns, also when the line did not parse; it waits for held answers
+        /// and for what goes on in other worlds, at most 5 seconds. Until it is delivered the next call of
+        /// the plugin that opened the sender answers [`status::LIMIT`]. Another plugin may run
+        /// lines for the program while a line of it runs, as part of that line: they have no `DONE`
+        /// of their own. [`status::NOT_FOUND`] for a closed sender and, for another plugin, when no line
+        /// runs. The log names the plugin, the program and the line.
         fn run(ctx: Ctx, world: WorldHandle, sender: In<Sender>, line: Str) -> CommandResult [write(world)];
         /// (1.2) The top-level commands of the server's command tree (Vanilla's, the
         /// server's and the plugins' added so far) in registration order, with the permission
@@ -392,7 +560,8 @@ interface! {
         /// [`status::NOT_FOUND`] for a player who is offline.
         fn grant(plugin: PluginId, player: Uuid, node: Str, value: Bool, ticks: u32) -> u64 [global];
         /// Since 1.4. Ends a grant of the plugin (the player gets its command tree again and
-        /// `PERMISSIONS_CHANGED` fires); [`status::NOT_FOUND`] for one that ended already.
+        /// `PERMISSIONS_CHANGED` fires); [`status::NOT_FOUND`] for one that ended already. One of
+        /// [`Commands::grant_many`] ends as a whole, with one tree and one event.
         fn revoke(plugin: PluginId, grant: u64) [global];
         /// Since 1.4. Removes a top-level command the plugin added (a server command it
         /// replaced comes back under its name); every player gets its command tree again.
@@ -410,6 +579,121 @@ interface! {
         /// Since 1.5. The ids of the command storage that hold a compound
         /// (`CommandStorage.keys`).
         fn storage_keys(plugin: PluginId) -> Each<Str> [global];
+        /// Since 1.9. Appends `text` to the answer ([`Sender::answer`]) of the remote command
+        /// that runs there now, from any thread. End each message with a line break; colours
+        /// are `§` codes, which RCON clients get as they are. [`status::NOT_FOUND`] once the
+        /// answer went out: such output is lost, as on Paper, unless the same connection runs
+        /// its next command by then. It never reaches another client.
+        /// [`status::LIMIT`] when the answer is longer than 1 MiB. Since 1.16 also for a program's
+        /// sender: `text` is one message for it, `LATE` once the line's `DONE` went out.
+        fn answer(plugin: PluginId, answer: u64, text: Str) [global];
+        /// Since 1.9. Lets the answer of the remote command that runs there now wait until
+        /// [`Commands::release_answer`], for a command that continues after its callback (in a
+        /// later tick); writes the hold's handle. No tick waits, only the remote client, and at
+        /// most 5 seconds: then the answer goes out as it is. A disabled plugin's holds end.
+        /// [`status::NOT_FOUND`] when no command runs there, [`status::LIMIT`] when the plugin
+        /// holds the answer 16 times.
+        fn hold_answer(plugin: PluginId, answer: u64) -> u64 [global];
+        /// Since 1.9. Ends a hold of the plugin; [`status::NOT_FOUND`] for one that ended
+        /// already.
+        fn release_answer(plugin: PluginId, hold: u64) [global];
+        /// Since 1.10. Whether a permission node was allowed or denied to a player on purpose:
+        /// `ALLOW`, `DENY` or `UNDEFINED` of [`permission`], from the same grants and permission
+        /// provider as `has_permission`, on the same threads. A value the provider finds through
+        /// a wildcard, a group or a parent node counts as set. `UNDEFINED`: nobody set the
+        /// node, `has_permission` answers by a default. What an operator may do by being one and
+        /// the defaults of nodes (`register_permission`, `plugin.yml`) never count as set. The
+        /// provider answers for players who are offline as it does in `has_permission`; one that
+        /// cannot tell is `UNDEFINED` here too ([`Commands::permission_states`] tells the two
+        /// apart). [`status::ERROR`] when the provider fails (then `has_permission` denies): do not
+        /// take that as `UNDEFINED`. An Open Bukkit Layer built before 1.10 reports the defaults of
+        /// registered Bukkit permissions as set.
+        fn permission_state(plugin: PluginId, player: Uuid, node: Str) -> u32 [host];
+        /// Since 1.11. The top-level names of the plugin's own commands that somebody else has,
+        /// in the order they were added; none when it got them all. In `load` it knows the
+        /// server's commands and those of the plugins loaded before, later every plugin's: ask
+        /// again in `enable`. A command added a moment ago counts already. A name that becomes
+        /// free goes to the first plugin that waits for it.
+        fn taken_commands(plugin: PluginId) -> Each<TakenCommand> [host];
+        /// Since 1.12. The permission provider says that its answers may have changed, for one
+        /// player or (none) for everybody, e.g. after a group changed. Call it after the change,
+        /// from any thread. The announcements up to the next tick count as one: each player
+        /// concerned gets one `PERMISSIONS_CHANGED` with an empty node and, with `commands`
+        /// non-zero in any of them, its command tree once (many players over several ticks).
+        /// Without `commands` the plugin sends the trees itself ([`Commands::update`]).
+        /// Nothing happens for a player who is offline. [`status::DENIED`] for a plugin that is
+        /// not the registered permission provider.
+        fn permissions_changed(plugin: PluginId, player: Opt<Uuid>, commands: Bool) [host];
+        /// Since 1.14. [`Commands::grant`] for 1 to 4096 nodes at once, all with the same `value`
+        /// and `ticks`: the player gets its command tree once and `PERMISSIONS_CHANGED` fires
+        /// once. Writes one handle for the whole list, which ends as one grant does (revoked, run
+        /// out, the player left, the plugin disabled), all its nodes together and again with one
+        /// tree and one event. A node listed twice counts once; a list of one node is the same as
+        /// [`Commands::grant`]. The event of several nodes has the change `ANNOUNCED` with an empty
+        /// node, which says that any node may have changed, and since `soulshale.events` 1.83 names
+        /// them in `nodes`. All or nothing: every node is checked before the first is granted.
+        /// [`status::INVALID`] for an empty list, one that is too long and a node that is empty,
+        /// longer than 256 bytes or not UTF-8; [`status::NOT_FOUND`] for a player who is offline.
+        /// For a plugin in a sandbox [`status::DENIED`] when a node belongs to somebody else and
+        /// [`status::LIMIT`] when it would have more than 1024 granted nodes for the
+        /// player.
+        fn grant_many(plugin: PluginId, player: Uuid, nodes: Items<Str>, value: Bool, ticks: u32) -> u64 [global];
+        /// Since 1.15. [`Commands::permission_state`] for 1 to 4096 nodes at once, on the same
+        /// threads: writes the answer of `nodes[i]` to `out[i]`. With
+        /// [`permission_flag::WITHOUT_OWN_GRANTS`] in `flags` the calling plugin's own grants are
+        /// left out: the newest grant of another plugin answers, else the permission provider.
+        /// With [`permission_flag::KNOWN`] (since 1.19) a node of which the provider cannot tell
+        /// whether somebody set it is `UNKNOWN`; without a provider it is `UNDEFINED`.
+        /// Own are the grants of the plugin that calls, also when another plugin hosts it in a
+        /// sandbox; those of its host are not. All or nothing, `out` is written only when the call
+        /// succeeds: [`status::ERROR`] when the provider fails for one node (do not take that as
+        /// `UNDEFINED`), [`status::INVALID_ARGUMENT`] for an empty list, one that is too long, a
+        /// node that is empty, longer than 256 bytes or not UTF-8, an `out` of another length and
+        /// unknown flags. The provider is asked once for each node no grant answers.
+        fn permission_states(plugin: PluginId, player: Uuid, nodes: Items<Str>, flags: u32, out: ItemsMut<u32>) [host];
+        /// Since 1.16. Opens a sender for a program the plugin runs commands for: an agent, a web
+        /// panel, a chat bridge. It runs them with [`Commands::run`] as [`sender::PROGRAM`], under
+        /// its own name, with its own rights and output, never as the console. Writes its id, which
+        /// is never used again. From `enable` on until `disable`, from any thread.
+        ///
+        /// `permission` answers for every node, then the node's default and `level` do, as for a
+        /// player of that level. Commands of plugins need [`command_flag::PROGRAMS`] and `ALLOW`
+        /// for `soulshale.program.<top-level name>` besides their own nodes: `UNDEFINED` is not
+        /// enough. As for players, the lines of a function are not checked again. Commands in
+        /// `commands.blocked` and what only the console may change are refused, and so are
+        /// scheduled tasks that run a command, which would run as the console.
+        ///
+        /// [`status::INVALID_ARGUMENT`] for a level above 4 and an invalid name,
+        /// [`status::LIMIT`] for more than 256 open senders of the plugin,
+        /// [`status::WRONG_PHASE`] before `enable` and from `disable` on, [`status::DENIED`] for
+        /// a plugin in a sandbox. Whenever it fails, `user` stays the caller's.
+        fn open_sender(plugin: PluginId, spec: In<ProgramSender>) -> u64 [host];
+        /// Since 1.16. Closes a sender of the plugin and never waits. A line that still waits does not run
+        /// (`NOT_RUN`), one that runs goes on without output or rights (`UNFINISHED`); then
+        /// `CLOSED` is the last call of `output`, once no call of `permission` runs any more.
+        /// The server closes the senders itself before the plugin's `disable`: no call comes
+        /// after that. A plugin that crashed gets no more calls, no `CLOSED` either. [`status::NOT_FOUND`] for one that is closed or another plugin's.
+        fn close_sender(plugin: PluginId, sender: u64) [host];
+        /// Since 1.16. A program's name. Other plugins than the one that opened the sender may
+        /// ask while a line of it runs, else [`status::NOT_FOUND`].
+        fn sender_name(plugin: PluginId, sender: u64) -> Str [host];
+        /// Since 1.16. Whether a program has a permission node (0 or 1): its plugin's answer, else the
+        /// node's default, as [`Commands::has_permission`] for a player. A failed answer and a sender that
+        /// closes meanwhile deny. For whom as [`Commands::sender_name`].
+        fn sender_has_permission(plugin: PluginId, sender: u64, node: Str) -> Bool [host];
+        /// Since 1.18. Whom `text` selects for the running command, as a declared argument of `kind`
+        /// ([`arg::PLAYERS`] or [`arg::ENTITIES`]) in its place would: one name, UUID or selector such
+        /// as `@a[distance=..5]`, seen from who and where the command runs as, with what
+        /// `execute` changed. For a command that takes its line as text. Only in the callback of a
+        /// command ([`CommandSpec::execute`]) with its own `ctx`, else [`status::WRONG_PHASE`].
+        ///
+        /// Nobody found is no error: the list is empty. It has the players of all worlds, those
+        /// hidden from the sender too (`players.can_see` tells), and entities of other worlds only
+        /// where the command has these at hand. [`status::DENIED`] for a selector when the sender
+        /// may not use them, [`status::INVALID_ARGUMENT`] for another kind and for a text that does
+        /// not parse, goes on after the first entry or is longer than a command line may be;
+        /// `last_error` has the reason.
+        fn select(ctx: Ctx, kind: u32, text: Str) -> Each<Uuid> [host];
     }
 }
 

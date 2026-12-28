@@ -64,11 +64,8 @@ pub fn custom_server_ai_step(t: &mut Tick<'_, '_>) {
     let offset = f64::from(st(t.mob_ref()).allowed_height_offset);
     if o.eye_y > t.eye_y() + offset && goals::can_attack(t, target) {
         let v = t.velocity();
-        t.set_velocity(Vec3::new(
-            v.x,
-            v.y + (f64::from(0.3_f32) - v.y) * f64::from(0.3_f32),
-            v.z,
-        ));
+        let up = (f64::from(0.3_f32) - v.y) * f64::from(0.3_f32);
+        t.set_velocity(v + Vec3::new(0.0, up, 0.0));
     }
 }
 

@@ -2,11 +2,13 @@
 //! retry hold record bytes in memory. Encoding workers never do file I/O.
 use super::{
     Arc, AtomicUsize, Blob, ChunkPos, FxHashMap, Journal, Key, Mutex, Ordering, Path, RecordMeta,
-    RegionStore, StoreOp, StoreResult, Stream, WorldFormat, blocking, invalid, io, lock, record,
+    RegionStore, StoreOp, StoreResult, Stream, Token, WorldFormat, blocking, invalid, io, lock,
+    record,
 };
 use crate::writer::FileWriter;
-use soulshale_chunk::store::{CompletionTarget, Token};
+use soulshale_chunk::store::CompletionTarget;
 use soulshale_platform::thread::Inbox;
+use std::collections::hash_map::Entry;
 use std::sync::MutexGuard;
 
 type Slot = (Stream, ChunkPos);
@@ -17,14 +19,21 @@ enum Version {
     Written(Blob),
 }
 
+/// A record whose newest version is not in its region file yet.
+struct Staged {
+    newest: Version,
+    /// The oldest batch with a version that is not in the file, nor a newer one instead.
+    since: Token,
+}
+
 pub(crate) struct Stage {
     pub(super) store: RegionStore,
     dir: Arc<Path>,
     pub(super) dimension: String,
-    index: Mutex<FxHashMap<Slot, Version>>,
+    index: Mutex<FxHashMap<Slot, Staged>>,
     /// New versions, oldest last. The encoders queue them at the idle priority, so they never
     /// take `index`: a tick reading through it would wait for one preempted there.
-    queued: Inbox<(Slot, Arc<Value>)>,
+    queued: Inbox<(Slot, Token, Arc<Value>)>,
     bytes: AtomicUsize,
 }
 
@@ -67,6 +76,32 @@ impl Staging {
         self.stage.bytes.load(Ordering::Relaxed)
     }
 
+    /// Whether the newest version of a record here is its deletion.
+    pub fn deleted(&self, stream: Stream, pos: ChunkPos) -> bool {
+        let mut displaced = Vec::new();
+        let map = self.stage.index(&mut displaced);
+        let deleted = match map.get(&(stream, pos)).map(|staged| &staged.newest) {
+            Some(Version::Queued(value)) => value.is_none(),
+            Some(Version::Written(blob)) => blob.len == 0,
+            None => false,
+        };
+        drop(map);
+        deleted
+    }
+
+    /// The oldest batch with a record of the chunk that is not in its region file yet
+    /// ([`soulshale_chunk::store::ChunkStore::unsaved_since`]).
+    pub fn unsaved_since(&self, pos: ChunkPos) -> Option<Token> {
+        let mut displaced = Vec::new();
+        let map = self.stage.index(&mut displaced);
+        let since = Stream::ALL
+            .into_iter()
+            .filter_map(|stream| map.get(&(stream, pos)).map(|staged| staged.since))
+            .min();
+        drop(map);
+        since
+    }
+
     pub fn submit(
         &self,
         op: &StoreOp,
@@ -84,7 +119,7 @@ impl Staging {
                 let mut displaced = Vec::new();
                 let map = self.stage.index(&mut displaced);
                 let meta_only = matches!(op, StoreOp::Meta(_));
-                let result = match map.get(&slot) {
+                let result = match map.get(&slot).map(|staged| &staged.newest) {
                     None => return false,
                     Some(Version::Queued(v)) => match &**v {
                         None => StoreResult::Missing,
@@ -121,7 +156,7 @@ impl Staging {
         let journal = self.journal.clone();
         let to = to.clone();
         stage.bytes.fetch_add(size, Ordering::Relaxed);
-        stage.queued.push((slot, value.clone()));
+        stage.queued.push((slot, token, value.clone()));
         self.writer.submit_record(move || {
             let tag = format!(
                 "journal:{}:{:?}:{}:{}",
@@ -137,11 +172,13 @@ impl Staging {
                     .as_ref()
                     .map_or((RecordMeta::default(), &[][..]), |(m, b)| (*m, &b[..]));
                 let key = Key::Region(owner.dir.clone(), format, slot.0, slot.1);
-                let blob = journal.put(key, meta, bytes, Some(&owner))?;
+                let blob = journal.put(key, meta, bytes, Some((&owner, token)))?;
                 let mut displaced = Vec::new();
                 let mut pending = owner.index(&mut displaced);
-                if matches!(pending.get(&slot),Some(Version::Queued(p)) if Arc::ptr_eq(p,&value)) {
-                    displaced.extend(pending.insert(slot, Version::Written(blob)));
+                if let Some(Staged { newest, .. }) = pending.get_mut(&slot)
+                    && matches!(newest, Version::Queued(p) if Arc::ptr_eq(p, &value))
+                {
+                    displaced.push(std::mem::replace(newest, Version::Written(blob)));
                 }
                 drop(pending);
                 Ok(())
@@ -166,21 +203,42 @@ impl Staging {
 impl Stage {
     /// The index with every queued version. Replaced versions go to `displaced`, which the
     /// caller drops after the lock: the last handle of a retired log closes the file.
-    fn index(&self, displaced: &mut Vec<Version>) -> MutexGuard<'_, FxHashMap<Slot, Version>> {
+    fn index(&self, displaced: &mut Vec<Version>) -> MutexGuard<'_, FxHashMap<Slot, Staged>> {
         let mut map = lock(&self.index);
         let mut fresh = Vec::new();
         self.queued.drain(|v| fresh.push(v));
-        for (slot, value) in fresh.into_iter().rev() {
-            displaced.extend(map.insert(slot, Version::Queued(value)));
+        for (slot, token, value) in fresh.into_iter().rev() {
+            let newest = Version::Queued(value);
+            match map.entry(slot) {
+                Entry::Occupied(staged) => {
+                    let staged = staged.into_mut();
+                    staged.since = staged.since.min(token);
+                    displaced.push(std::mem::replace(&mut staged.newest, newest));
+                }
+                Entry::Vacant(free) => {
+                    free.insert(Staged {
+                        newest,
+                        since: token,
+                    });
+                }
+            }
         }
         map
     }
 
+    /// The version `installed` is in its region file.
     pub(super) fn forget(&self, key: Slot, installed: &Blob) {
         let mut displaced = Vec::new();
         let mut map = self.index(&mut displaced);
-        if matches!(map.get(&key),Some(Version::Written(b)) if b.same(installed)) {
-            displaced.extend(map.remove(&key));
+        if let Entry::Occupied(mut staged) = map.entry(key) {
+            if matches!(&staged.get().newest, Version::Written(b) if b.same(installed)) {
+                displaced.push(staged.remove().newest);
+            } else {
+                // What is left was submitted after it.
+                let next = Token(installed.token.0.saturating_add(1));
+                let staged = staged.get_mut();
+                staged.since = staged.since.max(next);
+            }
         }
         drop(map);
     }
@@ -189,10 +247,10 @@ impl Stage {
     pub(super) fn rehome(&self, key: Slot, blob: &Blob) {
         let mut displaced = Vec::new();
         let mut map = self.index(&mut displaced);
-        if let Some(version) = map.get_mut(&key)
-            && matches!(version, Version::Written(b) if b.same(blob))
+        if let Some(Staged { newest, .. }) = map.get_mut(&key)
+            && matches!(newest, Version::Written(b) if b.same(blob))
         {
-            displaced.push(std::mem::replace(version, Version::Written(blob.clone())));
+            displaced.push(std::mem::replace(newest, Version::Written(blob.clone())));
         }
         drop(map);
     }

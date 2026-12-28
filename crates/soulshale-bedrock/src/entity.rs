@@ -66,7 +66,7 @@ pub fn bedrock_name(java: &str) -> Option<String> {
 
 /// The Java entity type a client of `v` is shown for `java`: Bedrock releases before 1.26.70
 /// lack the frostbite, a zombie, and its ice balls.
-pub fn shown_type(java: &'static str, v: &crate::version::Version) -> &'static str {
+pub fn shown_type<'a>(java: &'a str, v: &crate::version::Version) -> &'a str {
     match java {
         "minecraft:frostbite" if v.before_26_70() => "minecraft:zombie",
         "minecraft:ice_ball" if v.before_26_70() => "minecraft:snowball",
@@ -107,6 +107,8 @@ pub struct Data {
     pub frame_item: Option<ItemStack>,
     /// The item rotation of an item frame (index 10, 0-7).
     pub frame_rotation: Option<i32>,
+    /// The Java 3D direction of an item frame (index 8).
+    pub frame_direction: Option<u8>,
     /// The `painting_variant` id of a painting (index 9).
     pub painting: Option<i32>,
     /// The text of a text display (index 23), plain.
@@ -116,6 +118,8 @@ pub struct Data {
     pub height: Option<f32>,
     /// The client flags of an armor stand (index 15: small, arms, no base plate, marker).
     pub stand_flags: Option<u8>,
+    /// `DATA_AIR_SUPPLY_ID` (index 1), 0 to [`FULL_AIR`].
+    pub air: Option<i16>,
     /// `DATA_NO_GRAVITY` (index 5).
     pub no_gravity: Option<bool>,
     /// `DATA_POSE` (index 6), the `Pose` id.
@@ -197,6 +201,9 @@ pub const POSE_SWIMMING: u8 = 3;
 
 /// `Pose.SLEEPING`.
 pub const POSE_SLEEPING: u8 = 2;
+
+/// `Entity.getMaxAirSupply`.
+pub const FULL_AIR: i16 = 300;
 
 /// `Pose.FALL_FLYING`.
 pub const POSE_FALL_FLYING: u8 = 1;
@@ -351,6 +358,9 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 _ => seen(&mut d, i32::from(v)),
             }),
             serializer::INT => r.varint().map(|v| {
+                if index == 1 {
+                    d.air = i16::try_from(v.clamp(0, i32::from(FULL_AIR))).ok();
+                }
                 if index == 7 {
                     d.frozen = Some(v);
                 }
@@ -493,8 +503,13 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
             serializer::FIRST_VARIANT..=serializer::LAST_VARIANT
             | serializer::FIRST_STATE..=serializer::LAST_STATE
             | serializer::DYE_COLOR
-            | serializer::DIRECTION
             | serializer::OPTIONAL_BLOCK_STATE => r.varint().map(|v| seen(&mut d, v)),
+            serializer::DIRECTION => r.varint().map(|v| {
+                if index == 8 && is_frame {
+                    d.frame_direction = u8::try_from(v).ok().filter(|&v| v < 6);
+                }
+                seen(&mut d, v);
+            }),
             serializer::BLOCK_STATE | serializer::HUMANOID_ARM => r.varint().map(|_| ()),
             _ => break,
         };

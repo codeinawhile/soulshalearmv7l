@@ -289,8 +289,9 @@ fn change(
 ) -> Result<()> {
     let (id, seed) = boss(w, entity)?;
     let (bar, effects) =
-        w.0.boss_bar_mut(id, entity.to_u128(), seed)
-            .ok_or_else(|| Error::not_found("the entity has no boss bar"))?;
+        w.0.ports_mut()?
+            .boss_bar_mut(id, entity.to_u128(), seed)
+            .ok_or_else(|| Error::has_none("the entity has no boss bar"))?;
     f(bar, effects);
     Ok(())
 }
@@ -299,14 +300,20 @@ impl BossBarsRead for PluginWorld<'_> {
     fn entity_bar(&self, entity: AbiUuid, out: &mut dyn FnMut(&EntityBarInfo)) -> Result<()> {
         let (id, seed) = boss(self, entity)?;
         let made;
-        let bar = match (self.0.mobs().boss_bar(id, entity.to_u128()), seed) {
+        let fight = self.0.level().dragon_fight.get();
+        let dragon = fight.filter(|f| f.dragon_uuid == Some(entity.to_u128()));
+        let ticked = match dragon {
+            Some(fight) => Some(fight.bar()),
+            None => self.0.ports()?.mobs().boss_bar(id),
+        };
+        let bar = match (ticked, seed) {
             (Some(bar), _) => bar,
             (None, Some(seed)) => {
                 let mut cx = soulshale_game::mob::MobContext::default();
                 made = soulshale_game::mob::plugin_bar(&mut cx, id, seed).clone();
                 &made
             }
-            (None, None) => return Err(Error::not_found("the entity has no boss bar")),
+            (None, None) => return Err(Error::has_none("the entity has no boss bar")),
         };
         let ents = self.0.entities();
         let players: Vec<AbiUuid> = bar

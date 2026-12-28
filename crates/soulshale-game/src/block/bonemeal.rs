@@ -25,13 +25,15 @@ use soulshale_data::block::values::{BambooLeaves, DoubleBlockHalf};
 use soulshale_data::block::{BlockId, BlockKind, BlockState, flags, ids};
 use soulshale_data::names;
 
+use super::growing::{self, Grow, GrowthCause};
 use super::{block_tags, growth};
 use crate::item::ItemStack;
 use crate::state::level::Level;
 use crate::update;
 
-/// `BoneMealItem.growCrop`: bone meal on the block at `pos`. Takes one bone meal and returns
-/// `true` if the block is a valid target (whether or not it grew).
+/// `BoneMealItem.growCrop` without plugins (farmer villagers): bone meal on the block at `pos`.
+/// Takes one bone meal and returns `true` if the block is a valid target (whether or not it
+/// grew).
 pub fn grow_crop(level: &mut Level, pos: BlockPos, stack: &mut ItemStack) -> bool {
     let state = level.block(pos);
     if !is_valid_target(level, pos, state) {
@@ -44,31 +46,74 @@ pub fn grow_crop(level: &mut Level, pos: BlockPos, stack: &mut ItemStack) -> boo
     true
 }
 
-/// [`grow_crop`] by a player or (`player` 0) a dispenser, which plugins may cancel
-/// (`BLOCK_FERTILIZE`; Bukkit's `BlockFertilizeEvent`): a cancelled use takes no bone meal and
-/// returns `false`. Trees and huge plants it grows name the player (`STRUCTURE_GROW`).
-pub fn fertilize(level: &mut Level, pos: BlockPos, stack: &mut ItemStack, player: u128) -> bool {
+/// What bone meal used by a player, a dispenser or a plugin did ([`fertilize`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fertilized {
+    /// There is nothing it works on.
+    No,
+    /// It was used on the block or in the water at this position, whether or not it grew. One
+    /// bone meal is gone.
+    At(BlockPos),
+    /// A plugin cancelled its use at this position: nothing grows. The stack still has the bone
+    /// meal.
+    Cancelled(BlockPos),
+}
+
+/// Bone meal on the block at `pos` (`growCrop`), else in the water next to the clicked `face` of
+/// it if that is sturdy; without a face (a dispenser), in the water at `pos` (`growWaterPlant`).
+/// Plugins may cancel both before (`BLOCK_FERTILIZE`) and when the blocks are known, where they
+/// may also take single ones out (`GROWTH_BLOCKS`), both at `pos`. Trees and huge plants name
+/// the player (`STRUCTURE_GROW`).
+pub fn fertilize(
+    level: &mut Level,
+    pos: BlockPos,
+    face: Option<Direction>,
+    stack: &mut ItemStack,
+    by: GrowthCause,
+) -> Fertilized {
     let state = level.block(pos);
-    if !is_valid_target(level, pos, state) {
-        return false;
-    }
-    if let Some(hooks) = level.hooks_for(crate::hooks::EventKind::BlockFertilize) {
-        let mut ev = crate::hooks::Event {
-            player,
-            pos,
-            state: Some(state),
-            ..crate::hooks::Event::new(crate::hooks::EventKind::BlockFertilize)
+    let water = if is_valid_target(level, pos, state) {
+        None
+    } else {
+        let water = match face {
+            Some(face) if !super::is_face_sturdy(state, face) => return Fertilized::No,
+            Some(face) => pos.relative(face),
+            None => pos,
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
-        if ev.cancelled {
-            return false;
+        if !is_full_water(level, water) {
+            return Fertilized::No;
+        }
+        Some(water)
+    };
+    let at = water.unwrap_or(pos);
+    let player = by.player();
+    let kind = crate::hooks::EventKind::BlockFertilize;
+    if !super::hook_events::passes(level, kind, |base| crate::hooks::Event {
+        player,
+        pos,
+        state: Some(state),
+        ..base
+    }) {
+        return Fertilized::Cancelled(at);
+    }
+    if water.is_some() || is_success(level, state) {
+        if growing::watched(level) {
+            let what = growing::What { pos, state, by };
+            let grown = growing::ask(level, &what, |plan| match water {
+                Some(water) => grow_water_plant(plan, water, face),
+                None => perform(plan, pos, state, player),
+            });
+            if grown.is_none() {
+                return Fertilized::Cancelled(at);
+            }
+        } else if let Some(water) = water {
+            grow_water_plant(level, water, face);
+        } else {
+            perform(level, pos, state, player);
         }
     }
-    if is_success(level, state) {
-        perform(level, pos, state, player);
-    }
     stack.shrink(1);
-    true
+    Fertilized::At(at)
 }
 
 /// `BoneMealItem.applyBonemeal` for a plugin (Bukkit's `Block.applyBoneMeal`): bone meal on the
@@ -76,38 +121,18 @@ pub fn fertilize(level: &mut Level, pos: BlockPos, stack: &mut ItemStack, player
 /// (`BLOCK_FERTILIZE` names none). Whether it was used; then the growth particles show.
 pub fn apply(level: &mut Level, pos: BlockPos, face: Direction) -> bool {
     let mut stack = ItemStack::new(soulshale_data::item::ids::BONE_MEAL.0, 1);
-    let relative = pos.relative(face);
-    let at = if fertilize(level, pos, &mut stack, 0) {
-        pos
-    } else if super::is_face_sturdy(level.block(pos), face)
-        && grow_water_plant_from(level, relative, Some(face), &mut stack)
-    {
-        relative
-    } else {
+    let used = fertilize(level, pos, Some(face), &mut stack, GrowthCause::Plugin);
+    let Fertilized::At(at) = used else {
         return false;
     };
     level.level_event(None, 1505, at, 15);
     true
 }
 
-/// `BoneMealItem.growWaterPlant` without a clicked face: bone meal in a water source grows
-/// seagrass (and corals in warm oceans) around it. Takes one bone meal and returns `true` if
-/// `pos` is a full water block.
-pub fn grow_water_plant(level: &mut Level, pos: BlockPos, stack: &mut ItemStack) -> bool {
-    grow_water_plant_from(level, pos, None, stack)
-}
-
-/// `BoneMealItem.growWaterPlant` with the clicked face of a player's use: the first attempt
-/// against a horizontal face in a warm ocean grows a wall coral on it.
-pub fn grow_water_plant_from(
-    level: &mut Level,
-    pos: BlockPos,
-    clicked_face: Option<Direction>,
-    stack: &mut ItemStack,
-) -> bool {
-    if !is_full_water(level, pos) {
-        return false;
-    }
+/// `BoneMealItem.growWaterPlant` in the full water block at `pos`: seagrass (and corals in warm
+/// oceans) grows around it. The first attempt against a clicked horizontal face in a warm ocean
+/// grows a wall coral on it.
+fn grow_water_plant<L: Grow>(level: &mut L, pos: BlockPos, clicked_face: Option<Direction>) {
     'attempts: for j in 0..128 {
         let mut test = pos;
         let mut grow = ids::SEAGRASS.default_state();
@@ -121,7 +146,7 @@ pub fn grow_water_plant_from(
                 continue 'attempts;
             }
         }
-        if produces_corals(level, test) {
+        if produces_corals(level.base(), test) {
             let horizontal = clicked_face
                 .filter(|f| !matches!(f, Direction::Up | Direction::Down))
                 .filter(|_| j == 0);
@@ -158,19 +183,17 @@ pub fn grow_water_plant_from(
             if current.is(ids::WATER) && is_full_water(level, test) {
                 level.set_block_and_update(test, grow);
             } else if current.is(ids::SEAGRASS)
-                && is_valid_target(level, test, current)
+                && level.block(test.above()).is(ids::WATER)
                 && level.random().next_int_bounded(10) == 0
             {
                 perform(level, test, current, 0);
             }
         }
     }
-    stack.shrink(1);
-    true
 }
 
 /// `level.getBlockState(pos).is(Blocks.WATER) && level.getFluidState(pos).isFull()`.
-fn is_full_water(level: &Level, pos: BlockPos) -> bool {
+fn is_full_water(level: &impl Grow, pos: BlockPos) -> bool {
     let state = level.block(pos);
     state.is(ids::WATER) && state.fluid_state().info().amount == 8
 }
@@ -208,12 +231,12 @@ fn kind(state: BlockState) -> BlockKind {
 }
 
 /// `isInsideBuildHeight(pos)`.
-fn in_height(level: &Level, pos: BlockPos) -> bool {
-    level.in_height(pos.y)
+fn in_height(level: &impl Grow, pos: BlockPos) -> bool {
+    Grow::in_height(level, pos)
 }
 
 /// `isEmptyBlock(pos)`.
-fn is_empty(level: &Level, pos: BlockPos) -> bool {
+fn is_empty(level: &impl Grow, pos: BlockPos) -> bool {
     level.block(pos).is_air()
 }
 
@@ -273,12 +296,7 @@ pub fn is_valid_target(level: &mut Level, pos: BlockPos, state: BlockState) -> b
             can_grow_into(head, level.block(growth_pos)) && in_height(level, growth_pos)
         }
         K::CaveVinesBlock | K::CaveVinesPlantBlock => !state.flag(BERRIES),
-        K::TallGrassBlock => {
-            let grown = tall_grass_grown(state.block()).default_state();
-            level.can_survive(grown, pos)
-                && is_empty(level, pos.above())
-                && in_height(level, pos.above())
-        }
+        K::TallGrassBlock => tall_grass_can_grow(level, pos, state),
         K::SeagrassBlock => level.block(pos.above()).is(ids::WATER),
         K::TallFlowerBlock | K::FlowerBedBlock | K::SmallDripleafBlock | K::ShortDryGrassBlock => {
             true
@@ -418,7 +436,7 @@ fn lichen_can_spread_in_any_direction(
 }
 
 /// `Direction.allShuffled(random)` (`Util.shuffle`).
-fn shuffled_directions(level: &mut Level) -> [Direction; 6] {
+fn shuffled_directions<L: Grow>(level: &mut L) -> [Direction; 6] {
     let mut d = Direction::ALL;
     for i in (2..=d.len()).rev() {
         let j = level.random().next_int_bounded(i as i32) as usize;
@@ -427,10 +445,15 @@ fn shuffled_directions(level: &mut Level) -> [Direction; 6] {
     d
 }
 
-/// `spreadToFace` with `placeBlock` (`getStateForPlacement`, `setBlock(pos, state, 2)`).
-fn lichen_spread_to_face(level: &mut Level, (pos, face): (BlockPos, Direction)) -> bool {
+/// `spreadToFace` from the lichen at `source` with `placeBlock` (`getStateForPlacement`,
+/// `setBlock(pos, state, 2)`).
+fn lichen_spread_to_face<L: Grow>(
+    level: &mut L,
+    source: BlockPos,
+    (pos, face): (BlockPos, Direction),
+) -> bool {
     let old = level.block(pos);
-    if !lichen_valid_for_placement(level, old, pos, face) {
+    if !lichen_valid_for_placement(level.base(), old, pos, face) {
         return false;
     }
     let base = if old.is(ids::GLOW_LICHEN) {
@@ -441,19 +464,19 @@ fn lichen_spread_to_face(level: &mut Level, (pos, face): (BlockPos, Direction)) 
         ids::GLOW_LICHEN.default_state()
     };
     let state = base.set(direction_property(face), true);
-    level.set_block(pos, state, update::CLIENTS)
+    level.spread(source, pos, state, update::CLIENTS)
 }
 
 /// `spreadFromRandomFaceTowardRandomDirection`: the faces the lichen has in random order,
 /// each toward the directions in random order, until one spreads.
-fn perform_lichen(level: &mut Level, pos: BlockPos, state: BlockState) {
+fn perform_lichen<L: Grow>(level: &mut L, pos: BlockPos, state: BlockState) {
     for face in shuffled_directions(level) {
         if !super::sculk_catalyst::has_face(state, face) {
             continue;
         }
         for spread in shuffled_directions(level) {
-            if let Some(target) = lichen_spread_pos(level, state, pos, face, spread)
-                && lichen_spread_to_face(level, target)
+            if let Some(target) = lichen_spread_pos(level.base(), state, pos, face, spread)
+                && lichen_spread_to_face(level, pos, target)
             {
                 return;
             }
@@ -480,7 +503,7 @@ fn is_success(level: &mut Level, state: BlockState) -> bool {
 
 /// `performBonemeal(level, random, pos, state, INTERACTION)`; `player` (0 for none) used the
 /// bone meal.
-fn perform(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
+fn perform<L: Grow>(level: &mut L, pos: BlockPos, state: BlockState, player: u128) {
     use BlockKind as K;
     let block = state.block();
     let age = state.get(AGE).unwrap_or(0);
@@ -491,21 +514,24 @@ fn perform(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
                 increase /= 3;
             }
             let age = (age + increase).min(growth::crop_max_age(block));
-            level.set_block(pos, growth::crop_state_for_age(block, age), update::CLIENTS);
+            level.grow(pos, growth::crop_state_for_age(block, age), update::CLIENTS);
         }
         K::TorchflowerCropBlock => {
             let age = (age + 1).min(growth::crop_max_age(block));
-            level.set_block(pos, growth::crop_state_for_age(block, age), update::CLIENTS);
+            level.grow(pos, growth::crop_state_for_age(block, age), update::CLIENTS);
         }
         K::StemBlock => {
             let age = (age + soulshale_base::random::mth_next_int(level.random(), 2, 5)).min(7);
             let grown = state.set(AGE, age);
-            level.set_block(pos, grown, update::CLIENTS);
+            level.grow(pos, grown, update::CLIENTS);
             if age == 7 {
                 growth::stem_random_tick(level, grown, pos);
             }
         }
-        K::CocoaBlock | K::ShelfMushroomBlock => {
+        K::CocoaBlock => {
+            level.grow(pos, state.set(AGE, age + 1), update::CLIENTS);
+        }
+        K::ShelfMushroomBlock => {
             level.set_block(pos, state.set(AGE, age + 1), update::CLIENTS);
         }
         K::SweetBerryBushBlock => {
@@ -525,12 +551,15 @@ fn perform(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
             super::tree::grow_tree_by(level, pos, state, player);
         }
         K::PitcherCropBlock => {
-            if let Some((lower_pos, lower)) = pitcher_lower(level, pos, state) {
+            if let Some((lower_pos, lower)) = pitcher_lower(level.base(), pos, state) {
                 let new_age = (lower.get(AGE).unwrap_or(0) + 1).min(4);
-                if pitcher_can_grow(level, lower_pos, lower, new_age) {
+                if pitcher_can_grow(level.base(), lower_pos, lower, new_age) {
                     let grown = lower.set(AGE, new_age);
-                    level.set_block(lower_pos, grown, update::CLIENTS);
-                    if pitcher_is_double(new_age) {
+                    let grows = level.may_grow(lower_pos, grown);
+                    if grows {
+                        level.set_block(lower_pos, grown, update::CLIENTS);
+                    }
+                    if grows && pitcher_is_double(new_age) {
                         level.set_block_and_update(
                             lower_pos.above(),
                             grown.set(DOUBLE_BLOCK_HALF, DoubleBlockHalf::Upper),
@@ -541,10 +570,8 @@ fn perform(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
         }
         K::BambooStalkBlock => perform_bamboo(level, pos),
         K::BambooSaplingBlock => {
-            level.set_block_and_update(
-                pos.above(),
-                ids::BAMBOO.default_state().set(LEAVES, BambooLeaves::Small),
-            );
+            let stalk = ids::BAMBOO.default_state().set(LEAVES, BambooLeaves::Small);
+            level.spread(pos, pos.above(), stalk, update::ALL);
         }
         K::KelpBlock | K::WeepingVinesBlock | K::TwistingVinesBlock => {
             grow_plant_head(level, pos, state);
@@ -576,14 +603,14 @@ fn perform(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
             );
         }
         K::TallFlowerBlock => {
-            super::drops::pop_resource(level, pos, item_of(block));
+            level.pop_resource(pos, item_of(block));
         }
         K::FlowerBedBlock => {
             let amount = state.get(FLOWER_AMOUNT).unwrap_or(4);
             if amount < 4 {
                 level.set_block(pos, state.set(FLOWER_AMOUNT, amount + 1), update::CLIENTS);
             } else {
-                super::drops::pop_resource(level, pos, item_of(block));
+                level.pop_resource(pos, item_of(block));
             }
         }
         K::BigDripleafBlock => {
@@ -610,7 +637,7 @@ fn perform(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
 }
 
 /// `perform` for dripleaves, moss, bushes, dry grass, nylium, fungi, mushrooms and lichen.
-fn perform_more(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
+fn perform_more<L: Grow>(level: &mut L, pos: BlockPos, state: BlockState, player: u128) {
     use BlockKind as K;
     let block = state.block();
     match kind(state) {
@@ -650,7 +677,8 @@ fn perform_more(level: &mut Level, pos: BlockPos, state: BlockState, player: u12
             }
         }
         K::RootedDirtBlock => {
-            level.set_block_and_update(pos.below(), ids::HANGING_ROOTS.default_state());
+            let roots = ids::HANGING_ROOTS.default_state();
+            level.spread(pos, pos.below(), roots, update::ALL);
         }
         K::MangroveLeavesBlock => {
             let propagule = ids::MANGROVE_PROPAGULE
@@ -661,12 +689,12 @@ fn perform_more(level: &mut Level, pos: BlockPos, state: BlockState, player: u12
         }
         K::SeaPickleBlock => perform_sea_pickle(level, pos, state),
         K::MossyCarpetBlock => {
-            if let Some(topper) = mossy_topper(level, pos, state) {
+            if let Some(topper) = mossy_topper(level.base(), pos, state) {
                 level.set_block_and_update(pos.above(), topper);
             }
         }
         K::NetherrackBlock => {
-            let nylium = match nylium_around(level, pos) {
+            let nylium = match nylium_around(level.base(), pos) {
                 (true, true) => {
                     if level.random().next_boolean() {
                         Some(ids::WARPED_NYLIUM)
@@ -689,17 +717,20 @@ fn perform_more(level: &mut Level, pos: BlockPos, state: BlockState, player: u12
             } else {
                 names::worldgen::feature::WARPED_FUNGUS_PLANTED
             };
-            if super::tree::structure_may_grow(level, pos, state, player) {
+            if super::tree::structure_may_grow(level.base(), pos, state, player) {
+                level.grows(name);
                 super::tree::place_named(level, name, pos);
             }
         }
         K::MushroomBlock => {
             // `growMushroom`: the mushroom goes, and comes back if the feature fails.
             if let Some((name, _)) = mushroom_feature(block)
-                && level.tree_features().is_some()
-                && super::tree::structure_may_grow(level, pos, state, player)
+                && level.base().tree_features().is_some()
+                && super::tree::structure_may_grow(level.base(), pos, state, player)
             {
-                level.remove_block(pos, false);
+                level.grows(name);
+                let fluid = level.fluid(pos).block_state();
+                level.set_block_and_update(pos, fluid);
                 if super::tree::place_named(level, name, pos) != Some(true) {
                     level.set_block_and_update(pos, state);
                 }
@@ -731,7 +762,7 @@ fn perform_more(level: &mut Level, pos: BlockPos, state: BlockState, player: u12
 const QUIET: u32 = update::INVISIBLE | update::SKIP_BLOCK_ENTITY_SIDEEFFECTS;
 
 /// `SaplingBlock.advanceTree`: stage 0 becomes stage 1, then the tree grows.
-fn advance_tree(level: &mut Level, pos: BlockPos, state: BlockState, player: u128) {
+fn advance_tree<L: Grow>(level: &mut L, pos: BlockPos, state: BlockState, player: u128) {
     if state.get(STAGE) == Some(0) {
         level.set_block(pos, state.set(STAGE, 1), QUIET);
     } else {
@@ -756,7 +787,7 @@ fn is_water_source_state(state: BlockState) -> bool {
 }
 
 /// `fluidState.isSourceOfType(Fluids.WATER)`.
-fn is_water_source(level: &Level, pos: BlockPos) -> bool {
+fn is_water_source(level: &impl Grow, pos: BlockPos) -> bool {
     is_water_source_state(level.block(pos))
 }
 
@@ -799,7 +830,7 @@ fn can_see_sky(level: &Level, pos: BlockPos) -> bool {
 
 // --- Bamboo ----------------------------------------------------------------------------------
 
-fn bamboo_height_above(level: &Level, pos: BlockPos) -> i32 {
+fn bamboo_height_above(level: &impl Grow, pos: BlockPos) -> i32 {
     let mut height = 0;
     while height < 16 && level.block(pos.offset(0, height + 1, 0)).is(ids::BAMBOO) {
         height += 1;
@@ -807,7 +838,7 @@ fn bamboo_height_above(level: &Level, pos: BlockPos) -> i32 {
     height
 }
 
-fn bamboo_height_below(level: &Level, pos: BlockPos) -> i32 {
+fn bamboo_height_below(level: &impl Grow, pos: BlockPos) -> i32 {
     let mut height = 0;
     while height < 16 && level.block(pos.offset(0, -height - 1, 0)).is(ids::BAMBOO) {
         height += 1;
@@ -816,7 +847,7 @@ fn bamboo_height_below(level: &Level, pos: BlockPos) -> i32 {
 }
 
 /// `BambooStalkBlock.performBonemeal`.
-fn perform_bamboo(level: &mut Level, pos: BlockPos) {
+fn perform_bamboo<L: Grow>(level: &mut L, pos: BlockPos) {
     let above = bamboo_height_above(level, pos);
     let below = bamboo_height_below(level, pos);
     let count = 1 + level.random().next_int_bounded(2);
@@ -825,7 +856,9 @@ fn perform_bamboo(level: &mut Level, pos: BlockPos) {
         let top = pos.offset(0, above + grown, 0);
         let top_state = level.block(top);
         let growth_pos = top.above();
+        // Without a stalk there a plugin cancelled the first one.
         if total >= 16
+            || !top_state.is(ids::BAMBOO)
             || top_state.get(STAGE) == Some(1)
             || !is_empty(level, growth_pos)
             || !in_height(level, growth_pos)
@@ -836,24 +869,18 @@ fn perform_bamboo(level: &mut Level, pos: BlockPos) {
     }
 }
 
-/// `BambooStalkBlock.growBamboo`.
-fn grow_bamboo(level: &mut Level, state: BlockState, pos: BlockPos, height: i32) {
+/// `BambooStalkBlock.growBamboo`. When plugins cancel the new stalk, the leaves below stay too.
+pub(super) fn grow_bamboo<L: Grow>(level: &mut L, state: BlockState, pos: BlockPos, height: i32) {
     let below = level.block(pos.below());
     let two_below_pos = pos.offset(0, -2, 0);
     let two_below = level.block(two_below_pos);
-    let mut leaves = BambooLeaves::None;
-    if height >= 1 {
-        if !below.is(ids::BAMBOO) || below.get(LEAVES) == Some(BambooLeaves::None) {
-            leaves = BambooLeaves::Small;
-        } else {
-            leaves = BambooLeaves::Large;
-            if two_below.is(ids::BAMBOO) {
-                level.set_block_and_update(pos.below(), below.set(LEAVES, BambooLeaves::Small));
-                level
-                    .set_block_and_update(two_below_pos, two_below.set(LEAVES, BambooLeaves::None));
-            }
-        }
-    }
+    let leaves = if height < 1 {
+        BambooLeaves::None
+    } else if !below.is(ids::BAMBOO) || below.get(LEAVES) == Some(BambooLeaves::None) {
+        BambooLeaves::Small
+    } else {
+        BambooLeaves::Large
+    };
     let age = i32::from(!(state.get(AGE) != Some(1) && !two_below.is(ids::BAMBOO)));
     let stage = i32::from(!((height < 11 || level.random().next_float() >= 0.25) && height != 15));
     let grown = ids::BAMBOO
@@ -861,6 +888,13 @@ fn grow_bamboo(level: &mut Level, state: BlockState, pos: BlockPos, height: i32)
         .set(AGE, age)
         .set(LEAVES, leaves)
         .set(STAGE, stage);
+    if !level.may_spread(pos, pos.above(), grown) {
+        return;
+    }
+    if leaves == BambooLeaves::Large && two_below.is(ids::BAMBOO) {
+        level.set_block_and_update(pos.below(), below.set(LEAVES, BambooLeaves::Small));
+        level.set_block_and_update(two_below_pos, two_below.set(LEAVES, BambooLeaves::None));
+    }
     level.set_block_and_update(pos.above(), grown);
 }
 
@@ -897,7 +931,7 @@ fn can_grow_into(head: BlockId, state: BlockState) -> bool {
 
 /// `BlockUtil.getTopConnectedBlock`.
 fn top_connected(
-    level: &Level,
+    level: &impl Grow,
     pos: BlockPos,
     body: BlockId,
     direction: Direction,
@@ -914,13 +948,17 @@ fn top_connected(
 }
 
 /// The head of the growing plant body at `pos`.
-fn growing_plant_head(level: &Level, pos: BlockPos, body: BlockId) -> Option<(BlockId, BlockPos)> {
+fn growing_plant_head(
+    level: &impl Grow,
+    pos: BlockPos,
+    body: BlockId,
+) -> Option<(BlockId, BlockPos)> {
     let head = head_of(body);
     top_connected(level, pos, body, head_direction(body), head).map(|p| (head, p))
 }
 
 /// `GrowingPlantHeadBlock.performBonemeal`.
-fn grow_plant_head(level: &mut Level, pos: BlockPos, state: BlockState) {
+fn grow_plant_head<L: Grow>(level: &mut L, pos: BlockPos, state: BlockState) {
     let head = state.block();
     let direction = head_direction(head);
     let mut forward = pos.relative(direction);
@@ -948,6 +986,13 @@ fn grow_plant_head(level: &mut Level, pos: BlockPos, state: BlockState) {
 
 // --- Double plants and dripleaves ------------------------------------------------------------
 
+/// `TallGrassBlock.isValidBonemealTarget`.
+fn tall_grass_can_grow(level: &impl Grow, pos: BlockPos, state: BlockState) -> bool {
+    level.can_survive(tall_grass_grown(state.block()).default_state(), pos)
+        && is_empty(level, pos.above())
+        && in_height(level, pos.above())
+}
+
 /// `TallGrassBlock.getGrownBlock`.
 fn tall_grass_grown(block: BlockId) -> BlockId {
     if block == ids::FERN {
@@ -958,7 +1003,7 @@ fn tall_grass_grown(block: BlockId) -> BlockId {
 }
 
 /// `DoublePlantBlock.placeAt`.
-fn place_double_plant(level: &mut Level, state: BlockState, lower: BlockPos, flags: u32) {
+fn place_double_plant<L: Grow>(level: &mut L, state: BlockState, lower: BlockPos, flags: u32) {
     let upper = lower.above();
     let lower_state = copy_waterlogged(
         level,
@@ -975,7 +1020,7 @@ fn place_double_plant(level: &mut Level, state: BlockState, lower: BlockPos, fla
 }
 
 /// `DoublePlantBlock.copyWaterloggedFrom`.
-fn copy_waterlogged(level: &Level, pos: BlockPos, state: BlockState) -> BlockState {
+fn copy_waterlogged(level: &impl Grow, pos: BlockPos, state: BlockState) -> BlockState {
     if state.get(WATERLOGGED).is_some() {
         state.set(WATERLOGGED, super::fluid::is_water(level.fluid(pos)))
     } else {
@@ -984,15 +1029,15 @@ fn copy_waterlogged(level: &Level, pos: BlockPos, state: BlockState) -> BlockSta
 }
 
 /// `BigDripleafBlock.canGrowInto` / `canPlaceAt`.
-fn dripleaf_can_grow_into(level: &Level, pos: BlockPos) -> bool {
+fn dripleaf_can_grow_into(level: &impl Grow, pos: BlockPos) -> bool {
     let state = level.block(pos);
     in_height(level, pos)
         && (state.is_air() || state.is(ids::WATER) || state.is(ids::SMALL_DRIPLEAF))
 }
 
 /// `BigDripleafBlock.place` / `BigDripleafStemBlock.place`.
-fn place_dripleaf(
-    level: &mut Level,
+fn place_dripleaf<L: Grow>(
+    level: &mut L,
     block: BlockId,
     pos: BlockPos,
     water: bool,
@@ -1006,7 +1051,7 @@ fn place_dripleaf(
 }
 
 /// `BigDripleafBlock.placeWithRandomHeight`.
-fn big_dripleaf_with_random_height(level: &mut Level, bottom: BlockPos, facing: Direction) {
+fn big_dripleaf_with_random_height<L: Grow>(level: &mut L, bottom: BlockPos, facing: Direction) {
     let desired = soulshale_base::random::mth_next_int(level.random(), 2, 5);
     let mut height = 0;
     let mut pos = bottom;
@@ -1026,7 +1071,7 @@ fn big_dripleaf_with_random_height(level: &mut Level, bottom: BlockPos, facing: 
 }
 
 /// `HangingMossBlock.getTip`.
-fn hanging_moss_tip(level: &Level, pos: BlockPos, block: BlockId) -> BlockPos {
+fn hanging_moss_tip(level: &impl Grow, pos: BlockPos, block: BlockId) -> BlockPos {
     let mut forward = pos;
     loop {
         forward = forward.below();
@@ -1048,8 +1093,8 @@ fn spreadable_neighbour(level: &Level, pos: BlockPos, place: BlockState) -> Opti
 
 /// `BonemealableBlock.findSpreadableNeighbourPos`: the horizontal directions shuffled with the
 /// level random (`Util.shuffle`).
-fn find_spreadable_neighbour(
-    level: &mut Level,
+fn find_spreadable_neighbour<L: Grow>(
+    level: &mut L,
     pos: BlockPos,
     place: BlockState,
 ) -> Option<BlockPos> {
@@ -1065,7 +1110,7 @@ fn find_spreadable_neighbour(
 }
 
 /// `SeaPickleBlock.performBonemeal`.
-fn perform_sea_pickle(level: &mut Level, pos: BlockPos, state: BlockState) {
+fn perform_sea_pickle<L: Grow>(level: &mut L, pos: BlockPos, state: BlockState) {
     let x_start = pos.x - 2;
     let mut z_span = 1;
     let mut z_offset = 0;
@@ -1131,7 +1176,7 @@ fn nylium_around(level: &Level, pos: BlockPos) -> (bool, bool) {
 
 /// `GrassBlock.performBonemeal`: short grass (`grass_bonemeal`) and one in eight times a flower
 /// feature of the biome (`getBoneMealFeatures`) around the block.
-fn perform_grass(level: &mut Level, pos: BlockPos) {
+fn perform_grass<L: Grow>(level: &mut L, pos: BlockPos) {
     let above = pos.above();
     let grass = ids::SHORT_GRASS.default_state();
     'attempts: for attempt in 0..128 {
@@ -1151,16 +1196,16 @@ fn perform_grass(level: &mut Level, pos: BlockPos) {
         let current = level.block(test);
         if current.is(ids::SHORT_GRASS)
             && level.random().next_float() < 0.1
-            && is_valid_target(level, test, current)
+            && tall_grass_can_grow(level, test, current)
         {
             perform(level, test, current, 0);
         }
         if current.is_air() && in_height(level, test) {
             if level.random().next_float() < 0.125 {
-                if !super::tree::biome_flowers_empty(level, test) {
+                if !super::tree::biome_flowers_empty(level.base(), test) {
                     super::tree::place_biome_flower(level, test);
                 }
-            } else if level.tree_features().is_some() {
+            } else if level.base().tree_features().is_some() {
                 super::tree::place_grass_bonemeal(level, test);
             } else if level.block(test).is_air() && level.can_survive(grass, test) {
                 // `grass_bonemeal` without the data packs: `simple_block` of short grass.

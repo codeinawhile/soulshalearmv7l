@@ -22,6 +22,7 @@ use soulshale_worldgen::template::transform::{Mirror, Rotation};
 use super::Editor;
 use super::templates::PlaceSettings;
 use crate::block::BlockBehaviour;
+use crate::command_marks::{SANDBOXED, marked_template};
 use crate::state::level::Level;
 use crate::state::level::block_entity::BlockEntity;
 
@@ -160,6 +161,7 @@ impl Default for StructureBlock {
             show_bounding_box: true,
             integrity: 1.0,
             seed: 0,
+            sandboxed: false,
         }
     }
 }
@@ -216,6 +218,7 @@ impl StructureBlock {
         self.show_bounding_box = nbt.get_bool_or("showboundingbox", true);
         self.integrity = float_or(nbt, "integrity", 1.0);
         self.seed = long_or(nbt, "seed", 0);
+        self.sandboxed = nbt.get_bool_or(SANDBOXED, false);
     }
 
     /// `saveAdditional`.
@@ -250,6 +253,9 @@ impl StructureBlock {
         );
         nbt.insert("integrity", Tag::Float(self.integrity));
         nbt.insert("seed", Tag::Long(self.seed));
+        if self.sandboxed {
+            nbt.insert(SANDBOXED, Tag::Byte(1));
+        }
     }
 
     /// `getUpdateTag`: `saveCustomOnly`.
@@ -412,9 +418,10 @@ fn place_structure(level: &mut Level, pos: BlockPos, template: &Arc<StructureTem
     };
     block.load_info(template);
     let settings = block.place_settings();
+    let marked = block.sandboxed.then(|| marked_template(template));
     let origin = pos.offset(block.offset.x, block.offset.y, block.offset.z);
     level.block_entity_changed(pos);
-    level.place_structure(template, origin, &settings);
+    level.place_structure(marked.as_ref().unwrap_or(template), origin, &settings);
 }
 
 /// `detectSize`: the box of the corner blocks with the same name within 80 blocks
@@ -489,10 +496,12 @@ pub fn handle(level: &mut Level, p: SetStructureBlock, editor: &Editor<'_>) {
     }
     let pos = p.pos;
     let mode = Mode::by_id(p.mode);
+    let sandboxed = editor.sandboxed_packet(&p);
     let Some(block) = get_mut(level, pos) else {
         return;
     };
     block.mode = mode;
+    block.sandboxed = sandboxed;
     block.set_name(&p.name);
     block.offset = BlockPos::new(p.offset[0], p.offset[1], p.offset[2]);
     block.size = BlockPos::new(p.size[0], p.size[1], p.size[2]);

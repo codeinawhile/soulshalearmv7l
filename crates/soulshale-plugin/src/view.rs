@@ -49,7 +49,8 @@ impl PlayerView<'static> {
     }
 
     /// The players whose entity is hidden from every other player by default
-    /// ([`crate::prop::VISIBLE_BY_DEFAULT`] off), before the hiding of single viewers.
+    /// ([`crate::prop::VISIBLE_BY_DEFAULT`] off), before the hiding of single viewers
+    /// ([`Player::hidden`] has it).
     pub fn hidden_by_default() -> Result<Vec<Uuid>> {
         raw::values(raw::players::hidden_by_default)
     }
@@ -73,7 +74,7 @@ impl<'a> PlayerView<'a> {
 
     /// Calls `f` with the viewers, unless there are none (an empty list means "everyone" or
     /// "nearby" to the host).
-    fn with_viewers(&self, f: impl FnOnce(&[Uuid]) -> Result<()>) -> Result<()> {
+    pub(crate) fn with_viewers(&self, f: impl FnOnce(&[Uuid]) -> Result<()>) -> Result<()> {
         let viewers = self.viewers();
         if viewers.is_empty() {
             return Ok(());
@@ -120,7 +121,8 @@ impl<'a> PlayerView<'a> {
             color: abi::Str::new(&sign.color),
             flags: sign.flags(),
         };
-        self.each(|viewer| raw::players::send_sign(viewer, pos, &spec))
+        // SAFETY: every pointer in the record is borrowed for the call.
+        self.each(|viewer| unsafe { raw::players::send_sign(viewer, pos, &spec) })
     }
 
     /// Shows the data of a block entity (a banner's patterns, a skull's profile, ...): `kind`
@@ -210,16 +212,28 @@ impl<'a> PlayerView<'a> {
         self.each(|viewer| raw::client::hide_effect(viewer, entity, effect.raw()))
     }
 
-    /// Hides an entity from the viewers (`hideEntity`), kept while they are online; a hidden
-    /// player also leaves their player list. `ctx` must own each viewer.
+    /// Hides an entity from the viewers (`hideEntity`), kept while they are online and until the
+    /// entity leaves its world (a player: the server); a hidden player also leaves their player
+    /// list. It stays hidden while any plugin hides it, also when another plugin changes its
+    /// [`crate::prop::VISIBLE_BY_DEFAULT`]; a plugin's hides end when it changes that itself, is
+    /// turned off or reloaded. `ctx` must own each viewer.
     pub fn hide_entity(&self, ctx: &Ctx<'_>, entity: Uuid) -> Result<()> {
         self.each(|viewer| raw::players::set_entity_hidden(ctx, viewer, entity, true))
     }
 
     /// Shows an entity hidden with [`PlayerView::hide_entity`] or hidden by default again
-    /// (`showEntity`). `ctx` must own each viewer.
+    /// (`showEntity`). One that another plugin hides too stays hidden. To end only this
+    /// plugin's hide, use [`PlayerView::clear_entity`]. `ctx` must own each viewer.
     pub fn show_entity(&self, ctx: &Ctx<'_>, entity: Uuid) -> Result<()> {
         self.each(|viewer| raw::players::set_entity_hidden(ctx, viewer, entity, false))
+    }
+
+    /// Takes back what this plugin said with [`PlayerView::hide_entity`] or
+    /// [`PlayerView::show_entity`]: the viewers see the entity as the other plugins and its
+    /// [`crate::prop::VISIBLE_BY_DEFAULT`] say, so nobody whom another plugin hides appears.
+    /// `ctx` must own each viewer.
+    pub fn clear_entity(&self, ctx: &Ctx<'_>, entity: Uuid) -> Result<()> {
+        self.each(|viewer| raw::players::clear_entity_hidden(ctx, viewer, entity))
     }
 
     /// Shows the viewers a world border of their own (`setWorldBorder`), kept over world
@@ -295,7 +309,8 @@ impl<'a> PlayerView<'a> {
     /// until removed.
     pub fn tab_entry(&self, entry: &TabEntry) -> Result<()> {
         let raw = entry.raw();
-        self.with_viewers(|v| raw::client::tab_entry(&raw, v))
+        // SAFETY: every pointer in the record is borrowed for the call.
+        self.with_viewers(|v| unsafe { raw::client::tab_entry(&raw, v) })
     }
 
     /// Removes a tab list entry of the plugin from the viewers.
@@ -321,6 +336,23 @@ impl Player {
     /// its team's format. From any thread, like [`info`](Self::info).
     pub fn display_name(&self) -> Result<Text> {
         raw::players::display_name(self.uuid()).map(Text::json)
+    }
+
+    /// Whether the player may see `entity`, in any world (Bukkit's `Player.canSee`): what
+    /// [`PlayerView::hide_entity`] and [`PlayerView::show_entity`] told it, else the entity's
+    /// [`crate::prop::VISIBLE_BY_DEFAULT`]. From any thread. `NOT_FOUND` when the player is
+    /// offline, and for an entity that is neither an online player nor hidden from or shown to
+    /// this player: read the property in the entity's world then.
+    pub fn can_see(&self, entity: Uuid) -> Result<bool> {
+        raw::players::can_see(self.uuid(), entity)
+    }
+
+    /// Everything hidden from the player, in one call: the online players it may not see
+    /// ([`can_see`](Self::can_see)) and the other entities hidden with
+    /// [`PlayerView::hide_entity`], but no entities other than players that are only hidden by
+    /// default. From any thread; for a map or a list as this player may see it.
+    pub fn hidden(&self) -> Result<Vec<Uuid>> {
+        raw::values(|out| raw::players::hidden_from(self.uuid(), out))
     }
 
     /// Sets the name chat messages show for the player (Bukkit's `Player.displayName`) until it
@@ -739,7 +771,8 @@ impl<'n> FakeSpawn<'n> {
             nbt: abi::Bytes::new(self.nbt),
             range: self.range,
         };
-        raw::client::fake_spawn(&spec).map(|id| FakeEntity { id })
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::client::fake_spawn(&spec) }.map(|id| FakeEntity { id })
     }
 }
 
@@ -839,7 +872,8 @@ impl TabEntry {
 
     /// Shows it to every player, also to those that join later.
     pub fn show_everyone(&self) -> Result<()> {
-        raw::client::tab_entry(&self.raw(), &[])
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::client::tab_entry(&self.raw(), &[]) }
     }
 
     /// Removes the entry with a UUID from every player and frees it.
@@ -870,7 +904,7 @@ impl TabEntry {
 }
 
 /// The profile properties of a skin as JSON.
-fn textures_json(value: &str, signature: Option<&str>) -> String {
+pub(crate) fn textures_json(value: &str, signature: Option<&str>) -> String {
     let mut out = String::from(r#"[{"name":"textures","value":"#);
     push_json(&mut out, value);
     if let Some(signature) = signature {

@@ -1,4 +1,4 @@
-use soulshale_protocol::packets::play::serverbound::Hand;
+pub use soulshale_protocol::packets::play::serverbound::Hand;
 
 /// The item a player uses (`useItem`, `useItemRemaining`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,8 @@ pub struct UsingItem {
     /// emptied stack until the hand holds something else.
     pub emptied: bool,
 }
+
+impl crate::state::cut::CutState for UsingItem {}
 
 /// What an item's `use` did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

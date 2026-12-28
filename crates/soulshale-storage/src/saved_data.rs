@@ -31,8 +31,17 @@ pub fn saved_data_path(dir: &Path, id: &str) -> PathBuf {
 /// wrote it ([`crate::datafix::upgrade_saved_data`]; the file itself stays until the data
 /// changes, like Vanilla's); `None` if there is none.
 pub fn read_saved_data(dir: &Path, id: &str) -> io::Result<Option<Compound>> {
-    let root = files::read_gzip_nbt(&saved_data_path(dir, id))?;
+    let root = files::read_saved_nbt(&saved_data_path(dir, id))?;
     Ok(root.map(|mut root| {
+        // `SavedDataStorage`: a file without `DataVersion` is one of 1.12.2.
+        if root
+            .get("DataVersion")
+            .and_then(Tag::as_i64)
+            .is_none_or(|v| v < i64::from(crate::datafix::OLDEST_DATA_VERSION))
+            && let Err(refusal) = crate::datafix::pre120::upgrade_saved_data(id, &mut root)
+        {
+            log::warn!("{id} is not upgraded completely: {refusal}");
+        }
         let mut data = match root.remove("data") {
             Some(Tag::Compound(data)) => data,
             _ => Compound::default(),

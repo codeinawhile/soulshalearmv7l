@@ -292,9 +292,9 @@ impl Cx<'_, '_> {
                 io::bytes(r, out, 24 + 4)?;
                 // 1.21.4 added the duration.
                 if new >= V1_21_4 {
-                    let d = r.take(4)?;
+                    let duration = r.varint()?;
                     if old >= V1_21_4 {
-                        out.extend_from_slice(d);
+                        write_varint(out, duration);
                     }
                 }
             }

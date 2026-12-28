@@ -39,6 +39,10 @@ const WHO: Opener = Opener {
     spectator: false,
     infinite: false,
     disconnected: false,
+    dead: false,
+    drops_all: false,
+    enchantment_seed: 0,
+    luck: 0.0,
 };
 
 fn weight(s: &Scenario, id: u16) -> i64 {
@@ -270,7 +274,7 @@ fn banner(name: &str, layers: &[(u32, i32)], count: i32) -> ItemStack {
 
 /// A store with one fresh map; returns its id.
 fn with_map(level: &mut Level) -> i32 {
-    let maps = Arc::new(crate::map::Maps::new(Box::new(|_| None)));
+    let maps = Arc::new(crate::map::Maps::new(Box::new(())));
     let id = maps.free_id();
     maps.set(
         id,
@@ -287,7 +291,7 @@ fn filled_map(id: i32, count: i32) -> ItemStack {
 }
 
 /// A writable book with `pages` pages.
-fn book(pages: i32) -> ItemStack {
+pub(super) fn book(pages: i32) -> ItemStack {
     let mut value = Vec::new();
     write_varint(&mut value, pages);
     for _ in 0..pages {

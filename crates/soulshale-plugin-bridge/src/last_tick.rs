@@ -4,7 +4,7 @@
 //! the end of its tick ([`player_values`]); writes stay with the player's own world.
 
 use soulshale_abi::entities::prop;
-use soulshale_abi::worlds::{BiomeHit, BiomeSearch};
+use soulshale_abi::worlds::{BiomeHit, BiomeSearch, StructureHit};
 use soulshale_abi::{Key, Location, Uuid, Value, Vec3, WorldHandle, value_tag};
 use soulshale_command_exec::systems::RegistryTags;
 use soulshale_game::entities::Entities;
@@ -13,7 +13,8 @@ use soulshale_game::presence::{PLAYER_PROPS, PlayerValues};
 use soulshale_plugin_host::api::{self, EntitiesRead, Error, Owned, Result, Subject, keys};
 use soulshale_world::entity::{EntityFlags, EntityId};
 
-use super::entities::tagged;
+use super::ReadWorld;
+use super::prop_tags::tagged;
 use crate::world_slots::PublishedTerrain;
 
 /// The properties a world publishes of its players, in [`PlayerValues::props`] order: the
@@ -105,6 +106,35 @@ pub fn player_values(
     })
 }
 
+/// Publishes the player `entity` of `w` as a plugin's write left it ([`Presence::rewrite_values`]).
+/// A player its own event borrows from the world (`w` has a placeholder or an older place) is
+/// published when its world's tick ends.
+///
+/// [`Presence::rewrite_values`]: soulshale_game::presence::Presence::rewrite_values
+pub(crate) fn rewrite(w: &(impl ReadWorld + Owned), entity: Uuid) {
+    let uuid = entity.to_u128();
+    let Ok(entities) = w.entities() else {
+        return;
+    };
+    let Some(id) = entities.player_by_uuid(uuid) else {
+        return;
+    };
+    if w.lent_attributes(uuid).is_some() {
+        return;
+    }
+    let Some(player) = entities.player(id) else {
+        return;
+    };
+    let world = w.handle();
+    let Ok(index) = u16::try_from(world.index) else {
+        return;
+    };
+    player
+        .connection
+        .presence
+        .rewrite_values(|| player_values(entities, id, index, world.generation));
+}
+
 /// Runs `visitor` with the player `subject` of another world, or travelling between worlds, as
 /// published before this world's tick, when `entities` finds it there.
 pub(crate) fn visit(
@@ -149,17 +179,20 @@ pub(crate) fn visit_published(
 
 /// Runs `visitor` with the world `world` as it publishes itself to every thread: read-only,
 /// its spawn `spawn` ([`crate::world_slots::WorldSlot::published_spawn`]) and its generator with
-/// the registry tags ([`crate::world_slots::WorldSlot::published_terrain`]).
+/// the registry tags ([`crate::world_slots::WorldSlot::published_terrain`]). `searches_heard`:
+/// a plugin listens to `STRUCTURES_LOCATE`.
 pub(crate) fn visit_world(
     world: WorldHandle,
     spawn: Option<Place>,
     terrain: Option<(PublishedTerrain, std::sync::Arc<RegistryTags>)>,
+    searches_heard: bool,
     visitor: &mut dyn FnMut(&mut dyn api::World),
 ) {
     visitor(&mut Published {
         world,
         spawn,
         terrain,
+        searches_heard,
     });
 }
 
@@ -169,6 +202,8 @@ struct Published {
     world: WorldHandle,
     spawn: Option<Place>,
     terrain: Option<(PublishedTerrain, std::sync::Arc<RegistryTags>)>,
+    /// A plugin listens to `STRUCTURES_LOCATE`.
+    searches_heard: bool,
 }
 
 impl Owned for Published {
@@ -200,12 +235,7 @@ impl api::WorldsRead for Published {
     /// On the world's generator, as Paper searches on the calling thread.
     fn locate_biome(&self, _world: WorldHandle, search: &BiomeSearch) -> Result<BiomeHit> {
         let (terrain, tags) = self.terrain.as_ref().ok_or_else(Error::wrong_owner)?;
-        crate::world_extras::locate_biome_in(
-            terrain.generation.as_ref(),
-            terrain.heights,
-            tags,
-            search,
-        )
+        crate::world_extras::locate_biome_published(terrain, tags, search)
     }
 }
 
@@ -315,6 +345,7 @@ impl api::RecipesRead for LastTick {}
 impl api::RecipesWrite for LastTick {}
 impl api::StructuresRead for LastTick {}
 impl api::StructuresWrite for LastTick {}
+impl api::WorldgenRead for LastTick {}
 impl api::WorldsRead for LastTick {}
 impl api::WorldsWrite for LastTick {}
 
@@ -345,7 +376,26 @@ impl api::RecipesRead for Published {}
 impl api::RecipesWrite for Published {}
 impl api::StructuresRead for Published {}
 impl api::StructuresWrite for Published {}
-impl api::WorldsWrite for Published {}
+impl api::WorldgenRead for Published {}
+
+impl api::WorldsWrite for Published {
+    /// On the world's generator. A search that marks what it finds, or that a plugin hears of
+    /// (its handlers read the world), needs the owner.
+    fn locate_structure(
+        &mut self,
+        _world: WorldHandle,
+        from: soulshale_abi::BlockPos,
+        structure: &str,
+        radius: i32,
+        skip_known: bool,
+    ) -> Result<StructureHit> {
+        if skip_known || self.searches_heard {
+            return Err(Error::wrong_owner());
+        }
+        let (terrain, tags) = self.terrain.as_ref().ok_or_else(Error::wrong_owner)?;
+        crate::world_extras::locate_structure_published(terrain, tags, from, structure, radius)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -354,7 +404,7 @@ mod tests {
     use soulshale_plugin_host::api::{EntitiesRead, EntitiesWrite, Error};
     use soulshale_world::entity::{EntityFlags, Rotation};
 
-    use super::{LastTick, PROPS, player_values};
+    use super::{LastTick, PROPS, Published, player_values};
     use crate::LevelView;
 
     fn number(v: &soulshale_abi::Value) -> (u32, f64) {
@@ -425,5 +475,39 @@ mod tests {
             last.set(uuid, soulshale_abi::entities::prop::HEALTH, &health),
             Err(Error::wrong_owner())
         );
+    }
+
+    /// A structure search asks the owner when it marks what it finds or a plugin hears it.
+    #[test]
+    fn a_published_world_searches_structures_no_plugin_hears_of() {
+        use soulshale_abi::status;
+        use soulshale_plugin_host::api::WorldsWrite;
+        let world = soulshale_abi::WorldHandle {
+            index: 0,
+            generation: 1,
+        };
+        let mut published = Published {
+            world,
+            spawn: None,
+            terrain: Some((
+                crate::world_slots::PublishedTerrain {
+                    generation: None,
+                    heights: (-64, 319),
+                },
+                std::sync::Arc::default(),
+            )),
+            searches_heard: false,
+        };
+        let from = soulshale_abi::BlockPos { x: 0, y: 64, z: 0 };
+        let search = |published: &mut Published, skip_known| {
+            published
+                .locate_structure(world, from, "minecraft:stronghold", 4, skip_known)
+                .map_err(|e| e.code)
+                .err()
+        };
+        assert_eq!(search(&mut published, false), Some(status::NOT_FOUND));
+        assert_eq!(search(&mut published, true), Some(status::WRONG_OWNER));
+        published.searches_heard = true;
+        assert_eq!(search(&mut published, false), Some(status::WRONG_OWNER));
     }
 }

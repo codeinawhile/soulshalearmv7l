@@ -4,7 +4,8 @@
 //! give a logging-in connection its profile (Floodgate).
 
 use crate::outbound::Outbound;
-use crate::player::Injector;
+use crate::player::{ClientDetails, Injector};
+use soulshale_protocol::State;
 use soulshale_protocol::types::GameProfile;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -137,6 +138,7 @@ struct Entry {
     injector: Injector,
     holds: Arc<Holds>,
     login: Arc<LoginProfile>,
+    details: Arc<ClientDetails>,
 }
 
 /// What the open connections hold in memory ([`Connections::memory`]).
@@ -167,6 +169,7 @@ impl Connections {
         injector: Injector,
         holds: Arc<Holds>,
         login: Arc<LoginProfile>,
+        details: Arc<ClientDetails>,
     ) {
         self.0
             .lock()
@@ -178,6 +181,7 @@ impl Connections {
                     injector,
                     holds,
                     login,
+                    details,
                 },
             );
     }
@@ -244,6 +248,34 @@ impl Connections {
         })
     }
 
+    /// [`Self::send`] of a body for `state`: nothing goes out when the connection was in play
+    /// and has left it before the body is written, as the client would read another packet.
+    pub fn send_in(
+        &self,
+        connection: u64,
+        state: State,
+        body: Vec<u8>,
+    ) -> Result<(), ConnectionError> {
+        if state != State::Play {
+            return self.send(connection, body);
+        }
+        if body.is_empty() || body.len() > MAX_BODY {
+            return Err(ConnectionError::Invalid);
+        }
+        self.with(connection, |e| {
+            if e.out.send_playing(body) {
+                Ok(())
+            } else {
+                Err(ConnectionError::NotFound)
+            }
+        })
+    }
+
+    /// The state the connection is in: what is fed into it belongs to that.
+    pub fn state(&self, connection: u64) -> Result<State, ConnectionError> {
+        self.with(connection, |e| Ok(e.details.state()))
+    }
+
     /// Keeps the connection in configuration until `plugin` releases it.
     pub fn hold_configuration(&self, plugin: u32, connection: u64) -> Result<(), ConnectionError> {
         self.with(connection, |e| e.holds.hold(plugin))
@@ -260,6 +292,11 @@ impl Connections {
         self.with(connection, |e| e.login.set(profile))
     }
 
+    /// The mods the connection's client sent ([`ClientDetails::mods`]).
+    pub fn mods(&self, connection: u64) -> Result<Option<crate::ClientMods>, ConnectionError> {
+        self.with(connection, |e| Ok(e.details.mods()))
+    }
+
     /// Releases `plugin`'s hold on the connection; nothing when it holds none.
     pub fn release_configuration(
         &self,
@@ -270,6 +307,14 @@ impl Connections {
             e.holds.release(plugin);
             Ok(())
         })
+    }
+
+    /// Releases every hold of `plugin`, which was disabled.
+    pub fn release_configurations(&self, plugin: u32) {
+        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for entry in map.values() {
+            entry.holds.release(plugin);
+        }
     }
 }
 

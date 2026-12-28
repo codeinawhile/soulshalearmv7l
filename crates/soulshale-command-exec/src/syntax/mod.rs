@@ -108,6 +108,10 @@ pub mod suggest {
     pub const ADVANCEMENT_CRITERIA: &str = "advancement.criteria";
     /// Names of the server's plugins (`/version <plugin>`).
     pub const PLUGINS: &str = "plugins";
+    /// The plugins `/soulshale plugins enable` can start.
+    pub const PLUGINS_OFF: &str = "plugins.off";
+    /// The plugins `/soulshale plugins disable` can stop.
+    pub const PLUGINS_ON: &str = "plugins.on";
     /// Plugin files in the plugins folder that are not loaded (`/soulshale plugins load`).
     pub const PLUGIN_FILES: &str = "plugin.files";
     /// Common durations in seconds (`/soulshale profile`, `/soulshale lag`, `/soulshale restart`).
@@ -727,7 +731,7 @@ pub enum WorldBorderOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandId {
     /// A command of a plugin: the plugin host's command key.
-    Plugin(u32),
+    Plugin(u64),
     /// `advancement (grant|revoke) <targets> ...` (`grant` = true).
     Advancement { grant: bool, mode: AdvancementMode },
     /// `gamemode <gamemode>` for the source.
@@ -1009,7 +1013,7 @@ pub enum CommandId {
 
 /// Registers all commands in Vanilla's registration order (`Commands` constructor).
 pub fn register(d: &mut Dispatcher<CommandId>) {
-    register_vanilla(d, "version");
+    register_vanilla(d, "version", false);
 }
 
 /// What of the server's own commands exists.
@@ -1019,6 +1023,8 @@ pub struct ServerCommands {
     pub bukkit: bool,
     /// `soulshale session` (setting `debug.session-recording`).
     pub session: bool,
+    /// The world has the `minecart_improvements` experiment: its game rule is there.
+    pub minecart_improvements: bool,
 }
 
 /// Registers the commands of a server: Vanilla's, Paper's `plugins` (`pl`) and Soulshale's
@@ -1035,6 +1041,7 @@ pub fn register_server(d: &mut Dispatcher<CommandId>, options: ServerCommands) {
         } else {
             "version"
         },
+        options.minecart_improvements,
     );
     let vanilla = d.command_names();
     system::register_plugins(d);
@@ -1061,7 +1068,7 @@ pub fn register_server(d: &mut Dispatcher<CommandId>, options: ServerCommands) {
     system::register_soulshale(d, options);
 }
 
-fn register_vanilla(d: &mut Dispatcher<CommandId>, version: &str) {
+fn register_vanilla(d: &mut Dispatcher<CommandId>, version: &str, minecart_improvements: bool) {
     players::register_advancement(d);
     items::register_attribute(d);
     execute::register_execute(d);
@@ -1085,7 +1092,7 @@ fn register_vanilla(d: &mut Dispatcher<CommandId>, version: &str) {
     world_state::register_force_load(d);
     execute::register_function(d);
     players::register_game_mode(d);
-    world::register_game_rule(d);
+    world::register_game_rule(d, minecart_improvements);
     items::register_give(d);
     players::register_help(d);
     items::register_item(d);
@@ -1173,6 +1180,7 @@ fn permission_nodes(d: &mut Dispatcher<CommandId>) {
             level: node.requirement.level,
             permission: Some(permission),
             node_decides: true,
+            programs: node.requirement.programs,
         };
         d.set_requirement(id, requirement);
     }

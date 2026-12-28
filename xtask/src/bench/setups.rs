@@ -195,6 +195,30 @@ pub(super) fn cramming(x: i32, y: i32, z: i32) -> Vec<String> {
     c
 }
 
+/// 1 000 goats summoned in the middle of a 12 × 12 glass pen, the cramming rule off so the crowd
+/// stays.
+pub(super) fn crowd(x: i32, y: i32, z: i32) -> Vec<String> {
+    let (x0, z0) = (x + 26, z + 26);
+    let (x1, z1) = (x0 + 11, z0 + 11);
+    let glass = |a: i32, b: i32, c: i32, d: i32| {
+        format!("fill {a} {y} {b} {c} {} {d} minecraft:glass", y + 3)
+    };
+    let mut c = vec![
+        platform(x, y, z),
+        "gamerule max_entity_cramming 0".to_owned(),
+        glass(x0 - 1, z0 - 1, x1 + 1, z0 - 1),
+        glass(x0 - 1, z1 + 1, x1 + 1, z1 + 1),
+        glass(x0 - 1, z0, x0 - 1, z1),
+        glass(x1 + 1, z0, x1 + 1, z1),
+    ];
+    for i in 0..1000 {
+        let ax = f64::from(x0) + 3.0 + f64::from(i % 40) * 0.15;
+        let az = f64::from(z0) + 3.0 + f64::from(i / 40) * 0.24;
+        c.push(format!("summon minecraft:goat {ax:.2} {y} {az:.2}"));
+    }
+    c
+}
+
 pub(super) fn villagers(x: i32, y: i32, z: i32) -> Vec<String> {
     const JOBS: [&str; 10] = [
         "composter",

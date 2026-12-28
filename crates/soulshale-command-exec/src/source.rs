@@ -7,9 +7,11 @@ use std::sync::Arc;
 use soulshale_base::Vec3;
 use soulshale_game::player::{PacketSink, display_name};
 use soulshale_game::survival::Rule;
+use soulshale_plugin_host::ProgramLine;
 use soulshale_protocol::packets::play::clientbound::SystemChat;
-use soulshale_protocol::text::{Color, Component, NamedColor};
+use soulshale_protocol::text::{Color, Component, NamedColor, style};
 
+use soulshale_command::Programs;
 use soulshale_command::values::Anchor;
 use soulshale_data::entity::EntityTypeId;
 use soulshale_world::entity::EntityId;
@@ -37,6 +39,19 @@ pub enum SourceKind {
     /// A command block or command block minecart: `CloseableCommandBlockSource` while it
     /// tracks its output, else `CommandSource.NULL`.
     CommandBlock(Arc<BlockOutput>),
+    /// A program a plugin runs commands for (`soulshale.commands` 1.16), with the rights and the
+    /// output that plugin gives it.
+    Program(ProgramLine),
+}
+
+impl SourceKind {
+    /// Whether a line of this kind of sender was typed at the server console (not over RCON or the
+    /// control socket, by a scheduled task, a plugin or a function): the one rule for what only
+    /// the console may change and for what plugins are told. `attended`:
+    /// [`CommandSource::attended`].
+    pub fn typed(&self, attended: bool) -> bool {
+        attended && matches!(self, SourceKind::Console)
+    }
 }
 
 /// Takes the answer of an RCON command.
@@ -55,23 +70,40 @@ pub struct RconOutput {
     control: Option<u8>,
     /// Its answer keeps the colours as `§` codes.
     colors: bool,
+    /// Its connection's id in [`crate::answers::Answers`]; 0 for none.
+    id: u64,
+}
+
+/// Longest answer plugins can write, in bytes.
+const MAX_ANSWER: usize = 1 << 20;
+
+/// Why a plugin's text did not get into an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerError {
+    /// No command runs there, or its answer went out.
+    Gone,
+    /// The answer is full, or the plugin holds it too often.
+    Limit,
 }
 
 impl RconOutput {
-    pub fn new(address: String) -> Self {
+    /// The output of a command of the RCON connection `id` from `address`.
+    pub fn new(address: String, id: u64) -> Self {
         Self {
             address,
+            id,
             ..Self::default()
         }
     }
 
     /// The output of a command of the control socket ([`crate::control`]), run at `level`;
     /// `colors` keeps the colours of its answer as `§` codes.
-    pub fn control(level: u8, colors: bool) -> Self {
+    pub fn control(level: u8, colors: bool, id: u64) -> Self {
         Self {
             address: "control".to_owned(),
             control: Some(level),
             colors,
+            id,
             ..Self::default()
         }
     }
@@ -83,6 +115,47 @@ impl RconOutput {
 
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// Its connection's id in [`crate::answers::Answers`]; 0 for none.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Appends a plugin's text (each message ends with a line break, colours are `§` codes).
+    pub(crate) fn append(&self, line: &str) -> Result<(), AnswerError> {
+        let mut text = self
+            .text
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.answered.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(AnswerError::Gone);
+        }
+        if text.len().saturating_add(line.len()) > MAX_ANSWER {
+            return Err(AnswerError::Limit);
+        }
+        if self.control.is_none() {
+            // Paper's RCON sender: the message as it is, with its codes.
+            text.push_str(line);
+            return Ok(());
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        if self.colors {
+            text.push_str(line);
+        } else {
+            let mut chars = line.chars();
+            while let Some(c) = chars.next() {
+                if c == '§' {
+                    chars.next();
+                } else {
+                    text.push(c);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn push(&self, frame: &dyn crate::CommandFrame, message: &Component) {
@@ -142,6 +215,11 @@ pub struct BlockOutput {
 }
 
 impl BlockOutput {
+    /// Whether the block keeps its last message (`trackOutput`).
+    pub(crate) fn tracks(&self) -> bool {
+        self.track
+    }
+
     pub fn new(track: bool, name: Component) -> Self {
         Self {
             track,
@@ -175,8 +253,8 @@ pub struct SourceEntity {
     pub name: String,
     /// `getCustomName` (no players).
     pub custom: Option<Box<Component>>,
-    /// The translation key of `getTypeName` when it is not the type's.
-    pub type_key: Option<Box<str>>,
+    /// `getTypeName` when it is not the type's.
+    pub type_name: Option<Box<Component>>,
     /// Eye height above the feet.
     pub eye_height: f64,
 }
@@ -195,9 +273,17 @@ impl SourceEntity {
             &self.name,
             self.uuid,
             self.custom.as_deref(),
-            self.type_key.as_deref(),
+            self.type_name.as_deref(),
         )
     }
+}
+
+/// Whether `node` is none that anybody gives: the Open Bukkit Layer marks its commands and their
+/// arguments with such nodes (`openbukkit.command:<label>`, `openbukkit.node:<number>`) to hide
+/// them from players without the rights. No plugin can answer them for a program. When the command
+/// runs, the layer checks the program's real permissions itself.
+fn is_layer_check(node: &str) -> bool {
+    node.starts_with("openbukkit.command:") || node.starts_with("openbukkit.node:")
 }
 
 /// The plugin sender kind and its player or entity for a source: the one who gets the
@@ -205,10 +291,11 @@ impl SourceEntity {
 /// a player's command stays the player's (its messages and errors go to the player, with its
 /// permissions) whoever it runs as; the console, a function or a plugin running a command as
 /// an entity (a player too) gives `ENTITY`, which the Open Bukkit Layer turns into a proxied sender
-/// whose messages go to the console.
+/// whose messages go to the console. A program stays one: `ENTITY` has the console's rights.
 fn plugin_sender_kind(kind: &SourceKind, entity: Option<&SourceEntity>) -> (u32, Option<u128>) {
     match (kind, entity) {
         (SourceKind::CommandBlock(_), _) => (soulshale_abi::commands::sender::COMMAND_BLOCK, None),
+        (SourceKind::Program(_), _) => (soulshale_abi::commands::sender::PROGRAM, None),
         (SourceKind::Player { uuid, .. }, _) => {
             (soulshale_abi::commands::sender::PLAYER, Some(*uuid))
         }
@@ -227,6 +314,9 @@ pub struct CommandSource {
     /// The server's handle and operator tools, for the suggestions of the operator commands.
     pub frame: Arc<dyn crate::CommandFrame>,
     pub kind: SourceKind,
+    /// Typed at the server console, unlike what runs as the console for someone else
+    /// (scheduled tasks, plugins, functions). [`Self::typed`] is what to ask.
+    pub attended: bool,
     /// The sender at creation, independent of changes by execute as, at or positioned.
     sender_location: Option<(u128, soulshale_plugin_host::Location)>,
     /// Permission level 0..=4.
@@ -243,8 +333,14 @@ pub struct CommandSource {
     pub anchor: Anchor,
     /// No feedback at all (`withSuppressedOutput`).
     pub silent: bool,
+    /// A plugin of a hosting layer's sandbox runs the line, now or later: it manages no plugins.
+    pub sandboxed: bool,
     /// Gets the result of the command (`execute store`, function results).
     pub callback: Callback,
+    /// What the command read elsewhere before it came to its world.
+    pub read: Option<Arc<crate::handover::Read>>,
+    /// The attacker of a `/loot ... kill` that goes on in another world than this entity's.
+    pub killer: Option<Arc<crate::loot_cmd::Killer>>,
     /// Console sources of parity scenarios: the messages as `msg <network JSON>` and (by
     /// [`Callback::Record`]) the results, collected instead of logged.
     pub feedback: Option<Arc<std::sync::Mutex<Vec<String>>>>,
@@ -284,14 +380,17 @@ impl soulshale_command::Source for CommandSource {
         super::items::encode_component(component, value, &self.global()).map(|_| ())
     }
 
+    /// A player gets the names it may see, all with Paper's
+    /// `paper.bypass-visibility.tab-completion`.
     fn online_player_names(&self) -> Vec<String> {
-        self.global()
-            .roster
-            .players
-            .snapshot()
-            .into_iter()
-            .map(|p| p.name)
-            .collect()
+        let global = self.global();
+        let players = &global.roster.players;
+        let bypasses = || self.has_permission_node("paper.bypass-visibility.tab-completion");
+        let shown = match self.uuid() {
+            Some(viewer) if players.hides_any() && !bypasses() => players.visible_to(Uuid(viewer)),
+            _ => players.snapshot(),
+        };
+        shown.into_iter().map(|p| p.name).collect()
     }
 
     fn has_permission_node(&self, node: &str) -> bool {
@@ -305,6 +404,18 @@ impl soulshale_command::Source for CommandSource {
             | SourceKind::Rcon(_)
             | SourceKind::Server
             | SourceKind::CommandBlock(_) => true,
+            SourceKind::Program(program) => is_layer_check(node) || program.has_permission(node),
+        }
+    }
+
+    fn reaches(&self, programs: Programs) -> bool {
+        let SourceKind::Program(program) = &self.kind else {
+            return true;
+        };
+        match programs {
+            Programs::Open => true,
+            Programs::Closed => false,
+            Programs::Granted(node) => program.is_granted(node),
         }
     }
 
@@ -319,6 +430,7 @@ impl soulshale_command::Source for CommandSource {
             | SourceKind::Rcon(_)
             | SourceKind::Server
             | SourceKind::CommandBlock(_) => None,
+            SourceKind::Program(program) => program.permission_answer(node),
         }
     }
 
@@ -424,7 +536,7 @@ impl soulshale_command::Source for CommandSource {
             .unwrap_or_else(|| self.global().world.game());
         let (id, json) = match value {
             InlineOrId::Id(id) => (Some(id.as_str()), None),
-            InlineOrId::Inline(tag) => (None, Some(crate::nbt_json::nbt_to_json(tag))),
+            InlineOrId::Inline(tag) => (None, Some(soulshale_nbt::json::inline(tag))),
         };
         let inline = json.as_ref();
         let what = match registry {
@@ -512,6 +624,13 @@ impl soulshale_command::Source for CommandSource {
         if registry == names::registry::ADVANCEMENT {
             let set = self.advancements();
             return set.iter().map(|(_, a)| a.id.clone()).collect();
+        }
+        let game = self
+            .game
+            .clone()
+            .unwrap_or_else(|| self.global().world.game());
+        if let Some(ids) = game.loot.registry_ids(registry) {
+            return ids;
         }
         match self.global().world.registries.get(registry) {
             Some(entries) => entries.clone(),
@@ -634,6 +753,14 @@ impl CommandSource {
         Some(names)
     }
 
+    /// The id of the program's sender that runs the command, 0 for anybody else.
+    pub(crate) fn program_id(&self) -> u64 {
+        match &self.kind {
+            SourceKind::Program(program) => program.sender(),
+            _ => 0,
+        }
+    }
+
     /// The source as a plugin command sender.
     pub fn plugin_sender(&self) -> soulshale_plugin_host::Sender {
         let (kind, player) = plugin_sender_kind(&self.kind, self.entity.as_deref());
@@ -642,7 +769,18 @@ impl CommandSource {
             player,
             world: Some(u32::from(self.world.0)),
             pos: [self.pos.x, self.pos.y, self.pos.z],
+            answer: match &self.kind {
+                SourceKind::Rcon(out) => out.id(),
+                SourceKind::Program(program) => program.sender(),
+                _ => 0,
+            },
+            typed: self.typed(),
         }
+    }
+
+    /// Whether the command was typed at the server console ([`SourceKind::typed`]).
+    pub fn typed(&self) -> bool {
+        self.kind.typed(self.attended)
     }
 
     /// A source with the defaults of `CommandSourceStack`'s constructor.
@@ -675,6 +813,7 @@ impl CommandSource {
             frame,
             sender_location,
             kind,
+            attended: false,
             level,
             world,
             pos,
@@ -682,7 +821,10 @@ impl CommandSource {
             entity: entity.map(Arc::new),
             anchor: Anchor::Feet,
             silent: false,
+            sandboxed: false,
             callback: Callback::Empty,
+            read: None,
+            killer: None,
             feedback: None,
             game: None,
             tags: None,
@@ -727,7 +869,8 @@ impl CommandSource {
             SourceKind::Console
             | SourceKind::Rcon(_)
             | SourceKind::Server
-            | SourceKind::CommandBlock(_) => None,
+            | SourceKind::CommandBlock(_)
+            | SourceKind::Program(_) => None,
         }
     }
 
@@ -741,6 +884,7 @@ impl CommandSource {
             SourceKind::Console | SourceKind::Server => Component::text("Server"),
             SourceKind::Rcon(_) => Component::text("Rcon"),
             SourceKind::CommandBlock(out) => out.name.clone(),
+            SourceKind::Program(program) => Component::text(program.name()),
         }
     }
 
@@ -773,6 +917,7 @@ impl CommandSource {
             SourceKind::Console | SourceKind::Server => "Server",
             SourceKind::Rcon(_) => "Rcon",
             SourceKind::CommandBlock(out) => &out.text,
+            SourceKind::Program(program) => program.name(),
         }
     }
 
@@ -820,6 +965,7 @@ impl CommandSource {
             },
             SourceKind::Rcon(out) => out.push(&*self.frame, &message),
             SourceKind::Server => {}
+            SourceKind::Program(program) => program.send(message.to_json_string()),
             // `CloseableCommandBlockSource.sendSystemMessage`: the block's last output.
             SourceKind::CommandBlock(out) => {
                 if out.track {
@@ -828,6 +974,31 @@ impl CommandSource {
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message);
                 }
             }
+        }
+    }
+
+    /// An answer in the server's own name (`chat.design`): the name in front of its first line,
+    /// the others below it; without colours for the console and RCON.
+    pub fn answer(&self, global: &Parts<'_>, lines: impl IntoIterator<Item = Component>) {
+        let colored = matches!(
+            self.kind,
+            SourceKind::Player { .. } | SourceKind::CommandBlock(_) | SourceKind::Program(_)
+        );
+        for line in global.roster.chat.look.answer(lines) {
+            let line = if colored {
+                line
+            } else {
+                style::colorless(line)
+            };
+            self.send_system(global, line);
+        }
+    }
+
+    /// A refusal or mistake in the server's own name, in red, if the source accepts failures
+    /// (like [`Self::send_failure`]).
+    pub fn refuse(&self, global: &Parts<'_>, message: Component) {
+        if !matches!(&self.kind, SourceKind::CommandBlock(out) if !out.track) {
+            self.answer(global, [style::error(message)]);
         }
     }
 
@@ -842,7 +1013,7 @@ impl CommandSource {
         let feedback = || self.rules(global).bool(Rule::SEND_COMMAND_FEEDBACK);
         match &self.kind {
             SourceKind::Player { .. } => feedback(),
-            SourceKind::Console | SourceKind::Rcon(_) => true,
+            SourceKind::Console | SourceKind::Rcon(_) | SourceKind::Program(_) => true,
             SourceKind::Server => false,
             SourceKind::CommandBlock(out) => out.track && feedback(),
         }
@@ -852,7 +1023,7 @@ impl CommandSource {
     fn informs_admins(&self, global: &Parts<'_>) -> bool {
         match &self.kind {
             SourceKind::Console | SourceKind::Rcon(_) => self.frame.broadcasts_to_ops(&self.kind),
-            SourceKind::Player { .. } => true,
+            SourceKind::Player { .. } | SourceKind::Program(_) => true,
             SourceKind::Server => false,
             SourceKind::CommandBlock(out) => {
                 out.track && self.rules(global).bool(Rule::COMMAND_BLOCK_OUTPUT)
@@ -940,6 +1111,7 @@ impl std::fmt::Debug for SourceKind {
             Self::Rcon(out) => f.debug_tuple("Rcon").field(out).finish(),
             Self::Server => f.write_str("Server"),
             Self::CommandBlock(out) => f.debug_tuple("CommandBlock").field(out).finish(),
+            Self::Program(line) => f.debug_tuple("Program").field(line).finish(),
         }
     }
 }
@@ -975,7 +1147,7 @@ mod tests {
             kind,
             name: String::new(),
             custom: None,
-            type_key: None,
+            type_name: None,
             eye_height: 1.62,
         }
     }

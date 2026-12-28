@@ -67,13 +67,24 @@ impl CommandStorage {
         self.entries.get(id)
     }
 
-    /// The compound of an id, taken out (an empty one if none); [`Self::set`] must put it
-    /// back, which also drops the entry left empty here.
-    pub fn take(&mut self, id: &str) -> Compound {
-        self.entries
-            .get_mut(id)
-            .map(std::mem::take)
-            .unwrap_or_default()
+    /// Changes the compound of an id (an empty one if none) as one step: the worlds tick in
+    /// parallel, and none may see or replace the data in the middle of a change. What `f`
+    /// changed before it failed stays, as in Vanilla, which works on the stored compound.
+    ///
+    /// # Errors
+    /// The one of `f`.
+    pub fn change<R, E>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut Tag) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let old = self.entries.get_mut(id).map(std::mem::take);
+        let mut root = Tag::Compound(old.unwrap_or_default());
+        let result = f(&mut root);
+        if let Tag::Compound(data) = root {
+            self.set(id, data);
+        }
+        result
     }
 
     /// `set`: an empty compound removes the id.
@@ -102,7 +113,8 @@ impl CommandStorage {
         let Ok(dirs) = soulshale_platform::fs::read_dir(data.dir().join("data")) else {
             return storage;
         };
-        for dir in dirs.flatten() {
+        // Follows links; what mods left there as files is no namespace.
+        for dir in dirs.flatten().filter(|d| d.path().is_dir()) {
             let Ok(namespace) = dir.file_name().into_string() else {
                 continue;
             };
@@ -120,7 +132,7 @@ impl CommandStorage {
             };
             for (path, tag) in contents.iter() {
                 if let Tag::Compound(c) = tag {
-                    // Kept free of `-0.0` (see `data::take`).
+                    // Kept free of `-0.0` (see `data::change`).
                     let mut c = c.clone();
                     c.positive_zeros();
                     storage.entries.insert(format!("{namespace}:{path}"), c);
@@ -655,6 +667,15 @@ impl GameSystems {
         }
     }
 
+    /// Whether the server tick that brings the game time to `now` runs functions: those of
+    /// `#minecraft:tick`, the load functions after a (re)load, or scheduled ones.
+    pub fn functions_due(&self, now: i64) -> bool {
+        let tick = names::enchantment_effect_component_type::TICK;
+        self.post_reload.load(Ordering::Acquire)
+            || self.scheduled().is_due(now)
+            || self.functions().tag(tick).is_some_and(|f| !f.is_empty())
+    }
+
     /// Whether the load functions are due; clears the flag.
     pub fn take_post_reload(&self) -> bool {
         self.post_reload.swap(false, Ordering::AcqRel)
@@ -777,5 +798,73 @@ mod legacy_tests {
             Some("minecraft:function")
         );
         assert!(super::legacy_scheduled_events(&|_| None).is_none());
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    /// Mods leave files of their own in `data/`.
+    #[test]
+    fn files_in_the_data_folder_are_no_namespaces() {
+        let world =
+            std::env::temp_dir().join(format!("soulshale-command-storage-{}", std::process::id()));
+        std::fs::create_dir_all(world.join("data")).unwrap();
+        std::fs::write(world.join("data/cache.dat"), b"x").unwrap();
+        let contents = Compound::new().with("kept", Compound::new().with("a", 1_i32));
+        let data = Compound::new().with("contents", contents);
+        soulshale_storage::write_saved_data(&world, "test:command_storage", data).unwrap();
+        let writer = soulshale_storage::writer::FileWriter::start().unwrap();
+        let store = soulshale_storage::saved_data::SavedDataStore::new(world.clone(), writer);
+        assert!(store.read("cache.dat:command_storage").is_err());
+        let storage = super::CommandStorage::load(&store);
+        assert_eq!(storage.keys().collect::<Vec<_>>(), ["test:kept"]);
+        let _ = std::fs::remove_dir_all(&world);
+    }
+
+    use super::GameSystems;
+    use soulshale_nbt::{Compound, Tag};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A world that reads the storage while another changes it waits for the whole change: it
+    /// never finds the data gone (`function … with storage` skipped a world's tick then).
+    #[test]
+    fn storage_changes_are_one_step_for_other_worlds() {
+        let systems = GameSystems::new(
+            std::path::PathBuf::new(),
+            2,
+            std::sync::Arc::new(std::sync::Mutex::new(
+                soulshale_game::level::RandomSequences::new(0),
+            )),
+        );
+        let stored = Compound::new().with("n", Tag::Int(1));
+        systems.storage().set("chk:n", stored);
+        let (changing, may_read) = mpsc::channel();
+        let (read, answer) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let systems = &systems;
+            scope.spawn(move || {
+                may_read.recv().expect("the change began");
+                let n = systems
+                    .storage()
+                    .get("chk:n")
+                    .and_then(|c| c.get("n").cloned());
+                read.send(n).expect("sent");
+            });
+            let changed: Result<(), ()> = systems.storage().change("chk:n", |root| {
+                changing.send(()).expect("the reader waits");
+                let early = answer.recv_timeout(Duration::from_millis(100));
+                assert!(early.is_err(), "read in the middle of a change: {early:?}");
+                if let Tag::Compound(c) = root {
+                    c.insert("n", Tag::Int(2));
+                }
+                Ok(())
+            });
+            assert_eq!(changed, Ok(()));
+            assert_eq!(answer.recv(), Ok(Some(Tag::Int(2))));
+        });
+        let failed: Result<(), &str> = systems.storage().change("chk:n", |_| Err("no"));
+        assert_eq!(failed, Err("no"));
+        assert!(systems.storage().get("chk:n").is_some());
     }
 }

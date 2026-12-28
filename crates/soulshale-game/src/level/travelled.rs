@@ -23,6 +23,8 @@ impl Level {
     /// another world is no spawn: no plugin is asked, so none can cancel it and lose the entity,
     /// and it keeps the spawn reason and origin it was loaded with.
     pub fn travelled(&mut self, id: EntityId) {
-        self.entities.pair_added(id);
+        if self.entities.pair_added(id) {
+            self.entities.pair_now(Some(self), id);
+        }
     }
 }

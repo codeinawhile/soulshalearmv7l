@@ -13,14 +13,14 @@ use soulshale_base::Direction;
 use soulshale_data::names;
 use soulshale_game::level::update;
 use soulshale_nbt::Tag;
-use soulshale_plugin_host::SetMode;
 use soulshale_plugin_host::api::{
     BlocksGlobal, BlocksRead, BlocksWrite, Caller, Error, Result, keys,
 };
+use soulshale_plugin_host::{EditSource, SetMode};
 
 use super::{
-    LevelView, LevelWrite, PluginWorld, ReadWorld, Services, biomes_light, block_data, block_spawn,
-    parse_state, state_text,
+    Constants, LevelView, LevelWrite, PluginWorld, ReadWorld, Services, biomes_light, block_data,
+    block_spawn, bulk_edits, neighbor_updates, parse_state, state_text,
 };
 
 /// A block state id from a plugin, if it is one.
@@ -41,7 +41,7 @@ pub(super) fn set_flags(mode: SetMode) -> u32 {
 }
 
 /// A state id a plugin passes, checked.
-fn state(state: BlockState) -> Result<soulshale_data::block::BlockState> {
+pub(super) fn state(state: BlockState) -> Result<soulshale_data::block::BlockState> {
     plugin_state(state).ok_or_else(|| Error::invalid("unknown block state id"))
 }
 
@@ -87,7 +87,7 @@ fn load_edge_chunks(level: &mut soulshale_game::level::Level, pos: soulshale_bas
     let mut load = |dx: i32, dz: i32| {
         let at = soulshale_base::ChunkPos::new(chunk.x + dx, chunk.z + dz);
         if level.chunks.visibility(at) == soulshale_world::chunks::Visibility::Hidden
-            && super::chunks::valid_chunk(at.x, at.z).is_ok()
+            && super::bounds::valid_chunk(at.x, at.z).is_ok()
         {
             level.load_chunk_for_plugin(at);
         }
@@ -122,7 +122,35 @@ fn checked_box(area: BlockBox) -> Result<(soulshale_plugin_host::BlockBox, usize
     Ok((area, volume))
 }
 
-fn not_loaded() -> Error {
+/// Sets the states of a box and tells the plugins that listen of it.
+fn set_box(
+    w: &mut impl LevelWrite,
+    area: BlockBox,
+    states: &[BlockState],
+    mode: u32,
+    source: &EditSource<'_>,
+) -> Result<u64> {
+    let (area, volume) = checked_box(area)?;
+    let flags = mode_flags(mode)?;
+    if states.len() != volume {
+        return Err(Error::invalid("the states do not match the box's volume"));
+    }
+    if states
+        .iter()
+        .any(|&s| s != block_state::NONE && plugin_state(s).is_none())
+    {
+        return Err(Error::invalid("unknown block state id"));
+    }
+    let mut edited = w.reports_edits().then(Vec::new);
+    let states = states.iter().map(|&s| plugin_state(s));
+    let changed = bulk_edits::set_box(w.level_mut()?, area, states, flags, edited.as_mut());
+    if let Some(edited) = edited {
+        w.report_edit(source, &edited);
+    }
+    Ok(changed)
+}
+
+pub(super) fn not_loaded() -> Error {
     Error::new(status::NOT_LOADED, "the chunk is not loaded")
 }
 
@@ -131,7 +159,35 @@ fn snbt(text: &str) -> Result<soulshale_nbt::Compound> {
     super::items::snbt_compound(text)
 }
 
-impl BlocksGlobal for Services {
+/// Mirrors and then rotates states as a placed template does; checks everything before it
+/// writes.
+fn transform_states(
+    states: &[BlockState],
+    rotation: u32,
+    mirror: u32,
+    out: &mut [BlockState],
+) -> Result<()> {
+    use soulshale_worldgen::template::transform::{mirror_state, rotate_state};
+    let rotation = super::structures::rotation_of(rotation)?;
+    let mirror = super::structures::mirror_of(mirror)?;
+    if out.len() != states.len() {
+        return Err(Error::invalid("the output has another length"));
+    }
+    let known = |&id: &BlockState| id == block_state::NONE || plugin_state(id).is_some();
+    if !states.iter().all(known) {
+        return Err(Error::invalid("unknown block state id"));
+    }
+    for (out, &id) in out.iter_mut().zip(states) {
+        *out = plugin_state(id).map_or(id, |state| {
+            u32::from(rotate_state(mirror_state(state, mirror), rotation).0)
+        });
+    }
+    Ok(())
+}
+
+impl BlocksGlobal for Services {}
+
+impl BlocksGlobal for Constants {
     fn parse_state(&self, _caller: &Caller<'_>, text: &str) -> Result<BlockState> {
         parse_state(text)
             .map(|s| u32::from(s.0))
@@ -196,6 +252,29 @@ impl BlocksGlobal for Services {
         );
         shape_out(state.outline_shape(), offset, out);
         Ok(())
+    }
+
+    fn transform_states(
+        &self,
+        _caller: &Caller<'_>,
+        states: &[BlockState],
+        rotation: u32,
+        mirror: u32,
+        out: &mut [BlockState],
+    ) -> Result<()> {
+        transform_states(states, rotation, mirror, out)
+    }
+
+    fn upgrade_state(
+        &self,
+        _caller: &Caller<'_>,
+        data_version: i32,
+        text: &str,
+    ) -> Result<BlockState> {
+        soulshale_storage::upgrade::upgrade_state(data_version, text)
+            .map_err(|e| super::data::record_error(&e))?
+            .map(|state| u32::from(state.0))
+            .ok_or_else(|| Error::not_found(format!("there is no block {text} now")))
     }
 }
 
@@ -309,7 +388,7 @@ impl HeldStacks for LevelView<'_> {
 }
 
 /// A face a plugin passes ([`soulshale_abi::face`]).
-fn face(face: u32) -> Result<Direction> {
+pub(super) fn face(face: u32) -> Result<Direction> {
     usize::try_from(face)
         .ok()
         .and_then(|i| Direction::ALL.get(i).copied())
@@ -352,7 +431,16 @@ fn drops(
         });
     let mut random = soulshale_base::random::LegacyRandom::new(seed);
     let mut loot = Vec::new();
-    soulshale_game::block::block_loot(level, at, state, &tool, by, &data, &mut random, &mut loot);
+    soulshale_game::block::block_loot(
+        (level, w.entities()?),
+        at,
+        state,
+        &tool,
+        by,
+        &data,
+        &mut random,
+        &mut loot,
+    );
     for stack in loot.into_iter().filter(|s| !s.is_empty()) {
         out(&stacks.insert(stack)?);
     }
@@ -434,15 +522,15 @@ fn destroy_progress(w: &impl ReadWorld, pos: BlockPos, player: Uuid) -> Result<f
     let level = w.level()?;
     let at = soulshale_base::BlockPos::new(pos.x, pos.y, pos.z);
     let state = level.loaded_block(at).ok_or_else(not_loaded)?;
-    let id = level
-        .entities
+    let entities = w.entities()?;
+    let id = entities
         .player_by_uuid(player.to_u128())
         .ok_or_else(|| Error::not_found("no such player in this world"))?;
     let gone = || Error::not_found("no such player in this world");
-    let entity = level.entities.store.get(id).ok_or_else(gone)?;
+    let entity = entities.store.get(id).ok_or_else(gone)?;
     let data =
         crate::game_data_of(w).ok_or_else(|| Error::new(status::WRONG_PHASE, "no game data"))?;
-    let (game_mode, survival, inventory, on_ground) = if let Some(p) = level.entities.player(id) {
+    let (game_mode, survival, inventory, on_ground) = if let Some(p) = entities.player(id) {
         (p.game_mode, &p.survival, &p.inventory, None)
     } else {
         let lent = w.lent_attributes(player.to_u128()).ok_or_else(gone)?;
@@ -662,29 +750,20 @@ macro_rules! blocks_write {
                 states: &[BlockState],
                 mode: u32,
             ) -> Result<u64> {
-                let (area, volume) = checked_box(area)?;
-                let flags = mode_flags(mode)?;
-                if states.len() != volume {
-                    return Err(Error::invalid("the states do not match the box's volume"));
-                }
-                if states
-                    .iter()
-                    .any(|&s| s != block_state::NONE && plugin_state(s).is_none())
-                {
-                    return Err(Error::invalid("unknown block state id"));
-                }
-                let level = self.level_mut()?;
-                let mut changed = 0;
-                for ([x, y, z], &state) in area.positions().zip(states) {
-                    let pos = soulshale_base::BlockPos::new(x, y, z);
-                    if let Some(state) = plugin_state(state)
-                        && level.is_loaded(pos)
-                        && level.set_block(pos, state, flags)
-                    {
-                        changed += 1;
-                    }
-                }
-                Ok(changed)
+                set_box(self, area, states, mode, &EditSource::NONE)
+            }
+
+            fn set_box_as(
+                &mut self,
+                _world: WorldHandle,
+                area: BlockBox,
+                states: &[BlockState],
+                mode: u32,
+                source: &soulshale_abi::blocks::EditSource,
+            ) -> Result<u64> {
+                // SAFETY: the record comes from the plugin's call, its label valid for it.
+                let source = unsafe { EditSource::of(source) }?;
+                set_box(self, area, states, mode, &source)
             }
 
             fn set_data(
@@ -842,6 +921,27 @@ macro_rules! blocks_write {
                 Ok(())
             }
 
+            fn update_neighbors(
+                &mut self,
+                _world: WorldHandle,
+                pos: BlockPos,
+                source: BlockState,
+                skip: u32,
+            ) -> Result<()> {
+                neighbor_updates::update_neighbors(self.level_mut()?, pos, source, skip)
+            }
+
+            fn neighbor_changed(
+                &mut self,
+                _world: WorldHandle,
+                pos: BlockPos,
+                source: BlockState,
+                state: BlockState,
+                moved: bool,
+            ) -> Result<()> {
+                neighbor_updates::neighbor_changed(self.level_mut()?, pos, source, state, moved)
+            }
+
                     $($own)*
                 }
     };
@@ -883,6 +983,187 @@ blocks_write!(LevelView<'_> {});
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soulshale_abi::structures::{mirror, rotation};
+
+    fn turned(states: &[BlockState], rotation: u32, mirror: u32) -> Vec<BlockState> {
+        let mut out = vec![0; states.len()];
+        transform_states(states, rotation, mirror, &mut out).expect("known states");
+        out
+    }
+
+    /// Every state of every block: four quarter turns and two mirrorings give the state back,
+    /// a half turn is two quarter turns, and the block stays the same.
+    #[test]
+    fn all_states_turn_back() {
+        let all: Vec<BlockState> = (0..=u32::from(u16::MAX))
+            .take_while(|&id| plugin_state(id).is_some())
+            .collect();
+        assert!(all.len() > 20_000);
+        let quarter = |s: &[BlockState]| turned(s, rotation::CLOCKWISE_90, mirror::NONE);
+        let once = quarter(&all);
+        let half = quarter(&once);
+        let back = quarter(&half);
+        assert_eq!(half, turned(&all, rotation::CLOCKWISE_180, mirror::NONE));
+        assert_eq!(
+            back,
+            turned(&all, rotation::COUNTERCLOCKWISE_90, mirror::NONE)
+        );
+        assert_eq!(quarter(&back), all);
+        let block = |id: &BlockState| plugin_state(*id).expect("a state").block();
+        for mirrored in [mirror::LEFT_RIGHT, mirror::FRONT_BACK] {
+            let flipped = turned(&all, rotation::NONE, mirrored);
+            assert_eq!(turned(&flipped, rotation::NONE, mirrored), all);
+            assert!(flipped.iter().map(block).eq(all.iter().map(block)));
+        }
+        assert!(once.iter().map(block).eq(all.iter().map(block)));
+    }
+
+    #[test]
+    fn states_turn_as_in_vanilla() {
+        let quarter = (rotation::CLOCKWISE_90, mirror::NONE);
+        let left_right = (rotation::NONE, mirror::LEFT_RIGHT);
+        let front_back = (rotation::NONE, mirror::FRONT_BACK);
+        // Mirrored first: the other order would face east.
+        let both = (rotation::CLOCKWISE_90, mirror::LEFT_RIGHT);
+        for (from, (rotation, mirror), to) in [
+            (
+                "oak_stairs[facing=north,shape=outer_left]",
+                quarter,
+                "oak_stairs[facing=east,shape=outer_left]",
+            ),
+            (
+                "oak_stairs[facing=north,shape=outer_left]",
+                left_right,
+                "oak_stairs[facing=south,shape=outer_right]",
+            ),
+            ("oak_stairs[facing=north]", both, "oak_stairs[facing=west]"),
+            ("rail[shape=north_east]", quarter, "rail[shape=south_east]"),
+            (
+                "rail[shape=north_east]",
+                front_back,
+                "rail[shape=north_west]",
+            ),
+            (
+                "powered_rail[shape=ascending_north]",
+                quarter,
+                "powered_rail[shape=ascending_east]",
+            ),
+            (
+                "oak_door[facing=north,hinge=left]",
+                quarter,
+                "oak_door[facing=east,hinge=left]",
+            ),
+            (
+                "oak_door[facing=north,hinge=left]",
+                left_right,
+                "oak_door[facing=south,hinge=right]",
+            ),
+            ("oak_sign[rotation=3]", quarter, "oak_sign[rotation=7]"),
+            ("oak_sign[rotation=3]", front_back, "oak_sign[rotation=13]"),
+            (
+                "oak_wall_sign[facing=west]",
+                quarter,
+                "oak_wall_sign[facing=north]",
+            ),
+            ("oak_log[axis=x]", quarter, "oak_log[axis=z]"),
+            ("oak_log[axis=y]", quarter, "oak_log[axis=y]"),
+            (
+                "chest[facing=north,type=left]",
+                quarter,
+                "chest[facing=east,type=left]",
+            ),
+        ] {
+            let id = |text| u32::from(parse_state(text).expect("a state").0);
+            assert_eq!(turned(&[id(from)], rotation, mirror), [id(to)], "{from}");
+        }
+    }
+
+    #[test]
+    fn a_refused_turn_writes_nothing() {
+        let stone = u32::from(parse_state("stone").expect("stone").0);
+        let states = [stone, block_state::NONE];
+        assert_eq!(
+            turned(&states, rotation::CLOCKWISE_90, mirror::FRONT_BACK),
+            states
+        );
+        let unknown = [stone, u32::MAX - 1];
+        for (states, rotation, mirror, len) in [
+            (&unknown, rotation::NONE, mirror::NONE, 2),
+            (&states, 4, mirror::NONE, 2),
+            (&states, rotation::NONE, 3, 2),
+            (&states, rotation::NONE, mirror::NONE, 1),
+            (&states, rotation::NONE, mirror::NONE, 3),
+        ] {
+            let mut out = vec![7; len];
+            let refused = transform_states(states, rotation, mirror, &mut out);
+            assert_eq!(refused.map_err(|e| e.code), Err(status::INVALID_ARGUMENT));
+            assert_eq!(out, vec![7; len]);
+        }
+    }
+
+    /// The states are those a template placed with the same rotation and mirror leaves.
+    #[test]
+    fn states_turn_as_a_placed_template() {
+        use soulshale_worldgen::template::structure::StructureTemplate;
+        use soulshale_worldgen::template::transform::transform;
+        let blocks = [
+            "oak_stairs[facing=west,shape=inner_left]",
+            "rail[shape=south_west]",
+            "oak_sign[rotation=5]",
+            "oak_log[axis=x]",
+            "chest[facing=south,type=right]",
+            "vine[north=true,up=true]",
+            "glow_lichen[east=true,down=true]",
+            "cobblestone_wall[north=tall,east=low]",
+            "crafter[orientation=north_up]",
+        ];
+        let states: Vec<_> = blocks.map(|b| parse_state(b).expect("a state")).into();
+        let start = soulshale_base::BlockPos::new(0, -50, 0);
+        let mut level = crate::test_level::flat_level();
+        for (x, &state) in (0..).zip(&states) {
+            // Every second block: none touches another.
+            level.set_block(
+                start.offset(2 * x, 0, 0),
+                state,
+                update::CLIENTS | update::KNOWN_SHAPE,
+            );
+        }
+        let size = soulshale_base::BlockPos::new(2 * 9, 1, 1);
+        let template: StructureTemplate = level.capture_structure(start, size, false, &[]);
+        let ids: Vec<BlockState> = states.iter().map(|s| u32::from(s.0)).collect();
+        for rotation in 0..4 {
+            for mirror in 0..3 {
+                let mut level = crate::test_level::flat_level();
+                let settings = soulshale_game::block::PlaceSettings {
+                    mirror: super::super::structures::mirror_of(mirror).expect("a mirror"),
+                    rotation: super::super::structures::rotation_of(rotation).expect("a rotation"),
+                    ignore_entities: true,
+                    integrity: 1.0,
+                    seed: 1,
+                    strict: true,
+                    palette: None,
+                };
+                assert!(level.place_structure(&template, start, &settings));
+                let placed: Vec<BlockState> = (0..)
+                    .zip(&states)
+                    .map(|(x, _)| {
+                        let at = transform(
+                            soulshale_base::BlockPos::new(2 * x, 0, 0),
+                            settings.mirror,
+                            settings.rotation,
+                            soulshale_base::BlockPos::ZERO,
+                        );
+                        u32::from(level.block(start.offset(at.x, at.y, at.z)).0)
+                    })
+                    .collect();
+                assert_eq!(
+                    turned(&ids, rotation, mirror),
+                    placed,
+                    "{rotation} {mirror}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn block_state_and_inventory_commit_together() {
@@ -912,23 +1193,31 @@ mod tests {
                 nbt: soulshale_abi::Bytes::new(&bytes),
                 remove: soulshale_abi::Items::new(&[]),
             };
-            v.update_state(world, pos, &spec).expect("update")
+            v.update_state(world, pos, &spec)
+                .map_err(|e| e.message().to_owned())
         };
-        assert!(!write(&mut view, 0, 0, 0, set_mode::UPDATE));
-        assert!(!write(&mut view, 27, 1, 0, set_mode::UPDATE));
+        let lost = "minecraft:chest does not keep `Items` as given";
+        assert_eq!(write(&mut view, 0, 0, 0, set_mode::UPDATE), Ok(false));
+        assert_eq!(
+            write(&mut view, 27, 1, 0, set_mode::UPDATE),
+            Err(lost.into())
+        );
         assert_eq!(view.level().expect("level").block(at), before);
-        assert!(write(&mut view, 0, 1, 0, set_mode::NO_PHYSICS));
+        assert_eq!(write(&mut view, 0, 1, 0, set_mode::NO_PHYSICS), Ok(true));
         let level = view.level().expect("level");
         let id = level.block_entity_identity(at).expect("identity");
         let saved = level.block_entity_nbt(at).expect("chest");
         assert!(saved.get("PublicBukkitValues").is_some());
-        assert!(!write(&mut view, 2, 1, id + 1, set_mode::UPDATE));
-        assert!(!write(&mut view, 30, 1, id, set_mode::UPDATE));
+        assert_eq!(write(&mut view, 2, 1, id + 1, set_mode::UPDATE), Ok(false));
+        assert_eq!(
+            write(&mut view, 30, 1, id, set_mode::UPDATE),
+            Err(lost.into())
+        );
         assert_eq!(
             view.level().expect("level").block_entity_nbt(at).as_ref(),
             Some(&saved)
         );
-        assert!(write(&mut view, 2, 0, id, set_mode::UPDATE));
+        assert_eq!(write(&mut view, 2, 0, id, set_mode::UPDATE), Ok(true));
         let level = view.level().expect("level");
         assert_eq!(level.block_entity_identity(at), Some(id));
         assert_ne!(level.block_entity_nbt(at).as_ref(), Some(&saved));
@@ -1124,7 +1413,7 @@ mod tests {
         .expect("snbt");
         let mut dropped = |at: soulshale_base::BlockPos, mode: u32| {
             level.set_block(at, chest.default_state(), set_flags(SetMode::Update));
-            assert_eq!(block_spawn::merge_into(&mut level, at, &nbt), Ok(()));
+            assert_eq!(block_spawn::merge_into(&mut level, at, &nbt), Ok(true));
             let flags = mode_flags(mode).expect("mode");
             assert!(level.set_block(at, air.default_state(), flags));
             let around = soulshale_base::Aabb::new(

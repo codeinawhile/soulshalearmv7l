@@ -33,6 +33,7 @@
 )]
 
 pub mod client_view;
+pub mod entity_data;
 pub mod expect;
 pub mod farm;
 pub mod fluid_fuzz;

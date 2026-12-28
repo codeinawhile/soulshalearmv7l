@@ -8,7 +8,7 @@ use soulshale_platform::time::{Duration, Instant, UNIX_EPOCH};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use soulshale_protocol::text::{Arg, Color, Component, NamedColor};
+use soulshale_protocol::text::{Arg, Component, style};
 
 use super::lock;
 use crate::global::Global;
@@ -57,6 +57,17 @@ pub(crate) struct Restarts {
     /// The local minute of the day (since the Unix epoch) of the last scheduled restart
     /// started, so a cancelled one does not start again.
     last_scheduled: Mutex<Option<i64>>,
+    /// [`Restarts::set_end`].
+    end: Mutex<Option<End>>,
+}
+
+/// Ends the process with an exit code while the server's thread is stuck in a plugin.
+struct End(Box<dyn FnOnce(u8) + Send>);
+
+impl std::fmt::Debug for End {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("End")
+    }
 }
 
 impl Default for Restarts {
@@ -67,6 +78,7 @@ impl Default for Restarts {
             exit_code: AtomicI32::new(-1),
             keep_players: AtomicBool::new(false),
             last_scheduled: Mutex::new(None),
+            end: Mutex::new(None),
         }
     }
 }
@@ -78,6 +90,34 @@ impl Restarts {
             return None;
         }
         lock(&self.plan).clone()
+    }
+
+    /// The scheduled restart for the plugins. It stays there while the server stops for it.
+    pub(crate) fn planned(&self) -> Option<soulshale_plugin_bridge::RestartPlan> {
+        let plan = lock(&self.plan);
+        let plan = plan.as_ref()?;
+        let running = self.restarting();
+        Some(soulshale_plugin_bridge::RestartPlan {
+            seconds: if running { 0 } else { plan.seconds_left() },
+            running,
+            reason: plan.reason.clone(),
+        })
+    }
+
+    /// Sets what ends the process where the server's thread cannot return
+    /// ([`crate::Server::end_with`]).
+    pub(crate) fn set_end(&self, end: Box<dyn FnOnce(u8) + Send>) {
+        *lock(&self.end) = Some(End(end));
+    }
+
+    /// Ends the process with `code`, from any thread.
+    pub(crate) fn end(&self, code: u8) {
+        let end = lock(&self.end).take();
+        log::logger().flush();
+        match end {
+            Some(End(end)) => end(code),
+            None => soulshale_platform::process::exit(i32::from(code)),
+        }
     }
 
     /// The process's exit code: `restart.exit-code` after a restart, else 0.
@@ -113,12 +153,10 @@ pub(crate) fn duration_text(secs: u64) -> String {
 }
 
 fn countdown_text(seconds: u64, reason: &str) -> Component {
-    let time = Arg::Component(Box::new(
-        Component::text(duration_text(seconds)).color(Color::Named(NamedColor::Yellow)),
-    ));
+    let time = Arg::Component(Box::new(style::value(duration_text(seconds))));
     let line = if reason.is_empty() {
         Component::translatable_args("soulshale.restart.countdown", vec![time])
-            .fallback("The server restarts in %s")
+            .fallback("The server restarts in %s.")
     } else {
         Component::translatable_args(
             "soulshale.restart.countdown.reason",
@@ -126,46 +164,47 @@ fn countdown_text(seconds: u64, reason: &str) -> Component {
         )
         .fallback("The server restarts in %s: %s")
     };
-    line.color(Color::Named(NamedColor::Gold))
+    style::text(line)
 }
 
 fn announce(global: &Global, seconds: u64, reason: &str) {
     let line = countdown_text(seconds, reason);
-    log::info!("{}", global.edge.console_text(&line));
-    global
-        .roster
-        .players
-        .broadcast_system(line.clone(), false, None);
+    broadcast(global, line.clone());
     if seconds <= 10 {
+        let line = global.roster.chat.look.short(line);
         global.roster.players.broadcast_system(line, true, None);
     }
 }
 
+/// A notice in the server's own name for everyone and the log.
+fn broadcast(global: &Global, line: Component) {
+    let line = global.roster.chat.look.message(line);
+    log::info!(
+        "{}",
+        global.edge.console_text(&style::colorless(line.clone()))
+    );
+    global.roster.players.broadcast_system(line, false, None);
+}
+
 /// Schedules a restart in `seconds` (replacing one); `false` when a plugin cancelled it
 /// (`SERVER_RESTART_SCHEDULE`). Runs on the server.
-pub(crate) fn schedule(
-    global: &Global,
-    frame: &std::sync::Arc<crate::frame::Frame>,
-    seconds: u64,
-    reason: &str,
-) -> bool {
-    schedule_with(global, frame, seconds, reason, None, None)
+pub(crate) fn schedule(server: &mut Server, seconds: u64, reason: &str) -> bool {
+    schedule_with(server, seconds, reason, None, None)
 }
 
 /// [`schedule`] with the seconds left it speaks at (`None`: the default ones) and the
 /// scheduled task that starts it.
 pub(crate) fn schedule_with(
-    global: &Global,
-    frame: &std::sync::Arc<crate::frame::Frame>,
+    server: &mut Server,
     seconds: u64,
     reason: &str,
     marks: Option<std::sync::Arc<[u32]>>,
     task: Option<String>,
 ) -> bool {
-    if !super::events::restart(global, true, seconds, reason) {
+    if !super::events::restart(server, true, seconds, reason) {
         return false;
     }
-    let restarts = &frame.operator.restart;
+    let restarts = &server.frame().operator.restart;
     *lock(&restarts.plan) = Some(Plan {
         at: soulshale_platform::time::now() + Duration::from_secs(seconds),
         reason: reason.to_owned(),
@@ -175,35 +214,42 @@ pub(crate) fn schedule_with(
     });
     restarts.pending.store(true, Ordering::Relaxed);
     if seconds > 0 {
-        announce(global, seconds, reason);
+        announce(server.global(), seconds, reason);
     }
     true
 }
 
-/// Cancels the scheduled restart; the plan it had. Runs on the server.
-pub(crate) fn cancel(global: &Global, frame: &std::sync::Arc<crate::frame::Frame>) -> Option<Plan> {
-    let restarts = &frame.operator.restart;
+/// Cancels the scheduled restart; the plan it had, `None` also once the server stops for it.
+/// Runs on the server.
+pub(crate) fn cancel(server: &mut Server) -> Option<Plan> {
+    let restarts = &server.frame().operator.restart;
+    if restarts.restarting() {
+        return None;
+    }
     let plan = lock(&restarts.plan).take()?;
     restarts.pending.store(false, Ordering::Relaxed);
-    super::events::restart(global, false, plan.seconds_left(), &plan.reason);
-    let line = Component::translatable_args("soulshale.restart.cancelled", vec![])
-        .fallback("The restart was cancelled")
-        .color(Color::Named(NamedColor::Green));
-    log::info!("{}", global.edge.console_text(&line));
-    global.roster.players.broadcast_system(line, false, None);
+    super::events::restart(server, false, plan.seconds_left(), &plan.reason);
+    broadcast(
+        server.global(),
+        style::text(
+            Component::translatable_args("soulshale.restart.cancelled", vec![])
+                .fallback("The restart was cancelled."),
+        ),
+    );
     Some(plan)
 }
 
 /// The message a player taken over from the previous server process gets once it is back in
 /// the game: how long the restart took for it.
 pub(crate) fn resumed_message(pause: Duration) -> Component {
-    let seconds = Arg::Component(Box::new(
-        Component::text(format!("{:.1}s", pause.as_secs_f64()))
-            .color(Color::Named(NamedColor::Yellow)),
-    ));
-    Component::translatable_args("soulshale.restart.resumed", vec![seconds])
-        .fallback("The server restarted (%s)")
-        .color(Color::Named(NamedColor::Green))
+    let seconds = Arg::Component(Box::new(style::value(format!(
+        "{:.1}s",
+        pause.as_secs_f64()
+    ))));
+    style::text(
+        Component::translatable_args("soulshale.restart.resumed", vec![seconds])
+            .fallback("The server restarted in %s."),
+    )
 }
 
 /// The message players are kicked with when the server stops for a restart.
@@ -220,7 +266,7 @@ pub(crate) fn tick(server: &mut Server, tick: u64) {
     let frame = std::sync::Arc::clone(server.frame());
     let global = std::sync::Arc::clone(server.global_arc());
     if tick.is_multiple_of(20) && !server.config().server.restart.schedule.is_empty() {
-        check_schedule(server, &global, server.frame());
+        check_schedule(server);
     }
     let restarts = &frame.operator.restart;
     if !restarts.pending.load(Ordering::Relaxed) {
@@ -253,9 +299,10 @@ pub(crate) fn tick(server: &mut Server, tick: u64) {
         restarts.keep_players.store(keep, Ordering::Relaxed);
         if keep {
             log::info!("Restarting the server; players stay connected");
-            let line = Component::translatable_args("soulshale.restart.now.kept", vec![])
-                .fallback("The server restarts now. You stay connected.")
-                .color(Color::Named(NamedColor::Gold));
+            let line = global.roster.chat.look.message(style::text(
+                Component::translatable_args("soulshale.restart.now.kept", vec![])
+                    .fallback("The server restarts now, you stay connected."),
+            ));
             global.roster.players.broadcast_system(line, false, None);
         } else if config.keep_players {
             log::info!(
@@ -271,8 +318,9 @@ pub(crate) fn tick(server: &mut Server, tick: u64) {
 
 /// Starts the countdown of a `restart.schedule` time once it is `restart.countdown` seconds
 /// away.
-fn check_schedule(server: &Server, global: &Global, frame: &std::sync::Arc<crate::frame::Frame>) {
-    let restart = &server.config().server.restart;
+fn check_schedule(server: &mut Server) {
+    let frame = std::sync::Arc::clone(server.frame());
+    let restart = server.config().server.restart.clone();
     let now = i64::try_from(
         soulshale_platform::time::wall()
             .duration_since(UNIX_EPOCH)
@@ -299,12 +347,8 @@ fn check_schedule(server: &Server, global: &Global, frame: &std::sync::Arc<crate
         drop(last);
         let reason = Component::translatable_args("soulshale.restart.scheduled", vec![])
             .fallback("Scheduled restart");
-        schedule(
-            global,
-            frame,
-            u64::try_from(until).unwrap_or(0),
-            &global.edge.console_text(&reason),
-        );
+        let reason = server.global().edge.console_text(&reason);
+        schedule(server, u64::try_from(until).unwrap_or(0), &reason);
     }
 }
 

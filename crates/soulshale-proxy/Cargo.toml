@@ -15,6 +15,7 @@ publish = false
 soulshale-base.workspace = true
 soulshale-config.workspace = true
 soulshale-protocol.workspace = true
+soulshale-toml.workspace = true
 soulshale-net.workspace = true
 soulshale-multiversion.workspace = true
 soulshale-bedrock.workspace = true
@@ -40,6 +41,13 @@ tikv-jemallocator = "0.6"
 
 [target.'cfg(all(target_env = "musl", not(target_arch = "x86_64")))'.dependencies]
 mimalloc = { version = "0.1", default-features = false }
+
+[target.'cfg(all(unix, target_arch = "x86_64"))'.dependencies]
+tikv-jemallocator = { version = "0.6", optional = true }
+
+[features]
+# The allocator of the static build in a glibc build, for measurements (x86-64 only).
+release-allocator = ["dep:tikv-jemallocator"]
 
 [dev-dependencies]
 soulshale-server.workspace = true

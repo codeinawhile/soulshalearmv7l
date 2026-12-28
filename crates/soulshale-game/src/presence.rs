@@ -6,15 +6,26 @@
 //! threads) the worlds tick in, as Vanilla's levels see the players after the previous
 //! connection tick.
 
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 
 use soulshale_base::Vec3;
 use soulshale_protocol::packets::play::serverbound::Hand;
 
 pub use crate::state::presence::{
-    Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer, life,
+    Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer, SentTag, Told,
+    life,
 };
+
+pub use soulshale_world::tracking::may_see;
+
+/// The most entities one player is told to see otherwise than by their default.
+const MAX_TOLD: usize = 65_536;
+
+/// What the `votes` of plugins come to: hidden while one of them hides.
+fn visible<'a>(votes: impl IntoIterator<Item = &'a (Option<u32>, bool)>) -> Option<bool> {
+    votes.into_iter().map(|v| v.1).reduce(|a, b| a && b)
+}
 
 impl Presence {
     /// The respawns of this login: the player object an attached rocket follows across worlds.
@@ -46,6 +57,113 @@ impl Presence {
         self.hidden.store(hidden, Ordering::Release);
     }
 
+    /// Whether plugins told this player to see something otherwise than by its default; false
+    /// for nearly every player, and then nobody asks [`Presence::told`].
+    #[inline]
+    pub fn has_told(&self) -> bool {
+        self.has_told.load(Ordering::Acquire)
+    }
+
+    /// What plugins told this player about the entity or player `uuid`: to see it (true), not
+    /// to see it (false), or nothing (its default counts; [`may_see`]). One plugin that hides it
+    /// outweighs all that show it.
+    #[inline]
+    pub fn told(&self, uuid: u128) -> Option<bool> {
+        if !self.has_told() {
+            return None;
+        }
+        let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
+        told.get(&uuid).map(|t| t.visible)
+    }
+
+    /// [`Presence::told`] without what `plugin` told.
+    pub fn told_by_others(&self, uuid: u128, plugin: Option<u32>) -> Option<bool> {
+        if !self.has_told() {
+            return None;
+        }
+        let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
+        visible(told.get(&uuid)?.votes.iter().filter(|v| v.0 != plugin))
+    }
+
+    /// The vote of `plugin` (its number, `None` for the server itself): this player sees the
+    /// entity or player `uuid` or not, `None` to take the vote back. `false` when it was told
+    /// about too many already.
+    pub fn tell(&self, uuid: u128, plugin: Option<u32>, vote: Option<bool>) -> bool {
+        if vote.is_none() && !self.has_told() {
+            return true;
+        }
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        if vote.is_some() && told.len() >= MAX_TOLD && !told.contains_key(&uuid) {
+            return false;
+        }
+        let mut votes = told.remove(&uuid).map_or_else(Vec::new, |t| t.votes);
+        votes.retain(|v| v.0 != plugin);
+        votes.extend(vote.map(|visible| (plugin, visible)));
+        if let Some(visible) = visible(&votes) {
+            told.insert(uuid, Told { visible, votes });
+        }
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+        true
+    }
+
+    /// The default visibility of the entity or player `uuid` changed, by `plugin`: what that
+    /// plugin told goes, as Bukkit's `resetAndHideEntity` and `resetAndShowEntity` forget it, and
+    /// so does every vote to see it. The other plugins' votes to hide it stay.
+    pub fn default_changed(&self, uuid: u128, plugin: Option<u32>) {
+        if !self.has_told() {
+            return;
+        }
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(t) = told.get_mut(&uuid) {
+            t.votes.retain(|v| v.0 != plugin && !v.1);
+            t.visible = false;
+            if t.votes.is_empty() {
+                told.remove(&uuid);
+            }
+        }
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+    }
+
+    /// Forgets what every plugin told this player about the entity or player `uuid`.
+    pub fn forget_told(&self, uuid: u128) {
+        if !self.has_told() {
+            return;
+        }
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        told.remove(&uuid);
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+    }
+
+    /// Takes back every vote of `plugin`; what this player was told otherwise before, with what
+    /// it was told.
+    pub fn withdraw(&self, plugin: u32) -> Vec<(u128, bool)> {
+        if !self.has_told() {
+            return Vec::new();
+        }
+        let mut changed = Vec::new();
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        told.retain(|&uuid, t| {
+            t.votes.retain(|v| v.0 != Some(plugin));
+            let left = visible(&t.votes);
+            if left != Some(t.visible) {
+                changed.push((uuid, t.visible));
+            }
+            t.visible = left.unwrap_or(t.visible);
+            left.is_some()
+        });
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+        changed
+    }
+
+    /// Everything plugins told this player ([`Presence::told`]).
+    pub fn all_told(&self) -> Vec<(u128, bool)> {
+        if !self.has_told() {
+            return Vec::new();
+        }
+        let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
+        told.iter().map(|(&uuid, t)| (uuid, t.visible)).collect()
+    }
+
     /// Whether the player travels between worlds (out of one, not yet in another): what it
     /// published last is all there is of it ([`Self::read_values`]).
     pub fn in_transit(&self) -> bool {
@@ -55,6 +173,49 @@ impl Presence {
     /// The player left its world to travel (`true`) or landed in one (`false`).
     pub fn set_transit(&self, transit: bool) {
         self.transit.store(transit, Ordering::Release);
+    }
+
+    /// The player's command tags changed in its world.
+    pub fn set_tags(&self, tags: &[String]) {
+        let mut seen = self.tags.lock().unwrap_or_else(PoisonError::into_inner);
+        tags.clone_into(&mut seen.tags);
+    }
+
+    /// Whether the player has the command tag `tag` (`""`: no tag at all) for a command of
+    /// another world, with what `/tag` sent it before.
+    pub fn has_tag(&self, tag: &str) -> bool {
+        let seen = self.tags.lock().unwrap_or_else(PoisonError::into_inner);
+        let has = |tag: &str| {
+            let sent = seen.sent.iter().rev().find(|s| s.2 == tag);
+            sent.map_or_else(|| seen.tags.iter().any(|t| t == tag), |s| s.1)
+        };
+        if tag.is_empty() {
+            let sent = seen.sent.iter().map(|s| &s.2);
+            return !seen.tags.iter().chain(sent).any(|t| has(t));
+        }
+        has(tag)
+    }
+
+    /// A `/tag` command of another world leaves for the player's.
+    pub fn send_tag(self: &Arc<Self>, add: bool, tag: &str) -> SentTag {
+        let mut seen = self.tags.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = seen.next;
+        seen.next = seen.next.wrapping_add(1);
+        seen.sent.push((number, add, tag.to_owned()));
+        SentTag {
+            presence: Arc::clone(self),
+            number,
+        }
+    }
+
+    /// The player's experience level changed in its world.
+    pub fn set_level(&self, level: i32) {
+        self.level.store(level, Ordering::Release);
+    }
+
+    /// The player's experience level as its world published it last.
+    pub fn level(&self) -> i32 {
+        self.level.load(Ordering::Acquire)
     }
 
     /// The player as it is at the end of server tick `tick`.
@@ -81,6 +242,16 @@ impl Presence {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .set_now(values);
+    }
+
+    /// The player as a plugin's write left it, in place of what its world published: the next
+    /// callback of another world reads the write, whichever world ticked first. Without it, a
+    /// callback that reads a value and sets it again would undo the write.
+    pub fn rewrite_values(&self, values: impl FnOnce() -> Option<PlayerValues>) {
+        self.values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .rewrite(values);
     }
 
     /// The values published before server tick `tick` ([`Presence::read`]).
@@ -115,6 +286,17 @@ impl Presence {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .read(tick)
+    }
+}
+
+impl Drop for SentTag {
+    fn drop(&mut self) {
+        let mut seen = self
+            .presence
+            .tags
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        seen.sent.retain(|s| s.0 != self.number);
     }
 }
 
@@ -180,6 +362,7 @@ pub fn publish(entities: &crate::state::Entities, world: u16, tick: u64) {
         } else {
             Vec3::ZERO
         };
+        p.connection.presence.set_level(p.survival.xp.level);
         p.connection.presence.publish(
             tick,
             RemotePlayer {
@@ -194,6 +377,7 @@ pub fn publish(entities: &crate::state::Entities, world: u16, tick: u64) {
                 rocket_hand,
                 network_id: e.network_id().0,
                 lives: p.connection.presence.lives(),
+                luck: crate::mob::attack::luck(&p.survival),
             },
         );
     }
@@ -209,6 +393,43 @@ pub fn positions(entities: &crate::state::Entities) -> impl Iterator<Item = (u12
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hidden while one plugin hides, whatever the others say; the votes of a plugin go together.
+    #[test]
+    fn one_plugin_that_hides_outweighs_the_others() {
+        let (p, a, b) = (Presence::default(), Some(0), Some(1));
+        assert!(p.tell(7, a, Some(false)) && p.tell(7, b, Some(false)));
+        assert!(p.tell(7, b, None));
+        assert_eq!(p.told(7), Some(false), "a still hides");
+        assert_eq!(
+            (p.told_by_others(7, a), p.told_by_others(7, b)),
+            (None, Some(false))
+        );
+        assert!(p.tell(7, b, Some(true)) && p.tell(8, b, Some(true)));
+        assert_eq!(p.told(7), Some(false));
+        assert_eq!(p.withdraw(0), [(7, false)]);
+        assert_eq!(p.told(7), Some(true));
+        assert_eq!(p.withdraw(1).len(), 2);
+        assert!(!p.has_told());
+    }
+
+    /// Tags a command of another world sent count for it at once and until they are applied, also
+    /// while the first of them is.
+    #[test]
+    fn tags_on_their_way_count_in_their_order() {
+        let p = Arc::new(Presence::default());
+        assert!(p.has_tag("") && !p.has_tag("a"));
+        let add = p.send_tag(true, "a");
+        assert!(p.has_tag("a") && !p.has_tag(""));
+        let remove = p.send_tag(false, "a");
+        assert!(!p.has_tag("a") && p.has_tag(""));
+        p.set_tags(&["a".to_owned()]);
+        drop(add);
+        assert!(!p.has_tag("a") && p.has_tag(""));
+        p.set_tags(&[]);
+        drop(remove);
+        assert!(!p.has_tag("a") && p.has_tag(""));
+    }
 
     /// A reader in tick 5 sees what was published in tick 4, whether the owner's world
     /// already ticked 5 or not.
@@ -227,6 +448,7 @@ mod tests {
             rocket_hand: Vec3::ZERO,
             network_id: 0,
             lives: 0,
+            luck: 0.0,
         };
         p.publish(4, at(4.0));
         assert_eq!(p.read(5), Some(at(4.0)));
@@ -255,5 +477,29 @@ mod tests {
         p.publish_values(7, values(19.0));
         assert_eq!(p.read_values(7), Some(values(20.0)));
         assert_eq!(p.read_values(8), Some(values(19.0)));
+    }
+
+    /// A plugin's write is read at once, also by a world still in the tick the player's own
+    /// world has ended already.
+    #[test]
+    fn a_plugins_write_replaces_every_published_value() {
+        let p = Presence::default();
+        let values = |food: f64| PlayerValues {
+            world: 0,
+            generation: 1,
+            pos: Vec3::ZERO,
+            rot: (0.0, 0.0),
+            velocity: Vec3::ZERO,
+            props: [food; PLAYER_PROPS],
+        };
+        p.rewrite_values(|| Some(values(1.0)));
+        assert_eq!(p.read_values(u64::MAX), None, "nothing was published yet");
+        p.publish_values(6, values(12.0));
+        p.publish_values(7, values(10.0));
+        p.rewrite_values(|| Some(values(17.0)));
+        assert_eq!(p.read_values(7), Some(values(17.0)));
+        assert_eq!(p.read_values(8), Some(values(17.0)));
+        p.publish_values(8, values(16.0));
+        assert_eq!(p.read_values(8), Some(values(17.0)));
     }
 }

@@ -191,3 +191,21 @@ fn brains_tick_on_a_flat_world() {
         }
     }
 }
+
+/// The base tick gives 4 air back out of water: it must not make up for the drying out.
+#[test]
+fn water_animals_dry_out_on_land() {
+    use crate::mob::brain::tests::{level_with, with_tick};
+    for kind in [Kind::Tadpole, Kind::Nautilus, Kind::Axolotl, Kind::Cod] {
+        let (mut level, id) = level_with(kind, 21);
+        let health = |level: &crate::state::Level| level.entities.mob(id).map(|m| m.health);
+        let full = health(&level);
+        level.entities.mob_mut(id).expect("mob").air = 10;
+        for time in 0..29 {
+            with_tick(&mut level, id, 1000 + time, crate::mob::living::tick);
+        }
+        assert_eq!(health(&level), full, "{kind:?}");
+        with_tick(&mut level, id, 1029, crate::mob::living::tick);
+        assert_eq!(health(&level), full.map(|h| h - 2.0), "{kind:?}");
+    }
+}

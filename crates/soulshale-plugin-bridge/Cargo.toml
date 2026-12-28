@@ -31,6 +31,7 @@ soulshale-net.workspace = true
 soulshale-platform.workspace = true
 soulshale-plugin-host.workspace = true
 soulshale-protocol.workspace = true
+soulshale-release.workspace = true
 soulshale-server-state.workspace = true
 soulshale-storage.workspace = true
 soulshale-world.workspace = true
@@ -43,7 +44,7 @@ tar.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
-# The plugin of the generator heightmap test.
+# The plugins linked into the tests, one per test binary: the SDK connects one per process.
 soulshale-plugin.workspace = true
 
 [lints]

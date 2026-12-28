@@ -19,7 +19,7 @@ use soulshale_world::entity::{EntityId, Pose};
 use super::{Behavior, Sensor};
 
 use crate::mob::brain::behavior::{
-    self as b, Behavior as B, FamBehavior, PanicMode, Spec, StrollMode,
+    self as b, Behavior as B, FamBehavior, LookFilter, PanicMode, Spec, StrollMode,
 };
 use crate::mob::brain::sensor::{FamSensor, SensorKind};
 use crate::mob::brain::{
@@ -44,10 +44,6 @@ fn install(m: &mut MobData, spec: BrainSpec) {
 }
 
 /// A player (`SetEntityLookTargetSometimes.create(EntityType.PLAYER, ...)`).
-fn is_player(t: &Tick<'_, '_>, id: EntityId) -> bool {
-    t.ents.player(id).is_some()
-}
-
 /// `AnimalPanic(speed, flyHeight)`: flees through the air.
 fn fly_panic(speed: f32, fly_height: i32) -> Spec {
     Spec::timed(
@@ -108,7 +104,7 @@ pub fn camel_brain(m: &mut MobData) {
         vec![
             (
                 0,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 30, 60),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 30, 60),
             ),
             (1, Spec::make_love(partner, 1.0, 2)),
             (
@@ -365,7 +361,7 @@ pub fn allay_brain(m: &mut MobData) {
             Spec::go_to_wanted_item(None, 1.75, true, 32),
             fam(Behavior::GiveItems),
             fam(Behavior::StayClose),
-            Spec::look_at_entity_sometimes(None, 6.0, 30, 60),
+            Spec::look_at_entity_sometimes(LookFilter::Any, 6.0, 30, 60),
             Spec::run_one(vec![
                 (Spec::stroll_mode(1.0, 10, 7, StrollMode::Fly), 2),
                 (Spec::walk_to_look_target(1.0, 3), 2),
@@ -460,7 +456,7 @@ pub fn copper_golem_brain(m: &mut MobData) {
             ),
             (
                 1,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 40, 80),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 40, 80),
             ),
             (
                 2,
@@ -580,7 +576,7 @@ pub fn creaking_brain(m: &mut MobData) {
                 Some(|t| super::creaking::creaking(t.mob_ref()).active),
                 |t| brain_ref(t).entity(M::NearestVisibleAttackablePlayer),
             ),
-            Spec::look_at_entity_sometimes(None, 8.0, 30, 60),
+            Spec::look_at_entity_sometimes(LookFilter::Any, 8.0, 30, 60),
             Spec::run_one(vec![
                 (Spec::stroll(0.3), 2),
                 (Spec::walk_to_look_target(0.3, 3), 2),
@@ -746,8 +742,8 @@ pub fn sensor_tick(t: &mut Tick<'_, '_>, s: Sensor) {
     }
     let r = t.mob_ref().attrs.follow_range;
     let area = t.aabb().inflate(r, r, r);
-    let mut list = Vec::new();
-    crate::mob::brain::sensor::living_in(t, &area, &mut list);
+    let (mut list, mut players) = (Vec::new(), Vec::new());
+    crate::mob::brain::sensor::living_in(t, &area, &mut list, &mut players);
     let mut found = None;
     for &id in &list {
         let creative = t
@@ -766,6 +762,7 @@ pub fn sensor_tick(t: &mut Tick<'_, '_>, s: Sensor) {
     let visible = crate::mob::brain::Visible {
         sight: vec![0; list.len()],
         entities: list.clone(),
+        players,
     };
     if list.is_empty() {
         b.erase(M::NearestLivingEntities);
@@ -877,6 +874,7 @@ mod tests {
                 level: None,
                 hook_world: crate::hooks::HookWorld::NONE,
                 ahead: &[],
+                packet_at: None,
                 lend: None,
             };
             let mut cx = crate::mob::MobContext {

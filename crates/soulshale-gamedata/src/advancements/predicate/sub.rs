@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use soulshale_data::names;
 use soulshale_data::registry;
 use soulshale_item::item::ItemStack;
+use soulshale_nbt::json::flag;
 
 /// `NbtPredicate.CODEC` (`TagParser.LENIENT_CODEC`): SNBT or the compound itself.
 pub(super) fn lenient_nbt(v: &Value) -> Res<soulshale_nbt::Tag> {
@@ -129,7 +130,7 @@ impl SubPredicate {
                     author: o.get("author").map(string).transpose()?.map(str::to_owned),
                     title: o.get("title").map(string).transpose()?.map(str::to_owned),
                     generation: Bounds::field(o, "generation")?,
-                    resolved: o.get("resolved").and_then(Value::as_bool),
+                    resolved: flag(o, "resolved")?,
                 }
             }
             names::data_component_type::ATTRIBUTE_MODIFIERS => SubPredicate::AttributeModifiers(

@@ -493,14 +493,14 @@ fn entity_inside(level: &mut Level, _: BlockState, pos: BlockPos, entity: Entity
         .is_some_and(|p| p.survival.fire_ticks > 0)
         && level.may_interact(entity, pos)
     {
-        burning_inside(level, pos);
+        burning_inside(level, pos, entity);
     }
 }
 
 /// `LayeredCauldronBlock.handleEntityOnFireInside`: a burning entity takes a level of water (a
 /// powder snow cauldron melts into a water cauldron one level lower). The extinguishing itself
 /// is the entity's ([`crate::survival::blocks::inside_blocks`]).
-pub fn burning_inside(level: &mut Level, pos: BlockPos) {
+pub fn burning_inside(level: &mut Level, pos: BlockPos, entity: EntityId) {
     let state = level.block(pos);
     let state = if state.is(ids::POWDER_SNOW_CAULDRON) {
         ids::WATER_CAULDRON
@@ -511,7 +511,8 @@ pub fn burning_inside(level: &mut Level, pos: BlockPos) {
     } else {
         return;
     };
-    if !may_change(level, pos, lowered(state), 0, cauldron_reason::EXTINGUISH) {
+    let by = super::hook_events::uuid(level, Some(entity));
+    if !may_change(level, pos, lowered(state), by, cauldron_reason::EXTINGUISH) {
         return;
     }
     lower_fill_level(level, state, pos);

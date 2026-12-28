@@ -3,20 +3,20 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use soulshale_protocol::text::{ClickEvent, Color, Component, HoverEvent, NamedColor};
+use soulshale_protocol::text::{Component, style};
 
 use soulshale_protocol::types::Uuid;
 
 use super::store::{self, Friend, World};
-use super::text::{self, err, note, ok};
+use super::text::{self, err, err_hint, note, ok};
 use super::{Making, Worlds, now_secs, server_name};
 use crate::{Control, Shared};
 
 /// The answer to a command.
 #[derive(Debug)]
 pub(crate) enum Outcome {
-    /// A chat line.
-    Reply(Box<Component>),
+    /// An answer, line by line.
+    Reply(Vec<Component>),
     /// Connect to this server (a world or the lobby), with a note to show first.
     Go(Arc<str>, Option<Box<Component>>),
     /// Follow this player (an admin's `/world follow`) on that server.
@@ -77,7 +77,10 @@ fn follow(shared: &Shared, me: Me<'_>, who: &str) -> Outcome {
     match found {
         None => err(&["", who, " is not online."]),
         Some((name, _)) if name == me.name => err(&["You cannot follow yourself."]),
-        Some((name, None)) => err(&["", &name, " is changing servers. Try again in a moment."]),
+        Some((name, None)) => err_hint(
+            &["", &name, " is changing servers."],
+            &["Try again in a moment."],
+        ),
         Some((name, Some(server))) => Outcome::Follow(server, name),
     }
 }
@@ -104,7 +107,10 @@ impl Worlds {
         }
         let mut state = self.lock();
         if state.deleting.contains(&me.id) {
-            return err(&["Your world is being deleted. Please try again in a moment."]);
+            return err_hint(
+                &["Your world is being deleted."],
+                &["Try again in a moment."],
+            );
         }
         if let Some(w) = state.worlds.iter_mut().find(|w| w.owner == me.id) {
             if w.owner_name != me.name {
@@ -217,13 +223,15 @@ impl Worlds {
         drop(state);
         if online.is_some() {
             let command = format!("/world join {}", me.name);
-            let line = note(&["", me.name, " invited you to their world. "]).append(
-                Component::text("[Join]")
-                    .color(Color::Named(NamedColor::Green))
-                    .click(ClickEvent::RunCommand(command.clone()))
-                    .hover(HoverEvent::ShowText(Component::text(command))),
-            );
-            shared.control_by_name(&exact, Control::Chat(line));
+            let line = style::joined([
+                note(&["", me.name, " invited you to their world"]),
+                style::fill(
+                    Component::text("join"),
+                    &command,
+                    Component::text(format!("Fills in {command}")),
+                ),
+            ]);
+            shared.control_by_name(&exact, text::told(line));
         }
         let join = format!("/world join {}", me.name);
         if uuid.is_none() {
@@ -232,7 +240,7 @@ impl Worlds {
                 &exact,
                 ". They join with ",
                 &join,
-                ". Nobody with this name has played here yet: the invite goes to the first \
+                ". Nobody with this name has played here yet, the invite goes to the first \
                  player who joins with it.",
             ]);
         }
@@ -274,7 +282,7 @@ impl Worlds {
         });
         if let (Some(control), Some(lobby)) = (on_world, lobby) {
             let line = note(&["", me.name, " took back your invite."]);
-            let _ = control.try_send(Control::Chat(line));
+            let _ = control.try_send(text::told(line));
             let _ = control.try_send(Control::Send(Arc::from(lobby.as_str())));
         }
         ok(&["", friend, " can no longer join your world."])
@@ -286,20 +294,15 @@ impl Worlds {
         let running = |w: &World| {
             shared.on_demand.state(&server_name(w.owner)) == crate::ondemand::State::Running
         };
-        let gray = |t: &str| Component::text(t).color(Color::Named(NamedColor::Gray));
-        let mut out = text::header("Your world");
+        let mut lines = vec![style::title(Component::text("Your world"))];
         match state.worlds.iter().find(|w| w.owner == me.id) {
-            None => {
-                out = out
-                    .append(gray("\nNo world yet: "))
-                    .append(text::command("/world", true));
-            }
+            None => lines.push(note(&[
+                "You have no world yet, type ",
+                "/world",
+                " for one.",
+            ])),
             Some(w) => {
-                let (status, color) = if running(w) {
-                    ("running", NamedColor::Green)
-                } else {
-                    ("sleeping", NamedColor::Gray)
-                };
+                let status = if running(w) { "running" } else { "sleeping" };
                 let difficulty = if w.difficulty.is_empty() {
                     "normal"
                 } else {
@@ -311,13 +314,11 @@ impl Worlds {
                 } else {
                     friends.join(", ")
                 };
-                out = out
-                    .append(gray("\nStatus: "))
-                    .append(Component::text(status).color(Color::Named(color)))
-                    .append(gray(", difficulty: "))
-                    .append(Component::text(difficulty).color(Color::Named(NamedColor::White)))
-                    .append(gray("\nInvited: "))
-                    .append(Component::text(friends).color(Color::Named(NamedColor::Yellow)));
+                lines.push(style::joined([
+                    note(&["Status: ", status]),
+                    note(&["Difficulty: ", difficulty]),
+                ]));
+                lines.push(note(&["Invited: ", &friends]));
             }
         }
         let mut guest: Vec<&World> = state
@@ -327,35 +328,31 @@ impl Worlds {
             .collect();
         guest.sort_unstable_by(|a, b| a.owner_name.cmp(&b.owner_name));
         if !guest.is_empty() {
-            out = out.append(gray("\nYou may join: "));
-            for (i, w) in guest.into_iter().enumerate() {
-                if i > 0 {
-                    out = out.append(gray(", "));
-                }
-                let color = if running(w) {
-                    NamedColor::Green
-                } else {
-                    NamedColor::Yellow
-                };
-                out = out.append(
-                    Component::text(w.owner_name.clone())
-                        .color(Color::Named(color))
-                        .click(ClickEvent::RunCommand(format!(
-                            "/world join {}",
-                            w.owner_name
-                        )))
-                        .hover(HoverEvent::ShowText(gray("Click to join"))),
-                );
-            }
+            let worlds = guest.into_iter().map(|w| {
+                let command = format!("/world join {}", w.owner_name);
+                let status = if running(w) { "Running" } else { "Sleeping" };
+                style::fill(
+                    Component::text(w.owner_name.clone()),
+                    &command,
+                    Component::text(format!("{status}\nFills in {command}")),
+                )
+            });
+            lines.push(style::field(
+                Component::text("You may join"),
+                style::joined(worlds),
+            ));
         }
-        text::reply(out)
+        Outcome::Reply(lines)
     }
 
     /// `/world difficulty <level>`: saved for the next start and set at once if it runs.
     fn difficulty(&self, shared: &Shared, me: Me<'_>, level: &str) -> Outcome {
         let level = level.to_ascii_lowercase();
         if !DIFFICULTIES.contains(&level.as_str()) {
-            return err(&["Use ", "/world difficulty <peaceful|easy|normal|hard>", "."]);
+            return text::reply(text::hinted(
+                text::refusal(&["There is no difficulty ", &level, "."]),
+                note(&["Choose ", &DIFFICULTIES.join(", "), "."]),
+            ));
         }
         let mut state = self.lock();
         let Some(world) = state.worlds.iter_mut().find(|w| w.owner == me.id) else {
@@ -382,7 +379,10 @@ impl Worlds {
 }
 
 pub(super) fn no_world() -> Outcome {
-    err(&["You have no world yet: create it with ", "/world", "."])
+    err_hint(
+        &["You have no world yet."],
+        &["Type ", "/world", " to create it."],
+    )
 }
 
 /// The UUID and exact name of the online player named `name`.

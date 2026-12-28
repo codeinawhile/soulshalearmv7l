@@ -49,6 +49,7 @@ use soulshale_data::block::BlockState;
 use soulshale_nbt::{Budget, Compound, Tag};
 use soulshale_storage::Compression;
 use soulshale_worldgen::feature::region::block_entity_type;
+use soulshale_worldgen::parts::SharedParts;
 use soulshale_worldgen::settings::NoiseGeneratorSettings;
 use soulshale_worldgen::template::transform::direction_name;
 use soulshale_worldgen::template::{BoundingBox, StructureTemplateManager};
@@ -259,14 +260,14 @@ fn generator(kind: &str, seed: i64, dir: PathBuf) -> Generators {
                 .expect("flat settings"),
         )
         .expect("flat settings");
-        TerrainGenerator::flat_with_templates(
+        TerrainGenerator::flat_with_parts(
             packs,
             &settings,
             min_y,
             height,
             has_sky_light,
             seed,
-            Arc::new(StructureTemplateManager::new(packs)),
+            &SharedParts::new(Arc::new(StructureTemplateManager::new(packs))),
         )
         .expect("flat generator")
     } else if kind == "inline" || pack_generator.is_some() {
@@ -288,7 +289,7 @@ fn generator(kind: &str, seed: i64, dir: PathBuf) -> Generators {
             spec,
             settings,
             seed,
-            Arc::new(StructureTemplateManager::new(packs)),
+            &SharedParts::new(Arc::new(StructureTemplateManager::new(packs))),
         )
         .expect("inline generator")
     } else {
@@ -631,7 +632,7 @@ fn our_starts(
                 .map(|p| {
                     json!([
                         p.base().kind,
-                        box_json(p.bounding_box()),
+                        box_json(&p.bounding_box()),
                         p.orientation().map(direction_name),
                         p.gen_depth()
                     ])

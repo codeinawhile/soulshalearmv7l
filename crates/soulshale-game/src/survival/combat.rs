@@ -221,9 +221,12 @@ impl CombatTracker {
     }
 }
 
-/// The display name of a source's causing entity, else the type name it was recorded with.
+/// The display name of a source's causing entity, else the type name it was recorded with (a mob
+/// in another world has only that).
 fn cause_name(entry: &CombatEntry) -> Option<AttackerName> {
-    entry.cause?;
+    if entry.cause.is_none() && entry.cause_name.is_none() {
+        return None;
+    }
     entry.cause_display.as_deref().cloned().or_else(|| {
         entry.cause_name.map(|key| AttackerName {
             name: Component::translatable(key, vec![]),
@@ -268,7 +271,7 @@ fn localized_death_message(
     kill_credit: Option<Component>,
 ) -> Component {
     let key = format!("death.attack.{}", types.get(killing.kind).msg_id);
-    if killing.cause.is_none() && killing.direct.is_none() {
+    if killing.cause.is_none() && killing.direct.is_none() && killing.cause_name.is_none() {
         return match kill_credit {
             Some(credit) => Component::translatable(format!("{key}.player"), vec![victim, credit]),
             None => Component::translatable(key, vec![victim]),
@@ -462,6 +465,22 @@ mod tests {
                     Component::text("Bob"),
                     Component::text("[Sting]")
                 ]
+            )
+        );
+        // A mob in another world is named by its type.
+        let mut tracker = CombatTracker::default();
+        let source = DamageSource {
+            cause_is_mob: true,
+            cause_name: Some("entity.minecraft.pig"),
+            ..DamageSource::of(types.indirect_magic)
+        };
+        tracker.record_damage(hit(source, SourceNames::default(), 0.0), 1, true, true);
+        let pig = Component::translatable("entity.minecraft.pig", vec![]);
+        assert_eq!(
+            tracker.death_message(&types, Component::text("Alice"), None),
+            Component::translatable(
+                "death.attack.indirectMagic",
+                vec![Component::text("Alice"), pig]
             )
         );
         // An arrow without owner names the arrow.

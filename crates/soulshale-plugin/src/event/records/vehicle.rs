@@ -248,3 +248,73 @@ impl<'a> VehicleCollisionEvent<'a> {
         self.raw.flags
     }
 }
+
+///  Since 1.78. `VEHICLE_STEER`.
+///
+/// The record of [`VehicleSteer`](super::super::VehicleSteer).
+#[derive(Debug)]
+pub struct VehicleSteerEvent<'a> {
+    raw: &'a mut abi::events::VehicleSteerEvent,
+}
+
+impl<'a> Event<'a> for VehicleSteerEvent<'a> {
+    type Raw = abi::events::VehicleSteerEvent;
+
+    fn wrap(raw: &'a mut abi::events::VehicleSteerEvent, _lent: crate::event::Lent) -> Self {
+        Self { raw }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> VehicleSteerEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::VehicleSteerEvent {
+        self.raw
+    }
+
+    ///  The player who steers.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  The vehicle.
+    pub fn vehicle(&self) -> abi::Uuid {
+        self.raw.vehicle
+    }
+
+    ///  Where it is.
+    pub fn from(&self) -> abi::Location {
+        self.raw.from
+    }
+
+    ///  Where the client puts it. Changes are ignored: to send it elsewhere, cancel and
+    ///  teleport it.
+    pub fn to(&self) -> abi::Location {
+        self.raw.to
+    }
+
+    ///  What the client's packet claims (`worlds::move_flag`: `ON_GROUND`).
+    pub fn flags(&self) -> u32 {
+        self.raw.flags
+    }
+
+    ///  Since 1.87. The number of the last teleport the server sent the player, as in its
+    ///  packet: another one than at the last step tells that the player got on or was
+    ///  teleported since.
+    pub fn teleport(&self) -> i32 {
+        self.raw.teleport
+    }
+
+    ///  Since 1.87. Where that teleport put the player and how it looked then: its seat
+    ///  after getting on.
+    pub fn placed(&self) -> abi::Location {
+        self.raw.placed
+    }
+}

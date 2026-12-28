@@ -1,14 +1,15 @@
 //! The help of `soulshale` (#608): `/soulshale [help [<page>]]` lists the subcommands the
 //! sender may use in pages, each with its arguments and a short description (the full usage
 //! and the permission node on hover, a click fills it in); a line of `soulshale` that does not
-//! parse gets its usage below the error. Also the tab completion values of its arguments.
+//! parse gets its error with the usage below it. Also the tab completion values of its arguments.
 
 use std::sync::{Arc, PoisonError};
 
 use crate::syntax::{SoulshaleOp, suggest};
-use soulshale_command::{Requirement, Source as _};
+use soulshale_command::error::CommandError;
+use soulshale_command::{Programs, Requirement, Source as _};
 use soulshale_protocol::text::style;
-use soulshale_protocol::text::{Arg, Component, NamedColor};
+use soulshale_protocol::text::{Arg, Component};
 
 use super::source::{CommandSource, SourceKind};
 use crate::Parts;
@@ -23,7 +24,7 @@ pub fn arg(c: Component) -> Arg {
     Arg::Component(Box::new(c))
 }
 
-/// A subcommand in the help: name, arguments shown in the list, every form, description.
+/// A subcommand in the help: name, the arguments it cannot do without, every form, description.
 struct Sub {
     name: &'static str,
     arguments: &'static str,
@@ -50,22 +51,12 @@ const SUBS: [Sub; 23] = [
     sub("version", "", &[""], "Server version"),
     sub("status", "", &[""], "TPS, tick times, memory"),
     sub("memory", "", &[""], "Memory use"),
-    sub("chunks", "[<world>]", &["[<world>]"], "Busiest chunks"),
-    sub(
-        "entities",
-        "[<world>]",
-        &["[<world> [<type>]]"],
-        "Entities by type",
-    ),
-    sub(
-        "profile",
-        "[<seconds>]",
-        &["[<seconds>]"],
-        "Profile the server",
-    ),
+    sub("chunks", "", &["[<world>]"], "Busiest chunks"),
+    sub("entities", "", &["[<world> [<type>]]"], "Entities by type"),
+    sub("profile", "", &["[<seconds>]"], "Profile the server"),
     sub(
         "lag",
-        "[<seconds>]",
+        "",
         &[
             "[<seconds>]",
             "stop",
@@ -76,7 +67,7 @@ const SUBS: [Sub; 23] = [
     sub("reload", "config", &["config"], "Reload soulshale.toml"),
     sub(
         "config",
-        "[<action>]",
+        "",
         &[
             "[list [<section>] [<page>]]",
             "get <key>",
@@ -87,15 +78,10 @@ const SUBS: [Sub; 23] = [
         "Change settings",
     ),
     sub("debug", "<player>", &["<player>"], "Connection details"),
-    sub(
-        "session",
-        "[mark]",
-        &["", "mark [<note>]"],
-        "Session recording",
-    ),
+    sub("session", "", &["", "mark [<note>]"], "Session recording"),
     sub(
         "plugins",
-        "[<action>]",
+        "",
         &[
             "[list [<page>]]",
             "reload [<plugin>]",
@@ -105,12 +91,12 @@ const SUBS: [Sub; 23] = [
         ],
         "Manage plugins",
     ),
-    sub("players", "[<page>]", &["[<page>]"], "Online players"),
-    sub("ping", "[<player>]", &["[<player>]"], "Latency"),
+    sub("players", "", &["[<page>]"], "Online players"),
+    sub("ping", "", &["[<player>]"], "Latency"),
     sub("worlds", "", &[""], "Loaded worlds"),
     sub(
         "restart",
-        "[<seconds>]",
+        "",
         &[
             "[<seconds> [<reason>]]",
             "update [<seconds> [<reason>]]",
@@ -120,13 +106,13 @@ const SUBS: [Sub; 23] = [
     ),
     sub(
         "update",
-        "[<seconds>]",
+        "",
         &["[<seconds> [<reason>]]", "download", "cancel"],
         "Update the server",
     ),
     sub(
         "backup",
-        "[<name>]",
+        "",
         &[
             "[<name>]",
             "now [<name>]",
@@ -140,7 +126,7 @@ const SUBS: [Sub; 23] = [
     ),
     sub(
         "schedule",
-        "[<action>]",
+        "",
         &[
             "[list [<page>]]",
             "add <name> restart|backup <when>",
@@ -154,7 +140,7 @@ const SUBS: [Sub; 23] = [
     ),
     sub(
         "pregen",
-        "[<action>]",
+        "",
         &[
             "start [<world>] [center <x> <z>|spawn] [radius <n> [blocks|chunks]] \
              [shape square|circle]",
@@ -170,13 +156,13 @@ const SUBS: [Sub; 23] = [
     sub("dump", "", &[""], "Bug report file"),
     sub(
         "tunnel",
-        "[<action>]",
+        "",
         &["[status]", "on", "off", "name [<name>]"],
         "No port forwarding",
     ),
     sub(
         "multiversion",
-        "[<action>]",
+        "",
         &["blocks", "blocks <version> [<page>]"],
         "Older clients",
     ),
@@ -207,6 +193,7 @@ fn allowed(source: &CommandSource) -> Vec<(&'static Sub, &'static str)> {
                 level: *level,
                 permission: Some(node),
                 node_decides: true,
+                programs: Programs::default(),
             })
         })
         .filter_map(|(_, name, node, _)| SUBS.iter().find(|s| s.name == name).map(|s| (s, node)))
@@ -235,75 +222,82 @@ pub fn help_lines(source: &CommandSource, page: usize) -> Vec<Component> {
 
 fn help_page(allowed: &[(&Sub, &str)], page: usize) -> Vec<Component> {
     let (entries, page, pages) = style::page(allowed, page, PER_PAGE);
-    let mut lines = vec![style::header_page(
-        t("help", "Soulshale commands", vec![]),
+    let mut lines = vec![style::title_page(
+        t("help", "Commands", vec![]),
         page,
         pages,
     )];
     for (sub, node) in entries {
-        let details = Component::text(forms(sub)).append(style::colored(
-            format!("\nPermission: {node}"),
-            NamedColor::DarkGray,
-        ));
         lines.push(style::help_entry(
             &format!("/soulshale {}", sub.name),
             sub.arguments,
             t(&format!("help.{}", sub.name), sub.description, vec![]),
-            Some(details),
+            &format!("{}\nPermission: {node}\n", forms(sub)),
         ));
     }
     lines.extend(style::pager("/soulshale help", page, pages));
     lines
 }
 
-/// Below the error of a `soulshale` line that does not parse: the usage of its subcommand, or
-/// where the help is. Nothing for other commands and for command blocks.
-pub fn send_usage_hint(source: &CommandSource, global: &Parts<'_>, command: &str) {
-    if matches!(
-        source.kind,
-        SourceKind::CommandBlock(_) | SourceKind::Server
-    ) {
-        return;
+/// Answers a `soulshale` line that does not parse: what is wrong, the faulty part, and the usage
+/// of its subcommand or where the help is. `false` for other commands, and for who may use none
+/// of the subcommands (the command does not exist for them).
+pub(crate) fn send_usage(
+    source: &CommandSource,
+    global: &Parts<'_>,
+    error: &CommandError,
+    command: &str,
+) -> bool {
+    if !is_soulshale(command) {
+        return false;
     }
-    for line in usage_hint(&allowed(source), command) {
-        source.send_system(global, line);
+    let allowed = allowed(source);
+    if allowed.is_empty() {
+        return false;
     }
+    let mut lines = vec![style::error(crate::error_message(error))];
+    lines.extend(faulty_part(error));
+    match &source.kind {
+        SourceKind::CommandBlock(out) if !out.tracks() => return true,
+        SourceKind::CommandBlock(_) | SourceKind::Server => lines.truncate(1),
+        _ => lines.extend(usage(&allowed, command)),
+    }
+    source.answer(global, lines);
+    true
 }
 
-fn usage_hint(allowed: &[(&Sub, &str)], command: &str) -> Vec<Component> {
-    let mut words = command.trim_start_matches('/').split_whitespace();
-    if !words.next().is_some_and(|label| LABELS.contains(&label)) {
-        return Vec::new();
-    }
-    let Some(sub) = words
-        .next()
-        .and_then(|name| allowed.iter().find(|(s, _)| s.name == name))
-        .map(|(s, _)| *s)
-    else {
+/// Whether `command` is a line of `soulshale`.
+fn is_soulshale(command: &str) -> bool {
+    let label = command.trim_start_matches('/').split_whitespace().next();
+    label.is_some_and(|label| LABELS.contains(&label))
+}
+
+/// The end of the line up to the mistake, and what was not understood there.
+fn faulty_part(error: &CommandError) -> Option<Component> {
+    let context = error.context().filter(|c| !c.after.is_empty())?;
+    let dots = if context.ellipsis { "..." } else { "" };
+    Some(
+        style::text(Component::text(format!("{dots}{}", context.before)))
+            .append(style::faulty(context.after)),
+    )
+}
+
+/// The usage of the subcommand of the line, or where the help is.
+fn usage(allowed: &[(&Sub, &str)], command: &str) -> Vec<Component> {
+    let name = command.split_whitespace().nth(1);
+    let Some((sub, _)) = name.and_then(|name| allowed.iter().find(|(s, _)| s.name == name)) else {
         return vec![style::text(t(
             "help.hint",
-            "See %s for the commands",
-            vec![arg(style::run(
-                style::colored("/soulshale help", style::COMMAND),
-                "/soulshale help",
-                Component::text("Click to show the commands"),
-            ))],
+            "Type %s for the commands.",
+            vec![arg(style::command("/soulshale help"))],
         ))];
     };
     let command = format!("/soulshale {}", sub.name);
-    let label = style::text(t("usage", "Usage:", vec![]));
+    let label = t("usage", "Usage", vec![]);
     match sub.forms {
-        [form] => vec![
-            label
-                .append(Component::text(" "))
-                .append(style::usage(&command, form)),
-        ],
-        forms => std::iter::once(label)
-            .chain(
-                forms
-                    .iter()
-                    .map(|form| style::item(style::usage(&command, form))),
-            )
+        [form] => vec![style::field(label, style::usage(&command, form))],
+        forms => std::iter::once(style::title(label))
+            .chain(forms.iter().map(|form| style::usage(&command, form)))
             .collect(),
     }
 }
@@ -336,10 +330,10 @@ mod tests {
             let sub = SUBS.iter().find(|s| s.name == name);
             let sub = sub.unwrap_or_else(|| panic!("no help for {name}"));
             let line = format!(
-                "/soulshale {} {} - {}",
+                "  /soulshale {} {} · {}",
                 sub.name, sub.arguments, sub.description
             );
-            assert!(line.len() <= style::MAX_LINE, "{line}");
+            assert!(line.chars().count() <= style::MAX_LINE, "{line}");
         }
         for sub in &SUBS {
             let listed = SoulshaleOp::SUBCOMMANDS
@@ -356,30 +350,25 @@ mod tests {
         let lines = help_page(&all(), 1);
         let text: Vec<String> = lines.iter().map(english).collect();
         assert_eq!(text.len(), PER_PAGE + 2);
-        assert_eq!(text[0], format!("--- Soulshale commands (1/{pages}) ---"));
-        assert_eq!(text[1], "/soulshale version - Server version");
-        assert_eq!(text[PER_PAGE + 1], format!("« Page 1/{pages} »"));
-        // A page past the end shows the last one: the rest of the entries, header and pager.
+        assert_eq!(text[0], format!("Commands · page 1 of {pages}"));
+        assert_eq!(text[1], "/soulshale version · Server version");
+        assert_eq!(text[PER_PAGE + 1], "‹ next page ›");
+        // A page past the end shows the last one: the rest of the entries, title and pager.
         let last: Vec<String> = help_page(&all(), pages + 4).iter().map(english).collect();
         let rest = SUBS.len() - (pages - 1) * PER_PAGE;
         assert_eq!(last.len(), rest + 2);
-        assert_eq!(
-            last[0],
-            format!("--- Soulshale commands ({pages}/{pages}) ---")
-        );
+        assert_eq!(last[0], format!("Commands · page {pages} of {pages}"));
         assert!(last[rest].starts_with(&format!("/soulshale {} ", SUBS[SUBS.len() - 1].name)));
-        let hint: Vec<String> = usage_hint(&all(), "soul debug")
-            .iter()
-            .map(english)
-            .collect();
-        assert_eq!(hint, ["Usage: /soulshale debug <player>"]);
-        let hint = usage_hint(&all(), "soulshale backup x");
-        assert_eq!(hint.len(), 8);
-        assert_eq!(english(&hint[4]), " • /soulshale backup list [<page>]");
+        let shown =
+            |command: &str| -> Vec<String> { usage(&all(), command).iter().map(english).collect() };
+        assert_eq!(shown("soul debug"), ["Usage: /soulshale debug <player>"]);
+        let backup = shown("soulshale backup x");
+        assert_eq!(backup.len(), 8);
+        assert_eq!(backup[4], "/soulshale backup list [<page>]");
         assert_eq!(
-            english(&usage_hint(&all(), "soulshale nope")[0]),
-            "See /soulshale help for the commands"
+            shown("soulshale nope"),
+            ["Type /soulshale help for the commands."]
         );
-        assert_eq!(usage_hint(&all(), "give @s stone").len(), 0);
+        assert!(is_soulshale("/soul nope") && !is_soulshale("give @s stone"));
     }
 }

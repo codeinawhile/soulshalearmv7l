@@ -4,6 +4,8 @@ use crate::actions::{Game, SpearActions};
 use soulshale_data::names;
 
 use super::{cs, cs_mut, has_body_item};
+use crate::block::tnt::Primer;
+use crate::hooks::codes::tnt_cause;
 use crate::mob::{Kind, MobData, Tick};
 use crate::state::Level;
 use soulshale_base::random::RandomSource;
@@ -50,7 +52,8 @@ pub(super) fn sulfur_tick(t: &mut Tick<'_, '_>) {
                 },
             ));
         }
-        t.mob().removed = true;
+        t.mob()
+            .remove_for(crate::gameplay_actions::remove_cause::EXPLODE);
         return;
     }
     if can_explode(t.mob_ref()) {
@@ -69,18 +72,21 @@ pub(super) fn sulfur_tick(t: &mut Tick<'_, '_>) {
         };
         if t.level.best_neighbor_signal(pos).max(own) != 0 {
             let (level, id) = (t.level, t.id);
-            prime(level, t.ents, t.env, id, false);
+            let by = Primer::of(tnt_cause::REDSTONE);
+            prime(level, t.ents, t.env, id, false, by);
         }
     }
 }
 
-/// `primeTime(imminent)`: lights the fuse (a short random one for explosions).
+/// `primeTime(imminent)`: lights the fuse (a short random one for explosions). The plugins'
+/// `TNT_PRIME` with the cube asks first; who lit it stays known ([`lighter`]).
 pub fn prime(
     level: &Level,
     ents: &mut crate::state::Entities,
     env: &mut crate::state::context::Env<'_>,
     id: EntityId,
     imminent: bool,
+    by: Primer,
 ) -> bool {
     let Some(m) = ents.mob_mut(id) else {
         return false;
@@ -96,7 +102,15 @@ pub fn prime(
     } else {
         fuse
     };
+    let Some(time) = may_light(level, ents, id, time, by) else {
+        return false;
+    };
+    let lighter = by.lighter(ents);
+    let Some(m) = ents.mob_mut(id) else {
+        return false;
+    };
     let c = cs_mut(m);
+    c.lighter = lighter.to_ne_bytes();
     c.invulnerable = true;
     c.fuse = time;
     c.max_fuse = time;
@@ -112,6 +126,33 @@ pub fn prime(
         None,
     );
     true
+}
+
+/// The plugins' `TNT_PRIME` of the TNT in the cube `id` with a fuse of `time` ticks (Paper's
+/// `EntityIgniteEvent`): the fuse, `None` when cancelled.
+fn may_light(
+    level: &Level,
+    ents: &crate::state::Entities,
+    id: EntityId,
+    time: i32,
+    by: Primer,
+) -> Option<i32> {
+    let Some(hooks) = ents.hooks_for(crate::hooks::EventKind::TntPrime) else {
+        return Some(time);
+    };
+    let (uuid, p) = ents.store.get(id).map(|e| (e.uuid(), e.pos()))?;
+    let mut ev = crate::hooks::Event {
+        source: uuid,
+        value: i64::from(time),
+        ..by.event(ents, BlockPos::containing(p.x, p.y, p.z))
+    };
+    hooks.event(crate::hooks::HookWorld::split(level, ents), &mut ev);
+    (!ev.cancelled).then(|| i32::try_from(ev.value.max(0)).unwrap_or(i32::MAX))
+}
+
+/// The UUID of who lit the cube's TNT, 0 for nobody (not saved, like a creeper's igniter).
+pub fn lighter(m: &MobData) -> u128 {
+    cs(m).map_or(0, |c| u128::from_ne_bytes(c.lighter))
 }
 
 /// Plays a sound of the cube at full volume and pitch (`playSound(sound)`).
@@ -191,9 +232,21 @@ pub fn sulfur_hurt(
                 })
             });
             if types.is(source.kind, tag::IS_FIRE) || burning_arrow {
-                prime(level, ents, env, target, false);
+                let lit = Primer::of(if burning_arrow {
+                    tnt_cause::PROJECTILE
+                } else {
+                    tnt_cause::FIRE
+                });
+                let lit = lit.by(source.cause).direct(source.direct);
+                prime(level, ents, env, target, false, lit);
             } else if types.is(source.kind, tag::IS_EXPLOSION) {
-                prime(level, ents, env, target, true);
+                let mut lit = Primer::of(tnt_cause::EXPLOSION)
+                    .by(source.cause)
+                    .direct(source.direct);
+                if let (None, Some(at)) = (source.direct, source.position) {
+                    lit = lit.block(BlockPos::containing(at.x, at.y, at.z));
+                }
+                prime(level, ents, env, target, true, lit);
             }
         }
         if types.is(source.kind, tag::SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO) {
@@ -383,7 +436,7 @@ pub fn contact_damage(
         let source = if damage.attribute_to_source || ents.player(other).is_some() {
             crate::mob::combat::entity_source(ents, kind, cube, cube)
         } else {
-            crate::state::damage::DamageSource::of(kind)
+            crate::state::damage::DamageSource::shown_by(kind, cube)
         };
         let Some(m) = ents.mob_mut(cube) else {
             return;

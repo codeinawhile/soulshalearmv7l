@@ -49,12 +49,13 @@ impl HttpHandlers for Handlers {
         connection: u64,
         address: SocketAddr,
         head: &[u8],
+        tls: bool,
         ask: &mut dyn FnMut(u32),
     ) -> Option<HttpTaker> {
         let taker = self
             .0
             .upgrade()?
-            .http_request(connection, address, head, ask)?;
+            .http_request(connection, address, head, tls, ask)?;
         Some(HttpTaker {
             plugin: taker.plugin,
             handler: taker.handler,
@@ -68,6 +69,7 @@ impl HttpHandlers for Handlers {
         connection: u64,
         address: SocketAddr,
         data: &[u8],
+        tls: bool,
     ) {
         let Some(host) = self.0.upgrade() else {
             return;
@@ -81,6 +83,6 @@ impl HttpHandlers for Handlers {
             plugin: taker.plugin,
             handler: taker.handler,
         };
-        host.http_event(taker, kind, connection, address, data);
+        host.http_event(taker, kind, connection, address, data, tls);
     }
 }

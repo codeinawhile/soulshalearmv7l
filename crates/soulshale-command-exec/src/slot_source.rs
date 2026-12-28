@@ -183,7 +183,7 @@ impl Ctx {
     pub fn finish(self, env: &mut Env<'_>) {
         for h in self.touched {
             match h {
-                Holder::Entity(id) => super::items::sync_inventory(&mut env.level.entities, id),
+                Holder::Entity(id) => super::items::sync_inventory(env.level, id),
                 Holder::Block(c) => c.set_changed(env.level),
             }
         }

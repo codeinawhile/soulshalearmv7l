@@ -12,20 +12,25 @@
 //!   `cause` the hand, `to` the clicked point.
 //! - `PLAYER_RECIPE_BOOK_SETTINGS`: `entity` the player, `cause` the book, `flags` 1 open,
 //!   2 filtering.
-//! - `PLAYER_CONNECTION_CLOSE`: `entity` the player, `key` its name, `text` its address.
+//! - `PLAYER_CONNECTION_CLOSE`: `entity` the player, `key` its name, `text` its address, `flags` 1
+//!   when it had joined.
 //! - `PLAYER_SPAWN_LOCATION`: `entity` the player, `key` its name, `flags` new player, `to`
-//!   the location (in and out).
+//!   the location (in and out), `cause` 1 when the Java layer set it last (out).
 //! - `SERVER_COMMAND`: `cause` the sender, `key` the RCON client's address (empty for the
-//!   console), `text` the command (a changed one goes back as the text).
+//!   console), `value` the id of its answer, `flags` 1 when it was typed at the server console,
+//!   `text` the command (a changed one goes back as the text and is not typed).
 //! - `BLOCK_COMMAND`: `text` the command (a changed one goes back as the text), `to` the
 //!   command block's block or the minecart's place, `entity` the minecart (0 for a block).
 //! - `UNKNOWN_COMMAND`: `entity` the player (0 for the console), `key` the command, `text` the
 //!   message as JSON (a changed one goes back as the text).
+//! - `COMMAND_MESSAGE`: `entity` the player (0 for anything else), `text` the message as JSON (a
+//!   changed one goes back as the text).
 
 use soulshale_abi::events::{self as ev, event};
 use soulshale_abi::{Str, Uuid, Vec3};
 
 use super::convert::{Conv, from_location};
+use crate::commands::typed_code;
 use crate::events::bus::{Handlers, record};
 use crate::events::{GameEvent, TextSlot};
 
@@ -45,6 +50,79 @@ fn block_command(
             command_out: text.out(),
             location: conv.location(e.to),
             entity: Uuid::from_u128(e.entity)
+        },
+        later | r,
+        _ | {
+            conv.set_text(&mut r.command, text);
+        }
+    );
+}
+
+fn command_message(
+    e: &GameEvent<'_>,
+    text: &mut TextSlot,
+    c: &mut bool,
+    conv: &mut Conv,
+    h: Handlers<'_>,
+) {
+    record!(
+        h,
+        c,
+        event::COMMAND_MESSAGE,
+        ev::CommandMessageEvent {
+            player: Uuid::from_u128(e.entity),
+            message: Str::new(e.text),
+            message_out: text.out()
+        },
+        later | r,
+        _ | {
+            conv.set_component(&mut r.message, text);
+        }
+    );
+}
+
+fn unknown_command(
+    e: &GameEvent<'_>,
+    text: &mut TextSlot,
+    c: &mut bool,
+    conv: &mut Conv,
+    h: Handlers<'_>,
+) {
+    record!(
+        h,
+        c,
+        event::UNKNOWN_COMMAND,
+        ev::UnknownCommandEvent {
+            player: Uuid::from_u128(e.entity),
+            command: Str::new(e.key),
+            message: Str::new(e.text),
+            message_out: text.out(),
+            answer: e.value.cast_unsigned()
+        },
+        later | r,
+        _ | {
+            conv.set_component(&mut r.message, text);
+        }
+    );
+}
+
+/// `PLAYER_USE_UNKNOWN_ENTITY`.
+fn unknown_entity(e: &GameEvent<'_>, c: &mut bool, h: Handlers<'_>) {
+    let point = Vec3 {
+        x: e.to.pos[0],
+        y: e.to.pos[1],
+        z: e.to.pos[2],
+    };
+    record!(
+        h,
+        c,
+        event::PLAYER_USE_UNKNOWN_ENTITY,
+        ev::UnknownEntityEvent {
+            player: Uuid::from_u128(e.entity),
+            entity_id: i32::try_from(e.value).unwrap_or(0),
+            attack: e.flags & 1,
+            hand: e.cause,
+            point
         }
     );
 }
@@ -111,25 +189,7 @@ pub(crate) fn fire(
                 }
             );
         }
-        event::PLAYER_USE_UNKNOWN_ENTITY => {
-            let point = Vec3 {
-                x: e.to.pos[0],
-                y: e.to.pos[1],
-                z: e.to.pos[2],
-            };
-            record!(
-                h,
-                c,
-                event::PLAYER_USE_UNKNOWN_ENTITY,
-                ev::UnknownEntityEvent {
-                    player,
-                    entity_id: i32::try_from(e.value).unwrap_or(0),
-                    attack: e.flags & 1,
-                    hand: e.cause,
-                    point
-                }
-            );
-        }
+        event::PLAYER_USE_UNKNOWN_ENTITY => unknown_entity(e, c, h),
         event::PLAYER_RECIPE_BOOK_SETTINGS => {
             record!(
                 h,
@@ -151,12 +211,20 @@ pub(crate) fn fire(
                 ev::ConnectionCloseEvent {
                     player,
                     name: Str::new(e.key),
-                    address: Str::new(e.text)
+                    address: Str::new(e.text),
+                    joined: e.flags & 1
                 }
             );
         }
         event::PLAYER_SPAWN_LOCATION => {
             let location = conv.location(e.to);
+            let mut set = |at: soulshale_abi::Location, conv: &Conv| {
+                let at = from_location(at);
+                if at != e.to {
+                    e.to = at;
+                    e.cause = u32::from(conv.java_ran_last());
+                }
+            };
             let r = record!(
                 h,
                 c,
@@ -165,10 +233,16 @@ pub(crate) fn fire(
                     player,
                     name: Str::new(e.key),
                     new_player: e.flags & 1,
-                    location
+                    location,
+                    saved_dimension: Str::new(e.text),
+                    not_loaded: (e.flags >> 1) & 1
+                },
+                later | r,
+                _ | {
+                    set(r.location, conv);
                 }
             );
-            e.to = from_location(r.location);
+            set(r.location, conv);
         }
         event::SERVER_COMMAND => {
             record!(
@@ -179,24 +253,21 @@ pub(crate) fn fire(
                     sender: e.cause,
                     command: Str::new(e.text),
                     command_out: text.out(),
-                    address: Str::new(e.key)
+                    address: Str::new(e.key),
+                    answer: e.value.cast_unsigned(),
+                    typed: typed_code(e.flags & 1 != 0)
+                },
+                later | r,
+                _ | {
+                    if conv.set_text(&mut r.command, text) {
+                        r.typed = typed_code(false);
+                    }
                 }
             );
         }
         event::BLOCK_COMMAND => block_command(e, text, c, conv, h),
-        event::UNKNOWN_COMMAND => {
-            record!(
-                h,
-                c,
-                event::UNKNOWN_COMMAND,
-                ev::UnknownCommandEvent {
-                    player,
-                    command: Str::new(e.key),
-                    message: Str::new(e.text),
-                    message_out: text.out()
-                }
-            );
-        }
+        event::COMMAND_MESSAGE => command_message(e, text, c, conv, h),
+        event::UNKNOWN_COMMAND => unknown_command(e, text, c, conv, h),
         _ => super::player_items::fire(e, text, c, conv, h),
     }
 }

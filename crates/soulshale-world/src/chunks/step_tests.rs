@@ -4,11 +4,11 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use soulshale_base::{BlockPos, ChunkPos};
+use soulshale_base::{BlockMask, BlockPos, ChunkPos, SectionPos};
 use soulshale_chunk::light::ChunkLight;
 use soulshale_chunk::slots::{
-    ChunkGenerator, ChunkStatus, LightEngine, MemoryStore, Neighbours, NullCodec, NullStore,
-    ProtoChunk, WorldInfo,
+    ChunkGenerator, ChunkStatus, ChunkStore, LightEngine, MemoryStore, Neighbours, NullCodec,
+    NullStore, ProtoChunk, WorldInfo,
 };
 
 use crate::chunks::{ChunkSettings, ChunkSlots, Chunks, Executor};
@@ -36,7 +36,7 @@ impl LightEngine for NoLight {
 
 /// A pool that runs only as many jobs per tick as the test lets it.
 #[derive(Default)]
-struct Slow(Mutex<VecDeque<Box<dyn FnOnce() + Send>>>);
+pub(super) struct Slow(Mutex<VecDeque<Box<dyn FnOnce() + Send>>>);
 
 impl Executor for Slow {
     fn spawn(&self, _: u32, job: Box<dyn FnOnce() + Send>) {
@@ -49,7 +49,7 @@ impl Slow {
         self.0.lock().unwrap().len()
     }
 
-    fn run(&self, jobs: usize) {
+    pub(super) fn run(&self, jobs: usize) {
         for _ in 0..jobs {
             let Some(job) = self.0.lock().unwrap().pop_front() else {
                 return;
@@ -104,7 +104,7 @@ impl LightEngine for Glow {
 }
 
 /// An empty world (view distance 6) on a slow pool.
-fn world() -> (Chunks, Arc<Slow>) {
+pub(super) fn world() -> (Chunks, Arc<Slow>) {
     world_from(false, Arc::new(NoLight))
 }
 
@@ -424,7 +424,7 @@ fn stored_ticks_survive_light_updates_before_promotion() {
         assert_eq!(saved.fluid_ticks, [fluid]);
     };
     chunks.merge_light(&chunk);
-    check(&chunks.checkpoint(pos).unwrap().into_chunk());
+    check(&chunks.checkpoint(pos).unwrap().to_chunk());
     chunks
         .with_system(|system, world| {
             check(&world.capture(pos, system).unwrap().chunk);
@@ -435,6 +435,12 @@ fn stored_ticks_survive_light_updates_before_promotion() {
         .unwrap();
     let saved = chunks.encoding(pos).unwrap();
     check(&saved);
+    match chunks.capture_for_reader(pos) {
+        super::ChunkCapture::Live(live) => check(&live.to_chunk()),
+        stored @ super::ChunkCapture::Stored { .. } => {
+            panic!("the store does not have this save yet: {stored:?}")
+        }
+    }
     chunks.adopt(
         pos,
         Adopted {
@@ -444,14 +450,14 @@ fn stored_ticks_survive_light_updates_before_promotion() {
             saved: super::system::SaveState::default(),
         },
     );
-    chunks.relight.entry(pos).or_default().push(block.pos);
+    chunks.relight.push(pos, block.pos);
     chunks.end_tick();
     pool.run(usize::MAX);
     assert_eq!(chunks.relights().computed, 0);
     chunks.finish_updates();
     assert_eq!(chunks.relights().computed, 1);
     assert_eq!(chunks.scheduled_ticks(), (1, 1));
-    check(&chunks.checkpoint(pos).unwrap().into_chunk());
+    check(&chunks.checkpoint(pos).unwrap().to_chunk());
 }
 
 #[test]
@@ -586,6 +592,158 @@ fn a_joint_save_point_leaves_its_encoding_to_the_pool() {
     );
 }
 
+/// A save round's snapshots count towards the limit above which encode jobs go before
+/// generation: behind explorers' endless generation they kept every chunk unloaded meanwhile in
+/// memory until the next joint save point.
+#[test]
+fn a_save_rounds_snapshots_do_not_pile_up_behind_generation() {
+    for (limit, goes_first) in [(usize::MAX, false), (0, true)] {
+        let (mut chunks, pool) = world();
+        chunks.add_ticket(ChunkPos::new(0, 0), 30);
+        settle(&mut chunks, &pool, 0..=0, 0..=0);
+        let (_, before) = chunks.save.limit_waiting(limit);
+        chunks.save_all(false);
+        chunks.autosave_step(std::time::Duration::from_secs(1));
+        let (waiting, behind) = chunks.save.limit_waiting(limit);
+        assert!(waiting > 0);
+        assert_eq!(behind == before, goes_first, "limit {limit}");
+        pool.run(usize::MAX);
+        chunks.tick();
+        assert_eq!(chunks.save.limit_waiting(limit).0, 0);
+    }
+}
+
+/// A chunk changed in place (`/fillbiome`, plugin writes) is saved by the next save, and so are
+/// block changes made to it afterwards.
+#[test]
+fn a_chunk_changed_in_place_is_queued_for_saving() {
+    let (mut chunks, pool) = world();
+    let pos = ChunkPos::new(0, 0);
+    chunks.add_ticket(pos, 30);
+    settle(&mut chunks, &pool, 0..=0, 0..=0);
+    chunks.changed.clear();
+    let holder = chunks.holders.map_mut().get_mut(&pos).unwrap();
+    (holder.dirty, holder.entities_dirty, holder.poi_dirty) = (false, false, false);
+
+    assert!(chunks.modify_chunk(pos, |_| ()).is_some());
+    assert_eq!(chunks.changed, [pos]);
+    assert!(chunks.modify_chunk(pos, |_| ()).is_some());
+    chunks.set_block(BlockPos::new(1, 1, 1), 1);
+    assert_eq!(chunks.changed, [pos], "queued once");
+}
+
+/// Notes the changes of each light update and leaves the light as it is.
+struct Noted(Mutex<Vec<Vec<BlockPos>>>);
+
+impl LightEngine for Noted {
+    fn initialize_light(&self, _: &mut [ProtoChunk]) {}
+    fn light_chunks(&self, _: &mut [ProtoChunk], _: &mut Neighbours<'_>) {}
+    fn relight(&self, changes: &[BlockPos], area: &Neighbours<'_>) -> Vec<(ChunkPos, ChunkLight)> {
+        let mut noted = changes.to_vec();
+        noted.sort_unstable();
+        self.0.lock().unwrap().push(noted);
+        let pos = changes[0].chunk();
+        let light = area.get(pos).map(|chunk| chunk.chunk.light().clone());
+        light.into_iter().map(|light| (pos, light)).collect()
+    }
+}
+
+/// The light of a chunk changes while an update for many of its blocks runs: the update is
+/// thrown away and its changes join those made meanwhile.
+#[test]
+fn changes_of_a_discarded_light_update_join_the_new_ones() {
+    let noted = Arc::new(Noted(Mutex::default()));
+    let (mut chunks, pool) = world_lit_by(Arc::clone(&noted) as Arc<dyn LightEngine>);
+    let pos = ChunkPos::new(0, 0);
+    chunks.add_ticket(pos, 30);
+    settle(&mut chunks, &pool, 0..=0, 0..=0);
+    pool.run(usize::MAX);
+    chunks.tick();
+    let section = SectionPos::new(0, 0, 0);
+    let changed = |from: usize| {
+        let mut blocks = BlockMask::EMPTY;
+        (from..from + 100).for_each(|index| {
+            blocks.insert(index);
+        });
+        blocks
+    };
+    chunks.relight.add_section(section, &changed(0), 100);
+    chunks.end_tick();
+    chunks.relight.add_section(section, &changed(50), 100);
+    chunks.relight.push(pos, BlockMask::position(section, 4095));
+    let holder = chunks.holders.map_mut().get_mut(&pos).unwrap();
+    let chunk = Arc::make_mut(holder.chunk.as_mut().unwrap());
+    chunk.chunk.light_mut().block_mut()[1].set(0, 0, 0, 7);
+    for _ in 0..3 {
+        pool.run(usize::MAX);
+        chunks.tick();
+    }
+    assert_eq!(chunks.relights().discarded, 1);
+    let changed = (0..150).chain([4095]);
+    let mut all: Vec<BlockPos> = changed
+        .map(|index| BlockMask::position(section, index))
+        .collect();
+    all.sort_unstable();
+    let updates = noted.0.lock().unwrap();
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0].len(), 100);
+    assert_eq!(updates[1], all);
+}
+
+/// `save-all flush` waits for the light of the blocks changed before it over the ticks, not in
+/// one (a stall of ten seconds after changes in thousands of chunks), also while the light
+/// goes on changing and across a joint save point.
+#[test]
+fn a_save_with_light_waits_for_it_without_blocking() {
+    let (mut chunks, pool) = world();
+    let pos = ChunkPos::new(0, 0);
+    chunks.add_ticket(pos, 30);
+    settle(&mut chunks, &pool, 0..=0, 0..=0);
+    let second = std::time::Duration::from_secs(1);
+    let change = |chunks: &mut Chunks| {
+        let block = BlockPos::new(1, 1, 1);
+        chunks.relight.push(pos, block);
+    };
+    // One update runs, another change of the same chunk waits for it.
+    change(&mut chunks);
+    chunks.end_tick();
+    change(&mut chunks);
+    let before = chunks.relights().computed;
+    let (done, saved) = std::sync::mpsc::channel();
+    chunks.save_with_light();
+    chunks.when_saved(Box::new(move |ok| done.send(ok).unwrap()));
+    chunks.autosave_step(second);
+    let left: Vec<ChunkPos> = chunks
+        .save
+        .round_chunks()
+        .unwrap()
+        .iter()
+        .copied()
+        .collect();
+    assert!(
+        !left.is_empty() && left.iter().all(|p| p.x.abs() <= 1 && p.z.abs() <= 1),
+        "only the chunks the light can reach wait for it: {left:?}"
+    );
+    chunks.begin_group(&|n, job| (0..n).for_each(job));
+    chunks.finish_group();
+    chunks.autosave_step(second);
+    assert_eq!(chunks.relights().computed, before);
+    let mut rounds = 0;
+    let ok = loop {
+        assert!(rounds < 10, "new light changes hold the save up");
+        pool.run(usize::MAX);
+        change(&mut chunks);
+        chunks.autosave_step(second);
+        chunks.tick();
+        rounds += 1;
+        if let Ok(ok) = saved.try_recv() {
+            break ok;
+        }
+    };
+    assert!(ok);
+    assert!(chunks.relights().computed >= before + 2, "saved too early");
+}
+
 /// Empty chunks that note the order of their features steps.
 struct Decorations(WorldInfo, Mutex<Vec<ChunkPos>>);
 
@@ -656,6 +814,17 @@ impl Executor for Ranked {
     fn spawn(&self, priority: u32, job: Box<dyn FnOnce() + Send>) {
         self.0.lock().unwrap().push((priority, job));
     }
+
+    fn help(&self, jobs: super::Jobs) -> bool {
+        let job = {
+            let mut queue = self.0.lock().unwrap();
+            let next = (0..queue.len())
+                .filter(|&i| jobs.cover(queue[i].0))
+                .min_by_key(|&i| queue[i].0);
+            next.map(|i| queue.remove(i).1)
+        };
+        job.map(|job| job()).is_some()
+    }
 }
 
 impl Ranked {
@@ -679,6 +848,13 @@ impl Ranked {
 
 /// An empty world (view distance 6) on a [`Ranked`] pool, with its store.
 fn ranked_world() -> (Chunks, Arc<Ranked>, Arc<MemoryStore>) {
+    let store = Arc::new(MemoryStore::default());
+    let (chunks, pool) = ranked_world_on(store.clone(), 6);
+    (chunks, pool, store)
+}
+
+/// [`ranked_world`] on another store with another view distance.
+fn ranked_world_on(store: Arc<dyn ChunkStore>, view_distance: i32) -> (Chunks, Arc<Ranked>) {
     soulshale_chunk::facts::install_vanilla(&[], &[], 1);
     let info = WorldInfo {
         dimension: "minecraft:overworld".to_owned(),
@@ -692,21 +868,139 @@ fn ranked_world() -> (Chunks, Arc<Ranked>, Arc<MemoryStore>) {
         air: 0,
     };
     let pool = Arc::new(Ranked::default());
-    let store = Arc::new(MemoryStore::default());
     let slots = ChunkSlots {
-        store: store.clone(),
+        store,
         codec: Arc::new(NullCodec),
         generator: Arc::new(Blank(info.clone())),
         light: Arc::new(NoLight),
         executor: pool.clone(),
     };
     let settings = ChunkSettings {
-        view_distance: 6,
-        simulation_distance: 6,
+        view_distance,
+        simulation_distance: view_distance,
         max_jobs: 4,
         ..ChunkSettings::default()
     };
-    (Chunks::new(info, settings, slots), pool, store)
+    (Chunks::new(info, settings, slots), pool)
+}
+
+/// A synchronous load generates its chunk before the views of the players, also where jobs of a
+/// view already hold chunks it needs: the tick waited for everything the players' views still
+/// missed (seconds on a small server).
+#[test]
+fn a_synchronous_load_goes_before_the_views() {
+    let (mut chunks, pool, _) = ranked_world();
+    let _view = chunks.add_player_ticket(ChunkPos::new(0, 0));
+    for x in [40, 9] {
+        for _ in 0..3 {
+            chunks.tick();
+        }
+        assert!(!pool.0.lock().unwrap().is_empty(), "the view generates");
+        assert!(chunks.load_now(ChunkPos::new(x, 0)));
+        assert!(chunks.is_full(ChunkPos::new(x, 0)), "chunk {x}, 0");
+        assert!(!chunks.is_full(ChunkPos::new(0, 0)), "the view came first");
+    }
+    for _ in 0..20_000 {
+        pool.run_below(u32::MAX);
+        chunks.tick();
+        if chunks.is_full(ChunkPos::new(0, 0)) {
+            return;
+        }
+    }
+    panic!("the view stopped generating");
+}
+
+/// What the worlds of [`Lent`] are lent as: how many calls they answered.
+struct Calls;
+
+impl soulshale_handover::Lend for Calls {
+    type World<'a> = u32;
+}
+
+/// Chunks whose waits lend their world to generator code, as a level with plugins does.
+struct Lent<'a> {
+    chunks: &'a mut Chunks,
+    slot: &'a soulshale_handover::Slot<Calls>,
+    calls: u32,
+}
+
+impl super::LoadWait for Lent<'_> {
+    fn chunks(&mut self) -> &mut Chunks {
+        self.chunks
+    }
+
+    fn lend(&mut self, run: &mut dyn FnMut()) {
+        self.slot.hold_for_generators(&mut self.calls, false, run);
+    }
+}
+
+/// A load whose thread runs every chunk job itself (the workers get no core) answers the
+/// generator code that asks its world: it never sleeps, and answered only before a sleep.
+#[test]
+fn a_load_that_runs_all_its_jobs_answers_generator_code() {
+    use soulshale_handover::{Slot, as_generator, end_leases};
+
+    let (mut chunks, _pool, _) = ranked_world();
+    let slot = Slot::<Calls>::new("loading");
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(|| {
+            as_generator(|| {
+                let answer = slot.call(false, |calls, _| *calls += 1);
+                end_leases();
+                answer
+            })
+        });
+        while !slot.pending() {
+            std::thread::yield_now();
+        }
+        let mut lent = Lent {
+            chunks: &mut chunks,
+            slot: &slot,
+            calls: 0,
+        };
+        assert!(super::load_now(&mut lent, ChunkPos::new(0, 0)));
+        let calls = lent.calls;
+        // A call without an answer ends, so the test does.
+        slot.close();
+        assert_eq!(asking.join().expect("the generator"), Ok(()));
+        assert_eq!(calls, 1);
+    });
+}
+
+/// A synchronous load needs no job but the wanted ones, whatever the views left queued,
+/// running or half done before it: one missed would leave the tick waiting.
+#[test]
+fn a_synchronous_load_gets_every_step_it_needs() {
+    for seed in 1..=3_u64 {
+        let mut random = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut next = |range: i32| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            i32::try_from(random % u64::try_from(range).unwrap()).unwrap()
+        };
+        // Nothing is read back: `NullCodec` cannot, and a refused chunk blocks its neighbours.
+        let (mut chunks, pool) = ranked_world_on(Arc::new(NullStore), 2);
+        chunks.stall_limit = std::time::Duration::from_millis(100);
+        chunks.set_vanilla_feature_order(seed % 2 == 0);
+        let mut views = Vec::new();
+        for round in 0..60 {
+            if views.len() > 3 {
+                chunks.remove_ticket(views.swap_remove(0));
+            }
+            let at = ChunkPos::new(next(24) - 12, next(24) - 12);
+            views.push(chunks.add_player_ticket(at));
+            for _ in 0..next(6) {
+                for _ in 0..next(12) {
+                    super::Executor::help(&*pool, super::Jobs::Any);
+                }
+                chunks.tick();
+            }
+            let pos = ChunkPos::new(next(40) - 20, next(40) - 20);
+            chunks.load_now(pos);
+            assert!(chunks.is_full(pos), "seed {seed}, round {round}: {pos:?}");
+        }
+    }
 }
 
 /// A save round's snapshot of a new chunk (its blocks) waits behind the urgent unload
@@ -737,7 +1031,7 @@ fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
     chunks.set_pregen_hold(Some(0));
     chunks.remove_ticket(ticket);
     for _ in 0..20 {
-        pool.run_below(1);
+        pool.run_below(super::order::SOON + 1);
         chunks.tick();
     }
     assert!(!chunks.is_loaded_full(pos), "unloaded");

@@ -65,10 +65,7 @@ pub fn player_eye_height(
 }
 
 /// `LivingEntity.getScale` without the age: the `minecraft:scale` value of a mob or player
-/// (1 for nearly every entity: one branch).
+/// (1 for nearly every entity).
 pub fn scale_of(m: &Modifiers) -> f64 {
-    if m.is_empty() {
-        return 1.0;
-    }
     m.value(Attribute::SCALE, 1.0)
 }

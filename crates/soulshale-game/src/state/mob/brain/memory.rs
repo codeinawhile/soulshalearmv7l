@@ -143,6 +143,9 @@ pub struct Visible {
     pub entities: Vec<EntityId>,
     /// Per entity: 0 not tested, 1 visible, 2 not visible.
     pub sight: Vec<u8>,
+    /// The indices of the players in `entities`: most look for a player only, and a crowd of
+    /// mobs would each walk the whole crowd for it every tick.
+    pub players: Vec<u32>,
 }
 
 /// A memory value.
@@ -193,12 +196,13 @@ impl Slot {
     pub const NEVER: i64 = i64::MAX;
 
     /// `MemorySlot.tick`.
-    pub fn tick(&mut self) {
+    /// `ticks` ticks at once.
+    pub fn tick(&mut self, ticks: i64) {
         if self.value.is_some() && self.ttl != Self::NEVER {
-            if self.ttl <= 0 {
+            if self.ttl < ticks {
                 self.clear();
             } else {
-                self.ttl -= 1;
+                self.ttl -= ticks;
             }
         }
     }

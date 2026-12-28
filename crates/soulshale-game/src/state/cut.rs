@@ -188,6 +188,18 @@ impl<T: CutTracked, const N: usize> CutTracked for [T; N] {
     }
 }
 
+/// A copy of the data of an entity which its tick changes in place of the original and then
+/// writes back to the same entity. Unlike a clone it counts as unchanged if the original does, so
+/// only a change of the copy marks the entity. Anywhere else (a new entity, another one) the copy
+/// is not written yet: use `clone` there.
+pub fn lent_copy<T: Clone + CutTracked>(original: &T) -> T {
+    let mut copy = original.clone();
+    if !original.cut_dirty() {
+        copy.cut_clean();
+    }
+    copy
+}
+
 /// A stack outside a [`Tracked`] field: always counts as changed.
 impl CutTracked for crate::item::ItemStack {
     #[inline]
@@ -231,6 +243,8 @@ impl<T: CutState + ?Sized> CutState for std::sync::Arc<T> {}
 impl<T: CutState, const N: usize> CutState for [T; N] {}
 impl CutState for soulshale_base::LegacyRandom {}
 impl CutState for soulshale_protocol::text::Component {}
+/// An item a particle shows is a picture, no stack.
+impl CutState for soulshale_protocol::packets::play::clientbound::Particle {}
 impl CutState for soulshale_item::effect::EffectInstance {}
 impl CutState for soulshale_item::effect::potion::PotionContents {}
 impl CutState for soulshale_item::effect::attribute::Modifiers {}
@@ -295,10 +309,15 @@ impl<T: ?Sized> CutFieldStateMut for &mut CutFieldMut<'_, T> {}
 /// item-relevant state may have changed outside them (an interaction, an NBT merge, what
 /// their own tick spawned or changed in the world), and the chunks whose entity records
 /// changed when riding changed.
+///
+/// `touched` is no work for the cut: entities whose state without items was set on purpose (a
+/// plugin's write), which the next save round writes with everything else. Until then their chunk
+/// does not count as on disk ([`crate::level::Level::chunks_on_disk`]).
 #[derive(Debug, Default)]
 pub struct CutMarks {
     pub(crate) entities: FxHashSet<soulshale_world::entity::EntityId>,
     pub(crate) chunks: FxHashSet<soulshale_base::ChunkPos>,
+    pub(crate) touched: FxHashSet<soulshale_world::entity::EntityId>,
 }
 
 /// A side table of entity data (tags, plugin data, kept keys, leashes) that notes the keys

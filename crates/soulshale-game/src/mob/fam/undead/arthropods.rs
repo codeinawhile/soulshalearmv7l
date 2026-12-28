@@ -201,6 +201,7 @@ pub fn register_goals(m: &mut MobData) {
         }
         Kind::Silverfish => {
             g.add(1, goals::Goal::Float);
+            g.add(1, crate::mob::MoveGoal::climb_on_top_of_powder_snow());
             g.add(3, goal(Goal::SilverfishWakeUpFriends));
             g.add(4, goals::Goal::melee(MeleeKind::Plain, 1.0, false));
             g.add(
@@ -217,6 +218,7 @@ pub fn register_goals(m: &mut MobData) {
         }
         _ => {
             g.add(1, goals::Goal::Float);
+            g.add(1, crate::mob::MoveGoal::climb_on_top_of_powder_snow());
             g.add(2, goals::Goal::melee(MeleeKind::Plain, 1.0, false));
             g.add(3, goals::Goal::stroll(1.0));
             g.add(7, goals::Goal::look_at_player(8.0));
@@ -267,7 +269,8 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
             s.life += 1;
         }
         if s.life >= 2400 {
-            t.mob().removed = true;
+            t.mob()
+                .remove_for(crate::gameplay_actions::remove_cause::DESPAWN);
         }
     }
 }
@@ -300,6 +303,7 @@ pub fn do_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> Option<bool> {
             let me = t.id;
             super::add_effect(
                 t.level.game_data(),
+                Some(t.level),
                 t.ents,
                 target,
                 EffectInstance::new(effects::MobEffect::POISON, seconds * 20, 0),
@@ -341,8 +345,7 @@ pub fn interact(_ix: &mut Interact<'_, '_>) -> Interaction {
 }
 
 pub fn pick_up_items(t: &mut Tick<'_, '_>) {
-    let rules = crate::mob::equipment::PickupRules::default();
-    crate::mob::equipment::pick_up_items(t, &rules, None, (1.0, 0.0, 1.0));
+    crate::mob::equipment::pick_up_any(t);
 }
 
 // --- Client data and storage ------------------------------------------------------------
@@ -474,7 +477,8 @@ pub fn goal_start(t: &mut Tick<'_, '_>, g: &mut Goal) {
             }
             let id = t.id;
             crate::mob::living::entity_event(t, id, crate::mob::living::event::SPAWN_POOF);
-            t.mob().removed = true;
+            t.mob()
+                .remove_for(crate::gameplay_actions::remove_cause::ENTER_BLOCK);
         }
         _ => {}
     }

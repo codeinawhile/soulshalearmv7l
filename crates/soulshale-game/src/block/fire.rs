@@ -435,12 +435,12 @@ pub(super) fn tick(level: &mut Level, mut state: BlockState, pos: BlockPos) {
         .and_then(|b| b.increased_fire_burnout)
         .unwrap_or(level.settings.increased_fire_burnout);
     let extra = if increased_burnout { -50 } else { 0 };
-    check_burn_out(level, pos.relative(Direction::East), 300 + extra, age);
-    check_burn_out(level, pos.relative(Direction::West), 300 + extra, age);
-    check_burn_out(level, pos.below(), 250 + extra, age);
-    check_burn_out(level, pos.above(), 250 + extra, age);
-    check_burn_out(level, pos.relative(Direction::North), 300 + extra, age);
-    check_burn_out(level, pos.relative(Direction::South), 300 + extra, age);
+    check_burn_out(level, pos, pos.relative(Direction::East), 300 + extra, age);
+    check_burn_out(level, pos, pos.relative(Direction::West), 300 + extra, age);
+    check_burn_out(level, pos, pos.below(), 250 + extra, age);
+    check_burn_out(level, pos, pos.above(), 250 + extra, age);
+    check_burn_out(level, pos, pos.relative(Direction::North), 300 + extra, age);
+    check_burn_out(level, pos, pos.relative(Direction::South), 300 + extra, age);
     let difficulty = level.settings.difficulty.id();
     for xx in -1..=1 {
         for zz in -1..=1 {
@@ -463,19 +463,20 @@ pub(super) fn tick(level: &mut Level, mut state: BlockState, pos: BlockPos) {
                     && (!level.is_raining() || !is_near_rain(level, test))
                 {
                     let spread_age = (age + level.random().next_int_bounded(5) / 4).min(15);
-                    if !he::may_ignite(level, test, ignite_cause::SPREAD, 0, 0) {
+                    if !he::block_may_ignite(level, test, ignite_cause::SPREAD, pos) {
                         continue;
                     }
                     let fire = fire_state_with_age(&*level, test, spread_age);
-                    he::set_block_and_update(level, EventKind::BlockSpread, test, fire);
+                    he::spread(level, pos, test, fire, update::ALL);
                 }
             }
         }
     }
 }
 
-/// `FireBlock.checkBurnOut`: the block at `pos` burns away or catches fire; TNT primes.
-fn check_burn_out(level: &mut Level, pos: BlockPos, chance: i32, age: i32) {
+/// `FireBlock.checkBurnOut` of the fire at `fire`: the block at `pos` burns away or catches fire;
+/// TNT primes.
+fn check_burn_out(level: &mut Level, fire: BlockPos, pos: BlockPos, chance: i32, age: i32) {
     let old = level.block(pos);
     let odds = burn_odds(old);
     if level.random().next_int_bounded(chance) >= odds {
@@ -484,24 +485,31 @@ fn check_burn_out(level: &mut Level, pos: BlockPos, chance: i32, age: i32) {
     if let Some(hooks) = level.hooks_for(EventKind::BlockBurn) {
         let mut ev = crate::hooks::Event {
             pos,
+            from: crate::hooks::Place::at(crate::game_events::center(fire)),
             key: he::state_text(old),
-            state: Some(old),
             ..crate::hooks::Event::new(EventKind::BlockBurn)
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+        hooks.event_level(&mut crate::hooks::LentLevel::of(level), &mut ev);
         if ev.cancelled {
             return;
         }
     }
     if old.is(ids::TNT)
-        && !super::tnt::may_prime(level, pos, crate::hooks::codes::tnt_cause::FIRE, None, None)
+        && !super::tnt::may_prime(
+            level,
+            pos,
+            super::tnt::Primer::of(crate::hooks::codes::tnt_cause::FIRE).block(fire),
+        )
     {
         return;
     }
     if level.random().next_int_bounded(age + 10) < 5 && !level.is_raining_at(pos) {
         let new_age = (age + level.random().next_int_bounded(5) / 4).min(15);
-        let fire = fire_state_with_age(&*level, pos, new_age);
-        level.set_block_and_update(pos, fire);
+        let new = fire_state_with_age(&*level, pos, new_age);
+        if !he::may_spread(level, fire, pos, new) {
+            return;
+        }
+        level.set_block_and_update(pos, new);
     } else {
         level.remove_block(pos, false);
     }
@@ -531,11 +539,12 @@ pub fn lava_random_tick(level: &mut Level, pos: BlockPos, _fluid: FluidState) {
                     .into_iter()
                     .any(|d| ignited_by_lava(level, test.relative(d)))
                 {
-                    if he::may_ignite(level, test, ignite_cause::LAVA, 0, 0) {
+                    // Cancelled, the lava looks on, as on Paper.
+                    if he::block_may_ignite(level, test, ignite_cause::LAVA, pos) {
                         let fire = base_fire_state(level, test);
                         level.set_block_and_update(test, fire);
+                        return;
                     }
-                    return;
                 }
             } else if tags().blocks.blocks_lava_fire_spread.contains(state) {
                 return;
@@ -551,7 +560,7 @@ pub fn lava_random_tick(level: &mut Level, pos: BlockPos, _fluid: FluidState) {
             }
             if level.block(test.above()).is_air()
                 && ignited_by_lava(level, test)
-                && he::may_ignite(level, test.above(), ignite_cause::LAVA, 0, 0)
+                && he::block_may_ignite(level, test.above(), ignite_cause::LAVA, pos)
             {
                 // Vanilla computes the fire for `test`, not for the block above it.
                 let fire = base_fire_state(level, test);

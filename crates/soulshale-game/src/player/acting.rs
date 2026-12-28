@@ -14,7 +14,7 @@ use soulshale_base::Vec3;
 use soulshale_config::GameMode;
 use soulshale_world::entity::{EntityFlags, EntityId, Rotation};
 
-use super::{Body, Movement, PlayerData};
+use super::{Body, Movement, PlayerData, stand_in};
 use crate::hooks::acting::{ActingMenu, with_inventory};
 use crate::hooks::{EventKind, GameHooks, HookWorld, LentAttributes, LentConnection, Place};
 use crate::inventory::PlayerInventory;
@@ -22,65 +22,21 @@ use crate::level::Level;
 use crate::recipe::book::PlayerRecipeBook;
 use crate::sink::PacketSink;
 pub use crate::state::acting::Acting;
+use crate::state::acting::Stood;
+use crate::state::advancements::progress::PlayerAdvancements;
 use crate::stats::StatsCounter;
 use crate::survival::Survival;
 
-/// The events whose handlers read the acting player from the level, or change it through the
-/// menu their event lends.
-const EVENTS: [EventKind; 47] = [
-    EventKind::InventoryOpen,
-    EventKind::InventoryClose,
-    EventKind::InventoryClick,
-    EventKind::InventoryDrag,
-    EventKind::MenuLock,
-    EventKind::CraftItem,
-    EventKind::CraftPrepare,
-    EventKind::AnvilPrepare,
-    EventKind::AnvilDamage,
-    EventKind::PrepareResult,
-    EventKind::EnchantPrepare,
-    EventKind::EnchantItem,
-    EventKind::TradeResultUpdate,
-    EventKind::TradeSelect,
-    EventKind::PlayerTrade,
-    EventKind::FurnaceExtract,
-    EventKind::MenuSelect,
-    EventKind::BeaconEffect,
-    EventKind::LecternTake,
-    EventKind::LecternInsert,
-    EventKind::LecternPage,
-    EventKind::GenericGameEvent,
-    EventKind::BlockReceiveGameEvent,
-    EventKind::GameplayAction,
-    EventKind::SignChange,
-    EventKind::EntityPotionEffect,
-    EventKind::EntitySpawn,
-    EventKind::EntityWorldChange,
-    EventKind::EntityChangeBlock,
-    EventKind::LootGenerate,
-    EventKind::BlockPhysics,
-    EventKind::BlockRedstone,
-    EventKind::BlockForm,
-    EventKind::BlockFade,
-    EventKind::BlockIgnite,
-    EventKind::BlockFertilize,
-    EventKind::StructureGrow,
-    EventKind::CauldronLevelChange,
-    EventKind::CampfireStart,
-    EventKind::CompostItem,
-    EventKind::NotePlay,
-    EventKind::BellRing,
-    EventKind::TntPrime,
-    EventKind::PortalCreate,
-    EventKind::PlayerHarvestBlock,
-    EventKind::PlayerExpChange,
-    EventKind::PlayerItemMend,
-];
+/// Whether the data of the acting player `id` is lent to its level: a plugin listens, whatever
+/// the event, and it is not there already.
+pub(crate) fn wanted(level: &Level, hooks: &dyn GameHooks, id: EntityId) -> bool {
+    vacant(level, id) && hooks.listens()
+}
 
-/// Whether a plugin listens to an event the acting player's data is lent for. Not while
-/// another player's is there.
-pub(crate) fn wanted(level: &Level, hooks: &dyn GameHooks) -> bool {
-    level.entities.acting.is_none() && EVENTS.iter().any(|&kind| hooks.wants(kind))
+/// Whether the data of the acting player `id` is not in `level`.
+pub(crate) fn vacant(level: &Level, id: EntityId) -> bool {
+    let acting = level.entities.acting.as_deref();
+    acting.is_none_or(|a| a.find(|a| a.entity == id).is_none())
 }
 
 /// The parts of a player [`Living::lend`] moves into its level and [`Living::back`] moves
@@ -91,22 +47,29 @@ pub(crate) struct Living<'a> {
     pub survival: &'a mut Survival,
     pub stats: Option<&'a mut StatsCounter>,
     pub recipe_book: Option<&'a mut PlayerRecipeBook>,
+    pub advancements: Option<&'a mut PlayerAdvancements>,
     pub game_mode: GameMode,
     pub selected: usize,
     pub on_ground: Option<bool>,
     pub connection: LentConnection,
+    /// What the player's connection has to follow already ([`Changed`]).
+    pub moved: Vec<Place>,
+    pub stood: Option<Box<Stood>>,
 }
 
 /// What the handlers changed besides the data that moved back.
 pub(crate) struct Changed {
     pub game_mode: GameMode,
     pub connection: LentConnection,
+    /// What the player's connection still has to follow: first `stood`, then `moved`.
     pub moved: Vec<Place>,
+    pub stood: Option<Box<Stood>>,
 }
 
 impl Living<'_> {
-    /// Moves the data into `level`, where [`wanted`] answered `true`, until [`Self::back`].
+    /// Moves the data into `level`, where it is [`vacant`], until [`Self::back`].
     pub(crate) fn lend(&mut self, level: &mut Level) {
+        let outer = level.entities.acting.take();
         level.entities.acting = Some(Box::new(Acting {
             entity: self.entity,
             uuid: self.uuid,
@@ -116,19 +79,27 @@ impl Living<'_> {
                 .as_deref_mut()
                 .map(|s| Mutex::new(std::mem::take(s))),
             recipe_book: self.recipe_book.as_deref_mut().map(std::mem::take),
+            advancements: self
+                .advancements
+                .as_deref_mut()
+                .map(PlayerAdvancements::take),
             inventory: None,
-            menu_out: false,
+            menu_out: None,
             game_mode: self.game_mode,
             selected: self.selected,
             on_ground: self.on_ground,
             connection: self.connection,
-            moved: Vec::new(),
+            moved: std::mem::take(&mut self.moved),
+            stood: self.stood.take(),
+            outer,
+            home: crate::state::hooks::EntityHooks(None),
         }));
     }
 
     /// Moves the data back.
     pub(crate) fn back(&mut self, level: &mut Level) -> Option<Changed> {
-        let acting = *level.entities.acting.take()?;
+        let mut acting = *level.entities.acting.take()?;
+        level.entities.acting = acting.outer.take();
         *self.survival = acting.survival;
         if let (Some(to), Some(stats)) = (self.stats.as_deref_mut(), acting.stats) {
             *to = stats.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -136,10 +107,14 @@ impl Living<'_> {
         if let (Some(to), Some(book)) = (self.recipe_book.as_deref_mut(), acting.recipe_book) {
             *to = book;
         }
+        if let (Some(to), Some(from)) = (self.advancements.as_deref_mut(), acting.advancements) {
+            *to = from;
+        }
         Some(Changed {
             game_mode: acting.game_mode,
             connection: acting.connection,
             moved: acting.moved,
+            stood: acting.stood,
         })
     }
 }
@@ -158,30 +133,71 @@ impl PlayerData {
         else {
             return f(self, level);
         };
-        if !wanted(level, &*hooks) {
+        if !wanted(level, &*hooks, id) {
             return f(self, level);
         }
         let connection = LentConnection::new(&self.connection, self.survival.flying);
+        let parked = self.park(level, id);
         self.living(id, uuid, connection).lend(level);
         let result = f(self, level);
-        if let Some(changed) = self.living(id, uuid, connection).back(level) {
+        let changed = self.living(id, uuid, connection).back(level);
+        if parked {
+            self.unpark(level, id);
+        }
+        if let Some(changed) = changed {
             if changed.game_mode != self.game_mode {
                 self.game_mode_changed(changed.game_mode);
             }
-            if !changed.moved.is_empty()
-                && let Some(entity) = level.entities.store.get(id)
-            {
-                let mut body = body_of(&entity);
-                let sink = std::sync::Arc::clone(&self.connection.sink);
-                apply_moves(
-                    changed.moved,
-                    &mut self.connection.movement,
-                    &mut body,
-                    sink.as_ref(),
-                );
-            }
+            self.follow_action(level, id, changed.stood, changed.moved);
         }
         result
+    }
+
+    /// Runs `f` with this player's living data and inventory's way ([`with_inventory`]) in
+    /// `target`, the level of another world whose menu it uses. `home`: the hooks of its own
+    /// level, which its entity stays in.
+    pub(crate) fn as_guest<R>(
+        &mut self,
+        target: &mut Level,
+        uuid: u128,
+        home: Option<std::sync::Arc<dyn GameHooks + Send>>,
+        f: impl FnOnce(&mut Self, &mut Level) -> R,
+    ) -> R {
+        let connection = LentConnection::new(&self.connection, self.survival.flying);
+        let id = crate::state::acting::guest_id();
+        self.living(id, uuid, connection).lend(target);
+        if let Some(acting) = target.entities.acting.as_deref_mut() {
+            acting.home.0 = home;
+        }
+        let result = f(self, target);
+        self.living(id, uuid, connection).back(target);
+        result
+    }
+
+    /// Lets the connection follow what the handlers of an action did to the player, whose
+    /// entity is there already ([`Changed`]).
+    pub fn follow_action(
+        &mut self,
+        level: &Level,
+        id: EntityId,
+        stood: Option<Box<Stood>>,
+        moved: Vec<Place>,
+    ) {
+        if let Some(stood) = stood {
+            self.connection.adopt(stood.connection);
+        }
+        if !moved.is_empty()
+            && let Some(entity) = level.entities.store.get(id)
+        {
+            let mut body = body_of(&entity);
+            let sink = std::sync::Arc::clone(&self.connection.sink);
+            apply_moves(
+                moved,
+                &mut self.connection.movement,
+                &mut body,
+                sink.as_ref(),
+            );
+        }
     }
 
     /// [`Self::acting`] for events that lend nothing themselves: their handlers read this
@@ -193,7 +209,7 @@ impl PlayerData {
         f: impl FnOnce(&mut Level) -> R,
     ) -> R {
         self.acting(level, id, |p, level| {
-            with_inventory(&mut p.inventory, level, false, f)
+            with_inventory(&mut p.inventory, level, None, f)
         })
     }
 
@@ -205,9 +221,12 @@ impl PlayerData {
             survival: &mut self.survival,
             stats: Some(&mut self.stats),
             recipe_book: Some(&mut self.recipe_book),
+            advancements: Some(&mut self.advancements),
             game_mode: self.game_mode,
             on_ground: None,
             connection,
+            moved: Vec::new(),
+            stood: None,
         }
     }
 
@@ -220,7 +239,7 @@ impl PlayerData {
     }
 }
 
-fn body_of(entity: &soulshale_world::entity::EntityRef<'_>) -> Body {
+pub(super) fn body_of(entity: &soulshale_world::entity::EntityRef<'_>) -> Body {
     let (flags, rot) = (entity.flags(), entity.rot());
     Body {
         pos: entity.pos(),
@@ -249,7 +268,7 @@ pub(crate) fn apply_moves(
     }
 }
 
-impl<T: ActingMenu> crate::hooks::LentPlay for T {
+impl<T: ActingMenu + crate::hooks::LentMenu> crate::hooks::LentPlay for T {
     fn world(&self) -> HookWorld<'_> {
         let (level, inventory) = ActingMenu::world(self);
         let world = HookWorld::of(level);
@@ -282,9 +301,14 @@ impl<T: ActingMenu> crate::hooks::LentPlay for T {
     }
 
     fn add_effect(&mut self, new: crate::effect::EffectInstance) -> Option<bool> {
+        let menu_out = self.menu_out();
         let (level, inventory) = self.world_mut();
-        let id = level.entities.acting.as_deref()?.entity;
-        Some(with_inventory(inventory, level, T::MENU_OUT, |level| {
+        let acting = level.entities.acting.as_deref()?;
+        if acting.is_guest() {
+            return None;
+        }
+        let id = acting.entity;
+        Some(with_inventory(inventory, level, menu_out, |level| {
             add_effect(level, id, new)
         }))
     }
@@ -295,30 +319,29 @@ impl<T: ActingMenu> crate::hooks::LentPlay for T {
         let Some(mut acting) = level.entities.acting.take() else {
             return false;
         };
+        level.entities.acting = acting.outer.take();
         f(&level.entities, &mut acting.survival);
+        acting.outer = level.entities.acting.take();
         level.entities.acting = Some(acting);
         true
     }
 
-    fn teleport(&mut self, to: Place) -> bool {
+    fn teleport(&mut self, to: Place) -> Option<bool> {
         let world = crate::hooks::LentPlay::world(self);
-        let (Some(level), Some(attributes)) = (world.level, world.attributes) else {
-            return false;
-        };
-        let Some(id) = level.entities.player_by_uuid(attributes.uuid) else {
-            return false;
-        };
+        let (level, attributes) = (world.level?, world.attributes?);
+        let id = level.entities.player_by_uuid(attributes.uuid)?;
         let hooks = level.hooks_for(EventKind::PlayerTeleport);
         let hooks = hooks.as_deref().map(|h| -> &dyn GameHooks { h });
         let cause = crate::hooks::codes::teleport_cause::PLUGIN;
         let Some(place) = super::teleport_event(hooks, world, id, cause, to) else {
-            return false;
+            return Some(false);
         };
-        place.world.is_none() && self.world_mut().0.move_acting(id, &place)
+        Some(place.world.is_none() && self.world_mut().0.move_acting(id, &place))
     }
 
     fn sets_game_mode(&self) -> bool {
-        ActingMenu::world(self).0.entities.acting.is_some()
+        let acting = ActingMenu::world(self).0.entities.acting.as_deref();
+        acting.is_some_and(|acting| !acting.is_guest())
     }
 
     fn set_game_mode(
@@ -328,7 +351,8 @@ impl<T: ActingMenu> crate::hooks::LentPlay for T {
         broadcast: &mut dyn FnMut(),
     ) -> bool {
         let level = self.world_mut().0;
-        let Some(id) = level.entities.acting.as_deref().map(|a| a.entity) else {
+        let acting = level.entities.acting.as_deref();
+        let Some(id) = acting.filter(|a| !a.is_guest()).map(|a| a.entity) else {
             return false;
         };
         let near_ground = mode != GameMode::Spectator && super::in_range_of_ground(level, id);
@@ -363,6 +387,21 @@ impl<T: ActingMenu> crate::hooks::LentPlay for T {
     fn break_block(&mut self, _player: u128, _pos: soulshale_base::BlockPos) -> Option<bool> {
         None
     }
+
+    fn stand_in(
+        &mut self,
+        stands: &mut crate::hooks::Stands<'_>,
+        f: &mut dyn FnMut(&mut Level),
+    ) -> bool {
+        let changes = self.may_change();
+        self.lay_menu_back();
+        let (level, inventory) = self.world_mut();
+        let done = with_inventory(inventory, level, None, |level| {
+            stand_in::stand_in(level, stands, changes, f)
+        });
+        self.take_menu_again();
+        done
+    }
 }
 
 /// `addEffect` of a plugin on the player whose living data is in `level`.
@@ -372,7 +411,9 @@ pub(crate) fn add_effect(
     new: crate::effect::EffectInstance,
 ) -> bool {
     let data = level.game_data_arc().cloned();
-    crate::effect::add_queued_by_plugin(data.as_deref(), &mut level.entities, id, new)
+    level.with_lent_entities(|level, ents| {
+        crate::effect::add_queued_by_plugin(data.as_deref(), Some(level), ents, id, new)
+    })
 }
 
 impl Level {
@@ -398,6 +439,10 @@ impl Level {
         let connection = &mut acting.connection;
         connection.next_teleport = super::movement::next_teleport(connection.next_teleport);
         connection.teleport = Some(connection.next_teleport);
+        connection.teleport_to = Some(pos);
+        if let Some(body) = &mut connection.body {
+            (body.pos, body.y_rot, body.x_rot) = (pos, yaw, pitch);
+        }
         acting.survival.teleported();
         acting.moved.push(Place {
             world: None,
@@ -409,15 +454,14 @@ impl Level {
     }
 }
 
-/// The player's own inventory menu with its level, for the events of its clicks and its close.
+/// The player's own inventory menu with its level, for the events in the middle of its clicks. No
+/// menu opens in them ([`ActingMenu::may_change`]).
 pub(crate) struct OwnMenu<'a> {
     pub inventory: &'a mut PlayerInventory,
     pub level: &'a mut Level,
 }
 
 impl ActingMenu for OwnMenu<'_> {
-    const MENU_OUT: bool = false;
-
     fn world(&self) -> (&Level, &PlayerInventory) {
         (self.level, self.inventory)
     }

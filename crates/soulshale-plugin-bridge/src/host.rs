@@ -1,6 +1,7 @@
 //! What the plugin host needs from the server beyond the plugin API.
 
-use soulshale_plugin_host::{ServerHost, WorldTask};
+use soulshale_plugin_host::api::{Caller, Error};
+use soulshale_plugin_host::{Change, ChangeReply, ServerHost, WorldTask};
 
 use super::{Services, chunk_state};
 
@@ -21,23 +22,46 @@ impl ServerHost for Services {
         self.batches.run(&self.frame, world, task)
     }
 
-    fn plugin_disabled(&self, plugin: &str) {
+    fn plugin_disabled(&self, plugin: &str, number: u32) {
         if let (Some(global), Some(frame)) = (self.frame.upgrade(), self.frame.upgrade()) {
             chunk_state::plugin_disabled(&*global, &frame, plugin);
             crate::client_views::plugin_disabled(&*global, plugin);
+            super::players::plugin_disabled(&*global, number);
             super::permission_grants::plugin_disabled(&*global, plugin);
-            super::structures::plugin_disabled(self, plugin);
+            super::structures::plugin_disabled(self, plugin, number);
+            global.backups().plugin_disabled(number);
+            global.parts().systems.answers.plugin_disabled(plugin);
             self.stacks.drafts.plugin_disabled(plugin);
-            if global
-                .parts()
-                .systems
-                .packs
-                .plugin_recipes
-                .remove_namespace(plugin)
-            {
+            let parts = global.parts();
+            parts.ticking.tick_rate().set_pause_allowed(plugin, true);
+            if let Ok(connections) = self.connections() {
+                connections.release_configurations(number);
+            }
+            if parts.systems.packs.plugin_recipes.plugin_disabled(plugin) {
                 global.recipes_changed();
             }
         }
+    }
+
+    fn change_plugin(
+        &self,
+        caller: &Caller<'_>,
+        change: Change<'_>,
+        reply: ChangeReply,
+    ) -> soulshale_plugin_host::api::Result<()> {
+        if caller.sandboxed() || soulshale_plugin_host::api::calling_sandboxed() {
+            return Err(Error::new(
+                soulshale_abi::status::DENIED,
+                "a WebAssembly plugin cannot turn plugins on or off or load them",
+            ));
+        }
+        let (command, name) = match change {
+            Change::On(name) => ("enable", name),
+            Change::Off(name) => ("disable", name),
+            Change::Load(file) => ("load", file),
+        };
+        self.not_blocked(*caller, &format!("soulshale plugins {command} {name}"))?;
+        self.live()?.change_plugin(change, caller.id(), reply)
     }
 
     fn request_chunk(
@@ -48,8 +72,13 @@ impl ServerHost for Services {
             .frame
             .upgrade()
             .ok_or(soulshale_abi::status::WRONG_PHASE)?;
-        let at = (r.x, r.z);
-        super::chunk_requests::queue(&frame, r.world, r.plugin, at, r.generate, r.token)
+        super::chunk_requests::queue(&frame, r)
+    }
+
+    fn release_chunks(&self, world: u32, tokens: Vec<u64>, unload: bool) {
+        if let Some(frame) = self.frame.upgrade() {
+            super::chunk_requests::queue_release(&frame, world, tokens, unload);
+        }
     }
 
     fn is_operator(&self, player: u128) -> bool {
@@ -66,6 +95,26 @@ impl ServerHost for Services {
         let uuid = crate::player_list::Uuid(player);
         let sink = frame.parts().roster.players.fake_sink(uuid);
         Ok(sink.ok_or(soulshale_abi::status::NOT_FOUND)?.take_kept())
+    }
+
+    fn tick_time_left(
+        &self,
+        world: soulshale_abi::WorldHandle,
+        own: bool,
+    ) -> Result<u64, soulshale_abi::Status> {
+        use soulshale_abi::status;
+        let frame = self.frame.upgrade().ok_or(status::WRONG_PHASE)?;
+        let here = soulshale_server_state::tick_left::on_server_thread();
+        if !own && !here {
+            return Err(status::WRONG_OWNER);
+        }
+        let dimensions = &frame.parts().world.dimensions;
+        let left = super::owners::world_of(&*frame, world)
+            .filter(|&w| dimensions.is_loaded(w))
+            .and_then(|w| dimensions.tick_left(w))
+            .ok_or(status::NOT_FOUND)?;
+        let ticking = frame.parts().ticking;
+        Ok(ticking.tick_left.left(left, here, ticking.clock.now()))
     }
 
     fn handover(&self) -> Option<&dyn soulshale_plugin_host::Handover> {

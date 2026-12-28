@@ -20,6 +20,8 @@ pub mod state_provider;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
+use std::sync::Arc;
+
 use soulshale_base::BlockPos;
 use soulshale_base::jcast;
 use soulshale_base::random::{DecorationRandom, RandomSource, XoroshiroRandom};
@@ -33,7 +35,6 @@ use crate::Error;
 use crate::anchor::WorldGenerationContext;
 use crate::biome::BiomeRegistry;
 use crate::blocks::BlockSet;
-use crate::random_state::RandomState;
 use soulshale_data::registry::{HolderSetRef, qualify};
 
 pub use placement::{PlacementContext, PlacementModifier};
@@ -214,7 +215,6 @@ impl FeatureRegistry {
 pub struct FeatureParser<'a> {
     packs: &'a LoadedPacks,
     biomes: &'a BiomeRegistry,
-    random_state: &'a RandomState,
     registry: FeatureRegistry,
     feature_ids: FxHashMap<String, FeatureId>,
     placed_ids: FxHashMap<String, PlacedFeatureId>,
@@ -226,15 +226,10 @@ pub struct FeatureParser<'a> {
 
 impl<'a> FeatureParser<'a> {
     /// A parser over the data packs.
-    pub fn new(
-        packs: &'a LoadedPacks,
-        biomes: &'a BiomeRegistry,
-        random_state: &'a RandomState,
-    ) -> Self {
+    pub fn new(packs: &'a LoadedPacks, biomes: &'a BiomeRegistry) -> Self {
         Self {
             packs,
             biomes,
-            random_state,
             registry: FeatureRegistry::default(),
             feature_ids: FxHashMap::default(),
             placed_ids: FxHashMap::default(),
@@ -263,11 +258,6 @@ impl<'a> FeatureParser<'a> {
     /// The biome registry (for biome predicates).
     pub fn biomes(&self) -> &'a BiomeRegistry {
         self.biomes
-    }
-
-    /// The dimension's random state (for noise based providers that read its noises).
-    pub fn random_state(&self) -> &'a RandomState {
-        self.random_state
     }
 
     /// The structure template `id`, read when the feature places it.
@@ -553,24 +543,46 @@ pub fn float_or(json: &Value, name: &str, default: f32) -> f32 {
 
 /// An optional boolean field with a default.
 pub fn bool_or(json: &Value, name: &str, default: bool) -> bool {
-    json.get(name).and_then(Value::as_bool).unwrap_or(default)
+    json.get(name)
+        .and_then(soulshale_nbt::json::as_bool)
+        .unwrap_or(default)
+}
+
+/// The features the data packs define. No seed goes into them, so every world with the same data
+/// packs reads the same ones ([`crate::parts::SharedParts`]).
+#[derive(Debug, Default)]
+pub struct ParsedFeatures {
+    pub registry: FeatureRegistry,
+    /// Per biome id, per step: the biome's placed features.
+    pub biome_steps: Vec<Vec<Vec<PlacedFeatureId>>>,
+    /// Placed features per biome id (`BiomeGenerationSettings.hasFeature`, for the biome filter).
+    pub biome_feature_sets: Vec<FxHashSet<PlacedFeatureId>>,
 }
 
 /// The per-dimension data the features stage reads besides the region.
 #[derive(Debug)]
 pub struct FeatureEnv {
-    /// Parsed features.
-    pub registry: FeatureRegistry,
+    pub parsed: Arc<ParsedFeatures>,
     /// `WorldGenerationContext` of the generator and level (height providers, anchors).
     pub context: WorldGenerationContext,
-    /// Placed features per biome id (`BiomeGenerationSettings.hasFeature`, for the biome filter).
-    pub biome_feature_sets: Vec<FxHashSet<PlacedFeatureId>>,
+    /// The noise of the geodes, which starts from the world seed.
+    pub(crate) geode_noise: crate::noise::Noise,
     /// Java's own `Math` results for the decisions on their last ulp (#300); set once, only in
     /// the `vanilla` profile with a Java runtime at hand.
     pub java_math: std::sync::OnceLock<std::sync::Arc<dyn soulshale_base::jmath::MathOracle>>,
 }
 
 impl FeatureEnv {
+    /// The features `parsed` in a world of `seed`.
+    pub fn new(parsed: Arc<ParsedFeatures>, context: WorldGenerationContext, seed: i64) -> Self {
+        Self {
+            parsed,
+            context,
+            geode_noise: kinds::terrain::geode::geode_noise(seed),
+            java_math: std::sync::OnceLock::new(),
+        }
+    }
+
     /// The Java `Math` oracle, if set.
     pub fn java_math(&self) -> Option<&dyn soulshale_base::jmath::MathOracle> {
         self.java_math
@@ -592,7 +604,7 @@ impl FeatureContext<'_, '_> {
     /// `Holder<Feature>.value().place(level, generator, random, origin)`.
     pub fn place_feature(&mut self, id: FeatureId, origin: BlockPos) -> bool {
         let env = self.env;
-        env.registry.feature(id).place(self, origin)
+        env.parsed.registry.feature(id).place(self, origin)
     }
 
     /// `PlacedFeature.place(level, generator, random, origin)`: without biome check.
@@ -622,8 +634,8 @@ fn place_filtered(
     keep: &mut dyn FnMut() -> bool,
 ) -> bool {
     let env = ctx.env;
-    let placed = env.registry.placed(id);
-    let feature = env.registry.feature(placed.feature);
+    let placed = env.parsed.registry.placed(id);
+    let feature = env.parsed.registry.feature(placed.feature);
     if placed.placement.is_empty() {
         return keep() && feature.place(ctx, origin);
     }
@@ -695,8 +707,6 @@ pub struct FeatureSet {
     pub steps: Vec<Vec<PlacedFeatureId>>,
     /// Per step: global index of each placed feature in that step.
     pub step_index: Vec<FxHashMap<PlacedFeatureId, i32>>,
-    /// Per biome id, per step: the biome's placed features.
-    pub biome_steps: Vec<Vec<Vec<PlacedFeatureId>>>,
     /// The biome source's possible biomes (`possibleBiomes()`), as a lookup.
     pub possible_biomes: FxHashSet<BiomeId>,
     /// `generation.feature-seed`: the seed the features are placed with instead of the world
@@ -744,7 +754,7 @@ impl Scale {
 
 /// `FlatLevelGeneratorSettings.adjustGenerationSettings` for the biome of a flat generator: the
 /// features its biome gets instead of its own.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FlatFeatures {
     /// The flat settings' biome.
     pub biome: BiomeId,
@@ -764,40 +774,16 @@ const UNDERGROUND_STRUCTURES_STEP: usize = 3;
 const SURFACE_STRUCTURES_STEP: usize = 4;
 const TOP_LAYER_MODIFICATION_STEP: usize = 10;
 
-impl FeatureSet {
-    /// Parses every feature the biomes of `possible_biomes` reference and sorts them like
-    /// `FeatureSorter.buildFeaturesPerStep(possibleBiomes, ...)`.
+impl ParsedFeatures {
+    /// Parses every feature of the data packs, with those of a flat generator's biome adjusted.
     pub fn load(
         packs: &LoadedPacks,
         biomes: &BiomeRegistry,
-        random_state: &RandomState,
-        possible_biomes: &[BiomeId],
-        context: WorldGenerationContext,
-        templates: &std::sync::Arc<crate::template::StructureTemplateManager>,
-    ) -> Result<Self, Error> {
-        Self::load_with(
-            packs,
-            biomes,
-            random_state,
-            possible_biomes,
-            context,
-            templates,
-            None,
-        )
-    }
-
-    /// [`Self::load`] with the features of a flat generator's biome adjusted.
-    pub fn load_with(
-        packs: &LoadedPacks,
-        biomes: &BiomeRegistry,
-        random_state: &RandomState,
-        possible_biomes: &[BiomeId],
-        context: WorldGenerationContext,
-        templates: &std::sync::Arc<crate::template::StructureTemplateManager>,
+        templates: &Arc<crate::template::StructureTemplateManager>,
         flat: Option<&FlatFeatures>,
     ) -> Result<Self, Error> {
         soulshale_block::init(packs);
-        let mut parser = FeatureParser::new(packs, biomes, random_state).with_templates(templates);
+        let mut parser = FeatureParser::new(packs, biomes).with_templates(templates);
         let mut biome_steps = vec![Vec::new(); biomes.all().len()];
         for biome in biomes.all() {
             let steps = biome.features(packs)?;
@@ -876,10 +862,33 @@ impl FeatureSet {
                     .map_err(|e| Error::new(format!("template pool {}: {e}", entry.id)))?;
             }
         }
-        let registry = parser.finish();
+        let biome_feature_sets = biome_steps
+            .iter()
+            .map(|steps| steps.iter().flatten().copied().collect())
+            .collect();
+        Ok(Self {
+            registry: parser.finish(),
+            biome_steps,
+            biome_feature_sets,
+        })
+    }
+
+    /// Features of `registry` that no biome has, for placing them by their id.
+    pub fn of(registry: FeatureRegistry) -> Arc<Self> {
+        Arc::new(Self {
+            registry,
+            ..Self::default()
+        })
+    }
+}
+
+impl FeatureSet {
+    /// Sorts the features the biomes of `possible_biomes` have like
+    /// `FeatureSorter.buildFeaturesPerStep(possibleBiomes, ...)`.
+    pub fn new(env: FeatureEnv, possible_biomes: &[BiomeId]) -> Result<Self, Error> {
         let sources: Vec<&[Vec<PlacedFeatureId>]> = possible_biomes
             .iter()
-            .map(|&b| biome_steps[usize::from(b)].as_slice())
+            .map(|&b| env.parsed.biome_steps[usize::from(b)].as_slice())
             .collect();
         let steps = sorter::build_features_per_step(&sources)?;
         let step_index = steps
@@ -892,20 +901,10 @@ impl FeatureSet {
                     .collect()
             })
             .collect();
-        let biome_feature_sets = biome_steps
-            .iter()
-            .map(|steps| steps.iter().flatten().copied().collect())
-            .collect();
         Ok(Self {
-            env: FeatureEnv {
-                registry,
-                context,
-                biome_feature_sets,
-                java_math: std::sync::OnceLock::new(),
-            },
+            env,
             steps,
             step_index,
-            biome_steps,
             possible_biomes: possible_biomes.iter().copied().collect(),
             feature_seed: std::sync::atomic::AtomicI64::new(0),
             scales: FxHashMap::default(),
@@ -948,6 +947,7 @@ impl FeatureSet {
             for key in keys {
                 let id = self
                     .env
+                    .parsed
                     .registry
                     .placed_id(&key)
                     .ok_or_else(|| err(&format!("no placed feature {key}")))?;
@@ -1058,7 +1058,7 @@ impl FeatureSet {
             };
             indices.clear();
             for &biome in &possible {
-                if let Some(list) = self.biome_steps[usize::from(biome)].get(step) {
+                if let Some(list) = self.env.parsed.biome_steps[usize::from(biome)].get(step) {
                     for feature in list {
                         indices.push(self.step_index[step][feature]);
                     }
@@ -1097,6 +1097,7 @@ impl FeatureSet {
                     log::error!(
                         "Feature {} failed in chunk {}, {}; the chunk goes on without it: {}",
                         self.env
+                            .parsed
                             .registry
                             .placed(id)
                             .name

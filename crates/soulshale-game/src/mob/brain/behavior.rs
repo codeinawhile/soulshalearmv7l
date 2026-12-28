@@ -36,7 +36,7 @@ use crate::mob::Kind;
 use crate::output::Effect;
 
 pub use crate::state::mob::brain::behavior::{
-    Behavior, Cond, EntityPred, FamBehavior, Finder, PanicMode, Status, StrollMode,
+    Behavior, Cond, EntityPred, FamBehavior, Finder, LookFilter, PanicMode, Status, StrollMode,
 };
 
 /// How a behaviour runs.

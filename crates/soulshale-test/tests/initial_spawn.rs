@@ -3,9 +3,10 @@
 //! order in which chunks are decorated: Vanilla 26.3 itself wrote Y 78, 78, 78, 74 and 70 in
 //! five runs, Vanilla 26.4.1 Y 78, 70, 70, 78 and 78 (its Y 78 runs have the birch leaves at
 //! Y 74 to 77 and leaf litter facing south below them, the Y 70 runs neither; Paper's own chunk
-//! system writes Y 70 with leaf litter facing west). The search decorates in Vanilla's order in
-//! every profile (the `balanced` profile otherwise decorates in its own order), which gives
-//! Vanilla's most frequent result.
+//! system writes Y 70 with leaf litter facing west), and Y 74, 74, 74 and 70 on a busy machine.
+//! Most seeds have no such tree: [`STEADY`] are some whose spawn Vanilla repeats. The search
+//! decorates in Vanilla's order in every profile (the `balanced` profile otherwise decorates in
+//! its own order), which gives Vanilla's most frequent result.
 
 #![allow(
     clippy::unwrap_used,
@@ -20,6 +21,19 @@ use soulshale_storage::level_dat::LevelData;
 /// The spawn of a new default overworld with `level-seed=1` in Vanilla's order of features
 /// steps, the most frequent one of Vanilla 26.3 and 26.4.1.
 const VANILLA_SEED_1: [i32; 3] = [160, 78, 160];
+
+/// Seeds whose spawn Vanilla 26.4.1 wrote the same in three fresh worlds each: at the origin and
+/// far from it, low and on mountains, in every quarter of the map.
+const STEADY: [(i64, [i32; 3]); 8] = [
+    (2, [-32, 66, 0]),
+    (4, [-128, 71, 16]),
+    (6, [-64, 72, 512]),
+    (8, [0, 116, 0]),
+    (12, [-16, 71, -48]),
+    (-1, [496, 69, 384]),
+    (-77, [96, 65, -224]),
+    (-5_551_234, [400, 62, 256]),
+];
 
 /// A new server folder with `level-seed=1` in `profile` (`name` keeps tests apart).
 fn new_world(profile: &str, name: &str) -> PathBuf {
@@ -51,15 +65,121 @@ fn new_world(profile: &str, name: &str) -> PathBuf {
 }
 
 fn start(dir: &Path) -> Server {
+    start_with(dir, false)
+}
+
+fn start_with(dir: &Path, bonus_chest: bool) -> Server {
     let mut builder = ServerBuilder::new(dir);
-    builder.vanilla_pack(VanillaPack::Download).network(false);
+    builder
+        .vanilla_pack(VanillaPack::Download)
+        .network(false)
+        .bonus_chest(bonus_chest);
     builder.start().unwrap()
 }
 
-/// Starts a server on a new world with `level-seed=1` in `profile`, stops it and reads the
+/// Writes the data pack `name` with the function `run` in the function tag `tag`, and the
+/// function `other` beside it.
+fn write_pack(dir: &Path, name: &str, tag: &str, run: &str, other: &str) {
+    let pack = dir.join("world/datapacks").join(name);
+    let functions = pack.join("data").join(name).join("function");
+    std::fs::create_dir_all(pack.join("data/minecraft/tags/function")).unwrap();
+    std::fs::create_dir_all(&functions).unwrap();
+    std::fs::write(
+        pack.join("pack.mcmeta"),
+        r#"{"pack": {"description": "test", "min_format": 121, "max_format": 121}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pack.join(format!("data/minecraft/tags/function/{tag}.json")),
+        format!(r#"{{"values": ["{name}:run"]}}"#),
+    )
+    .unwrap();
+    std::fs::write(functions.join("run.mcfunction"), run).unwrap();
+    std::fs::write(functions.join("other.mcfunction"), other).unwrap();
+}
+
+/// The score of `holder` in the objective `o`, 0 without one.
+fn score(server: &Server, holder: &str) -> i32 {
+    let (scores, _) = server.scores_and_storage();
+    let mut scores = scores.iter();
+    scores
+        .find(|(objective, h, _, _)| objective == "o" && h == holder)
+        .map_or(0, |line| line.2)
+}
+
+/// `--bonusChest`: one chest in the chunk of the searched spawn of a new world, and no second
+/// one at the next start. The pack counts the chests it turns into gold, then the gold.
+#[test]
+fn a_new_world_gets_one_bonus_chest() {
+    let dir = new_world("balanced", "bonus-chest");
+    let [x, _, z] = VANILLA_SEED_1;
+    let area = format!("{x} 60 {z} {} 100 {}", x + 15, z + 15);
+    let turn = |from: &str, to: &str| {
+        format!(
+            "execute store result score now o run fill {area} {to} replace {from}\n\
+             scoreboard players operation {from} o += now o\n"
+        )
+    };
+    let run = format!(
+        "scoreboard objectives add o dummy\nforceload add {x} {z}\n{}{}",
+        turn("gold_block", "diamond_block"),
+        turn("chest", "gold_block")
+    );
+    write_pack(&dir, "bonus", "tick", &run, "");
+    for counted in ["chest", "gold_block"] {
+        let mut server = start_with(&dir, true);
+        for _ in 0..2000 {
+            server.step();
+            if score(&server, counted) > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(score(&server, "chest"), 1);
+        assert_eq!(score(&server, counted), 1);
+        server.stop();
+        server.run();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `function … with storage` in a world that ticks on its own thread gets the values of the
+/// moment it is called, not what the caller writes next.
+#[test]
+fn functions_in_other_worlds_get_the_storage_of_their_call() {
+    let dir = new_world("balanced", "storage-values");
+    let toml = "profile = \"balanced\"\n[performance.tick]\nparallel-dimensions = true\n";
+    std::fs::write(dir.join("soulshale.toml"), toml).unwrap();
+    write_pack(
+        &dir,
+        "values",
+        "tick",
+        "scoreboard objectives add o dummy\n\
+         data modify storage values:s v set value 1\n\
+         execute in minecraft:the_nether run function values:other with storage values:s\n\
+         data modify storage values:s v set value 2\n",
+        "$scoreboard players add got$(v) o 1\n",
+    );
+    let mut server = start(&dir);
+    for _ in 0..20 {
+        server.step();
+    }
+    let got = (score(&server, "got1"), score(&server, "got2"));
+    server.stop();
+    server.run();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(got.0 > 0 && got.1 == 0, "{got:?}");
+}
+
+/// Starts a server on a new world with `level-seed=<seed>` in `profile`, stops it and reads the
 /// spawn it wrote to `level.dat`.
-fn initial_spawn(profile: &str) -> [i32; 3] {
-    let dir = new_world(profile, "level");
+fn initial_spawn(profile: &str, seed: i64) -> [i32; 3] {
+    let dir = new_world(profile, &format!("level{seed}"));
+    std::fs::write(
+        dir.join("server.properties"),
+        format!("level-seed={seed}\nview-distance=2\nsimulation-distance=2\n"),
+    )
+    .unwrap();
     let mut server = start(&dir);
     server.stop();
     server.run();
@@ -74,12 +194,18 @@ fn initial_spawn(profile: &str) -> [i32; 3] {
 
 #[test]
 fn vanilla_profile_spawn_is_vanillas() {
-    assert_eq!(initial_spawn("vanilla"), VANILLA_SEED_1);
+    assert_eq!(initial_spawn("vanilla", 1), VANILLA_SEED_1);
 }
 
 #[test]
 fn balanced_profile_spawn_is_vanillas() {
-    assert_eq!(initial_spawn("balanced"), VANILLA_SEED_1);
+    assert_eq!(initial_spawn("balanced", 1), VANILLA_SEED_1);
+}
+
+#[test]
+fn steady_seeds_spawn_is_vanillas() {
+    let found = STEADY.map(|(seed, _)| (seed, initial_spawn("balanced", seed)));
+    assert_eq!(found, STEADY);
 }
 
 /// The `#minecraft:load` functions of a data pack run after the spawn of a new world is ready

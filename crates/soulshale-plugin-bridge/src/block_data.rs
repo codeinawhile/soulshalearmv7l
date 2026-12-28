@@ -184,6 +184,7 @@ pub(super) fn update_state(
         let mut input = bytes;
         let mut budget = soulshale_nbt::Budget::input(bytes.len());
         let fields = soulshale_nbt::read::read_named(&mut input, &mut budget)
+            .map(super::items::own_commands)
             .map_err(|_| Error::invalid("invalid block entity NBT"))?;
         if !input.is_empty() {
             return Err(Error::invalid("trailing block entity data"));
@@ -207,5 +208,7 @@ pub(super) fn update_state(
         .iter()
         .map(|&name| super::field_str(spec, name))
         .collect::<Result<Vec<_>>>()?;
-    Ok(level.update_block_state(pos, state, flags, &fields, &remove))
+    level
+        .update_block_state(pos, state, flags, &fields, &remove)
+        .map_err(Error::invalid)
 }

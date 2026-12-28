@@ -155,11 +155,10 @@ impl Session {
                 entity.block = block;
                 entity.direction = u8::try_from(e.data.clamp(0, 5)).unwrap_or(0);
                 let glow = java_name == "minecraft:glow_item_frame";
-                let direction = entity.direction;
-                w.frames.insert(block, e.entity_id);
+                let frame = super::super::frames::Frame::new(block, entity.direction, glow);
+                w.frames.add(e.entity_id, frame);
                 w.entities.insert(e.entity_id, entity);
-                let rid = self.version.palette.frame_block(glow, false, direction);
-                self.send(id::UPDATE_BLOCK, &bp::update_block(block, rid, 0));
+                self.show_frame(block);
                 return;
             }
             "minecraft:mannequin" => {
@@ -268,8 +267,12 @@ impl Session {
         self.add_actor(&e, &entity, &name, &m);
     }
 
-    /// Adds the mob that still waits for entity data after a whole tick: none follows.
+    /// Adds the mob that still waits for entity data after a whole tick: none follows. In a
+    /// bundle the next packet tells, however late it comes.
     pub(crate) fn expire_spawn(&mut self) {
+        if self.bundled {
+            return;
+        }
         match &mut self.spawning {
             Some((_, true)) => self.finish_spawn(None),
             Some((_, waited)) => *waited = true,
@@ -372,13 +375,8 @@ impl Session {
             self.combat_entity_removed(e);
             self.equipment.remove(&e);
             let removed = self.world.as_mut().and_then(|w| w.entities.remove(&e));
-            if let Some(frame) = removed.as_ref().filter(|r| r.kind == Kind::Frame) {
-                // The frame block goes back to air (frames hang in air).
-                if let Some(w) = &mut self.world {
-                    w.frames.remove(&frame.block);
-                }
-                let air = bedrock_block(self.version.palette.blocks(), 0);
-                self.send(id::UPDATE_BLOCK, &bp::update_block(frame.block, air, 0));
+            if removed.as_ref().is_some_and(|r| r.kind == Kind::Frame) {
+                self.frame_gone(e);
             }
             if let Some(player) = removed.as_ref().filter(|r| r.kind == Kind::Player) {
                 self.forget_skin(player.uuid);
@@ -478,7 +476,7 @@ impl Session {
     }
 
     /// The actor flags (both words) of `next` and its frozen overlay strength.
-    pub(super) fn data_flags(
+    pub(in crate::session) fn data_flags(
         &self,
         entity_id: i32,
         next: &Entity,
@@ -504,6 +502,15 @@ impl Session {
         if own && self.combat.weightless {
             fl &= !1i64.wrapping_shl(meta::FLAG_HAS_GRAVITY);
         }
+        // Bedrock draws the air bubbles of a player who does not breathe.
+        if own
+            && self
+                .world
+                .as_ref()
+                .is_some_and(|w| w.air < entity::FULL_AIR)
+        {
+            fl &= !1i64.wrapping_shl(meta::FLAG_BREATHING);
+        }
         // The Java client caps the frozen overlay at 140 ticks.
         let frozen = frozen.map(|t| f32_of(f64::from(t.clamp(0, 140)) / 140.0));
         if !own && frozen.is_some_and(|f| f >= 1.0) {
@@ -522,16 +529,6 @@ impl Session {
             }
         }
         (fl, fl2, frozen)
-    }
-
-    /// An item frame is a block on Bedrock: a map in it changes the block's look.
-    fn frame_item(&mut self, e: &Entity, data: &entity::Data, java_name: &str) {
-        if let Some(item) = &data.frame_item {
-            let glow = java_name == "minecraft:glow_item_frame";
-            let map = item.item == soulshale_data::item::ids::FILLED_MAP.0;
-            let rid = self.version.palette.frame_block(glow, map, e.direction);
-            self.send(id::UPDATE_BLOCK, &bp::update_block(e.block, rid, 0));
-        }
     }
 
     pub(crate) fn java_entity_data(&mut self, d: &pcb::SetEntityData) {
@@ -571,7 +568,7 @@ impl Session {
             return;
         }
         if e.kind == Kind::Frame {
-            self.frame_item(&e, &data, java_name);
+            self.frame_data(d.entity_id, &data);
             return;
         }
         if matches!(
@@ -617,6 +614,7 @@ impl Session {
                 self.own_use(u);
             }
         }
+        let air = if own { self.own_vitals(&data) } else { None };
         let bed_changed = next.bed != e.bed;
         let (look_changed, gesture) = look_change(&e, &next, java_name);
         let changed = next.flags != e.flags
@@ -627,6 +625,7 @@ impl Session {
             || next.tame != e.tame
             || next.owner != e.owner
             || next.collar != e.collar
+            || air.is_some()
             || bed_changed;
         if let Some(w) = &mut self.world {
             if let Some(ent) = w.entities.get_mut(&d.entity_id) {
@@ -662,11 +661,11 @@ impl Session {
                 m = m.byte(meta::PLAYER_FLAGS, sleep);
             }
         }
+        if let Some(a) = air {
+            m = m.short(meta::AIR, a).short(meta::AIR_MAX, entity::FULL_AIR);
+        }
         if let Some(f) = frozen {
             m = m.float(meta::FREEZING_EFFECT_STRENGTH, f);
-        }
-        if own && let Some(a) = data.absorption {
-            self.own_attribute("minecraft:absorption", a.clamp(0.0, 1024.0), 0.0);
         }
         if own {
             // The own player: only the flags Bedrock shows to itself, and its new box.
@@ -685,6 +684,17 @@ impl Session {
         if let Some(event) = gesture {
             self.send(id::ACTOR_EVENT, &bp::actor_event(runtime, event, 0));
         }
+    }
+
+    /// The own player's golden hearts and air; the air if it changed.
+    fn own_vitals(&mut self, data: &entity::Data) -> Option<i16> {
+        if let Some(a) = data.absorption {
+            self.own_attribute("minecraft:absorption", a.clamp(0.0, 1024.0), 0.0);
+        }
+        let w = self.world.as_mut()?;
+        let air = data.air.filter(|a| *a != w.air)?;
+        w.air = air;
+        Some(air)
     }
 
     /// One attribute of the own player (maximum 1024).
@@ -788,4 +798,129 @@ fn other_data(
         m = m.int(meta::FUSE, fuse);
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soulshale_protocol::SharedPacket;
+    use soulshale_protocol::packets::play::clientbound::{
+        AddEntity, BundleDelimiter, SetEntityData,
+    };
+    use soulshale_protocol::types::{LpVec3, RawBytes, Uuid, Vec3};
+
+    /// The `add_actor`s sent since the last call.
+    fn added(s: &mut Session) -> usize {
+        let held = std::mem::take(&mut s.held);
+        held.iter().filter(|(p, _)| *p == id::ADD_ACTOR).count()
+    }
+
+    fn add(s: &mut Session, entity_id: i32) {
+        let zero = Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        let camel = soulshale_data::entity::ids::CAMEL;
+        s.java_packet(
+            SharedPacket::of(&AddEntity {
+                entity_id,
+                uuid: Uuid(7),
+                entity_type: i32::from(camel.0),
+                position: zero,
+                movement: LpVec3(zero),
+                x_rot: 0,
+                y_rot: 0,
+                y_head_rot: 0,
+                data: 0,
+            })
+            .body(),
+        );
+    }
+
+    #[test]
+    fn a_mob_waits_for_the_late_data_of_its_bundle() {
+        let mut s = super::super::super::skins::tests::session();
+        let shared = std::sync::Arc::get_mut(&mut s.shared).expect("not shared yet");
+        shared.entity_types.insert("minecraft:camel".to_owned());
+        let bundle = SharedPacket::of(&BundleDelimiter);
+        s.java_packet(bundle.body());
+        add(&mut s, 5);
+        for _ in 0..5 {
+            s.expire_spawn();
+        }
+        assert_eq!(added(&mut s), 0, "added without its data");
+        // The pose (index 6, serializer 20) of a sitting camel.
+        s.java_packet(
+            SharedPacket::of(&SetEntityData {
+                entity_id: 5,
+                items: RawBytes(vec![6, 20, entity::POSE_SITTING, 0xff]),
+            })
+            .body(),
+        );
+        let entity = s.world.as_ref().and_then(|w| w.entities.get(&5)).cloned();
+        let flags = actor_flags(&entity.expect("known"), false, false);
+        assert_ne!(flags & (1 << meta::FLAG_SITTING), 0, "sits");
+        assert_eq!(added(&mut s), 1);
+        s.java_packet(bundle.body());
+
+        // Alone, no data may follow.
+        add(&mut s, 6);
+        s.expire_spawn();
+        assert_eq!(added(&mut s), 0);
+        s.expire_spawn();
+        assert_eq!(added(&mut s), 1);
+    }
+
+    /// Encodes the entity data the server sends for the own player (id 1).
+    fn own_data(s: &mut Session, items: &[u8]) -> Vec<(u32, Vec<u8>)> {
+        s.held.clear();
+        s.java_packet(
+            SharedPacket::of(&SetEntityData {
+                entity_id: 1,
+                items: RawBytes([items, &[0xff]].concat()),
+            })
+            .body(),
+        );
+        std::mem::take(&mut s.held)
+    }
+
+    #[test]
+    fn the_air_bubbles_follow_the_server() {
+        let mut s = super::super::super::skins::tests::session();
+        // Whether the own entity data sent holds this air and the matching breathing flag.
+        let holds = |sent: &[(u32, Vec<u8>)], air: i16, breathing: bool| {
+            let mut flags = bp::entity_flags(false, false);
+            if !breathing {
+                flags &= !(1 << meta::FLAG_BREATHING);
+            }
+            [
+                bp::Metadata::default().long(meta::FLAGS, flags),
+                bp::Metadata::default().short(meta::AIR, air),
+                bp::Metadata::default().short(meta::AIR_MAX, 300),
+            ]
+            .iter()
+            .all(|m| {
+                let mut entry = Vec::new();
+                m.write(&mut entry);
+                // Without the number of entries.
+                let entry = entry.get(1..).unwrap();
+                sent.iter().any(|(p, b)| {
+                    *p == id::SET_ACTOR_DATA && b.windows(entry.len()).any(|w| w == entry)
+                })
+            })
+        };
+        s.held.clear();
+        s.send_own_box();
+        let sent = std::mem::take(&mut s.held);
+        assert!(holds(&sent, 300, true), "dry land");
+        // `DATA_AIR_SUPPLY_ID` (index 1, an int): 100, below zero, full again.
+        let sent = own_data(&mut s, &[1, 1, 100]);
+        assert!(holds(&sent, 100, false), "under water");
+        assert!(own_data(&mut s, &[1, 1, 100]).is_empty(), "no change");
+        let sent = own_data(&mut s, &[1, 1, 0xec, 0xff, 0xff, 0xff, 0x0f]);
+        assert!(holds(&sent, 0, false), "drowning");
+        let sent = own_data(&mut s, &[1, 1, 0xac, 0x02]);
+        assert!(holds(&sent, 300, true), "surfaced");
+    }
 }

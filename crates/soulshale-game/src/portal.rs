@@ -514,6 +514,10 @@ pub fn tick_portal(
         });
         return true;
     }
+    if gateway_is_heard(ents, id) {
+        travel.push(TravelRequest::Gateway { entity: id, entry });
+        return false;
+    }
     match crate::block::portal::gateway_exit_now(level, entry, in_end) {
         crate::block::portal::GatewayExit::At(exit) => {
             let pos = teleport_through_gateway(ents, id, exit);
@@ -527,6 +531,15 @@ pub fn tick_portal(
         crate::block::portal::GatewayExit::Nowhere => {}
     }
     false
+}
+
+/// Whether a plugin may listen to the events of the entity `id` going through a gateway: they
+/// may send it or a rider to another world, so the world fires them.
+fn gateway_is_heard(ents: &Entities, id: EntityId) -> bool {
+    use crate::hooks::EventKind;
+    ents.hooks_for(EventKind::EntityPortal).is_some()
+        || ents.hooks_for(EventKind::GameplayAction).is_some()
+        || !ents.passengers_of(id).is_empty() && ents.hooks_for(EventKind::PlayerTeleport).is_some()
 }
 
 /// The teleport of an entity besides players through a gateway to `exit`
@@ -784,14 +797,65 @@ fn scaled_exit(
 }
 
 /// `PortalForcer`'s search radius: 16 blocks into the Nether, 128 out of it.
-pub fn search_radius(to_nether: bool) -> i32 {
+fn search_radius(to_nether: bool) -> i32 {
     if to_nether { 16 } else { 128 }
 }
 
-/// The chunk radius around the scaled exit that must be loaded before the exit is searched
-/// and built: the search (`ensureLoadedAndValid`) and the frame candidates of `createPortal`.
-pub fn search_chunk_radius(to_nether: bool) -> i32 {
-    (search_radius(to_nether) / 16).max(PORTAL_TICKET_RADIUS)
+/// How far `createPortal` looks for a place for a new exit portal.
+const CREATION_RADIUS: i32 = 16;
+
+/// The farthest search a plugin may ask for: every chunk in it is loaded, and a ticket reaches
+/// no more than 32 chunks.
+const MAX_SEARCH_RADIUS: i64 = 512;
+
+/// The farthest creation a plugin may ask for: every column in it is looked at in one tick.
+const MAX_CREATION_RADIUS: i64 = 128;
+
+/// How the exit of a nether portal is found (`PortalEventResult`): Vanilla's values, which
+/// plugins may change per travel (`ENTITY_PORTAL`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExitSearch {
+    /// How far an existing portal is searched.
+    pub radius: i32,
+    /// How far a new one looks for a free place.
+    pub creation_radius: i32,
+    /// Whether a new one is built when none is found.
+    pub may_create: bool,
+}
+
+impl ExitSearch {
+    /// Vanilla's search into the Nether or out of it.
+    pub fn vanilla(to_nether: bool) -> Self {
+        Self {
+            radius: search_radius(to_nether),
+            creation_radius: CREATION_RADIUS,
+            may_create: true,
+        }
+    }
+
+    /// A plugin's values, within what the server can load and look at. All negative radii mean
+    /// the same: nothing is looked at.
+    pub fn of_plugin(radius: i64, creation_radius: i64, may_create: bool) -> Self {
+        let within = |value: i64, max: i64| i32::try_from(value.clamp(-1, max)).unwrap_or(-1);
+        Self {
+            radius: within(radius, MAX_SEARCH_RADIUS),
+            creation_radius: within(creation_radius, MAX_CREATION_RADIUS),
+            may_create,
+        }
+    }
+
+    /// The chunk radius around the scaled exit that must be loaded before the exit is searched
+    /// and built: the search (`ensureLoadedAndValid`) and the frame candidates of
+    /// `createPortal`, whose frames reach 3 blocks further.
+    pub fn chunk_radius(self) -> i32 {
+        let chunks = |blocks: i32| (blocks + 15).div_euclid(16);
+        let creation = if self.may_create {
+            chunks(self.creation_radius + 3)
+        } else {
+            0
+        };
+        chunks(self.radius).max(creation).max(PORTAL_TICKET_RADIUS)
+    }
 }
 
 /// `PortalForcer.findClosestPortalPosition`: the portal block closest to `approx` within the
@@ -922,18 +986,6 @@ fn can_host_frame(level: &Level, origin: BlockPos, direction: Direction, offset:
     true
 }
 
-/// `PortalForcer.createPortal`: builds an exit portal of `axis` near `origin` (on the closest
-/// spot that hosts a whole frame, else a partial one, else on a platform at a clamped height)
-/// and returns its inside. `logical_height` is the dimension type's.
-pub fn create_portal(
-    level: &mut Level,
-    origin: BlockPos,
-    axis: HorizontalAxis,
-    logical_height: i32,
-) -> Option<FoundRectangle> {
-    create_portal_by(level, origin, axis, logical_height, 0, None)
-}
-
 /// The blocks `PortalForcer.createPortal` sets for an exit at `corner` (with its platform when
 /// no spot hosts a frame), each once in the order of its last change, as Paper's
 /// `BlockStateListPopulator` lists them in `PortalCreateEvent`.
@@ -983,14 +1035,18 @@ fn exit_portal_blocks(
     out
 }
 
-/// [`create_portal`] for the travel of `entity` (0 for none), which plugins may cancel
-/// (`PORTAL_CREATE`, Bukkit's `PortalCreateEvent`): then nothing is built and `None` returned.
+/// `PortalForcer.createPortal`: builds an exit portal of `axis` within `radius` of `origin` (on
+/// the closest spot that hosts a whole frame, else a partial one, else on a platform at a clamped
+/// height) and returns its inside. `logical_height` is the dimension type's. It is for the travel
+/// of `entity` (0 for none), which plugins may cancel (`PORTAL_CREATE`, Bukkit's
+/// `PortalCreateEvent`): then nothing is built and `None` returned.
 /// A travelling player's `inventory`, out of every world, is readable during the event.
 pub fn create_portal_by(
     level: &mut Level,
     origin: BlockPos,
     axis: HorizontalAxis,
     logical_height: i32,
+    radius: i32,
     entity: u128,
     inventory: Option<&crate::state::inventory::PlayerInventory>,
 ) -> Option<FoundRectangle> {
@@ -1000,7 +1056,7 @@ pub fn create_portal_by(
     let max_placeable = level.max_y().min(min_y + logical_height - 1);
     let mut full: Option<(f64, BlockPos)> = None;
     let mut partial: Option<(f64, BlockPos)> = None;
-    for column in spiral_around(origin, 16, Direction::East, Direction::South) {
+    for column in spiral_around(origin, radius, Direction::East, Direction::South) {
         let height = max_placeable.min(height_at(
             level,
             HeightmapKind::MotionBlocking,

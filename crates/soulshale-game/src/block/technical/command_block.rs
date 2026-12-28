@@ -17,6 +17,7 @@ use soulshale_world::entity::EntityId;
 
 use super::Editor;
 use crate::block::BlockBehaviour;
+use crate::command_marks::SANDBOXED;
 use crate::state::level::Level;
 use crate::state::level::block_entity::BlockEntity;
 
@@ -34,6 +35,7 @@ impl Default for BaseCommandBlock {
             last_output: None,
             update_last_execution: true,
             last_execution: -1,
+            sandboxed: false,
         }
     }
 }
@@ -66,6 +68,7 @@ impl BaseCommandBlock {
             Some(Tag::Long(v)) if self.update_last_execution => *v,
             _ => -1,
         };
+        self.sandboxed = nbt.get_bool_or(SANDBOXED, false);
     }
 
     /// `save`.
@@ -88,10 +91,15 @@ impl BaseCommandBlock {
         if self.update_last_execution && self.last_execution != -1 {
             nbt.insert("LastExecution", Tag::Long(self.last_execution));
         }
+        if self.sandboxed {
+            nbt.insert(SANDBOXED, Tag::Byte(1));
+        }
     }
 
-    /// `setCommand`: a new command resets the success count.
-    pub fn set_command(&mut self, command: String) {
+    /// `setCommand`: a new command resets the success count. `sandboxed`: a sandboxed plugin
+    /// sent it in the player's name.
+    pub fn set_command(&mut self, command: String, sandboxed: bool) {
+        self.sandboxed = sandboxed || self.sandboxed && self.command == command;
         self.command = command;
         self.success_count = 0;
     }
@@ -276,6 +284,7 @@ pub fn perform_command(level: &mut Level, owner: Owner) -> bool {
     base.success_count = 0;
     let command = base.command.clone();
     let track_output = base.track_output;
+    let sandboxed = base.sandboxed;
     let name = base.name();
     if level.settings.command_blocks_work && !command.is_empty() {
         if let Some(base) = base_mut(level, owner) {
@@ -295,6 +304,7 @@ pub fn perform_command(level: &mut Level, owner: Owner) -> bool {
                     name,
                     entity,
                     track_output,
+                    sandboxed,
                 },
             )
         });
@@ -627,7 +637,8 @@ pub fn handle(level: &mut Level, packet: SetCommandBlock, editor: &Editor<'_>) {
     }
     let command = packet.command;
     if let Some(c) = command_block_mut(level, pos) {
-        c.base.set_command(command.clone());
+        c.base
+            .set_command(command.clone(), editor.sandboxed(&command));
         c.base.track_output = packet.track_output;
         if !packet.track_output {
             c.base.last_output = None;
@@ -653,10 +664,11 @@ pub fn handle_minecart(level: &mut Level, packet: &SetCommandMinecart, editor: &
         return;
     };
     let owner = Owner::Minecart(id);
+    let sandboxed = editor.sandboxed(&packet.command);
     let Some(base) = base_mut(level, owner) else {
         return;
     };
-    base.set_command(packet.command.clone());
+    base.set_command(packet.command.clone(), sandboxed);
     base.track_output = packet.track_output;
     if !packet.track_output {
         base.last_output = None;
@@ -703,7 +715,7 @@ mod tests {
     fn nbt_round_trips_like_vanilla() {
         let mut c = CommandBlock::new(ids::CHAIN_COMMAND_BLOCK);
         assert!(c.auto);
-        c.base.set_command("say hi".to_owned());
+        c.base.set_command("say hi".to_owned(), false);
         c.base.success_count = 3;
         c.base.last_output = Some(Component::text("[00:00:00] hi"));
         c.base.last_execution = 42;

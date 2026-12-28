@@ -42,6 +42,29 @@ decl! {
             /// Where it is now.
             pub to: Location,
         }
+        /// Since 1.78. `VEHICLE_STEER`.
+        pub struct VehicleSteerEvent {
+            /// Header; cancellable: the vehicle stays at `from`.
+            pub header: EventHeader,
+            /// The player who steers.
+            pub player: Uuid,
+            /// The vehicle.
+            pub vehicle: Uuid,
+            /// Where it is.
+            pub from: Location,
+            /// Where the client puts it. Changes are ignored: to send it elsewhere, cancel and
+            /// teleport it.
+            pub to: Location,
+            /// What the client's packet claims ([`worlds::move_flag`]: `ON_GROUND`).
+            pub flags: u32,
+            /// Since 1.87. The number of the last teleport the server sent the player, as in its
+            /// packet: another one than at the last step tells that the player got on or was
+            /// teleported since.
+            pub teleport: i32,
+            /// Since 1.87. Where that teleport put the player and how it looked then: its seat
+            /// after getting on.
+            pub placed: Location,
+        }
         /// Since 1.5. `VEHICLE_BLOCK_COLLISION`.
         pub struct VehicleBlockEvent {
             /// Header (not cancellable).

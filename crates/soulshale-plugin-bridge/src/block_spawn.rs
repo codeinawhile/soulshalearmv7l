@@ -34,18 +34,18 @@ pub(super) fn merge_block_entity_nbt(
     [x, y, z]: [i32; 3],
     nbt: &Compound,
 ) -> Result<()> {
-    merge_into(w.level_mut()?, BlockPos::new(x, y, z), nbt)
+    merge_into(w.level_mut()?, BlockPos::new(x, y, z), nbt).map(drop)
 }
 
-/// [`merge_block_entity_nbt`] on the level.
+/// [`merge_block_entity_nbt`] on the level; whether the data changed.
 pub(super) fn merge_into(
     level: &mut soulshale_game::level::Level,
     pos: BlockPos,
     nbt: &Compound,
-) -> Result<()> {
+) -> Result<bool> {
     let old = level.block_entity_nbt(pos).ok_or(status::NOT_FOUND)?;
     let mut merged = old.clone();
-    soulshale_command_exec::merge_compound(&mut merged, nbt);
+    merged.merge(nbt);
     // A foreign key (Bukkit's persistent data) is the plugin's whole value: it replaces the old
     // one, so a removed persistent data key goes; an empty compound removes the key.
     for (key, value) in nbt.iter() {
@@ -53,11 +53,27 @@ pub(super) fn merge_into(
             merged.insert(key, value.clone());
         }
     }
-    if merged == old || level.load_block_entity_nbt_paper(pos, &merged) {
-        Ok(())
-    } else {
-        Err(status::INVALID_ARGUMENT)
+    if merged == old {
+        return Ok(false);
     }
+    let seed = level
+        .block_entity(pos)
+        .and_then(soulshale_game::block::loot_ref)
+        .flatten()
+        .map_or(0, |l| l.seed);
+    if !level.load_block_entity_nbt_paper(pos, &merged) {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    // The seed left of a loot table is not in the data: only a new one replaces it.
+    if seed != 0
+        && merged.get("LootTableSeed").is_none()
+        && let Some(loot) = level
+            .block_entity_mut(pos)
+            .and_then(soulshale_game::block::loot_mut)
+    {
+        super::vehicle_props::set_loot(loot, true, seed);
+    }
+    Ok(true)
 }
 
 /// Paper's data of a dimension's own settings; it holds the plugin-set spawn of the default
@@ -129,7 +145,8 @@ pub(super) fn spawn(
 
 /// Sets the world's spawn: an extra world's own; the Nether's or End's own, kept in its
 /// [`LEVEL_OVERRIDES`] like Paper (or Soulshale's own place, `storage.extra-data`); else the server's (`/setworldspawn`).
-pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
+pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) -> Result<()> {
+    w.0.ports()?;
     let id = w.0.id();
     let block = BlockPos::new(
         pos[0].floor() as i32,
@@ -146,6 +163,7 @@ pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
             block,
             yaw,
             pitch,
+            true,
         );
     } else {
         let spawn = Spawn {
@@ -156,12 +174,16 @@ pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
         };
         w.0.level().own_spawn.set(Some(spawn_place(&spawn)));
         if dimensions.folder(id).is_none() {
-            store_own_spawn(w.0.saved_data(), w.1.parts().world.extra_data, &spawn);
-            return;
+            store_own_spawn(
+                w.0.ports()?.saved_data(),
+                w.1.parts().world.extra_data,
+                &spawn,
+            );
+            return Ok(());
         }
     }
     // Update player placement here too, before the next tick.
-    w.0.set_spawn(
+    w.0.ports_mut()?.set_spawn(
         Vec3::new(
             f64::from(block.x) + 0.5,
             f64::from(block.y),
@@ -169,6 +191,7 @@ pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
         ),
         yaw,
     );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -205,7 +228,7 @@ mod tests {
             "{Items:[{Slot:0b,id:\"minecraft:stone\",count:2}]}",
         )
         .expect("snbt");
-        assert_eq!(merge_into(&mut level, chest, &nbt), Ok(()));
+        assert_eq!(merge_into(&mut level, chest, &nbt), Ok(true));
         tick(&mut level);
         assert_eq!(
             items(&level),

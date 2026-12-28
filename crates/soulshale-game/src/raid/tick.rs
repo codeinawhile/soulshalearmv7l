@@ -75,7 +75,7 @@ impl Raid {
             }
             if attempt > 5 {
                 let reason = raid_stop_reason::UNSPAWNABLE;
-                self.stop_because(&level.entities, raid_id, reason, cx.out);
+                self.stop_because(level, raid_id, reason, cx.out);
                 break;
             }
         }
@@ -86,7 +86,7 @@ impl Raid {
     pub(super) fn tick_victory(&mut self, level: &mut Level, raid_id: i32) {
         let level_data = level.game_data_arc().cloned();
         self.status = RaidStatus::Victory;
-        self.finish_event(&level.entities, raid_id);
+        self.finish_event(level, raid_id);
         for &hero in &self.heroes {
             let Some(&pid) = level.entities.players_by_uuid.get(&hero) else {
                 continue;
@@ -98,19 +98,22 @@ impl Raid {
             if spectator {
                 continue;
             }
-            crate::effect::living::add_detached(
-                level_data.as_deref(),
-                &mut level.entities,
-                pid,
-                EffectInstance::with_flags(
-                    MobEffect::HERO_OF_THE_VILLAGE,
-                    HERO_DURATION,
-                    self.raid_omen_level - 1,
-                    false,
-                    false,
-                    true,
-                ),
-            );
+            level.with_lent_entities(|level, ents| {
+                crate::effect::living::add_detached(
+                    level_data.as_deref(),
+                    Some(level),
+                    ents,
+                    pid,
+                    EffectInstance::with_flags(
+                        MobEffect::HERO_OF_THE_VILLAGE,
+                        HERO_DURATION,
+                        self.raid_omen_level - 1,
+                        false,
+                        false,
+                        true,
+                    ),
+                )
+            });
             if let Some(p) = level.entities.player_mut(pid) {
                 p.stats.award(crate::stats::custom::RAID_WIN, 1);
                 p.advancements.trigger_player(
@@ -131,7 +134,7 @@ impl Raid {
     ) {
         self.celebration_ticks += 1;
         if self.celebration_ticks >= MAX_CELEBRATION_TICKS {
-            self.stop_because(&level.entities, raid_id, raid_stop_reason::FINISHED, out);
+            self.stop_because(level, raid_id, raid_stop_reason::FINISHED, out);
             return;
         }
         if self.celebration_ticks % 20 == 0 {

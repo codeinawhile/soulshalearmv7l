@@ -60,7 +60,7 @@ pub fn schedule(
         if replace {
             queue.remove(&schedule_id);
         }
-        queue.schedule(&schedule_id, tick_time, callback);
+        queue.schedule(&schedule_id, tick_time, callback, source.sandboxed);
     }
     source.send_success(
         global,
@@ -108,13 +108,14 @@ pub fn clear(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
 pub fn tick(env: &mut Env<'_>) {
     let global = env.global;
     let now = global.world.level.game_time();
-    let Some(sender) = functions::game_loop_sender(global, env.frame) else {
+    let Some(mut sender) = functions::game_loop_sender(global, env.frame) else {
         return;
     };
     loop {
         let Some(event) = global.systems.game.scheduled().next_due(now) else {
             break;
         };
+        sender.sandboxed = event.sandboxed;
         let library = global.systems.game.functions();
         match &event.callback {
             TimerCallback::Function(id) => {

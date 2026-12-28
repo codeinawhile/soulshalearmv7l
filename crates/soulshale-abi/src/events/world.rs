@@ -15,10 +15,29 @@ decl! {
             TRIDENT = 2,
             /// A command.
             COMMAND = 3,
-            /// A skeleton trap.
+            /// A skeleton trap that springs. The strike of a thunderstorm that brings the trap
+            /// horse is `WEATHER`.
             TRAP = 4,
             /// A plugin.
             CUSTOM = 5,
+        }
+        /// Since 1.88. What a bulk edit is ([`EditSource::cause`], [`BlocksEditedEvent::cause`]).
+        pub mod edit_cause: u32 {
+            /// A new edit, also of a call that named none.
+            EDIT = 0,
+            /// Takes an edit back.
+            UNDO = 1,
+            /// Makes an edit again that was taken back.
+            REDO = 2,
+            /// Restores what a log or a backup holds.
+            ROLLBACK = 3,
+        }
+        /// Since 1.88. Limits of [`EditSource`] and [`BlocksEditedEvent`].
+        pub mod edit_limits: u32 {
+            /// The longest [`EditSource::label`] in bytes.
+            MAX_LABEL = 256,
+            /// The most chunks of one [`BlocksEditedEvent`]; a larger edit reports in several.
+            MAX_CHUNKS = 1024,
         }
         /// Since 1.17. Why the weather changes ([`WeatherChangeEvent::cause`]).
         pub mod weather_cause: u32 {
@@ -96,6 +115,7 @@ decl! {
             /// Where the search starts.
             pub origin: BlockPos,
             /// The structures searched, e.g. `minecraft:stronghold`.
+            /// Later handlers read what earlier ones set.
             pub structures: Items<Key>,
             /// Replaces the structures searched: their names separated by spaces (plain text;
             /// names of no structure of the world are left out).
@@ -124,6 +144,72 @@ decl! {
             /// `ChunkPos.toLong`). A capture (`chunks.capture`) taken in the handler reads
             /// them at least as new as they were saved.
             pub chunks: Items<i64>,
+        }
+        /// Since 1.88. Who and what is behind a bulk edit: what `write_as` and `write_as_queued`
+        /// of `soulshale.chunks` and `set_box_as` of `soulshale.blocks` take. The server passes
+        /// it on in [`BlocksEditedEvent`] and keeps nothing of it.
+        pub struct EditSource {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// One of [`edit_cause`].
+            pub cause: u32,
+            /// The edit, chosen by the plugin: the same id in every call of one edit, also in
+            /// other worlds; [`Uuid::NIL`] for none.
+            pub id: Uuid,
+            /// The player it is made for; [`Uuid::NIL`] for none. The plugin's word, unchecked.
+            pub player: Uuid,
+            /// For `UNDO`, `REDO` and `ROLLBACK` the edit it is about; [`Uuid::NIL`] otherwise.
+            pub of: Uuid,
+            /// What people read in a log, such as the command: at most
+            /// [`edit_limits::MAX_LABEL`] bytes without control characters.
+            pub label: Str,
+        }
+        /// Since 1.88. A chunk of a [`BlocksEditedEvent`].
+        pub struct EditedChunk {
+            /// Chunk X.
+            pub x: i32,
+            /// Chunk Z.
+            pub z: i32,
+            /// The Ys of the sections the call wrote, in ascending order: those it had blocks,
+            /// biomes or block entity data for. Not all of them have to differ.
+            pub sections: Items<i32>,
+            /// The chunk right before the call changed it, with the block entities it had in
+            /// `sections` (those of other sections may be missing: compare only `sections`). A
+            /// capture lent for the handler, on the thread it runs on: `capture_read` of
+            /// `soulshale.chunks` reads it at once and `capture_share` keeps it; every other
+            /// call, and every call after the handler, answers [`status::NOT_FOUND`](crate::status::NOT_FOUND).
+            /// `capture_nbt` refuses a shared one ([`status::UNSUPPORTED`](crate::status::UNSUPPORTED)):
+            /// it is no whole chunk to restore.
+            pub before: u64,
+        }
+        /// `BLOCKS_EDITED`. Since 1.88.
+        pub struct BlocksEditedEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The world.
+            pub world: WorldHandle,
+            /// Counts the events of this kind in the world, from 1 when it loads. After a jump
+            /// the handler missed events: its plugin could not be called, or its own edit fired
+            /// one and it is not subscribed with `NESTED`. Nothing is counted while no handler
+            /// is armed.
+            pub number: u64,
+            /// The id of the plugin that made the call, set by the server. The fields from
+            /// `cause` to `label` are what that plugin says, unchecked.
+            pub plugin: Str,
+            /// One of [`edit_cause`].
+            pub cause: u32,
+            /// The edit ([`EditSource::id`]); [`Uuid::NIL`] for a call that named none.
+            pub edit: Uuid,
+            /// The player the plugin says it is made for ([`EditSource::player`]);
+            /// [`Uuid::NIL`] for none. The server does not check it.
+            pub claimed_player: Uuid,
+            /// The edit an undo, redo or rollback is about; [`Uuid::NIL`] for none.
+            pub of: Uuid,
+            /// What the plugin calls the edit; may be empty.
+            pub label: Str,
+            /// The chunks in which the call changed something, at most
+            /// [`edit_limits::MAX_CHUNKS`].
+            pub chunks: Items<EditedChunk>,
         }
         /// `WORLD_SAVE`.
         pub struct WorldEvent {
@@ -164,16 +250,24 @@ decl! {
             pub header: EventHeader,
             /// The world.
             pub world: WorldHandle,
-            /// The portal's lowest corner.
+            /// The portal's lowest corner. For the exit portal of the End the lowest corner of the
+            /// box around its frame: the centre of its portal blocks is 3, 1, 3 further.
             pub pos: BlockPos,
-            /// The entity whose travel created it ([`Uuid::NIL`] when fire lit it).
+            /// The entity whose travel created it ([`Uuid::NIL`] when fire lit it). For the exit
+            /// portal of the End the dragon whose death opens it, else [`Uuid::NIL`].
             pub entity: Uuid,
             /// Since 1.39. Every block the portal sets (a traveller's exit: its platform, frame
-            /// and portal blocks; fire: the portal blocks), each once, in the order of its last
-            /// change; read it only when the header's size covers it.
+            /// and portal blocks; fire: the portal blocks; the exit portal of the End: the old
+            /// frame a respawn clears, the podium, and the air around its pillar), each once, in
+            /// the order of its last change; read it only when the header's size covers it.
             pub blocks: Items<BlockPos>,
             /// Since 1.39. The state each of [`Self::blocks`] gets.
             pub states: Items<BlockState>,
+            /// Since 1.77. Which portal, one of [`portal_kind`](super::portal_kind): `NETHER`, or
+            /// `END` for the exit portal of the End. Without this field (the header's size does not
+            /// cover it) it is a nether portal. `END` reaches only a plugin that asked for
+            /// `soulshale.events` 1.77 or newer ([`PORTAL_CREATE`](super::event::PORTAL_CREATE)).
+            pub kind: u32,
         }
         /// `WORLD_INIT`, `WORLD_LOAD` and `WORLD_UNLOAD`.
         pub struct WorldLoadEvent {
@@ -187,6 +281,29 @@ decl! {
             pub folder: Str,
             /// Whether its chunks are saved (unloading).
             pub save: Bool,
+        }
+        /// Since 1.80. `WORLD_LOAD_FAILED` and `WORLD_UNLOAD_FAILED`.
+        pub struct WorldFailedEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The world's dimension key.
+            pub dimension: Str,
+            /// Why it failed, in English, for a log or an administrator; the wording may change.
+            pub reason: Str,
+        }
+        /// Since 1.90. `WORLD_SNAPSHOT_FINISH`.
+        pub struct WorldSnapshotEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The dimension key of the world that was copied.
+            pub dimension: Str,
+            /// The name of the copy, as given to `worlds.snapshot`: `worlds.create` opens it.
+            pub name: Str,
+            /// Whether the copy is there, complete.
+            pub ok: Bool,
+            /// Why there is none, in English, for a log or an administrator; the wording may
+            /// change. Empty when `ok`.
+            pub reason: Str,
         }
         /// `WORLD_OVERLOAD`.
         pub struct OverloadEvent {
@@ -229,6 +346,10 @@ decl! {
             /// Since 1.17. The player who ran the command ([`Uuid::NIL`] for the console and
             /// others).
             pub player: Uuid,
+            /// Since 1.92. The program ([`sender::PROGRAM`](crate::commands::sender)) who ran the
+            /// command, by its sender's id, 0 for anybody else. Its line runs during the event, so
+            /// `commands.sender_name` tells its name.
+            pub program: u64,
         }
         /// `GAME_RULE_CHANGE`.
         pub struct GameRuleEvent {
@@ -241,9 +362,13 @@ decl! {
             /// The rule, e.g. `minecraft:keep_inventory`.
             pub rule: Str,
             /// The new value as text.
+            /// Later handlers read what earlier ones set.
             pub value: Str,
             /// Replaces the value (plain text).
             pub value_out: *const TextOut,
+            /// Since 1.92. The program that changed it, as
+            /// [`DifficultyEvent::program`](crate::events::DifficultyEvent::program).
+            pub program: u64,
         }
         /// `BORDER_SIZE_CHANGE`, `BORDER_SIZE_FINISH` and `BORDER_CENTER_CHANGE`.
         pub struct BorderEvent {
@@ -273,7 +398,8 @@ decl! {
             pub header: EventHeader,
             /// The world.
             pub world: WorldHandle,
-            /// The bolt (not in the world yet).
+            /// The bolt, not in the world yet. Since 1.70 always given, and its properties can be
+            /// read and changed (the player who caused it, its flashes).
             pub bolt: Uuid,
             /// Where it strikes.
             pub pos: Vec3,

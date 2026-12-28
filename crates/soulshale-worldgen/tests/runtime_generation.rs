@@ -14,9 +14,10 @@ use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::light::ChunkLight;
 use soulshale_chunk::slots::{
     ChunkGenerator, ChunkStatus, LightEngine, Neighbours, NullCodec, NullStore, ProtoChunk,
-    WorldInfo,
+    Retrogen, StepClaim, StructureDecision, StructureHook, StructurePart, WorldInfo, give_up_step,
+    run_step,
 };
-use soulshale_data::block::BlockState;
+use soulshale_data::block::{BlockState, ids};
 use soulshale_nbt::{Budget, Compound, List, Tag};
 use soulshale_world::chunks::{ChunkSettings, ChunkSlots, Chunks, InlineExecutor};
 use soulshale_worldgen::{DimensionSpec, TerrainGenerator, VanillaChunkGenerator};
@@ -173,6 +174,136 @@ fn half_finished_chunks_keep_their_stored_entities() {
     );
 }
 
+/// A step computed again after it was taken over from a worker without a core gives the chunk it
+/// would have been, whether the worker's run ends before or after it: a swamp hut's witch and cat
+/// stand in it once, its height is settled once.
+#[test]
+fn a_step_taken_over_gives_the_same_chunk() {
+    let center = ChunkPos::new(-114, 19);
+    let generate = |taken_over: bool| {
+        let (terrain, info) = overworld(0);
+        let slot = VanillaChunkGenerator::new(terrain, info);
+        let mut chunks: HashMap<ChunkPos, Arc<ProtoChunk>> = HashMap::new();
+        for (status, radius) in [
+            (ChunkStatus::StructureStarts, 10),
+            (ChunkStatus::StructureReferences, 2),
+            (ChunkStatus::Biomes, 2),
+            (ChunkStatus::Terrain, 2),
+            (ChunkStatus::Features, 1),
+        ] {
+            for (dx, dz) in (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| (x, z)))
+            {
+                let pos = ChunkPos::new(center.x + dx, center.z + dz);
+                let before = chunks.clone();
+                let late = || {
+                    let claim = Arc::new(StepClaim::default());
+                    assert!(claim.take_over());
+                    run_step(&claim, || step(&slot, &mut before.clone(), status, pos));
+                };
+                if taken_over {
+                    late();
+                }
+                step(&slot, &mut chunks, status, pos);
+                if taken_over {
+                    late();
+                }
+            }
+        }
+        chunks
+    };
+    let (plain, again) = (generate(false), generate(true));
+    assert_eq!(
+        entity_kinds(&again[&center]),
+        ["minecraft:witch", "minecraft:cat"]
+    );
+    for (pos, plain) in &plain {
+        let again = &again[pos];
+        for y in -64..320 {
+            for (x, z) in (0..16).flat_map(|z| (0..16).map(move |x| (x, z))) {
+                let at = |c: &ProtoChunk| c.chunk.block(x, y, z);
+                assert_eq!(at(plain), at(again), "{pos:?}: {x} {y} {z}");
+            }
+        }
+        assert_eq!(plain.block_entities, again.block_entities, "{pos:?}");
+        assert_eq!(plain.block_ticks, again.block_ticks, "{pos:?}");
+        assert_eq!(plain.fluid_ticks, again.fluid_ticks, "{pos:?}");
+        assert_eq!(plain.post_processing, again.post_processing, "{pos:?}");
+        let structures = |c: &ProtoChunk| {
+            let tags = c.extra.is_some().then(|| stored_tags(c))?;
+            tags.get("structures").cloned()
+        };
+        assert_eq!(structures(plain), structures(again), "{pos:?}");
+    }
+}
+
+/// Gives up the step while it is `true`, and still has the structure placed: as if a later
+/// structure of the step were the one that could not be asked about.
+#[derive(Debug, Default)]
+struct BusyPlugin(std::sync::atomic::AtomicBool);
+
+impl StructureHook for BusyPlugin {
+    fn wants(&self) -> bool {
+        true
+    }
+
+    fn placing(&self, _: &StructurePart<'_>) -> StructureDecision {
+        if self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            give_up_step();
+        }
+        StructureDecision::Place
+    }
+}
+
+/// A features step that is given up after it placed a structure and runs again gives the chunk it
+/// would have been: chests, spawners and mobs that are placed once are there once.
+#[test]
+fn a_step_given_up_and_run_again_places_everything_once() {
+    for (center, once) in [(ChunkPos::new(-114, 19), 2), (ChunkPos::new(0, -188), 4)] {
+        let generate = |gives_up: bool| {
+            let (terrain, info) = overworld(0);
+            let slot = VanillaChunkGenerator::new(terrain, info);
+            let hook = Arc::new(BusyPlugin::default());
+            slot.set_structure_hook(hook.clone());
+            let mut chunks: HashMap<ChunkPos, Arc<ProtoChunk>> = HashMap::new();
+            for (status, radius) in [
+                (ChunkStatus::StructureStarts, 10),
+                (ChunkStatus::StructureReferences, 2),
+                (ChunkStatus::Biomes, 2),
+                (ChunkStatus::Terrain, 2),
+                (ChunkStatus::Features, 1),
+            ] {
+                for (dx, dz) in
+                    (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| (x, z)))
+                {
+                    let pos = ChunkPos::new(center.x + dx, center.z + dz);
+                    if gives_up && status == ChunkStatus::Features {
+                        hook.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                        run_step(&Arc::default(), || {
+                            step(&slot, &mut chunks.clone(), status, pos);
+                        });
+                        hook.0.store(false, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    run_step(&Arc::default(), || step(&slot, &mut chunks, status, pos));
+                }
+            }
+            chunks
+        };
+        let (plain, again) = (generate(false), generate(true));
+        let mut found = 0;
+        for (pos, plain) in &plain {
+            let again = &again[pos];
+            assert_eq!(plain.block_entities, again.block_entities, "{pos:?}");
+            assert_eq!(stored_entities(plain), stored_entities(again), "{pos:?}");
+            let chests = |b: &&soulshale_chunk::slots::BlockEntityData| {
+                String::from_utf8_lossy(&b.nbt).contains("chests/desert_pyramid")
+            };
+            found +=
+                again.block_entities.iter().filter(chests).count() + stored_entities(again).len();
+        }
+        assert_eq!(found, once, "{center:?}");
+    }
+}
+
 /// What a plugin's populators add to a decorated chunk stays when a neighbour is decorated
 /// after it: an entity next to the swamp hut's.
 #[test]
@@ -209,6 +340,105 @@ fn entities_of_populators_outlive_a_neighbours_decoration() {
     );
 }
 
+/// A chunk of a version whose overworld ended at Y 0 is stored at the status `empty`: the steps
+/// build its depth and leave everything above as it is. The chunks around still learn of a
+/// structure that starts in it.
+#[test]
+fn old_chunks_get_their_depth_and_keep_the_rest() {
+    let (terrain, info) = overworld(372);
+    let slot = VanillaChunkGenerator::new(terrain, info);
+    let center = ChunkPos::new(3, 5);
+    let mut old = slot.new_chunk(center);
+    let stone = ids::STONE.default_state().0;
+    let bedrock = ids::BEDROCK.default_state().0;
+    for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
+        // One column has no bedrock at the old bottom.
+        let floor = if (x, z) == (7, 9) {
+            BlockState::AIR.0
+        } else {
+            bedrock
+        };
+        old.chunk.set_block(x, 0, z, floor);
+        for y in 1..=40 {
+            old.chunk.set_block(x, y, z, stone);
+        }
+    }
+    let mut missing_bedrock = [0; 16];
+    missing_bedrock[9] = 1 << 7;
+    old.retrogen = Some(Arc::new(Retrogen {
+        target: ChunkStatus::Features,
+        missing_bedrock,
+    }));
+    let village = Compound::new().with("id", "minecraft:village_plains").with(
+        "Children",
+        List(vec![Tag::Compound(
+            Compound::new().with("BB", Tag::IntArray(vec![40, 41, 80, 63, 50, 95])),
+        )]),
+    );
+    let starts = Compound::new().with("minecraft:village_plains", village);
+    let stored = Compound::new()
+        .with("structures", Compound::new().with("starts", starts.clone()))
+        .with(
+            "entities",
+            List(vec![Tag::Compound(
+                Compound::new().with("id", "minecraft:pig"),
+            )]),
+        );
+    store_tags(&mut old, &stored);
+    let mut chunks = HashMap::from([(center, Arc::new(old))]);
+    for (status, radius) in [
+        (ChunkStatus::StructureStarts, 10),
+        (ChunkStatus::StructureReferences, 2),
+        (ChunkStatus::Biomes, 2),
+        (ChunkStatus::Terrain, 1),
+        (ChunkStatus::Features, 0),
+    ] {
+        for (dx, dz) in (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| (x, z))) {
+            let pos = ChunkPos::new(center.x + dx, center.z + dz);
+            step(&slot, &mut chunks, status, pos);
+        }
+    }
+
+    let chunk = &chunks[&center];
+    let block = |x, y, z| {
+        chunk
+            .chunk
+            .block(x, y, z)
+            .map_or(BlockState::AIR, BlockState)
+    };
+    for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
+        let hole = (x, z) == (7, 9);
+        let (floor, bottom) = if hole {
+            (BlockState::AIR, BlockState::AIR)
+        } else {
+            (ids::DEEPSLATE.default_state(), ids::BEDROCK.default_state())
+        };
+        assert_eq!(block(x, 0, z), floor, "{x} {z}");
+        assert_eq!(block(x, -64, z), bottom, "{x} {z}");
+        for y in 1..320 {
+            let kept = if y <= 40 {
+                ids::STONE.default_state()
+            } else {
+                BlockState::AIR
+            };
+            assert_eq!(block(x, y, z), kept, "{x} {y} {z}");
+        }
+    }
+    assert!(chunk.retrogen.is_none());
+    assert_eq!(entity_kinds(chunk), ["minecraft:pig"]);
+    let structures = |pos: ChunkPos, part: &str| {
+        let tags = stored_tags(&chunks[&pos]);
+        let structures = tags.get("structures").and_then(Tag::as_compound).cloned();
+        structures.and_then(|s| s.get(part).and_then(Tag::as_compound).cloned())
+    };
+    assert_eq!(structures(center, "starts"), Some(starts));
+    let west = structures(ChunkPos::new(center.x - 1, center.z), "References").unwrap();
+    assert_eq!(
+        west.get("minecraft:village_plains"),
+        Some(&Tag::LongArray(vec![center.as_long()]))
+    );
+}
+
 /// Runs the step to `status` for the chunk at `pos`, a new one if it is not there yet.
 fn step(
     slot: &VanillaChunkGenerator,
@@ -224,7 +454,7 @@ fn step(
     slot.generate(status, &mut target, &mut Neighbours::new(&mut neighbours));
     chunks.extend(neighbours.into_iter().map(|n| (n.pos, n)));
     let [mut target] = target;
-    target.status = status;
+    target.reach(status);
     chunks.insert(pos, Arc::new(target));
 }
 

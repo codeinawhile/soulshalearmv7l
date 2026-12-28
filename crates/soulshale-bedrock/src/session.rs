@@ -10,15 +10,20 @@ mod combat;
 mod config;
 mod container;
 mod dialog;
+mod footing;
+mod frames;
 mod heads;
 mod hud;
 mod inventory;
+mod item_use;
+mod leftovers;
 mod mining;
 mod piston;
 mod play;
 mod predict;
 mod scoreboard;
 mod skins;
+mod sprint;
 mod trade;
 mod utility;
 mod vehicle;
@@ -50,6 +55,9 @@ use crate::{BedrockConfig, Connector, Status};
 mod connect;
 mod inbound;
 mod java;
+pub(crate) use connect::skin_budget;
+#[cfg(test)]
+pub(crate) use skins::tests;
 
 /// Eye height of a standing player; Bedrock positions players at their eyes.
 const EYE: f64 = 1.62;
@@ -59,6 +67,9 @@ const PRE_LOGIN_SEND_QUEUE: usize = 256 << 10;
 /// Time a client has to send its login (a real client sends it within a second or two; the
 /// rest of the login keeps [`BedrockConfig::login_timeout`]).
 const PRE_LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time for the first datagram of a client that offered a session through LAN discovery (it
+/// sends one as soon as it has the answer).
+const OFFER_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// State shared by all sessions of one frontend.
 pub(crate) struct Shared {
@@ -78,10 +89,14 @@ pub(crate) struct Shared {
     pub tags: Mutex<std::sync::Weak<crate::items::Tags>>,
     /// Java names of logged-in Bedrock players.
     pub names: crate::names::Names,
-    /// Connections not playing yet (see [`crate::PendingSlot`]).
-    pub pending: Arc<std::sync::atomic::AtomicU32>,
-    /// Recent logins per player: start of the window and logins in it.
-    pub joins: Mutex<FxHashMap<u128, (Instant, u8)>>,
+    /// Connections not playing yet.
+    pub pending: Arc<soulshale_net::ConnectionLimiter>,
+    /// Sessions offered through LAN discovery that have not heard from their client.
+    pub offered: Arc<soulshale_net::ConnectionLimiter>,
+    /// Recent logins per player.
+    pub joins: Mutex<FxHashMap<u128, connect::Joins>>,
+    /// Bytes of large skins the players may bring.
+    pub skin_bytes: Mutex<Budget>,
     /// A restart keeps the players ([`crate::Frontend::hand_over`]).
     pub restarting: std::sync::atomic::AtomicBool,
 }
@@ -194,6 +209,17 @@ struct Entity {
     gesture: bool,
 }
 
+/// A Java teleport the client has not confirmed yet.
+#[derive(Debug, Clone, Copy)]
+struct PendingTeleport {
+    id: i32,
+    target: [f64; 3],
+    /// Client ticks since the server first sent the player there.
+    waited: u32,
+    /// Input flags of those ticks ([`connect`] keeps what they start and stop).
+    flags: u128,
+}
+
 /// The player's world on the Java side, after the Java `login`.
 #[derive(Debug)]
 #[allow(
@@ -218,7 +244,7 @@ struct World {
     pos: [f64; 3],
     yaw: f32,
     pitch: f32,
-    pending_teleport: Option<(i32, [f64; 3])>,
+    pending_teleport: Option<PendingTeleport>,
     entities: FxHashMap<i32, Entity>,
     names: FxHashMap<u128, String>,
     listed: FxHashSet<u128>,
@@ -231,6 +257,7 @@ struct World {
     /// The server ended the sprint (a sprint hit): one that goes on starts again with the next
     /// input, as the Java client does with the key held.
     sprint_stopped: bool,
+    swim: sprint::Swim,
     flying: bool,
     abilities: u8,
     walk_speed: f32,
@@ -261,12 +288,14 @@ struct World {
     input: psb::Input,
     /// The open merchant menu.
     merchant: Option<trade::Merchant>,
-    /// Item frames by block (Java entity ids): uses and hits of the frame block go to them.
-    frames: FxHashMap<[i32; 3], i32>,
+    /// Item frames.
+    frames: frames::Frames,
     /// Lecterns holding a book: hitting one takes the book, as on Bedrock.
     lecterns: FxHashSet<[i32; 3]>,
     /// The entity data state of the own player (it is not in `entities`).
     me: Entity,
+    /// The own player's air ([`crate::entity::FULL_AIR`] on dry land).
+    air: i16,
     /// The hand raising a shield while sneaking (Bedrock blocks by sneaking).
     blocking: Option<psb::Hand>,
     /// The own player's `max_health` attribute.
@@ -340,6 +369,7 @@ fn reason_text(
         }
         "multiplayer.disconnect.server_full" => "The server is full!".into(),
         "multiplayer.disconnect.duplicate_login" => "You logged in from another location".into(),
+        "multiplayer.disconnect.name_taken" => "That name is already taken".into(),
         "multiplayer.disconnect.kicked" => "Kicked by an operator".into(),
         "multiplayer.disconnect.server_shutdown" => "Server closed".into(),
         "multiplayer.disconnect.banned" => "You are banned from this server".into(),
@@ -362,7 +392,7 @@ pub(crate) enum Link {
 pub(crate) struct Session {
     shared: Arc<Shared>,
     peer: SocketAddr,
-    link: Link,
+    pub(crate) link: Link,
     codec: Codec,
     /// The client's Bedrock version (known after `request_network_settings`).
     pub(super) version: &'static Version,
@@ -374,10 +404,8 @@ pub(crate) struct Session {
     window: (Instant, u32),
     /// Start of the current byte-budget window and the plain bytes received in it.
     inflated: (Instant, usize),
-    /// Whether the first UDP datagram set `peer` (`NetherNet` only).
-    udp_peer: bool,
-    /// The connection's slot among the sessions before login (freed once playing).
-    pending: Option<crate::PendingSlot>,
+    /// The connection's place among those not playing yet.
+    pending: Option<soulshale_net::ConnectionGuard>,
     uuid: u128,
     name: String,
     /// The name this session holds in [`Shared::names`].
@@ -430,6 +458,8 @@ pub(crate) struct Session {
     predictions: predict::Predictions,
     /// The Java blocks of the loaded chunks.
     blocks: mining::BlockView,
+    /// Uses of the held item on blocks.
+    block_uses: item_use::BlockUses,
     /// The own dig and the cracks of others.
     mining: mining::Mining,
     /// Player heads shown as entities with their skins.
@@ -448,6 +478,8 @@ pub(crate) struct Session {
         Box<soulshale_protocol::packets::play::clientbound::AddEntity>,
         bool,
     )>,
+    /// Between two `bundle_delimiter`s: the rest of the bundle is still to come.
+    bundled: bool,
     /// When the gesture of an entity ends.
     gestures: Vec<(Instant, i32)>,
     /// The burning fuses of sulfur cubes.
@@ -469,12 +501,11 @@ pub(crate) struct Session {
     /// The server sent the whole inventory: the client gets it with the next flush, once
     /// however often it came.
     inventory_due: bool,
-    inventory_open: bool,
     /// Names of the `minecraft:world_clock` registry (ids of `set_time`).
     world_clocks: Vec<String>,
     equipment: play::Equipment,
     /// The Java maps the client was sent, by map id.
-    maps: FxHashMap<i32, utility::MapCache>,
+    maps: utility::Maps,
     /// The book the client edits.
     book: utility::BookEdit,
     events_tx: mpsc::Sender<Event>,
@@ -482,6 +513,8 @@ pub(crate) struct Session {
     pub events_rx: Option<mpsc::Receiver<Event>>,
     /// Packet ids sent and received, and client warnings logged (disconnect diagnostics).
     sent_ids: Recent,
+    /// The warnings the client's packets cause.
+    warnings: soulshale_base::log_limit::LogLimit,
     received_ids: Recent,
     warnings_logged: u8,
     /// `GameVersion` of the client's login data.
@@ -539,7 +572,6 @@ impl Session {
             done: false,
             window: (now, 0),
             inflated: (now, 0),
-            udp_peer: false,
             pending: None,
             uuid: 0,
             name: String::new(),
@@ -576,6 +608,7 @@ impl Session {
             pistons: piston::Pistons::default(),
             predictions: predict::Predictions::default(),
             blocks: mining::BlockView::default(),
+            block_uses: item_use::BlockUses::default(),
             mining: mining::Mining::default(),
             records: FxHashMap::default(),
             probes: Vec::new(),
@@ -584,6 +617,7 @@ impl Session {
             combat: combat::Combat::new(attack_indicator),
             event_flags: Vec::new(),
             spawning: None,
+            bundled: false,
             gestures: Vec::new(),
             fuses: Vec::new(),
             dancers: Vec::new(),
@@ -594,14 +628,14 @@ impl Session {
             inventory_resync: false,
             last_resync: None,
             inventory_due: false,
-            inventory_open: false,
             world_clocks: Vec::new(),
             equipment: play::Equipment::default(),
-            maps: FxHashMap::default(),
+            maps: utility::Maps::default(),
             book: utility::BookEdit::default(),
             events_tx,
             events_rx: Some(events_rx),
             sent_ids: Recent::default(),
+            warnings: soulshale_base::log_limit::LogLimit::default(),
             received_ids: Recent::default(),
             warnings_logged: 0,
             game_version: String::new(),
@@ -676,6 +710,15 @@ impl Session {
             Link::Net(net) => net.backlog(),
         };
         backlog >= self.shared.config.chunk_backlog
+    }
+
+    /// Whether so much waits for the client that the server's packets wait as well.
+    fn java_waits(&self) -> bool {
+        let backlog = match &self.link {
+            Link::Rak(rak) => rak.backlog(),
+            Link::Net(net) => net.backlog(),
+        };
+        backlog >= self.shared.config.raknet.max_send_queue / 8
     }
 
     /// The client proved who it is: from now on the limits of a player hold.
@@ -790,6 +833,7 @@ impl Session {
     // ---- Timers -----------------------------------------------------------------------------
 
     pub(crate) fn tick(&mut self, now: Instant) {
+        self.warnings.flush();
         if let Some(t) = self.closing {
             if now.saturating_duration_since(t) > Duration::from_millis(500) {
                 self.done = true;
@@ -810,6 +854,13 @@ impl Session {
         {
             let why = why.to_owned();
             self.close_silently(&why);
+            return;
+        }
+        if let Link::Net(net) = &self.link
+            && net.unheard()
+            && now.saturating_duration_since(self.started) > OFFER_TIMEOUT
+        {
+            self.close_silently("the client never came");
             return;
         }
         if self.phase != Phase::Playing
@@ -903,7 +954,7 @@ impl Session {
             &bp::update_block(pos, u32::from(e & !crate::data::WATERLOGGED), 0),
         );
         self.send(id::UPDATE_BLOCK, &bp::update_block(pos, water, 1));
-        if self.piston_animating(pos) {
+        if self.piston_animating(pos) || self.show_frame(pos) {
             return;
         }
         // The block actor last sent keeps what only its block entity data had (a sign's text).
@@ -911,10 +962,8 @@ impl Session {
             let body = body.to_vec();
             self.send(id::BLOCK_ACTOR_DATA, &body);
         } else if crate::blockentity::from_state(java_state)
-            && let Some(nbt) =
-                crate::blockentity::translate(pos, java_state, None, self.version.palette)
+            && let Some(body) = self.block_actor(pos, java_state, None)
         {
-            let body = bp::block_actor_data(pos, &nbt);
             self.send(id::BLOCK_ACTOR_DATA, &body);
             self.predictions.remember_actor(chunk::Actor {
                 pos,
@@ -970,6 +1019,7 @@ impl Session {
             w.skins.retain(|&u, _| u == self.uuid);
             w.names.clear();
             self.send(id::PLAYER_LIST, &bp::player_list_remove(&listed));
+            self.new_player();
             self.reset_world(layout, l.spawn.game_mode, true);
             return;
         }
@@ -996,6 +1046,7 @@ impl Session {
             sneaking: false,
             sprinting: false,
             sprint_stopped: false,
+            swim: sprint::Swim::default(),
             flying: false,
             abilities: 0,
             walk_speed: 0.1,
@@ -1014,12 +1065,13 @@ impl Session {
             predicted_vehicle: None,
             input: psb::Input::default(),
             merchant: None,
-            frames: FxHashMap::default(),
+            frames: frames::Frames::default(),
             lecterns: FxHashSet::default(),
             me: Entity {
                 kind: Kind::Player,
                 ..Entity::default()
             },
+            air: crate::entity::FULL_AIR,
             blocking: None,
             max_health: 20.0,
             reduced_debug: l.reduced_debug_info,
@@ -1078,7 +1130,14 @@ impl Session {
             });
             return;
         }
-        w.pending_teleport = Some((p.teleport_id, target));
+        // Java sends an unconfirmed teleport again with a new id.
+        let old = w.pending_teleport;
+        w.pending_teleport = Some(PendingTeleport {
+            id: p.teleport_id,
+            target,
+            waited: old.filter(|t| t.target == target).map_or(0, |t| t.waited),
+            flags: old.map_or(0, |t| t.flags),
+        });
         let switching = w.pending_dimension.is_some();
         if switching {
             w.pos = target;
@@ -1229,6 +1288,7 @@ impl Session {
             &w.biomes,
             w.biome_key,
             &self.shared.cache,
+            &self.enchantments,
         ) {
             Ok(chunk::ChunkOut {
                 body,
@@ -1241,6 +1301,8 @@ impl Session {
                 self.blocks.insert(x, z, min_section, sections);
                 self.send(id::LEVEL_CHUNK, &body);
                 self.pistons.remember_chunk(&near_pistons);
+                let kept: Vec<_> = heads.iter().map(|h| h.pos).collect();
+                self.chunk_blocks_gone((x, z), &kept);
                 for h in &heads {
                     self.head_found(h.pos, h.state, &h.textures);
                 }
@@ -1357,7 +1419,7 @@ pub(crate) async fn run(
     peer: SocketAddr,
     link: Link,
     mut datagrams: mpsc::Receiver<(SocketAddr, Vec<u8>)>,
-    pending: crate::PendingSlot,
+    pending: soulshale_net::ConnectionGuard,
 ) {
     let shown = soulshale_net::logged_addr(peer, shared.config.log_ips);
     match &link {
@@ -1385,14 +1447,19 @@ pub(crate) async fn run(
             }
             j = async {
                 match &mut java {
-                    Some(rx) => rx.recv().await,
-                    None => std::future::pending().await,
+                    // Waits while the client takes less than it gets: the server sees the
+                    // backlog then and holds back.
+                    Some(rx) if !s.java_waits() => rx.recv().await,
+                    _ => std::future::pending().await,
                 }
             } => {
                 if let Some(body) = j {
                     s.java_packet(&body);
                     if let Some(rx) = &mut java {
                         for _ in 0..256 {
+                            if s.java_waits() {
+                                break;
+                            }
                             match rx.try_recv() {
                                 Ok(body) => s.java_packet(&body),
                                 Err(_) => break,
@@ -1413,6 +1480,12 @@ pub(crate) async fn run(
                 Some(e) => s.event(e),
                 None => events = None,
             },
+            () = async {
+                match &s.pending {
+                    Some(place) => place.evicted().await,
+                    None => std::future::pending().await,
+                }
+            } => s.close_silently("another client gets its place among the logins"),
             _ = tick.tick() => s.tick(soulshale_platform::time::now()),
         }
         if let Some(rx) = s.java_rx.take() {

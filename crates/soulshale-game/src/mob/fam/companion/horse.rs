@@ -165,6 +165,11 @@ pub fn handle_start_jump(
     }
 }
 
+/// `SkeletonHorse.isTrap`.
+pub(crate) fn is_trap(m: &MobData) -> bool {
+    m.kind == Kind::SkeletonHorse && st(m).trap
+}
+
 /// `registerGoals` and `addBehaviourGoals` of the horses (not the llamas).
 pub fn register_goals(m: &mut MobData) {
     let kind = m.kind;
@@ -444,7 +449,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
                 let time = s.trap_time;
                 s.trap_time += 1;
                 if time >= 18_000 {
-                    m.removed = true;
+                    m.remove_for(crate::gameplay_actions::remove_cause::DESPAWN);
                 }
             }
         }
@@ -665,7 +670,7 @@ fn handle_eating(ix: &mut Interact<'_, '_>) -> bool {
     if love {
         used = true;
         m.in_love = 600;
-        m.love_cause = player_uuid;
+        m.love_cause = player_uuid.map(Box::new);
     }
     if m.health < m.max_health() && heal > 0.0 {
         super::heal(m, heal);
@@ -1280,7 +1285,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                 let owner = t.ents.store.get(passenger).map(|e| e.uuid());
                 if max > 0
                     && t.mob().random.next_int_bounded(max) < temper
-                    && owner.is_none_or(|o| crate::mob::tame::tame_event(t.ents, t.id, o))
+                    && owner.is_none_or(|o| crate::mob::tame::tame_event(t.level, t.ents, t.id, o))
                 {
                     // `tameWithName`.
                     if let Some(o) = owner {
@@ -1370,13 +1375,21 @@ fn skeleton_trap(t: &mut Tick<'_, '_>) {
         }
         let hp = t.ents.store.get(horse).map_or(pos, |e| e.pos());
         let uuid = crate::seeds::new_uuid(&t.level.seeds);
-        let id = crate::mob::spawn(t.ents, &network_ids, uuid, hp, constructor_rot(seed), sk);
+        let id = crate::mob::spawn(
+            Some(t.level),
+            t.ents,
+            &network_ids,
+            uuid,
+            hp,
+            constructor_rot(seed),
+            sk,
+        );
         // `startRiding(horse)`: `AbstractHorse.addPassenger` turns it the horse's old way.
         Game::start_riding(t.ents, t.env, id, horse, false);
         t.spawned(id, crate::hooks::codes::spawn_reason::TRIGGERED, 0);
     };
     // The visual-only bolt comes first (its random takes the next entity seed).
-    Game::spawn_in(&t.level.seeds, t.ents, &network_ids, pos, true);
+    Game::trap_strike(t.level, t.ents, pos);
     let me = t.id;
     spawn_skeleton(t, me);
     for _ in 0..3 {
@@ -1393,6 +1406,7 @@ fn skeleton_trap(t: &mut Tick<'_, '_>) {
         let dz = t.mob().random.triangle(0.0, 1.1485);
         let uuid = crate::seeds::new_uuid(&t.level.seeds);
         let id = crate::mob::spawn(
+            Some(t.level),
             t.ents,
             &network_ids,
             uuid,

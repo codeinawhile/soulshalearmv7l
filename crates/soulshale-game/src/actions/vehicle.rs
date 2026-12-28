@@ -1,8 +1,8 @@
 use crate::item::ItemStack;
-use crate::state::Entities;
 use crate::state::context::{Env, MobContext};
 use crate::state::damage::DamageSource;
 use crate::state::vehicle::BoatData;
+use crate::state::{Entities, Level};
 use soulshale_base::{Aabb, Vec3};
 use soulshale_world::chunks::Chunks;
 use soulshale_world::entity::{EntityId, NetworkIds};
@@ -22,8 +22,8 @@ pub(crate) trait VehicleActions {
     fn passenger_offset(b: &BoatData, y_rot: f32, count: usize, index: usize, animal: bool)
     -> Vec3;
     fn player_controlled(ents: &Entities, id: EntityId) -> bool;
-    fn push_apart(ents: &mut Entities, boat: EntityId, other: EntityId);
-    fn spawn_boat(
+    fn push_apart(level: &Level, ents: &mut Entities, boat: EntityId, other: EntityId);
+    fn make_boat(
         ents: &mut Entities,
         network_ids: &NetworkIds,
         uuid: u128,

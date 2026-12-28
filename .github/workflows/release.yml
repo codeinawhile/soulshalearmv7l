@@ -216,11 +216,11 @@ jobs:
         if: matrix.zig
         with:
           version: 0.14.1
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: matrix.zig
         with:
           tool: cargo-zigbuild
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about
       - name: Install 32-bit runtime for the smoke test
@@ -231,12 +231,18 @@ jobs:
       # aws-lc-sys ships preassembled Windows objects only for x86_64.
       - name: Provide NASM for Windows x86
         if: matrix.target == 'i686-pc-windows-msvc'
-        shell: pwsh
+        env:
+          NASM: nasm-2.16.03
+          NASM_SHA256: 3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6
+        # Always this one, also where the runner's image has another.
         run: |
-          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
-            choco install nasm -y --no-progress
-            "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
-          }
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 -o nasm.zip \
+              "https://www.nasm.us/pub/nasm/releasebuilds/${NASM#nasm-}/win64/$NASM-win64.zip"
+          echo "$NASM_SHA256 *nasm.zip" | sha256sum -c
+          7z x -y nasm.zip > /dev/null
+          "$NASM/nasm.exe" -v
+          cygpath -w "$PWD/$NASM" >> "$GITHUB_PATH"
       # The third-party licences of the platform's targets: into the archive and embedded in the
       # binaries (crates/soulshale/build.rs). Fails on a dependency without an allowed licence.
       - name: Third-party licences
@@ -330,7 +336,7 @@ jobs:
         with:
           key: release-web
           save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-about
       - name: WASI SDK
@@ -347,7 +353,8 @@ jobs:
         run: |
           cargo xtask web-bundle "$RUNNER_TEMP/web"
           ls -l "$RUNNER_TEMP/web" && cat "$RUNNER_TEMP/web/$NAME-web.json"
-          tar -tzf "$RUNNER_TEMP/web/$NAME-web.tar.gz" | grep -qx "$NAME-web/manifest.json"
+          files=$(tar -tzf "$RUNNER_TEMP/web/$NAME-web.tar.gz")
+          grep -qx "$NAME-web/manifest.json" <<< "$files"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-bundle
@@ -845,9 +852,9 @@ jobs:
             else
               signature="\`soulshale.exe\` is not code-signed in this release; Windows SmartScreen may warn on the first start."
             fi
-            echo "**32-bit x86** requires a Pentium 4 compatible CPU with SSE2. Choose \`linux-i686\` for 32-bit glibc 2.28+ (including distributions labelled \`i386\`) or \`windows-i686\` for Windows 10 / Server 2016 or newer. An actual 80386 cannot run these builds. Launcher jars and plugin downloads are for 64-bit systems only."
+            echo "**Install:** [soulshale.org/downloads](https://soulshale.org/downloads) has the right file for your system, and [Run your first server](https://docs.soulshale.org/guides/quick-start) shows every step."
             echo
-            echo "Download the archive for your system, unpack it (Linux and macOS: \`tar -xf <file>.tar.xz\`) and start \`soulshale\` (\`soulshale.exe\` on Windows); the README.txt inside explains the first start. Or download only the program without unpacking (\`${NAME}-<os>-<arch>\`, Windows: \`${NAME}-windows-<arch>.exe\`), put it into its own folder and start it there; the first start writes LICENSE, NOTICE, THIRD-PARTY-LICENSES and README.txt next to it, \`--license\` prints the licence and \`--license --third-party\` the licences of the third-party software in it. On Linux and macOS make it executable once with \`chmod +x <file>\`; on macOS the binary is not signed, so also run \`xattr -d com.apple.quarantine <file>\` (or open it once with right-click > Open). Plugins on 64-bit Linux run on \`soulshale-gnu\`: the archive holds it; the single program downloads \`${NAME}-linux-<arch>-gnu\` of this release next to itself as \`soulshale-gnu\` when \`plugins/\` holds plugins (offline: put it there yourself). Hosts that only start a jar: \`${NAME}-<os>-<arch>.jar\` for the host's system or \`${NAME}.jar\` for every system (\`java -jar <file>.jar nogui\` starts the program for the machine; [docs](https://github.com/${REPO}/blob/${TAG}/docs/server-jar.md)). Licence: [LICENSE](https://github.com/${REPO}/blob/${TAG}/LICENSE), [NOTICE](https://github.com/${REPO}/blob/${TAG}/NOTICE). Docker: \`docker pull thoenehannes/soulshale:${VERSION}-mc${MC}\`. Trimming barely visited chunks (\`/trim\`): put [\`${NAME}-trim.soul\`](https://github.com/${REPO}-trim/releases/tag/${TAG}) into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/worlds.md#trimming-barely-visited-chunks)). Live RAM and CPU numbers in the tab list: [\`${NAME}-tablist.soul\`](https://github.com/${REPO}-tablist/releases/tag/${TAG}) ([docs](https://github.com/${REPO}/blob/${TAG}/docs/tablist.md)). Voice chat for the Simple Voice Chat mod: put [\`${NAME}-voice.soul\`](https://github.com/${REPO}-voice/releases/tag/${TAG}) into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/voice.md)). Distant terrain for the Distant Horizons mod: [\`${NAME}-distant.soul\`](https://github.com/${REPO}-distant/releases/tag/${TAG}) ([docs](https://github.com/${REPO}/blob/${TAG}/docs/distant.md)). The server in a browser tab: \`${NAME}-web.tar.gz\` (the web bundle; \`${NAME}-web.json\` is its manifest with the SHA-256 of every file; [docs](https://github.com/${REPO}/blob/${TAG}/docs/browser.md)). Checksums: SHA256SUMS (signed with Sigstore: SHA256SUMS.sigstore.json; build provenance: \`gh attestation verify <file> --repo ${REPO}\`). $signature"
+            echo "**Update:** back up your worlds, then replace the program ([Updating](https://github.com/${REPO}/blob/${TAG}/docs/updating.md)). Docker: \`docker pull thoenehannes/soulshale:${VERSION}-mc${MC}\`"
             # The version's section of CHANGELOG.md, without its heading.
             changes="$(awk -v v="## $VERSION" '$0 == v { on = 1; next } on && /^## / { exit } on' CHANGELOG.md)"
             if [[ -n "${changes//[[:space:]]/}" ]]; then
@@ -857,6 +864,34 @@ jobs:
             else
               echo "::warning::CHANGELOG.md has no section for $VERSION" >&2
             fi
+            echo
+            echo "## Files"
+            echo
+            echo "| You have | File |"
+            echo "|---|---|"
+            echo "| Windows | \`${NAME}-windows-x86_64.zip\` |"
+            echo "| Linux (most computers) | \`${NAME}-linux-x86_64.tar.xz\` |"
+            echo "| Linux on ARM, like a 64-bit Raspberry Pi | \`${NAME}-linux-aarch64.tar.xz\` |"
+            echo "| macOS (Apple silicon) | \`${NAME}-macos-aarch64.tar.xz\` |"
+            echo "| macOS (Intel) | \`${NAME}-macos-x86_64.tar.xz\` |"
+            echo "| A host that only starts a jar | \`${NAME}.jar\`, or the smaller \`${NAME}-<os>-<arch>.jar\` for its system ([server jar](https://github.com/${REPO}/blob/${TAG}/docs/server-jar.md)) |"
+            echo
+            echo "Unpack the archive into a folder of its own (Linux and macOS: \`tar -xf <file>.tar.xz\`) and start \`soulshale\` (\`soulshale.exe\` on Windows). The README.txt inside explains the first start."
+            echo
+            echo "Plugins of this release: [voice chat](https://github.com/${REPO}-voice/releases/tag/${TAG}), [distant terrain](https://github.com/${REPO}-distant/releases/tag/${TAG}), [server numbers in the player list](https://github.com/${REPO}-tablist/releases/tag/${TAG}) and [trimming worlds](https://github.com/${REPO}-trim/releases/tag/${TAG}). Put the \`.soul\` file into \`plugins/\` and restart the server."
+            echo
+            echo "<details><summary>More about the files</summary>"
+            echo
+            echo "- **Only the program, without an archive:** \`${NAME}-<os>-<arch>\` (Windows: \`.exe\`). Put it into its own folder. Linux and macOS: make it executable once with \`chmod +x <file>\`. The first start writes the licences and README.txt next to it."
+            echo "- **macOS:** the program is not signed. Run \`xattr -d com.apple.quarantine <file>\` once, or open it once with right-click > Open."
+            echo "- **Windows:** $signature"
+            echo "- **32-bit x86:** \`linux-i686\` needs glibc 2.28 or newer, \`windows-i686\` needs Windows 10 / Server 2016 or newer. Both need a processor with SSE2 (Pentium 4 or newer). Server jars and plugins are for 64-bit systems only."
+            echo "- **Plugins on 64-bit Linux** run on \`soulshale-gnu\`. The archive holds it. The single program downloads \`${NAME}-linux-<arch>-gnu\` of this release when \`plugins/\` holds plugins; without internet, put it next to the program as \`soulshale-gnu\` yourself."
+            echo "- **The server in a browser tab:** \`${NAME}-web.tar.gz\`, with its manifest \`${NAME}-web.json\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/browser.md))."
+            echo "- **Check a download:** SHA256SUMS holds the checksums and is signed with Sigstore (SHA256SUMS.sigstore.json). Build provenance: \`gh attestation verify <file> --repo ${REPO}\`."
+            echo "- **Licence:** [LICENSE](https://github.com/${REPO}/blob/${TAG}/LICENSE), [NOTICE](https://github.com/${REPO}/blob/${TAG}/NOTICE). \`--license --third-party\` prints the licences of the software in the program."
+            echo
+            echo "</details>"
           } > notes.md
           cat notes.md
       # Provenance of every release file (`gh attestation verify <file> --repo <repository>`).
@@ -871,10 +906,14 @@ jobs:
         if: needs.meta.outputs.publish == 'true'
         run: |
           for wait in 15 45 120 0; do
-            cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS && exit 0
-            [[ "$wait" == 0 ]] || { echo "trying again in $wait s"; sleep "$wait"; }
+            cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS && break
+            [[ "$wait" == 0 ]] && exit 1
+            echo "trying again in $wait s"; sleep "$wait"
           done
-          exit 1
+          # As servers and the installer check it: a release they refuse is not published.
+          cosign verify-blob --bundle dist/SHA256SUMS.sigstore.json \
+              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com dist/SHA256SUMS
       # Both images, each version tag first; the channel tags follow.
       - name: Push the images
         if: steps.registry.outputs.prefix != ''
@@ -925,3 +964,13 @@ jobs:
             [[ "$wait" == 0 ]] || { echo "trying again in $wait s"; sleep "$wait"; }
           done
           exit 1
+      # The pages of both images name the release that `latest` holds, so a release that does not
+      # move `latest` leaves them alone. The release is out by now: a failure only warns, and
+      # `gh workflow run docker.yml --ref dev -f release_tag=<tag> -f texts=true` tries again.
+      - name: Update the Docker Hub texts
+        if: env.PUSH == 'true' && contains(format(',{0},', needs.meta.outputs.docker_tags), ',latest,')
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: scripts/release/docker-hub-text.sh push "$TAG" || echo "::warning::The Docker Hub texts were not updated."

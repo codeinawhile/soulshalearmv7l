@@ -2,6 +2,9 @@
 
 use super::ServerWorld;
 
+/// `MiscOverworldFeatures.BONUS_CHEST`.
+const BONUS_CHEST: &str = "minecraft:bonus_chest";
+
 impl ServerWorld {
     /// `MinecraftServer.setInitialSpawn`'s search on this (the overworld's) level: the
     /// generator's origin chunk, then the first chunk with a respawn column in a spiral of
@@ -32,6 +35,52 @@ impl ServerWorld {
     ) -> soulshale_base::BlockPos {
         self.level.spawner_env.env.has_ceiling = has_ceiling;
         self.search_initial_spawn(flat_height, plugin_generator)
+    }
+
+    /// The end of `setInitialSpawn`: the `bonus_chest` feature at the found `spawn` of a new
+    /// world created with one. It comes once: a world with a saved spawn searches none.
+    pub(crate) fn place_bonus_chest(
+        &mut self,
+        global: &crate::global::Global,
+        spawn: soulshale_base::BlockPos,
+    ) {
+        use soulshale_worldgen::place::CommandFeature;
+        let level = &mut self.level;
+        if !level.spawning().bonus_chest {
+            return;
+        }
+        let (Some(packs), Some(generation)) =
+            (global.systems.packs.loaded(), level.generation.as_ref())
+        else {
+            return;
+        };
+        let generator = generation.terrain();
+        let feature = serde_json::Value::String(BONUS_CHEST.to_owned());
+        let feature = match CommandFeature::load(&generator, packs, &feature) {
+            Ok(feature) => feature,
+            Err(e) => {
+                // Vanilla looks the feature up and goes on without it.
+                log::warn!("No bonus chest: {e}");
+                return;
+            }
+        };
+        let ordered = level.chunks.set_vanilla_feature_order(true);
+        let chunk = spawn.chunk();
+        // The torches around the chest may stand in the next chunk.
+        for (dx, dz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz))) {
+            level.load_chunk(soulshale_base::ChunkPos::new(chunk.x + dx, chunk.z + dz));
+        }
+        level.chunks.set_vanilla_feature_order(ordered);
+        let mut random = soulshale_base::random::DecorationRandom::legacy(level.random().clone());
+        let mut area =
+            soulshale_game::level::PlaceArea::copy_pieces(level, &generator, chunk, chunk);
+        area.run_pieces(level, &generator, |region| {
+            feature.place(region, &mut random, spawn)
+        });
+        if let Some(random) = random.into_legacy() {
+            *level.random() = random;
+        }
+        area.apply(level);
     }
 
     /// The search of [`ServerWorld::search_initial_spawn`].

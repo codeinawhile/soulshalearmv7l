@@ -3,12 +3,12 @@
 //! catalysts and shriekers, creaking hearts).
 
 use soulshale_abi::blocks::{BlockActionSpec, block_action};
-use soulshale_abi::{BlockPos, Value, status};
+use soulshale_abi::{BlockPos, Value, WorldHandle, status};
 use soulshale_game::level::BlockEntity;
-use soulshale_plugin_host::api::{Error, Result};
+use soulshale_plugin_host::api::{BlocksWrite, Error, Result};
 
-use super::LevelWrite;
 use super::entity_gaps::{block, flag, uuid, value};
+use super::{LevelView, LevelWrite, PluginWorld};
 
 fn at(pos: BlockPos) -> soulshale_base::BlockPos {
     soulshale_base::BlockPos::new(pos.x, pos.y, pos.z)
@@ -18,18 +18,22 @@ fn wrong_block() -> Error {
     Error::invalid("the block cannot do this action")
 }
 
+fn not_loaded() -> Error {
+    Error::new(status::NOT_LOADED, "the chunk is not loaded")
+}
+
 /// Runs an action of the block at `pos`; the value it wrote.
 pub(super) fn act(w: &mut impl LevelWrite, pos: BlockPos, spec: &BlockActionSpec) -> Result<Value> {
     if (spec.size as usize) < std::mem::offset_of!(BlockActionSpec, data) {
         return Err(Error::invalid("the action spec is too small"));
     }
+    if spec.action == block_action::BREAK_AS_PLAYER {
+        return w.break_as_player(at(pos), spec).map(flag);
+    }
     let level = w.level_mut()?;
     let pos = at(pos);
     if level.loaded_block(pos).is_none() {
-        return Err(Error::new(status::NOT_LOADED, "the chunk is not loaded"));
-    }
-    if spec.action == block_action::BREAK_AS_PLAYER {
-        return Ok(flag(w.break_as_player(spec.target.to_u128(), pos)?));
+        return Err(not_loaded());
     }
     match spec.action {
         block_action::JUKEBOX_START => soulshale_game::block::start_playing(level, pos)
@@ -89,4 +93,50 @@ pub(super) fn act(w: &mut impl LevelWrite, pos: BlockPos, spec: &BlockActionSpec
         }
         _ => Err(Error::invalid("unknown block action")),
     }
+}
+
+/// Breaks the block at `pos` with the player `spec` names, on the whole level, in its place
+/// behind the plugins' waiting writes.
+pub(super) fn break_as_player(
+    PluginWorld(level, frame): &mut PluginWorld<'_>,
+    pos: soulshale_base::BlockPos,
+    spec: &BlockActionSpec,
+) -> Result<bool> {
+    let dimension = level.dimension().to_owned();
+    if level.level().loaded_block(pos).is_none() {
+        return Err(not_loaded());
+    }
+    let player = spec.target.to_u128();
+    level.in_order(Some(player))?;
+    let level = level.level_mut();
+    level.note_plugin_write();
+    Ok(frame.break_as_player(level, &dimension, player, pos))
+}
+
+/// [`break_as_player`] inside an event: with the acting player's own hands where its site
+/// breaks blocks, else on the whole level with the acting players standing in it.
+pub(super) fn break_in_event(
+    view: &mut LevelView<'_>,
+    pos: soulshale_base::BlockPos,
+    spec: &BlockActionSpec,
+) -> Result<bool> {
+    if let Ok(level) = view.level_mut() {
+        if level.loaded_block(pos).is_none() {
+            return Err(not_loaded());
+        }
+        let play = view.play_mut();
+        if let Some(broke) = play.and_then(|p| p.break_block(spec.target.to_u128(), pos)) {
+            return Ok(broke);
+        }
+    }
+    let mut broke = None;
+    let world = WorldHandle {
+        index: view.id,
+        generation: 0,
+    };
+    let (x, y, z) = (pos.x, pos.y, pos.z);
+    let at = BlockPos { x, y, z };
+    view.on_standing(&mut |w| broke = Some(BlocksWrite::act(w, world, at, spec)));
+    let value = broke.unwrap_or_else(|| Err(Error::wrong_owner()))?;
+    Ok(value.i != 0)
 }

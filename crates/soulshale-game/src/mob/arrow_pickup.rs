@@ -2,18 +2,19 @@
 //! `PlayerPickupArrowEvent` (`PLAYER_PICKUP_ARROW`).
 
 use soulshale_base::Aabb;
-use soulshale_world::entity::EntityId;
+use soulshale_world::entity::{Dense, EntityId};
 
 use crate::item::ItemStack;
 use crate::mob::missile::MissileKind;
-use crate::state::Level;
+use crate::state::{Level, PlayerData};
 
-/// The arrows and tridents in `reach` that the player `id` takes; each taken one goes to
-/// `taken` with the player (the caller sends `take` and removes it).
+/// The arrows and tridents in `reach` that the player `id` (`row` of `players`, which are out of
+/// the level) takes; each taken one goes to `taken` with the player (the caller sends `take` and
+/// removes it).
 pub fn take(
     level: &mut Level,
     reach: &Aabb,
-    player: &mut crate::state::PlayerData,
+    (players, row): (&mut Dense<PlayerData>, u32),
     id: EntityId,
     taken: &mut Vec<(EntityId, EntityId)>,
 ) {
@@ -23,9 +24,12 @@ pub fn take(
         .store
         .for_each_non_player_in(reach, |e| projectiles.push(e));
     for p in projectiles {
-        if cancelled(level, player, id, p) {
+        if level.removal_waits(p) || cancelled(level, (players, row), id, p) {
             continue;
         }
+        let Some(player) = players.get_mut(row) else {
+            return;
+        };
         if super::projectile::try_pickup(&mut level.entities, p, player, id) {
             taken.push((p, id));
         }
@@ -51,8 +55,13 @@ fn offered(level: &Level, p: EntityId) -> Option<ItemStack> {
 }
 
 /// Fires `PLAYER_PICKUP_ARROW` for a projectile the player has room for; whether a handler
-/// cancelled it.
-fn cancelled(level: &Level, player: &crate::state::PlayerData, id: EntityId, p: EntityId) -> bool {
+/// cancelled it. The players are in the level for the handlers, which read them.
+fn cancelled(
+    level: &mut Level,
+    (players, row): (&mut Dense<PlayerData>, u32),
+    id: EntityId,
+    p: EntityId,
+) -> bool {
     let kind = crate::hooks::EventKind::PlayerPickupArrow;
     let Some(hooks) = level.hooks_for(kind) else {
         return false;
@@ -60,7 +69,7 @@ fn cancelled(level: &Level, player: &crate::state::PlayerData, id: EntityId, p: 
     let Some(item) = offered(level, p).filter(|i| !i.is_empty()) else {
         return false;
     };
-    if player.inventory.room_for(&item) <= 0 {
+    if (players.get(row)).is_none_or(|player| player.inventory.room_for(&item) <= 0) {
         return false;
     }
     let store = &level.entities.store;
@@ -70,15 +79,17 @@ fn cancelled(level: &Level, player: &crate::state::PlayerData, id: EntityId, p: 
     ) else {
         return false;
     };
-    crate::gameplay_events::player_event(
+    level.entities.restore_players(std::mem::take(players));
+    let event = crate::gameplay_events::player_event(
         &*hooks,
         crate::hooks::HookWorld::of(level),
         kind,
         uuid,
         |e| {
             e.other = arrow;
-            e.item = crate::hooks::item_snbt(&item);
+            e.item = crate::hooks::event_item(&item);
         },
-    )
-    .is_some_and(|e| e.cancelled)
+    );
+    *players = level.entities.lend_players();
+    event.is_some_and(|e| e.cancelled)
 }

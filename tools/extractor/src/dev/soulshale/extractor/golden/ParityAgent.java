@@ -1,6 +1,8 @@
 // Copyright Hannes Thöne. Licensed under the Apache License, Version 2.0.
 package dev.soulshale.extractor.golden;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassTransform;
@@ -17,6 +19,8 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
+import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Java agent of the scenario recorder: makes Vanilla's randomness reproducible.
@@ -52,11 +56,10 @@ import java.security.ProtectionDomain;
  *   <li>{@code RandomSource.create()} of the {@code WanderingTraderSpawner} becomes {@link
  *       ParityHooks#shuffleRandom}: in a scenario the spawner's chance and position rolls start
  *       from the same seed, as Soulshale's spawner does in parity runs.
- *   <li>{@code Maps.newHashMap()} in {@code PoiSection} (its {@code byType}) becomes {@link
- *       ParityHooks#poiTypeMap}: the map's keys are {@code Holder<PoiType>}, hashed by identity,
- *       so {@code getRecords} (and {@code PoiManager.find}) visited the types in an order that
- *       depends on the JVM's identity hashes; the hook's map visits them in registry order, as
- *       Soulshale does.
+ *   <li>the map {@code PoiSection.byType} becomes {@link ParityHooks#poiTypeMap}: its keys are
+ *       {@code Holder<PoiType>}, hashed by identity, so {@code getRecords} (and {@code
+ *       PoiManager.find}) visited the types in an order that depends on the JVM's identity
+ *       hashes; the hook's map visits them in registry order, as Soulshale does.
  *   <li>{@code ServerChunkCache.chunkHoldersToBroadcast} becomes {@link
  *       ParityHooks#holderSet}: a {@code ReferenceOpenHashSet} of chunk holders, hashed by
  *       identity, so the chunks' light and block change packets went out in an order that
@@ -76,14 +79,73 @@ import java.security.ProtectionDomain;
  *       in an order that changes from JVM run to JVM run.
  * </ul>
  *
- * <p>Only Vanilla's randomness changes; no game logic does.
+ * <p>Only Vanilla's randomness changes; no game logic does. A rewrite that finds nothing to replace
+ * (a new Minecraft version changed the class) stops the recorder at its start.
  */
 public final class ParityAgent {
   private static final ClassDesc HOOKS = ClassDesc.of(ParityHooks.class.getName());
 
   private ParityAgent() {}
 
-  public static void premain(String args, Instrumentation inst) {
+  /** The rewritten classes with their rewrite. */
+  private static final Map<String, UnaryOperator<byte[]>> REWRITES =
+      Map.ofEntries(
+          Map.entry("net/minecraft/world/level/levelgen/RandomSupport", ParityAgent::uniqueSeed),
+          Map.entry("net/minecraft/world/entity/Entity", ParityAgent::entityCreated),
+          Map.entry("net/minecraft/world/entity/EntityType", ParityAgent::entityLoading),
+          Map.entry(
+              "net/minecraft/world/level/chunk/storage/EntityStorage",
+              ParityAgent::deferLoad),
+          Map.entry(
+              "net/minecraft/world/entity/ai/behavior/ShufflingList",
+              b -> constructorRandom(b, "shuffleRandom")),
+          Map.entry(
+              "net/minecraft/server/level/PlayerSpawnFinder",
+              b -> constructorRandom(b, "createThreadLocalInstance", "spawnRandom")),
+          Map.entry(
+              "net/minecraft/world/entity/raid/Raid",
+              b -> constructorRandom(b, "raidRandom")),
+          Map.entry(
+              "net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner",
+              b -> constructorRandom(b, "shuffleRandom")),
+          Map.entry(
+              "net/minecraft/world/entity/ai/behavior/LongJumpToRandomPos",
+              ParityAgent::collectionsShuffle),
+          Map.entry(
+              "net/minecraft/world/entity/ai/behavior/InsideBrownianWalk",
+              ParityAgent::collectionsShuffle),
+          Map.entry("net/minecraft/world/entity/ai/behavior/AcquirePoi", ParityAgent::orderedSet),
+          Map.entry(
+              "net/minecraft/world/entity/ai/behavior/SetClosestHomeAsWalkTarget",
+              ParityAgent::orderedSet),
+          Map.entry(
+              "net/minecraft/world/entity/ai/sensing/NearestBedSensor",
+              ParityAgent::orderedSet),
+          Map.entry(
+              "net/minecraft/world/entity/ai/village/poi/PoiSection",
+              ParityAgent::poiTypeMap),
+          Map.entry(
+              "net/minecraft/server/level/ServerChunkCache",
+              b -> holderSet(b, "chunkHoldersToBroadcast")),
+          Map.entry(
+              "net/minecraft/server/level/DistanceManager",
+              b -> holderSet(b, "chunksToUpdateFutures")),
+          Map.entry("net/minecraft/world/entity/LivingEntity", ParityAgent::effectMap),
+          Map.entry("net/minecraft/server/level/ChunkMap", ParityAgent::tickingExecutor));
+
+  /**
+   * Rewrites every class once before Vanilla loads any: the JVM ignores what a transformer throws
+   * and would run the class unchanged, but an exception here ends it.
+   */
+  public static void premain(String args, Instrumentation inst) throws IOException {
+    for (String name : REWRITES.keySet()) {
+      try (InputStream in = ClassLoader.getSystemResourceAsStream(name + ".class")) {
+        if (in == null) {
+          throw new IllegalStateException("parity agent: no class " + name);
+        }
+        rewrite(name, in.readAllBytes());
+      }
+    }
     inst.addTransformer(
         new ClassFileTransformer() {
           @Override
@@ -93,41 +155,24 @@ public final class ParityAgent {
               Class<?> redefined,
               ProtectionDomain domain,
               byte[] bytes) {
-            try {
-              return switch (name) {
-                case "net/minecraft/world/level/levelgen/RandomSupport" -> uniqueSeed(bytes);
-                case "net/minecraft/world/entity/Entity" -> entityCreated(bytes);
-                case "net/minecraft/world/entity/EntityType" -> entityLoading(bytes);
-                case "net/minecraft/world/level/chunk/storage/EntityStorage" -> deferLoad(bytes);
-                case "net/minecraft/world/entity/ai/behavior/ShufflingList" ->
-                    constructorRandom(bytes, "shuffleRandom");
-                case "net/minecraft/server/level/PlayerSpawnFinder" ->
-                    constructorRandom(bytes, "createThreadLocalInstance", "spawnRandom");
-                case "net/minecraft/world/entity/raid/Raid" -> constructorRandom(bytes, "raidRandom");
-                case "net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner" ->
-                    constructorRandom(bytes, "shuffleRandom");
-                case "net/minecraft/world/entity/ai/behavior/LongJumpToRandomPos",
-                    "net/minecraft/world/entity/ai/behavior/InsideBrownianWalk" ->
-                    collectionsShuffle(bytes);
-                case "net/minecraft/world/entity/ai/behavior/AcquirePoi",
-                    "net/minecraft/world/entity/ai/behavior/SetClosestHomeAsWalkTarget",
-                    "net/minecraft/world/entity/ai/sensing/NearestBedSensor" ->
-                    orderedSet(bytes);
-                case "net/minecraft/world/entity/ai/village/poi/PoiSection" -> poiTypeMap(bytes);
-                case "net/minecraft/server/level/ServerChunkCache" ->
-                    holderSet(bytes, "chunkHoldersToBroadcast");
-                case "net/minecraft/server/level/DistanceManager" ->
-                    holderSet(bytes, "chunksToUpdateFutures");
-                case "net/minecraft/world/entity/LivingEntity" -> effectMap(bytes);
-                case "net/minecraft/server/level/ChunkMap" -> tickingExecutor(bytes);
-                default -> null;
-              };
-            } catch (RuntimeException e) {
-              e.printStackTrace();
-              throw e;
-            }
+            return name != null && REWRITES.containsKey(name) ? rewrite(name, bytes) : null;
           }
         });
+  }
+
+  /** The class after its rewrite, which must have put in a call to {@link ParityHooks}. */
+  private static byte[] rewrite(String name, byte[] bytes) {
+    byte[] out = REWRITES.get(name).apply(bytes);
+    boolean hooked =
+        ClassFile.of().parse(out).methods().stream()
+            .flatMap(m -> m.code().stream())
+            .flatMap(c -> c.elementStream())
+            .anyMatch(
+                e -> e instanceof InvokeInstruction i && i.owner().asSymbol().equals(HOOKS));
+    if (!hooked) {
+      throw new IllegalStateException("parity agent: nothing to replace in " + name);
+    }
+    return out;
   }
 
   /** {@code generateUniqueSeed()J}: {@code return ParityHooks.uniqueSeed();}. */
@@ -222,31 +267,18 @@ public final class ParityAgent {
     return cf.transformClass(model, t);
   }
 
-  /** Every {@code Maps.newHashMap()} of the class → {@code ParityHooks.poiTypeMap()}. */
+  /** {@code this.byType = map} → {@code this.byType = ParityHooks.poiTypeMap(map)}. */
   private static byte[] poiTypeMap(byte[] bytes) {
-    ClassFile cf = ClassFile.of();
-    ClassModel model = cf.parse(bytes);
-    ClassDesc maps = ClassDesc.of("com.google.common.collect.Maps");
-    MethodTypeDesc type = MethodTypeDesc.of(ClassDesc.of("java.util.HashMap"));
-    ClassTransform t =
-        ClassTransform.transformingMethodBodies(
-            (b, e) -> {
-              if (e instanceof InvokeInstruction i
-                  && i.opcode() == Opcode.INVOKESTATIC
-                  && i.owner().asSymbol().equals(maps)
-                  && i.name().equalsString("newHashMap")
-                  && i.typeSymbol().equals(type)) {
-                b.invokestatic(
-                    HOOKS, "poiTypeMap", MethodTypeDesc.of(ClassDesc.of("java.util.Map")));
-              } else {
-                b.with(e);
-              }
-            });
-    return cf.transformClass(model, t);
+    return wrapMap(bytes, "byType", "poiTypeMap");
   }
 
   /** {@code putfield activeEffects}: the map goes through {@code ParityHooks.effectMap} first. */
   private static byte[] effectMap(byte[] bytes) {
+    return wrapMap(bytes, "activeEffects", "effectMap");
+  }
+
+  /** {@code this.<field> = map} → {@code this.<field> = ParityHooks.<hook>(map)}. */
+  private static byte[] wrapMap(byte[] bytes, String field, String hook) {
     ClassFile cf = ClassFile.of();
     ClassModel model = cf.parse(bytes);
     ClassDesc map = ClassDesc.of("java.util.Map");
@@ -255,8 +287,8 @@ public final class ParityAgent {
             (b, e) -> {
               if (e instanceof FieldInstruction f
                   && f.opcode() == Opcode.PUTFIELD
-                  && f.name().equalsString("activeEffects")) {
-                b.invokestatic(HOOKS, "effectMap", MethodTypeDesc.of(map, map));
+                  && f.name().equalsString(field)) {
+                b.invokestatic(HOOKS, hook, MethodTypeDesc.of(map, map));
               }
               b.with(e);
             });

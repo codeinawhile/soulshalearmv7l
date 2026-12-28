@@ -1,5 +1,7 @@
 //! Checking queued chunks: the next step of a chunk runs once its neighbours are ready.
 
+use std::sync::Arc;
+
 use soulshale_base::{ChunkPos, jcast};
 use soulshale_chunk::ChunkStatus;
 use soulshale_chunk::slots::{Priority, RecordKey, StoreOp};
@@ -8,6 +10,7 @@ use super::{ChunkSystem, LivePort, PendingLoad, ProtoHolder};
 use crate::chunks::MAX_LEVEL;
 use crate::chunks::guard;
 use crate::chunks::levels::required_status;
+use crate::chunks::order::WANTED;
 
 /// What a scheduling check of one chunk found.
 enum Check {
@@ -66,6 +69,7 @@ impl ChunkSystem {
     pub(in crate::chunks) fn dispatch(&mut self, port: &mut impl LivePort) -> bool {
         if port.pregen().is_some()
             && self.settings.pregen_group_side > 1
+            && self.wanted.is_empty()
             && self.slots.generator.generates_groups()
         {
             self.dispatch_steps::<true>(port)
@@ -84,7 +88,7 @@ impl ChunkSystem {
             // until the generation of the whole area is through, or every chunk of a new area
             // would become full in the same tick.
             let forming = if GROUP { self.forming_weight() } else { 0 };
-            if job && self.in_flight + forming >= self.settings.max_jobs {
+            if job && self.in_flight + forming >= self.job_budget(urgency == WANTED) {
                 break;
             }
             self.check.remove(&(job, urgency, level, rank, pos));
@@ -92,7 +96,12 @@ impl ChunkSystem {
             match self.check_chunk::<GROUP>(pos, port) {
                 Check::Done => {}
                 Check::Progress => progress = true,
-                Check::Blocked(on) => self.waiters.entry(on).or_default().push(pos),
+                Check::Blocked(on) => {
+                    self.waiters.entry(on).or_default().push(pos);
+                    if urgency == WANTED {
+                        self.want_blocker(on, port);
+                    }
+                }
                 Check::Full => {
                     self.enqueue(pos, port);
                     break;
@@ -299,6 +308,7 @@ impl ChunkSystem {
             pos,
             ProtoHolder {
                 level,
+                stands_alone: self.chunks_stand_alone,
                 ..ProtoHolder::default()
             },
         );
@@ -306,21 +316,31 @@ impl ChunkSystem {
     }
 
     fn start_load(&mut self, pos: ChunkPos, port: &mut impl LivePort) -> Check {
-        if self.in_flight >= self.settings.max_jobs {
+        let wanted = self.is_wanted(pos, ChunkStatus::Empty.reach());
+        if self.in_flight >= self.job_budget(wanted) {
             return Check::Full;
         }
         if self.recent_unloads.take(port.tick(), pos) {
             self.waste.reloaded += 1;
         }
-        if let Some(encoding) = port.encoding(pos) {
-            // A save being encoded answers the load; a full chunk goes to the world.
-            let full = encoding.status == ChunkStatus::Full;
+        if let Some(mut encoding) = port.encoding(pos) {
+            // A save being encoded answers the load; a full chunk goes to the world, unless it
+            // still has to be lit, like one from the store.
+            let mut full = encoding.status == ChunkStatus::Full;
             if let Some(holder) = self.protos.get_mut(&pos) {
                 holder.light_read = encoding.status >= ChunkStatus::InitializeLight;
+                holder.retrogen = encoding.biome_retrogen;
+                holder.saved.full_stored = encoding.highest_generated() == ChunkStatus::Full;
+                if ProtoHolder::lights_again(&encoding) {
+                    holder.light_again(Arc::make_mut(&mut encoding));
+                    full = false;
+                }
                 holder.chunk = Some(encoding);
                 holder.saved.entities_stored = true;
                 holder.touch(pos, port);
                 holder.touch_entities(pos, port);
+                // Its save may have failed for the POI alone, and is not tried again now.
+                holder.touch_poi(pos, port);
             }
             if full {
                 self.hand_over(pos, port);
@@ -335,7 +355,11 @@ impl ChunkSystem {
         holder.busy = true;
         self.in_flight += 1;
         holder.loading = Some(token);
-        let priority = Priority::View(holder.level);
+        let priority = if wanted {
+            Priority::Urgent
+        } else {
+            Priority::View(holder.level)
+        };
         self.loads.insert(
             token,
             PendingLoad {

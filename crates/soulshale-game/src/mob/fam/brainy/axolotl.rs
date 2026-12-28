@@ -16,7 +16,7 @@ use soulshale_world::entity::EntityId;
 use super::{SpawnContext, nbt_int, spec, state, state_mut};
 use crate::entity_data::DataWriter;
 use crate::mob::animal::Interaction;
-use crate::mob::brain::behavior::{self as bh, Shape, Spec};
+use crate::mob::brain::behavior::{self as bh, LookFilter, Shape, Spec};
 use crate::mob::brain::memory::MemoryStatus as S;
 use crate::mob::brain::{
     self, Activity, ActivitySpec, Brain, BrainSpec, MemValue, MemoryStatus, MemoryType as M,
@@ -26,7 +26,6 @@ use crate::mob::fam::Interact;
 use crate::mob::nav::{LookKind, MoveKind, NavKind};
 use crate::mob::path::{MalusTable, PathType};
 use crate::mob::{MobData, Tick};
-use crate::state::damage::DamageSource;
 
 /// Water is no obstacle.
 pub const MALUS: &MalusTable = &[(PathType::Water, 0.0)];
@@ -60,10 +59,6 @@ fn is_breeding(t: &mut Tick<'_, '_>) -> bool {
     brain_ref(t).has(M::BreedTarget)
 }
 
-fn is_player(t: &Tick<'_, '_>, id: EntityId) -> bool {
-    t.ents.player(id).is_some()
-}
-
 /// `canSetWalkTargetFromLookTarget`: the look target is in water exactly when we are.
 fn look_target_same_medium(t: &mut Tick<'_, '_>) -> bool {
     let Some(look) = brain_ref(t).look_target() else {
@@ -91,7 +86,7 @@ pub(super) fn brain_spec() -> BrainSpec {
         vec![
             (
                 0,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 30, 60),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 30, 60),
             ),
             (1, Spec::make_love(crate::mob::Kind::Axolotl, 0.2, 2)),
             (
@@ -328,7 +323,8 @@ pub fn breed_offspring(
     random: &mut soulshale_base::random::LegacyRandom,
 ) {
     let variant = if random.next_int_bounded(1200) == 0 {
-        4
+        // `getRareSpawnVariant`: the only rare one, but drawn.
+        4 + random.next_int_bounded(1)
     } else if random.next_boolean() {
         state(parent).variant
     } else {
@@ -338,13 +334,7 @@ pub fn breed_offspring(
     child.persistent = true;
 }
 
-/// `before_tick`: remembers the air before `baseTick` (`handleAirSupply`).
-pub fn before_tick(t: &mut Tick<'_, '_>) {
-    state_mut(t.mob()).pre_air = t.mob_ref().air;
-}
-
-/// `Axolotl.handleAirSupply` after `baseTick` and the playing dead flag
-/// (`customServerAiStep`).
+/// The activity and the playing dead flag (`customServerAiStep`).
 pub fn update_activity(t: &mut Tick<'_, '_>) {
     let old = brain_ref(t).active_non_core();
     if old != Some(Activity::PlayDead) {
@@ -363,34 +353,19 @@ pub fn update_activity(t: &mut Tick<'_, '_>) {
             state_mut(t.mob()).playing_dead = playing;
             t.core_mut().mark_data_dirty();
         }
-        dry_out(t);
     }
 }
 
-/// `handleAirSupply`: out of water and rain the air runs out, then it dries out.
-fn dry_out(t: &mut Tick<'_, '_>) {
-    let pre = state(t.mob_ref()).pre_air;
-    let p = t.pos();
-    let rain = (t.env.raining_at)(BlockPos::containing(p.x, p.y, p.z));
-    if t.mob_ref().is_alive() && !(t.mob_ref().fluids.in_water() || rain) {
-        t.mob().air = pre - 1;
-        if t.mob_ref().air <= -20 {
-            t.mob().air = 0;
-            let kind = t.env.types.dry_out;
-            let id = t.id;
-            crate::mob::combat::hurt(
-                t.level,
-                t.ents,
-                t.env,
-                t.cx,
-                id,
-                DamageSource::of(kind),
-                2.0,
-            );
-        }
-    } else {
-        t.mob().air = t.ents.max_air(t.id, 6000);
+/// `Axolotl.baseTick`: it dries out where neither water nor rain wets it.
+pub fn after_base_tick(t: &mut Tick<'_, '_>, pre_air: i32) {
+    if t.mob_ref().no_ai {
+        return;
     }
+    let p = t.pos();
+    let wet =
+        t.mob_ref().fluids.in_water() || (t.env.raining_at)(BlockPos::containing(p.x, p.y, p.z));
+    let (full, damage) = (t.ents.max_air(t.id, 6000), t.env.types.dry_out);
+    crate::mob::living::dry_out(t, pre_air, wet, full, damage);
 }
 
 /// `hurtServer`: a third of hits in water start playing dead.
@@ -516,7 +491,7 @@ pub fn bucket_or_feed(ix: &mut Interact<'_, '_>) -> Interaction {
         crate::mob::animal::fill_held_unlimited(ix.ents, ix.env, ix.player, ix.hand, stack);
         crate::mob::tame::drop_leash(ix.ents, ix.env, ix.target, true);
         if let Some(m) = ix.ents.mob_mut(ix.target) {
-            m.removed = true;
+            m.remove_for(crate::gameplay_actions::remove_cause::PICKUP);
         }
         ix.cx.discarded.push(ix.target);
         return Interaction::Success;

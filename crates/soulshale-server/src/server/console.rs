@@ -2,10 +2,69 @@
 //! on the overworld between the ticks.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{Server, Worlds, lent};
-use crate::commands::RconReply;
+use super::{Server, ServerHandle, Worlds, lent};
+use crate::commands::{ConsoleRun, RconReply};
 use crate::world::{ServerWorld, WorldId};
+
+/// A line for the console's commands.
+pub(super) struct ConsoleLine {
+    text: String,
+    by: ConsoleRun,
+}
+
+impl From<String> for ConsoleLine {
+    fn from(text: String) -> ConsoleLine {
+        ConsoleLine {
+            text,
+            by: ConsoleRun::typed(),
+        }
+    }
+}
+
+/// Whether the server was asked to stop from outside its thread. A plugin whose `disable` does not
+/// return keeps that thread, so nothing handles the request itself.
+#[derive(Clone, Default)]
+pub(super) struct StopAsked(Arc<AtomicBool>);
+
+impl StopAsked {
+    pub(super) fn get(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl ServerHandle {
+    /// Asks the server to stop after the current tick.
+    pub fn stop(&self) {
+        self.stop_asked.0.store(true, Ordering::Release);
+        let _ = self.sender.send(super::ServerMsg::Stop);
+    }
+
+    /// Queues a console command for the next global post-phase (after the worlds ticked).
+    pub fn console(&self, line: String) {
+        self.note_stop(&line);
+        let _ = self.sender.send(super::ServerMsg::Console(line.into()));
+    }
+
+    /// Notes a command line of the console, RCON or the control socket if it is `stop`.
+    pub(crate) fn note_stop(&self, line: &str) {
+        let command = crate::commands::command_text(line).trim();
+        if matches!(command, "stop" | "minecraft:stop") {
+            self.stop_asked.0.store(true, Ordering::Release);
+        }
+    }
+
+    /// [`Self::console`] for a plugin; `sandboxed`: one of a hosting layer's sandbox.
+    pub(crate) fn plugin_console(&self, text: String, sandboxed: bool) {
+        let by = ConsoleRun {
+            attended: false,
+            sandboxed,
+        };
+        let line = ConsoleLine { text, by };
+        let _ = self.sender.send(super::ServerMsg::Console(line));
+    }
+}
 
 impl Server {
     /// Vanilla's `handleConsoleInputs` in `tickConnection`: the console commands after the
@@ -18,37 +77,64 @@ impl Server {
             }
         }
         while let Some(line) = self.console_lines.pop_front() {
-            self.run_console_command(&line);
+            self.run_console_line(line);
         }
     }
 
     /// A console command: `soulshale plugin reload <id>` here, everything else (also
     /// `soulshale reload config`) through the command tree on the overworld.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn run_console_command(&mut self, line: &str) {
-        let command = crate::commands::command_text(line);
-        if let Some(id) = command.strip_prefix("soulshale plugin reload ") {
-            match self.global.plugin.plugins.reload(id.trim()) {
+        self.run_console_line(line.to_owned().into());
+    }
+
+    /// `soulshale plugin reload <id>` here, everything else through the command tree.
+    fn run_console_line(&mut self, line: ConsoleLine) {
+        let ConsoleLine { text, by } = line;
+        let command = crate::commands::command_text(&text);
+        let systems = &self.global.systems;
+        let blocked =
+            crate::commands::blocked_by(&systems.commands(), command, &systems.blocked).is_some();
+        if let Some(id) = command.strip_prefix("soulshale plugin reload ")
+            && !blocked
+        {
+            if by.sandboxed {
+                log::warn!("A WebAssembly plugin cannot reload plugin {}", id.trim());
+                return;
+            }
+            let global = Arc::clone(&self.global);
+            let development = self.config.server.plugins.development;
+            let mut worlds = lent::LentWorlds::new(self);
+            // The new build of a plugin that failed at the start may be the first that runs.
+            if development {
+                soulshale_plugin_host::GlobalWorlds::lend(&mut worlds);
+                worlds.attach_plugins();
+            }
+            match global.plugin.plugins.reload(id.trim(), &mut worlds) {
                 Ok(()) => {}
                 Err(e) => log::warn!("Reloading plugin {} failed: {e}", id.trim()),
             }
             return;
         }
         let global = Arc::clone(&self.global);
-        let line = line.to_owned();
         self.run_on_overworld(move |w, others| {
-            crate::commands::run_console_command(w, others, &global.parts(), &line);
+            crate::commands::run_console_command(w, others, &global.parts(), &text, by);
         });
     }
 
-    /// An RCON command (`DedicatedServer.runCommand`): run like a console command, its
-    /// feedback (also of what runs in other worlds) goes to `reply`.
-    pub(crate) fn run_rcon_command(&mut self, line: String, address: String, reply: RconReply) {
-        let out = crate::commands::RconOutput::new(address);
-        self.run_remote_command(line, out, reply);
+    /// The command of a scheduled task: as the console, but not typed there
+    /// ([`CommandSource::attended`](crate::commands::CommandSource::attended)), since players
+    /// and RCON may add tasks.
+    pub(crate) fn run_scheduled_command(&mut self, line: &str) {
+        self.run_console_line(ConsoleLine {
+            text: line.to_owned(),
+            by: ConsoleRun::default(),
+        });
     }
 
-    /// An RCON command or one of the control socket ([`crate::control`]): its feedback goes to
-    /// `reply`.
+    /// An RCON command (`DedicatedServer.runCommand`) or one of the control socket
+    /// ([`crate::control`]): run like a console command, its feedback (also of what runs in
+    /// other worlds) goes to `reply`.
     pub(crate) fn run_remote_command(
         &mut self,
         line: String,

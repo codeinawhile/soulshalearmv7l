@@ -7,10 +7,11 @@ use soulshale_abi::worlds::{
 };
 use soulshale_abi::{BlockPos as AbiPos, Uuid, Vec3};
 use soulshale_data::names;
-use soulshale_game::mob::PluginAct;
+use soulshale_game::level::Level;
+use soulshale_game::mob::{FightSlot, PluginAct};
 use soulshale_plugin_host::api::{Error, Result, keys};
 
-use super::PluginWorld;
+use super::{PluginWorld, ReadWorld};
 
 /// A `spawn_category` as an index of `soulshale_game::mob::Category::ALL`.
 fn category(c: u32) -> Result<usize> {
@@ -20,38 +21,45 @@ fn category(c: u32) -> Result<usize> {
         .ok_or_else(|| Error::invalid("unknown spawn category"))
 }
 
-pub(super) fn spawn_limit(w: &PluginWorld<'_>, c: u32) -> Result<i32> {
-    w.0.mobs()
-        .spawn_limit(category(c)?)
-        .ok_or_else(|| Error::invalid("unknown spawn category"))
+pub(super) fn spawn_limit(w: &impl ReadWorld, c: u32) -> Result<i32> {
+    let limit = w.level()?.spawning().cap(category(c)?);
+    limit.ok_or_else(|| Error::invalid("unknown spawn category"))
 }
 
-pub(super) fn set_spawn_limit(w: &mut PluginWorld<'_>, c: u32, limit: i32) -> Result<()> {
-    w.0.mobs_mut()
-        .set_spawn_limit(category(c)?, (limit >= 0).then_some(limit));
+pub(super) fn set_spawn_limit(w: &impl ReadWorld, c: u32, limit: i32) -> Result<()> {
+    w.level()?.spawning().caps[category(c)?] = (limit >= 0).then_some(limit);
     Ok(())
 }
 
-pub(super) fn ticks_per_spawn(w: &PluginWorld<'_>, c: u32) -> Result<i32> {
-    let ticks =
-        w.0.mobs()
-            .ticks_per_spawn(category(c)?)
-            .ok_or_else(|| Error::invalid("unknown spawn category"))?;
+pub(super) fn ticks_per_spawn(w: &impl ReadWorld, c: u32) -> Result<i32> {
+    let ticks = w.level()?.spawning().interval(category(c)?);
+    let ticks = ticks.ok_or_else(|| Error::invalid("unknown spawn category"))?;
     Ok(i32::try_from(ticks).unwrap_or(i32::MAX))
 }
 
-pub(super) fn set_ticks_per_spawn(w: &mut PluginWorld<'_>, c: u32, ticks: i32) -> Result<()> {
-    w.0.mobs_mut()
-        .set_ticks_per_spawn(category(c)?, u32::try_from(ticks).ok());
+pub(super) fn set_ticks_per_spawn(w: &impl ReadWorld, c: u32, ticks: i32) -> Result<()> {
+    w.level()?.spawning().intervals[category(c)?] = u32::try_from(ticks).ok();
     Ok(())
 }
 
-pub(super) fn set_spawn_flags(w: &mut PluginWorld<'_>, flags: u32) -> Result<()> {
+pub(super) fn spawn_flags(w: &impl ReadWorld) -> Result<u32> {
+    let spawning = *w.level()?.spawning();
+    let bit = |on, bit| if on { bit } else { 0 };
+    Ok(bit(spawning.monsters, spawn_flag::MONSTERS) | bit(spawning.animals, spawn_flag::ANIMALS))
+}
+
+pub(super) fn set_spawn_flags(w: &impl ReadWorld, flags: u32) -> Result<()> {
     if flags & !(spawn_flag::MONSTERS | spawn_flag::ANIMALS) != 0 {
         return Err(Error::invalid("unknown spawn flags"));
     }
-    w.0.mobs_mut().set_spawn_flags(flags);
+    let mut spawning = w.level()?.spawning();
+    spawning.monsters = flags & spawn_flag::MONSTERS != 0;
+    spawning.animals = flags & spawn_flag::ANIMALS != 0;
     Ok(())
+}
+
+pub(super) fn bonus_chest(w: &impl ReadWorld) -> Result<bool> {
+    Ok(w.level()?.spawning().bonus_chest)
 }
 
 /// `Level.gameEvent(source, event, pos)`.
@@ -65,11 +73,10 @@ pub(super) fn game_event(
         .and_then(|r| r.id(event))
         .ok_or_else(|| Error::not_found(format!("unknown game event {event}")))?;
     let at = soulshale_base::Vec3::new(pos.x, pos.y, pos.z);
-    if ![at.x, at.y, at.z]
-        .iter()
-        .all(|v| v.is_finite() && v.abs() < 3.0e7)
-    {
-        return Err(Error::invalid("the position is not finite"));
+    if !super::bounds::valid_position([at.x, at.y, at.z]) {
+        return Err(Error::invalid(
+            "the position is not finite or outside the world",
+        ));
     }
     let level = w.0.level_mut();
     let source = match source.to_u128() {
@@ -113,13 +120,62 @@ pub(super) fn locate_structure_in(
     radius: i32,
     skip_known: bool,
 ) -> Result<StructureHit> {
-    if radius < 0 || from.x.unsigned_abs() >= 30_000_000 || from.z.unsigned_abs() >= 30_000_000 {
+    let origin = structure_search_origin(from, radius)?;
+    let found =
+        soulshale_command_exec::plugin_locate(level, tags, structure, origin, radius, skip_known);
+    structure_hit(found)
+}
+
+/// [`locate_structure`] without `skip_known` on what a world publishes, without the world and
+/// the search's event.
+pub(crate) fn locate_structure_published(
+    terrain: &crate::world_slots::PublishedTerrain,
+    tags: &soulshale_command_exec::systems::RegistryTags,
+    from: AbiPos,
+    structure: &str,
+    radius: i32,
+) -> Result<StructureHit> {
+    let origin = structure_search_origin(from, radius)?;
+    let found = soulshale_command_exec::plugin_locate_in(
+        terrain.generation.as_ref(),
+        terrain.heights,
+        tags,
+        structure,
+        origin,
+        radius,
+    );
+    if found.is_none() {
+        still_loaded(terrain)?;
+    }
+    structure_hit(found)
+}
+
+/// Refuses the empty result of a search on what a world publishes when the world was unloaded
+/// meanwhile, which ends its searches.
+fn still_loaded(terrain: &crate::world_slots::PublishedTerrain) -> Result<()> {
+    if terrain
+        .generation
+        .as_ref()
+        .is_some_and(|g| g.shared.stopped())
+    {
+        return Err(Error::new(
+            soulshale_abi::status::NOT_LOADED,
+            "the world was unloaded during the search",
+        ));
+    }
+    Ok(())
+}
+
+fn structure_search_origin(from: AbiPos, radius: i32) -> Result<soulshale_base::BlockPos> {
+    super::bounds::valid_block(from)?;
+    if radius < 0 {
         return Err(Error::invalid("invalid search"));
     }
-    let origin = soulshale_base::BlockPos::new(from.x, from.y, from.z);
-    let (pos, name) =
-        soulshale_command_exec::plugin_locate(level, tags, structure, origin, radius, skip_known)
-            .ok_or_else(|| Error::not_found("no such structure nearby"))?;
+    Ok(soulshale_base::BlockPos::new(from.x, from.y, from.z))
+}
+
+fn structure_hit(found: Option<(soulshale_base::BlockPos, String)>) -> Result<StructureHit> {
+    let (pos, name) = found.ok_or_else(|| Error::not_found("no such structure nearby"))?;
     Ok(StructureHit {
         size: soulshale_abi::size_of::<StructureHit>(),
         pos: AbiPos {
@@ -139,20 +195,31 @@ pub(super) fn locate_biome(w: &PluginWorld<'_>, search: &BiomeSearch) -> Result<
     locate_biome_in(level.generation.as_ref(), heights, &tags, search)
 }
 
+/// [`locate_biome`] on what a world publishes, without the world.
+pub(crate) fn locate_biome_published(
+    terrain: &crate::world_slots::PublishedTerrain,
+    tags: &soulshale_command_exec::systems::RegistryTags,
+    search: &BiomeSearch,
+) -> Result<BiomeHit> {
+    let found = locate_biome_in(terrain.generation.as_ref(), terrain.heights, tags, search);
+    if (found.as_ref()).is_err_and(|e| e.code == soulshale_abi::status::NOT_FOUND) {
+        still_loaded(terrain)?;
+    }
+    found
+}
+
 /// [`locate_biome`] on a world's generator and build heights, without the world.
-pub(crate) fn locate_biome_in(
+fn locate_biome_in(
     generation: Option<&soulshale_game::level::Generation>,
     heights: (i32, i32),
     tags: &soulshale_command_exec::systems::RegistryTags,
     search: &BiomeSearch,
 ) -> Result<BiomeHit> {
     let from = search.from;
-    if (search.size as usize) < std::mem::size_of::<BiomeSearch>()
-        || from.x.unsigned_abs() >= 30_000_000
-        || from.z.unsigned_abs() >= 30_000_000
-    {
+    if (search.size as usize) < std::mem::size_of::<BiomeSearch>() {
         return Err(Error::invalid("invalid biome search"));
     }
+    super::bounds::valid_block(from)?;
     // SAFETY: the record comes from the plugin's call, its string valid for it.
     let biomes = unsafe { super::worlds::str_of(search.biomes) }
         .ok_or_else(|| Error::invalid("the biomes are not UTF-8"))?;
@@ -175,11 +242,12 @@ pub(crate) fn locate_biome_in(
 }
 
 /// The dragon fight's state.
-pub(super) fn dragon_fight(w: &PluginWorld<'_>) -> Result<DragonFightInfo> {
-    let fight =
-        w.0.mobs()
-            .fight()
-            .ok_or_else(|| Error::not_found("the world has no dragon fight"))?;
+pub(super) fn dragon_fight(level: &Level) -> Result<DragonFightInfo> {
+    let fight = match &level.dragon_fight {
+        FightSlot::Here(fight) => fight,
+        FightSlot::None => return Err(no_fight()),
+        FightSlot::Lent => return Err(Error::wrong_owner()),
+    };
     let (stage, gateways, crystals) = fight.plugin_view();
     let portal = fight.exit_portal.unwrap_or_default();
     Ok(DragonFightInfo {
@@ -210,6 +278,17 @@ pub(super) fn dragon_fight_act(w: &mut PluginWorld<'_>, action: u32, arg: i64) -
         dragon_fight_action::SPAWN_GATEWAY => PluginAct::SpawnGateway,
         _ => return Err(Error::invalid("unknown dragon fight action")),
     };
-    w.0.dragon_fight_act(act)
-        .ok_or_else(|| Error::not_found("the world has no dragon fight"))
+    w.0.in_order(None)?;
+    let level = w.0.level_mut();
+    if matches!(level.dragon_fight, FightSlot::None) {
+        return Err(no_fight());
+    }
+    let mut fight = level.dragon_fight.lend().ok_or_else(Error::wrong_owner)?;
+    let done = fight.plugin_act(level, act);
+    level.dragon_fight = FightSlot::Here(fight);
+    Ok(done)
+}
+
+fn no_fight() -> Error {
+    Error::not_found("the world has no dragon fight")
 }

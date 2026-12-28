@@ -22,8 +22,10 @@ use soulshale_data::block::{BlockId, BlockState, ids};
 use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 
+use super::container::ContainerRef;
 use super::{BlockBehaviour, Interaction, ItemInteraction, UseContext};
 use crate::game_events::events;
+use crate::hooks::EventKind;
 use crate::item::ItemStack;
 use crate::output::GameEventContext;
 use crate::state::level::Level;
@@ -32,7 +34,12 @@ use crate::update;
 use soulshale_gamedata::jukebox_song::song_id;
 pub use soulshale_gamedata::jukebox_song::{JukeboxSong, is_playable, song_from_stack};
 
+mod asking;
+#[cfg(test)]
+mod asking_tests;
+
 pub use crate::state::block::jukebox::Jukebox;
+use asking::Answer;
 
 impl Jukebox {
     /// `loadAdditional` (on a fresh block entity).
@@ -427,7 +434,7 @@ fn song_tick(level: &mut Level, pos: BlockPos, state: BlockState) {
 /// `findNextPlaylistPosition`: the next slot after `start` (wrapping) with a disc.
 fn find_next_playlist_position(
     level: &mut Level,
-    container: super::container::ContainerRef,
+    container: ContainerRef,
     start: i32,
 ) -> Option<i32> {
     let size = container.size(level);
@@ -445,39 +452,64 @@ fn find_next_playlist_position(
 }
 
 /// `tryToAdvancePlaylist`: the jukebox swaps its disc for the next one of the container above,
-/// or replays its own (`replayCurrentSongOtherwise`) when there is none.
+/// or replays its own (`replayCurrentSongOtherwise`) when there is none. Plugins are asked before
+/// ([`asking::ask_swap`]); a swap they refuse is as if there were no other disc, but the playlist
+/// position stays.
 fn try_to_advance_playlist(level: &mut Level, pos: BlockPos, replay_otherwise: bool) {
     let above = pos.above();
     if super::container::items(level, above).is_none() {
         return;
     }
-    let container = super::container::ContainerRef::Block(above);
+    let container = ContainerRef::Block(above);
     let start = jukebox(level, pos).map_or(-1, Jukebox::playlist_data);
     let next = find_next_playlist_position(level, container, start);
+    let slot = next.and_then(|n| usize::try_from(n).ok());
+    if let Some(slot) = slot
+        && level.wants_hook(EventKind::InventoryMoveItem)
+    {
+        match asking::ask_swap(level, pos, slot) {
+            Answer::Swap => {}
+            Answer::Refused => {
+                // A handler may have broken the chest as well: then nothing loops.
+                if replay_otherwise && should_loop(level, pos) {
+                    replay_current_song(level, pos);
+                }
+                return;
+            }
+            Answer::Changed => return,
+        }
+    }
     let Some(j) = jukebox_mut(level, pos) else {
         return;
     };
     j.playlist_position = next;
-    match next.and_then(|n| usize::try_from(n).ok()) {
+    match slot {
         // `advancePlaylist`: the disc and the chest's slot trade places (one move each way).
         Some(slot) => {
+            let current = j.item.clone();
             let record = container.get(level, slot);
-            let current = jukebox(level, pos)
-                .map(|j| j.item.clone())
-                .unwrap_or_default();
-            container.set(level, slot, current);
-            container.set_changed(level);
-            set_the_item(level, pos, record);
+            // Until both are in place, a disc is there twice: plugins only read meanwhile.
+            level.while_moving_items(|level| {
+                container.set(level, slot, current);
+                container.set_changed(level);
+                set_the_item(level, pos, record);
+            });
         }
-        // `replayCurrentSong`.
-        None if replay_otherwise => {
-            let current = jukebox(level, pos)
-                .map(|j| j.item.clone())
-                .unwrap_or_default();
-            set_the_item(level, pos, current);
-        }
+        None if replay_otherwise => replay_current_song(level, pos),
         None => {}
     }
+}
+
+/// `replayCurrentSong`: the disc inside plays again, unless a plugin took it out or started it
+/// itself while it was asked.
+fn replay_current_song(level: &mut Level, pos: BlockPos) {
+    let Some(current) = jukebox(level, pos)
+        .filter(|j| j.song.is_none() && !j.item.is_empty())
+        .map(|j| j.item.clone())
+    else {
+        return;
+    };
+    set_the_item(level, pos, current);
 }
 
 /// `setRemoved` of a removed jukebox: listeners and clients hear it stop.

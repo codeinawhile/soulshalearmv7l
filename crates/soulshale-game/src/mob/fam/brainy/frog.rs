@@ -17,7 +17,7 @@ use super::goat::{Jumper, long_jump_specs};
 use super::{SpawnContext, nbt_int, sound_at, spec, state, state_mut};
 use crate::entity_data::DataWriter;
 use crate::mob::animal::Interaction;
-use crate::mob::brain::behavior::{self as bh, Shape, Spec, for_manhattan};
+use crate::mob::brain::behavior::{self as bh, LookFilter, Shape, Spec, for_manhattan};
 use crate::mob::brain::memory::MemoryStatus as S;
 use crate::mob::brain::{
     self, Activity, ActivitySpec, Brain, BrainSpec, MemValue, MemoryStatus, MemoryType as M,
@@ -59,10 +59,6 @@ fn fr(b: Behavior) -> Spec {
     spec(super::Behavior::Frog(b))
 }
 
-fn is_player(t: &Tick<'_, '_>, id: EntityId) -> bool {
-    t.ents.player(id).is_some()
-}
-
 fn not_breeding(t: &mut Tick<'_, '_>) -> bool {
     !brain_ref(t).has(M::BreedTarget)
 }
@@ -92,7 +88,7 @@ pub(super) fn frog_brain() -> BrainSpec {
         vec![
             (
                 0,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 30, 60),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 30, 60),
             ),
             (0, Spec::make_love(Kind::Frog, 1.0, 2)),
             (1, Spec::follow_temptation(|_| 1.25, 2.5, false)),
@@ -124,7 +120,7 @@ pub(super) fn frog_brain() -> BrainSpec {
         vec![
             (
                 0,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 30, 60),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 30, 60),
             ),
             (1, Spec::follow_temptation(|_| 1.25, 2.5, false)),
             (
@@ -161,7 +157,7 @@ pub(super) fn frog_brain() -> BrainSpec {
         vec![
             (
                 0,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 30, 60),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 30, 60),
             ),
             (
                 1,
@@ -241,7 +237,7 @@ pub(super) fn tadpole_brain() -> BrainSpec {
         vec![
             (
                 0,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 30, 60),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 30, 60),
             ),
             (1, Spec::follow_temptation(|_| 1.25, 2.5, false)),
             (
@@ -405,7 +401,9 @@ pub fn acceptable_landing(t: &Tick<'_, '_>, pos: BlockPos) -> bool {
 
 /// `Frog.spawnChildFromBreeding`: no baby; the frog becomes pregnant.
 pub fn spawn_child_from_breeding(t: &mut Tick<'_, '_>, partner: EntityId) {
-    super::finalize_child_from_breeding(t, partner);
+    if !super::finalize_child_from_breeding(t, partner) {
+        return;
+    }
     brain::brain(t).set(M::IsPregnant, MemValue::Unit);
 }
 
@@ -423,31 +421,8 @@ pub fn tadpole_flop(t: &mut Tick<'_, '_>) {
     }
 }
 
-/// The tadpole's air supply and ageing (`aiStep`).
+/// The tadpole's ageing (`aiStep`).
 pub fn tadpole_ai_step(t: &mut Tick<'_, '_>) {
-    // `WaterAnimal.handleAirSupply`.
-    if t.mob_ref().is_alive() && !t.mob_ref().fluids.in_water() {
-        t.mob().air -= 1;
-        if t.mob_ref().air <= -20 {
-            t.mob().air = 0;
-            let kind = t.env.types.drown;
-            let id = t.id;
-            crate::mob::combat::hurt(
-                t.level,
-                t.ents,
-                t.env,
-                t.cx,
-                id,
-                crate::state::damage::DamageSource::of(kind),
-                2.0,
-            );
-            if !t.exists() {
-                return;
-            }
-        }
-    } else {
-        t.mob().air = 300;
-    }
     if !t.mob_ref().age_locked {
         let age = state(t.mob_ref()).tadpole_age + 1;
         set_tadpole_age(t, age);
@@ -513,11 +488,12 @@ pub fn feed_tadpole(ix: &mut Interact<'_, '_>) -> Interaction {
 }
 
 /// Synched data: frogs baby (16), age locked (17), variant (18), tongue target (19); tadpoles
-/// from bucket (16), age locked (17).
+/// from bucket (16; Vanilla keeps it false, a tadpole always counts as from one), age locked
+/// (17).
 pub fn encode(w: &mut DataWriter<'_>, m: &MobData) {
     let s = state(m);
     if m.kind == Kind::Tadpole {
-        w.boolean(16, s.from_bucket, false);
+        w.boolean(16, false, false);
         w.boolean(17, m.age_locked, false);
         return;
     }
@@ -810,7 +786,7 @@ fn eat_entity(t: &mut Tick<'_, '_>) {
     }
     if !bh::is_alive(t, target) {
         if let Some(m) = t.ents.mob_mut(target) {
-            m.removed = true;
+            m.remove_for(crate::gameplay_actions::remove_cause::DEATH);
         }
         t.cx.discarded.push(target);
     }
@@ -847,6 +823,10 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                             soulshale_data::registry::BLOCK.id(names::block::FROGSPAWN)
                     {
                         let block = soulshale_data::block::BlockId(id).default_state();
+                        if !t.may_change_block(spawn, block) {
+                            brain::brain(t).erase(M::IsPregnant);
+                            return true;
+                        }
                         t.cx.actions
                             .push(crate::mob::WorldAction::SetBlock(spawn, block, 3));
                         crate::mob::living::post_game_event(

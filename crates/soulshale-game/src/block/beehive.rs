@@ -292,6 +292,14 @@ fn set_changed(level: &mut Level, pos: BlockPos, state: BlockState) {
     }
 }
 
+/// `storeBee` for each of the saved `bees` a growing tree puts into its nest at `pos`.
+pub fn store_bees(level: &mut Level, pos: BlockPos, bees: &[Tag]) {
+    if let Some(BlockEntity::Beehive(h)) = level.block_entity_mut(pos) {
+        let bees = bees.iter().filter_map(Tag::as_compound);
+        h.stored.extend(bees.filter_map(Occupant::load));
+    }
+}
+
 /// `BeehiveBlockEntity.serverTick`: the bees' time inside, then the working sound.
 pub fn tick(level: &mut Level, pos: BlockPos, state: BlockState) {
     let Some(BlockEntity::Beehive(h)) = level.block_entity_mut(pos) else {
@@ -394,7 +402,12 @@ fn release_occupant(
             Tag::Double(0.0),
         ])),
     );
-    let mut mob = Game::load_mob(&tag, crate::seeds::new_entity_seed(&level.seeds))?.data;
+    let mut mob = Game::load_mob(
+        &tag,
+        crate::seeds::new_entity_seed(&level.seeds),
+        &level.settings.attribute_limits,
+    )?
+    .data;
     if mob.kind != Kind::Bee {
         return None;
     }

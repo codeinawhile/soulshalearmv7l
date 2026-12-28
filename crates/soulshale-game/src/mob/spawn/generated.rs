@@ -134,7 +134,7 @@ impl StructureMobs for GeneratedMobs {
                 y_head_rot: y_rot,
             };
             let uuid = crate::seeds::new_uuid(&ctx.seeds);
-            let other = crate::mob::spawn(&mut ents, &ids, uuid, pos + offset, rot, mob);
+            let other = crate::mob::make(&mut ents, &ids, uuid, pos + offset, rot, mob);
             added.push(other);
             match relation {
                 Relation::RidesIt => ents.add_passenger(other, id, false),

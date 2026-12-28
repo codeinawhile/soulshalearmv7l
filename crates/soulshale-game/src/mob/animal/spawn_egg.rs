@@ -1,6 +1,5 @@
 //! Spawn eggs and the offspring they spawn from mobs.
 
-use super::super::fam::classic;
 use super::super::{Kind, MobData, kinds};
 use super::{held, use_item};
 use crate::hooks::codes::spawn_reason;
@@ -147,7 +146,9 @@ pub fn use_spawn_egg_on_entity(
     ) else {
         return false;
     };
-    if !ents.spawned(Some(level), id, spawn_reason::SPAWN_ITEM_USE, 0) {
+    crate::gameplay_actions::added_to_world(level, ents, id);
+    let by = ents.store.get(player).map_or(0, |e| e.uuid());
+    if !ents.spawned(Some(level), id, spawn_reason::SPAWN_ITEM_USE, by) {
         return true;
     }
     if !infinite {
@@ -168,7 +169,9 @@ pub fn use_spawn_egg_on_entity(
 
 /// [`spawn_from_item`] of a spawn egg whose type is no mob (from a dispenser, `op` unset, or
 /// into a liquid): the entity above the block's shape (with `try_move_down`), facing a random
-/// yaw, with the stack's components and `entity_data`; then `addFreshEntity`.
+/// yaw, with the stack's components and `entity_data`; then `addFreshEntity`. `by`: the UUID of
+/// the player who uses it, 0 for none.
+#[allow(clippy::too_many_arguments, reason = "Vanilla's method parameters")]
 pub fn spawn_entity_from_item(
     level: &mut Level,
     ty: EntityTypeId,
@@ -177,6 +180,7 @@ pub fn spawn_entity_from_item(
     reason: super::super::fam::SpawnReason,
     try_move_down: bool,
     op: bool,
+    by: u128,
 ) -> Option<EntityId> {
     let level_data = level.game_data_arc().cloned();
     let y_off = if try_move_down {
@@ -203,7 +207,7 @@ pub fn spawn_entity_from_item(
         yaw,
         op,
     )?;
-    level.spawned(id, reason.code(), 0).then_some(id)
+    level.spawned(id, reason.code(), by).then_some(id)
 }
 
 /// `SpawnEggItem.spawnOffspringFromSpawnEgg` on a mob of the egg's type: an `AgeableMob`'s
@@ -217,6 +221,7 @@ pub fn spawn_entity_from_item(
 pub(super) fn spawn_offspring(
     level: &Level,
     ents: &mut Entities,
+    env: &mut Env<'_>,
     player: EntityId,
     target: EntityId,
     hand: Hand,
@@ -228,13 +233,22 @@ pub(super) fn spawn_offspring(
         return false;
     };
     let kind = m.kind;
-    let seed = crate::seeds::new_entity_seed(&level.seeds);
+    let seed;
     let mut child;
     if kind.ageable() {
-        if kind == Kind::WanderingTrader {
+        // No offspring at all, or one that cannot be a baby (`canBeABaby`).
+        if matches!(
+            kind,
+            Kind::WanderingTrader
+                | Kind::Parrot
+                | Kind::Frog
+                | Kind::CamelHusk
+                | Kind::ZombieNautilus
+        ) {
             return false;
         }
         if kind == Kind::Villager {
+            seed = crate::seeds::new_entity_seed(&level.seeds);
             child = super::super::fam::village::villager::egg_offspring(
                 level,
                 ents.mob_mut(target).expect("checked above"),
@@ -242,38 +256,16 @@ pub(super) fn spawn_offspring(
                 seed,
             );
         } else {
-            let child_kind = if kind.family() == super::super::Family::Classic {
-                kind
-            } else {
-                super::super::fam::offspring_kind(m, m)
+            let Some(made) = super::offspring(level, ents, env, target, target) else {
+                return false;
             };
-            child = MobData::new(child_kind, seed);
-            child.variant = m.variant;
-            if let Some(c) = classic::try_sheep_mut(&mut child) {
-                c.color = classic::sheep(m).color;
-            }
-            // `getBreedOffspring(level, this)` draws from the parent's own random.
-            let parent = m.clone();
-            let mut random = parent.random.clone();
-            if kind.family() == super::super::Family::Classic {
-                random.next_boolean();
-            } else {
-                super::super::fam::breed_offspring(
-                    level.game_data(),
-                    &parent,
-                    &parent,
-                    &mut child,
-                    &mut random,
-                );
-            }
-            if let Some(m) = ents.mob_mut(target) {
-                m.random = random;
-            }
+            (child, seed) = made;
         }
         child.age = crate::mob::age_lock::baby_start_age(child.kind);
     } else if super::super::fam::undead::zombies::is_zombie(kind)
         || matches!(kind, Kind::Piglin | Kind::Zoglin)
     {
+        seed = crate::seeds::new_entity_seed(&level.seeds);
         child = MobData::new(kind, seed);
     } else {
         return false;
@@ -310,7 +302,7 @@ pub(super) fn spawn_offspring(
         y_head_rot: super::super::constructor_y_rot(seed),
         ..Rotation::default()
     };
-    let id = super::super::spawn(ents, level.network_ids(), uuid, pos, rot, child);
+    let id = super::super::spawn(level, ents, level.network_ids(), uuid, pos, rot, child);
     // `offspring.applyComponentsFromItemStack(spawnEggStack)`.
     super::super::item_components::apply_components(ents, id, &stack);
     let parent = ents.store.get(target).map_or(0, |e| e.uuid());
@@ -377,9 +369,11 @@ pub fn use_spawn_egg_on(
     };
     let uuid = crate::seeds::new_uuid(env.seeds);
     m.y_body_rot = yaw;
-    let id = super::super::spawn(ents, network_ids, uuid, p, rot, m);
+    let id = super::super::spawn(level, ents, network_ids, uuid, p, rot, m);
     super::super::item_components::apply_spawn_item(env.data, ents, id, stack);
-    if !ents.spawned(Some(level), id, spawn_reason::SPAWN_ITEM_USE, 0) {
+    crate::gameplay_actions::added_to_world(level, ents, id);
+    let by = ents.store.get(player).map_or(0, |e| e.uuid());
+    if !ents.spawned(Some(level), id, spawn_reason::SPAWN_ITEM_USE, by) {
         return true;
     }
     play_ambient_sound(ents, env, id);
@@ -404,7 +398,9 @@ pub fn use_spawn_egg_on(
 /// from an item without a block click (spawn eggs from dispensers and on liquids, mob
 /// buckets): the mob above the block's shape (with `try_move_down`), facing a random yaw,
 /// `finalizeSpawn`, the item's components and `entity_data`, for buckets
-/// `loadFromBucketTag` and `setFromBucket`; then `addFreshEntity` and its ambient sound.
+/// `loadFromBucketTag` and `setFromBucket`; then `addFreshEntity` and its ambient sound. `by`: the
+/// UUID of the player who uses a spawn egg, 0 for none.
+#[allow(clippy::too_many_arguments, reason = "Vanilla's method parameters")]
 pub fn spawn_from_item(
     level: &mut Level,
     kind: Kind,
@@ -413,6 +409,7 @@ pub fn spawn_from_item(
     reason: super::super::fam::SpawnReason,
     try_move_down: bool,
     moved_up: bool,
+    by: u128,
 ) -> Option<EntityId> {
     let level_data = level.game_data_arc().cloned();
     let seed = crate::seeds::new_entity_seed(&level.seeds);
@@ -450,13 +447,19 @@ pub fn spawn_from_item(
     };
     let seeds = level.seeds.clone();
     let uuid = crate::seeds::new_uuid(&seeds);
-    let (ents, network_ids, _) = level.entity_parts();
-    let id = super::super::spawn(ents, network_ids, uuid, p, rot, m);
-    super::super::item_components::apply_spawn_item(level_data.as_deref(), ents, id, stack);
+    let network_ids = std::sync::Arc::clone(level.network_ids_arc());
+    let id = super::super::make(&mut level.entities, &network_ids, uuid, p, rot, m);
+    level.added(id);
+    super::super::item_components::apply_spawn_item(
+        level_data.as_deref(),
+        &mut level.entities,
+        id,
+        stack,
+    );
     if reason == super::super::fam::SpawnReason::Bucket {
-        super::super::fam::load_bucket_flags(ents, id, stack);
+        super::super::fam::load_bucket_flags(&mut level.entities, id, stack);
     }
-    if !level.spawned(id, reason.code(), 0) {
+    if !level.spawned(id, reason.code(), by) {
         return None;
     }
     // `mob.playAmbientSound()`: `makeSound` draws the volume and pitch before `playSound`

@@ -57,7 +57,7 @@ fn player_spawn_ranges(level: &Level, nearby: &mut NearbyPlayers, input: &SpawnI
         return;
     }
     for &(id, _) in input.players {
-        let fired = fire(ents, action::PLAYER_NATURAL_SPAWN, id, |a| {
+        let fired = fire(level, ents, action::PLAYER_NATURAL_SPAWN, id, |a| {
             a.value(i64::from(RADIUS))
         });
         let radius = match fired {
@@ -393,7 +393,7 @@ pub fn tick_tiled(
     let nearby = &spawner.nearby;
     let reach = &spawner.reach;
     let world_potential = &spawner.potential;
-    let (seed, time) = (shared.seed(), shared.game_time());
+    let (key, time) = (shared.tile_key(), shared.game_time());
     let caps = &state.local;
     let categories = &categories;
     let timed = shared.timings.is_some();
@@ -401,7 +401,7 @@ pub fn tick_tiled(
         Phase::Spawning,
         jobs,
         |tile, (mut spawning, mut own, left)| {
-            let mut random = LegacyRandom::new(tile_seed(seed, time, tile, Phase::Spawning));
+            let mut random = LegacyRandom::new(tile_seed(key, time, tile, Phase::Spawning));
             // `collectSpawningChunks` of the tile, shuffled with its random.
             sort_chunks(&mut spawning);
             shuffle(&mut spawning, &mut random);
@@ -410,7 +410,7 @@ pub fn tick_tiled(
             let mut round = TileRound {
                 level: shared,
                 random,
-                seeds: LegacyRandom::new(tile_seed(seed, time, tile, Phase::SpawnSeeds)),
+                seeds: LegacyRandom::new(tile_seed(key, time, tile, Phase::SpawnSeeds)),
                 structures: &mut own.structures,
                 close: &mut own.close,
                 world_potential,

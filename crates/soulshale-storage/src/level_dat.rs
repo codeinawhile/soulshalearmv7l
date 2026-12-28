@@ -24,6 +24,8 @@ const SOULSHALE: &str = "soulshale";
 const LEGACY: &str = "vanillite";
 /// `Data.soulshale.generators`: the generator choice of each dimension, by dimension key.
 const GENERATORS: &str = "generators";
+/// `Data.soulshale.uuid-in-file`: plugins know the world by the UUID in its own file.
+const UUID_IN_FILE: &str = "uuid-in-file";
 
 /// The generator a dimension was created with (`Data.soulshale.generators.<dimension>`): it
 /// wins over the configuration on later starts.
@@ -35,6 +37,10 @@ pub struct GeneratorRecord {
     pub generator: String,
     /// `engine`: how the built-in noise generator computes (`exact`).
     pub engine: String,
+    /// `replaced`: what made chunks of the world before `generator` did: the generator a plugin
+    /// took it over from (`server` for the server's own), or `unknown` for a world from before the
+    /// choice was stored. Empty when nothing else did, or the server's owner switched it.
+    pub replaced: String,
 }
 
 /// The world spawn (`LevelData.RespawnData`).
@@ -196,6 +202,7 @@ impl LevelData {
         Some(GeneratorRecord {
             generator: text("generator").to_owned(),
             engine: text("engine").to_owned(),
+            replaced: text("replaced").to_owned(),
         })
     }
 
@@ -216,9 +223,84 @@ impl LevelData {
         };
         entry.insert("generator", record.generator.as_str());
         entry.insert("engine", record.engine.as_str());
+        if record.replaced.is_empty() {
+            entry.remove("replaced");
+        } else {
+            entry.insert("replaced", record.replaced.as_str());
+        }
         generators.insert(dimension, entry);
         own.insert(GENERATORS, generators);
         self.other.insert(SOULSHALE, own);
+    }
+
+    /// Gives what the `level.dat` of `world_dir` and its previous version say about the dimension
+    /// `from`, its generator choice and the spawn, to `to`. A damaged file stays as it is.
+    pub fn rename_dimension(world_dir: &Path, from: &str, to: &str) -> io::Result<()> {
+        for name in ["level.dat", "level.dat_old"] {
+            let path = world_dir.join(name);
+            let mut root = match files::read_gzip_nbt(&path) {
+                Ok(Some(root)) => root,
+                Ok(None) => continue,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::InvalidData
+                            | io::ErrorKind::InvalidInput
+                            | io::ErrorKind::UnexpectedEof
+                    ) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let Some(Tag::Compound(data)) = root.get_mut("Data") else {
+                continue;
+            };
+            let mut changed = false;
+            if let Some(Tag::Compound(own)) = data.get_mut(SOULSHALE)
+                && let Some(Tag::Compound(generators)) = own.get_mut(GENERATORS)
+                && let Some(record) = generators.remove(from)
+            {
+                generators.insert(to, record);
+                changed = true;
+            }
+            if let Some(Tag::Compound(spawn)) = data.get_mut("spawn")
+                && spawn.get("dimension").and_then(Tag::as_str) == Some(from)
+            {
+                spawn.insert("dimension", to);
+                changed = true;
+            }
+            if changed {
+                files::write_gzip_nbt(&path, &root, false)?;
+                files::sync_parent(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the file with the world's UUID had the one plugins know it by when Soulshale last
+    /// loaded it: a world without that file now lost it since. Never set by versions before it.
+    pub fn uuid_in_file(&self) -> bool {
+        matches!(self.other.get(SOULSHALE), Some(Tag::Compound(own))
+            if own.get(UUID_IN_FILE).and_then(Tag::as_bool) == Some(true))
+    }
+
+    /// Sets [`LevelData::uuid_in_file`]; whether that changed it.
+    pub fn set_uuid_in_file(&mut self, in_file: bool) -> bool {
+        if self.uuid_in_file() == in_file {
+            return false;
+        }
+        let mut own = match self.other.remove(SOULSHALE) {
+            Some(Tag::Compound(own)) => own,
+            _ => Compound::new(),
+        };
+        if in_file {
+            own.insert(UUID_IN_FILE, true);
+        } else {
+            own.remove(UUID_IN_FILE);
+        }
+        self.other.insert(SOULSHALE, own);
+        true
     }
 
     /// Whether Soulshale was the last to save it: other servers drop `Data.soulshale`.
@@ -513,6 +595,7 @@ mod tests {
         let terra = GeneratorRecord {
             generator: "plugin:terra:overworld".to_owned(),
             engine: "exact".to_owned(),
+            replaced: "bukkit:Terra".to_owned(),
         };
         level.set_generator("minecraft:overworld", &terra);
         let again = LevelData::from_nbt(level.to_nbt());

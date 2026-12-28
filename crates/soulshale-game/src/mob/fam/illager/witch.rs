@@ -267,6 +267,7 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
     let owner_uuid = t.core().uuid();
     let owner = t.id;
     let potion = t.ents.spawn_special(
+        Some(t.level),
         new,
         crate::mob::boss::special::SpecialData::ThrownPotion(Box::new(
             crate::effect::thrown::ThrownPotion {

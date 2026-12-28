@@ -34,6 +34,8 @@ pub struct Rewards {
     pub recipes: Vec<String>,
     /// The function id.
     pub function: Option<String>,
+    /// A sandboxed plugin added the advancement: the function runs with that plugin's limits.
+    pub sandboxed: bool,
 }
 
 /// A named criterion.
@@ -79,6 +81,10 @@ pub struct Advancements {
     /// The listeners of a player without progress, made at the first load: players whose
     /// listeners of a trigger are these share them instead of holding a copy each.
     pub(crate) fresh_listeners: std::sync::OnceLock<Vec<progress::Listeners>>,
+    /// The `inventory_changed` criteria by the item they ask for, made at the first such event.
+    pub(crate) inventory_criteria: std::sync::OnceLock<progress::InventoryCriteria>,
+    /// The `recipe_unlocked` criteria by their recipe, made at the first such event.
+    pub(crate) recipe_criteria: std::sync::OnceLock<progress::RecipeCriteria>,
 }
 pub(crate) mod award;
 pub(crate) mod progress;

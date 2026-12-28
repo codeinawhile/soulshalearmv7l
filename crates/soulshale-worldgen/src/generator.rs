@@ -32,8 +32,9 @@ use crate::biome::{BiomeManager, BiomeRegistry, BiomeSource};
 use crate::blocks::BlockSet;
 use crate::carver::{CarverId, CarverPlans, CarverRegistry, CarvingMask, carve_chunk};
 use crate::density::{ContextSampler, CornerCache, DensityCompiler, FnId, Program, SamplerContext};
-use crate::feature::FeatureSet;
+use crate::feature::{FeatureEnv, FeatureSet};
 use crate::material::{ColumnTerrain, MaterialSystem, fluid_mark_bit};
+use crate::parts::SharedParts;
 use crate::proto::{ProtoChunk, WgHeightmap};
 use crate::random::WorldgenRandom;
 use crate::random_state::RandomState;
@@ -52,11 +53,16 @@ mod flat;
 mod memo;
 mod neighbours;
 pub mod regions;
+mod retrogen;
+mod scratch;
+#[cfg(test)]
+mod shared_cache_tests;
 pub use column::NoiseColumn;
 pub use flat::FlatSettings;
 use flat::FlatTerrain;
 pub use memo::{TerrainMemo, memo_key};
 pub use neighbours::NeighbourBiomes;
+use scratch::TerrainScratch;
 
 /// A generation step of Vanilla's chunk pyramid that this crate implements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -178,8 +184,8 @@ pub struct TerrainGenerator {
     surface_levels: Arc<SurfaceLevelCache>,
     fluid_picker: GlobalFluidPicker,
     material: MaterialSystem,
-    biomes: BiomeRegistry,
-    biome_source: BiomeSource,
+    biomes: Arc<BiomeRegistry>,
+    biome_source: Arc<BiomeSource>,
     biome_manager: BiomeManager,
     carvers: CarverRegistry,
     /// The carvers' ellipsoids per source chunk, shared by the chunks they carve.
@@ -205,6 +211,8 @@ pub struct TerrainGenerator {
     uncarvable: BlockSet,
     /// The blocks world blending reads.
     blend_blocks: crate::blending::BlendBlocks,
+    /// `BiomeTags.GENERATED_IN_BELOW_ZERO_RETROGEN`.
+    below_zero_biomes: Vec<BiomeId>,
     /// The blending data of the old chunks around the chunks generated.
     old_chunks: crate::blending::OldChunkCache,
     features: FeatureSet,
@@ -221,6 +229,8 @@ pub struct TerrainGenerator {
     custom_biomes: OnceLock<Arc<dyn soulshale_chunk::slots::CustomBiomes>>,
     /// Ends its ring searches when the world stops.
     search_control: Arc<SearchControl>,
+    /// The features plugins had planned ([`crate::slot::FeaturePlanner`]).
+    planned: crate::slot::ParsedFeatures,
     /// The layers of a flat generator (`FlatLevelSource`); `None` for the noise generator.
     flat: Option<FlatTerrain>,
 }
@@ -234,23 +244,23 @@ impl TerrainGenerator {
         seed: i64,
     ) -> Result<Self, Error> {
         let templates = Arc::new(StructureTemplateManager::new(packs));
-        Self::with_templates(packs, dimension, seed, templates)
+        Self::with_parts(packs, dimension, seed, &SharedParts::new(templates))
     }
 
-    /// [`Self::new`] reading structure templates through `templates`: the server's one cache
-    /// (Vanilla's `StructureTemplateManager`, which also sees the world's `generated`
-    /// templates) instead of an own one over the packs.
-    pub fn with_templates(
+    /// [`Self::new`] with the parts it has in common with the server's other generators, and the
+    /// server's one template cache (Vanilla's `StructureTemplateManager`, which also sees the
+    /// world's `generated` templates) instead of an own one over the packs.
+    pub fn with_parts(
         packs: &LoadedPacks,
         dimension: DimensionSpec<'_>,
         seed: i64,
-        templates: Arc<StructureTemplateManager>,
+        parts: &SharedParts,
     ) -> Result<Self, Error> {
         let settings = NoiseGeneratorSettings::load(packs, dimension.noise_settings)?;
-        Self::build(packs, dimension, settings, seed, templates, None)
+        Self::build(packs, dimension, settings, seed, parts, None)
     }
 
-    /// [`Self::with_templates`] for already parsed `settings` (e.g. inline noise settings of a
+    /// [`Self::with_parts`] for already parsed `settings` (e.g. inline noise settings of a
     /// data pack dimension, [`NoiseGeneratorSettings::from_holder`]); `dimension.noise_settings`
     /// is not read.
     pub fn with_settings(
@@ -258,21 +268,21 @@ impl TerrainGenerator {
         dimension: DimensionSpec<'_>,
         settings: NoiseGeneratorSettings,
         seed: i64,
-        templates: Arc<StructureTemplateManager>,
+        parts: &SharedParts,
     ) -> Result<Self, Error> {
-        Self::build(packs, dimension, settings, seed, templates, None)
+        Self::build(packs, dimension, settings, seed, parts, None)
     }
 
-    /// A flat generator (`FlatLevelSource`) of `flat` for a level of that height, reading
-    /// structure templates through `templates`.
-    pub fn flat_with_templates(
+    /// A flat generator (`FlatLevelSource`) of `flat` for a level of that height, with the parts it
+    /// has in common with the server's other generators.
+    pub fn flat_with_parts(
         packs: &LoadedPacks,
         flat: &FlatSettings,
         min_y: i32,
         height: i32,
         has_sky_light: bool,
         seed: i64,
-        templates: Arc<StructureTemplateManager>,
+        parts: &SharedParts,
     ) -> Result<Self, Error> {
         // What `FlatLevelSource` reports instead of noise settings: sea level -63, min Y 0,
         // generation depth 384, origin chunk 0, 0, no mobs at generation. The rest (no noise,
@@ -314,7 +324,7 @@ impl TerrainGenerator {
             height,
             has_sky_light,
         };
-        Self::build(packs, dimension, settings, seed, templates, Some(flat))
+        Self::build(packs, dimension, settings, seed, parts, Some(flat))
     }
 
     fn build(
@@ -322,12 +332,13 @@ impl TerrainGenerator {
         dimension: DimensionSpec<'_>,
         settings: NoiseGeneratorSettings,
         seed: i64,
-        templates: Arc<StructureTemplateManager>,
+        parts: &SharedParts,
         flat: Option<&FlatSettings>,
     ) -> Result<Self, Error> {
         let random_state = RandomState::new(packs, seed, settings.legacy_random_source)?;
-        let biomes = BiomeRegistry::load(packs)?;
-        let biome_source = BiomeSource::from_json(dimension.biome_source, packs, &biomes)?;
+        let biomes = parts.biomes(packs)?;
+        let biome_source = parts.source(dimension.biome_source, packs, &biomes)?;
+        let possible_biomes = biome_source.possible_biomes();
         let carvers = CarverRegistry::load(packs)?;
         let biome_carvers = biomes
             .all()
@@ -385,7 +396,7 @@ impl TerrainGenerator {
                 })
                 .collect(),
         });
-        let flat_features = match (flat, &biome_source) {
+        let flat_features = match (flat, &*biome_source) {
             (Some(flat), BiomeSource::Fixed(biome)) => Some(crate::feature::FlatFeatures {
                 biome: *biome,
                 lakes: flat.lakes,
@@ -404,28 +415,21 @@ impl TerrainGenerator {
             }),
             _ => None,
         };
-        let features = FeatureSet::load_with(
-            packs,
-            &biomes,
-            &random_state,
-            &biome_source.possible_biomes(),
+        let parsed = parts.features(packs, &biomes, flat_features.as_ref())?;
+        let env = FeatureEnv::new(
+            Arc::clone(&parsed),
             WorldGenerationContext::for_settings(&settings, dimension.min_y, dimension.height),
-            &templates,
-            flat_features.as_ref(),
-        )?;
+            random_state.seed(),
+        );
+        let features = FeatureSet::new(env, &possible_biomes)?;
 
-        let mut structures = StructureRegistry::load(
-            packs,
-            &biomes,
-            &features,
-            &biome_source.possible_biomes(),
-            &templates,
-        )?;
+        let parsed = parts.structures(packs, &biomes, &parsed)?;
+        let mut structures = StructureRegistry::new(parsed, &possible_biomes);
         if let Some(names) = flat.and_then(|f| f.structure_overrides.as_ref()) {
             structures.restrict_possible_sets(
                 names,
                 packs.tags(names::registry::WORLDGEN_STRUCTURE_SET),
-                &biome_source.possible_biomes(),
+                &possible_biomes,
             );
         }
 
@@ -446,7 +450,6 @@ impl TerrainGenerator {
             surface_levels: Arc::default(),
             material,
             biome_manager: BiomeManager::for_world_seed(seed),
-            biomes,
             biome_source,
             carvers,
             carver_plans: CarverPlans::default(),
@@ -469,15 +472,18 @@ impl TerrainGenerator {
             carver_climates: ClimateCache::new(),
             uncarvable: BlockSet::from_tag(packs, soulshale_data::tags::block::UNCARVABLE.name()),
             blend_blocks: crate::blending::BlendBlocks::new(packs),
+            below_zero_biomes: retrogen::below_zero_biomes(packs, &biomes),
+            biomes,
             old_chunks: crate::blending::OldChunkCache::default(),
             features,
             structures,
-            templates,
+            templates: Arc::clone(parts.templates()),
             dirt: block(names::block::DIRT)?,
             spawn_target,
             origin: OnceLock::new(),
             custom_biomes: OnceLock::new(),
             search_control: Arc::default(),
+            planned: crate::slot::ParsedFeatures::default(),
             random_state,
             flat: flat_terrain,
         })
@@ -497,13 +503,16 @@ impl TerrainGenerator {
     /// `getOrigin(randomState)`: the chunk `NoiseSpawnFinder` picks for the settings'
     /// `spawn_target`, or chunk 0, 0 without one.
     pub fn origin(&self) -> ChunkPos {
-        *self.origin.get_or_init(|| {
-            if self.spawn_target.is_empty() {
-                ChunkPos::new(0, 0)
-            } else {
-                find_spawn_chunk(&self.program, &self.spawn_target)
-            }
-        })
+        if let Some(&origin) = self.origin.get() {
+            return origin;
+        }
+        // Not in the initialisation: others would wait for this thread's search.
+        let origin = if self.spawn_target.is_empty() {
+            ChunkPos::new(0, 0)
+        } else {
+            find_spawn_chunk(&self.program, &self.spawn_target)
+        };
+        *self.origin.get_or_init(|| origin)
     }
 
     /// The world seed.
@@ -543,6 +552,11 @@ impl TerrainGenerator {
         &self.templates
     }
 
+    /// The dense blocks of its chunks between the terrain stage and full.
+    pub fn dense_pool(&self) -> &Arc<DensePool> {
+        &self.dense_pool
+    }
+
     /// Lets at most `limit` chunks be dense at once ([`DENSE_CHUNKS`]; a lower
     /// `SOULSHALE_DENSE_CHUNKS` stays). Before the first chunk generates.
     pub fn limit_dense_chunks(&mut self, limit: usize) {
@@ -558,6 +572,16 @@ impl TerrainGenerator {
     pub fn shrink_caches(&mut self, shift: u32) {
         self.surface_levels = Arc::new(SurfaceLevelCache::with_shift(shift));
         self.carver_climates = ClimateCache::with_shift(shift);
+    }
+
+    /// Whether the dimension has sky light.
+    pub(crate) fn has_sky_light(&self) -> bool {
+        self.has_sky_light
+    }
+
+    /// The features plugins had planned.
+    pub(crate) fn planned_features(&self) -> &crate::slot::ParsedFeatures {
+        &self.planned
     }
 
     /// The parsed features and their global order.
@@ -663,11 +687,7 @@ impl TerrainGenerator {
         let seed = state.level_seed();
         for &set_id in state.possible_structure_sets() {
             let set = self.structures.set(set_id);
-            if set
-                .structures
-                .iter()
-                .any(|(id, _)| chunk.start_for_structure(*id).is_some())
-            {
+            if set.structures.iter().any(|(id, _)| chunk.has_start(*id)) {
                 continue;
             }
             if !set.placement.is_structure_chunk(&state, pos.x, pos.z) {
@@ -977,6 +997,11 @@ impl TerrainGenerator {
     /// context is reused across the batch; it is reset per chunk, as Vanilla creates a fresh
     /// `NoiseChunk` per chunk.
     pub fn generate_terrain(&self, batch: &mut [TerrainJob]) {
+        self.generate_terrain_in(&self.dense_pool, batch);
+    }
+
+    /// [`Self::generate_terrain`] with the dense blocks in `pool` instead of the generator's own.
+    pub fn generate_terrain_in(&self, pool: &Arc<DensePool>, batch: &mut [TerrainJob]) {
         if let Some(flat) = &self.flat {
             for job in batch {
                 self.upscale_biomes(&mut job.chunk, &job.neighbours);
@@ -985,7 +1010,7 @@ impl TerrainGenerator {
             return;
         }
         let mut scratch = self.terrain_scratch.take_or(TerrainScratch::default);
-        scratch.ctx.share_corners(Some(Arc::clone(&self.corners)));
+        scratch.ctx.share_corners(self.corners_for(batch));
         for job in batch {
             let check = (self.verify_every > 0
                 && self
@@ -996,7 +1021,8 @@ impl TerrainGenerator {
             scratch.ctx.reset();
             self.bind_beardifier(&mut scratch.ctx, job.chunk.pos(), &job.structures);
             scratch.bind_blender(job.blender.clone());
-            self.build_terrain(&mut job.chunk, &job.neighbours, &mut scratch, None, None);
+            let parts = (None, None);
+            self.build_terrain(&mut job.chunk, &job.neighbours, &mut scratch, parts, pool);
             if let Some(alone) = check {
                 self.verify_terrain(job, alone);
             }
@@ -1012,6 +1038,18 @@ impl TerrainGenerator {
     /// their own steps between the built-in ones.
     pub fn generate_terrain_steps(
         &self,
+        batch: &mut [TerrainJob],
+        steps: TerrainSteps,
+        hook: TerrainHook<'_>,
+    ) {
+        self.generate_terrain_steps_in(&self.dense_pool, batch, steps, hook);
+    }
+
+    /// [`Self::generate_terrain_steps`] with the dense blocks in `pool`, as
+    /// [`Self::generate_terrain_in`].
+    pub fn generate_terrain_steps_in(
+        &self,
+        pool: &Arc<DensePool>,
         batch: &mut [TerrainJob],
         steps: TerrainSteps,
         hook: TerrainHook<'_>,
@@ -1034,7 +1072,7 @@ impl TerrainGenerator {
             return;
         }
         let mut scratch = self.terrain_scratch.take_or(TerrainScratch::default);
-        scratch.ctx.share_corners(Some(Arc::clone(&self.corners)));
+        scratch.ctx.share_corners(self.corners_for(batch));
         for job in batch {
             scratch.ctx.reset();
             self.bind_beardifier(&mut scratch.ctx, job.chunk.pos(), &job.structures);
@@ -1043,8 +1081,8 @@ impl TerrainGenerator {
                 &mut job.chunk,
                 &job.neighbours,
                 &mut scratch,
-                None,
-                Some((steps, &mut *hook)),
+                (None, Some((steps, &mut *hook))),
+                pool,
             );
         }
         scratch.ctx.share_corners(None);
@@ -1060,7 +1098,8 @@ impl TerrainGenerator {
         let mut scratch = TerrainScratch::default();
         self.bind_beardifier(&mut scratch.ctx, alone.pos(), &job.structures);
         scratch.bind_blender(job.blender.clone());
-        self.build_terrain(&mut alone, &job.neighbours, &mut scratch, None, None);
+        let (parts, pool) = ((None, None), &self.dense_pool);
+        self.build_terrain(&mut alone, &job.neighbours, &mut scratch, parts, pool);
         let pos = alone.pos();
         let (x0, z0) = (pos.x << 4, pos.z << 4);
         let mut differ = 0_u32;
@@ -1115,21 +1154,25 @@ impl TerrainGenerator {
             &mut job.chunk,
             &job.neighbours,
             &mut scratch,
-            Some(&mut observe),
-            None,
+            (Some(&mut observe), None),
+            &self.dense_pool,
         );
     }
 
     /// `buildTerrain` for one chunk with a fresh caching context (`scratch.ctx`, reset);
     /// `observe` sees the chunk after each step. The blocks are built in the chunk's dense
-    /// buffer. With `hook`, only its steps run and it may change the chunk after each step.
+    /// buffer, then in `pool`. With `hook`, only its steps run and it may change the chunk after
+    /// each step.
     fn build_terrain(
         &self,
         chunk: &mut ProtoChunk,
         neighbours: &NeighbourBiomes,
         scratch: &mut TerrainScratch,
-        mut observe: Option<Observer<'_>>,
-        mut hook: Option<(TerrainSteps, TerrainHook<'_>)>,
+        (mut observe, mut hook): (
+            Option<Observer<'_>>,
+            Option<(TerrainSteps, TerrainHook<'_>)>,
+        ),
+        pool: &Arc<DensePool>,
     ) {
         let steps = hook.as_ref().map_or(TerrainSteps::ALL, |(steps, _)| *steps);
         // `upscale_biomes`, keeping the chunk's zoom for its biomes per block.
@@ -1157,7 +1200,7 @@ impl TerrainGenerator {
         };
         // `NoiseSettings.clampToHeightAccessor`.
         let min_y = self.settings.min_y.max(chunk.min_y());
-        let height = (self.settings.min_y + self.settings.height).min(chunk.max_y() + 1) - min_y;
+        let height = (self.settings.min_y + self.settings.height).min(chunk.terrain_top()) - min_y;
         if height <= 0 {
             return;
         }
@@ -1251,7 +1294,7 @@ impl TerrainGenerator {
         chunk.finish_terrain();
         observe(TerrainStep::Carvers, chunk, dense);
         // The blocks stay dense until the chunk is full, if the pool has room.
-        chunk.end_terrain(dense, &self.dense_pool);
+        chunk.end_terrain(dense, pool);
     }
 
     /// `doFill`: the final density over the chunk volume, turned into blocks by the aquifer.
@@ -1443,50 +1486,5 @@ impl TerrainGenerator {
             mask.retain(|x, y, z| filter.test(x, y, z));
         }
         (!mask.is_empty()).then_some(mask)
-    }
-}
-
-/// The reused buffers of one terrain job.
-#[derive(Debug)]
-struct TerrainScratch {
-    /// The caching sampler context, reset per chunk (Vanilla's fresh `NoiseChunk`).
-    ctx: SamplerContext,
-    /// The context the density bounds are computed in.
-    bounds: SamplerContext,
-    /// The dense block buffer of the chunk being built ([`ProtoChunk::begin_dense`]).
-    dense: Vec<u16>,
-    /// The final density of the chunk volume.
-    density: Vec<f32>,
-    /// The states of one column.
-    states: Vec<BlockState>,
-    /// The blender bound to `ctx`.
-    blender: Option<Arc<crate::blending::Blender>>,
-    /// The biome zoom of the chunk being built.
-    zoom: soulshale_chunk::biome_zoom::ChunkBiomeZoom,
-}
-
-impl TerrainScratch {
-    /// Binds the chunk's blender (`None`: Vanilla's empty one).
-    fn bind_blender(&mut self, blender: Option<Arc<crate::blending::Blender>>) {
-        self.ctx.set_blender(
-            blender
-                .clone()
-                .map(|b| b as Arc<dyn crate::density::BlendSampler>),
-        );
-        self.blender = blender;
-    }
-}
-
-impl Default for TerrainScratch {
-    fn default() -> Self {
-        Self {
-            ctx: SamplerContext::new(true),
-            bounds: SamplerContext::new(true),
-            dense: Vec::new(),
-            density: Vec::new(),
-            states: Vec::new(),
-            blender: None,
-            zoom: soulshale_chunk::biome_zoom::ChunkBiomeZoom::default(),
-        }
     }
 }

@@ -657,6 +657,7 @@ fn hit_by_bullet(h: &mut Hurt<'_, '_>) {
     st_mut(&mut baby).color = color;
     let uuid = crate::seeds::new_uuid(&h.level.seeds);
     let id = super::super::super::spawn(
+        Some(h.level),
         h.ents,
         h.level.network_ids(),
         uuid,

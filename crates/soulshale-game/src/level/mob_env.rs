@@ -46,7 +46,7 @@ pub fn with_mob_env<R>(
     let r = {
         let level_ref: &Level = level;
         let blocks = Blocks(level_ref);
-        let raining = |_| false;
+        let raining = |pos| level_ref.is_raining_at(pos);
         let mut no_gateway = |_| false;
         let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
         let hooks = level_ref.hooks().cloned();
@@ -81,11 +81,11 @@ pub fn with_mob_env<R>(
                 entities: None,
                 player: None,
                 attributes: None,
-                held: None,
             },
             display_name: &names,
             entity_team: &|_| None,
             ahead: &[],
+            packet_at: None,
             lend: None,
         };
         f(level_ref, &mut ents, &mut env, &mut cx)
@@ -129,7 +129,7 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
             } => {
                 let item = crate::item::item_id(&stack);
                 let network_id = level.network_ids().next();
-                let id = level.entities.spawn_item(
+                let id = level.entities.make_item(
                     network_id,
                     uuid,
                     pos,
@@ -137,6 +137,7 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
                     y_rot,
                     crate::state::item_entity::ItemData::new(stack, pickup_delay, None, random),
                 );
+                level.added(id);
                 if let Some(dropper) = dropper
                     && let Some(hooks) = level
                         .entities
@@ -192,6 +193,12 @@ impl Level {
         self.with_lent_entities(|level, ents| ents.remove_by_plugin_in(Some(level), id))
     }
 
+    /// Announces the entity `id`, just made in this level (`Entities::make_item`, …), as added to
+    /// the world.
+    pub fn added(&self, id: soulshale_world::entity::EntityId) {
+        crate::gameplay_actions::added_to_world(self, &self.entities, id);
+    }
+
     /// [`Entities::despawn`](crate::state::Entities::despawn) of this level.
     pub fn despawn(&mut self, id: soulshale_world::entity::EntityId) {
         self.despawn_for(id, crate::gameplay_actions::remove_cause::DISCARD);
@@ -199,8 +206,11 @@ impl Level {
 
     /// [`Entities::despawn_for`](crate::state::Entities::despawn_for) of this level.
     pub fn despawn_for(&mut self, id: soulshale_world::entity::EntityId, cause: u32) {
-        if self.entities.riding_is_empty() {
-            self.entities.despawn_for(id, cause);
+        if self.entities.riding_is_empty()
+            && self.entities.removal_hooks(id).is_none()
+            && !self.entities.has_effects(id)
+        {
+            self.entities.despawn_in(None, id, cause);
         } else {
             self.with_lent_entities(|level, ents| ents.despawn_in(Some(level), id, cause));
         }
@@ -216,7 +226,7 @@ impl Level {
     }
 
     /// Runs `f` on the entities lent out next to the level, then posts the dismounts it left.
-    pub(crate) fn with_lent_entities<R>(
+    pub fn with_lent_entities<R>(
         &mut self,
         f: impl FnOnce(&Level, &mut crate::state::Entities) -> R,
     ) -> R {

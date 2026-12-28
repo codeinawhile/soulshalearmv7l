@@ -336,15 +336,9 @@ impl LevelState {
             block_facts,
             spawn_reader: SpawnReader(Arc::clone(&level_data)),
             level_data,
-            maps: {
-                let dir = data.dir().to_owned();
-                Arc::new(soulshale_game::map::Maps::new(Box::new(move |id| {
-                    soulshale_storage::saved_data::read_saved_data(&dir, id).unwrap_or_else(|e| {
-                        log::error!("Cannot read {id}: {e}");
-                        None
-                    })
-                })))
-            },
+            maps: Arc::new(soulshale_game::map::Maps::new(Box::new(
+                crate::map_files::WorldMaps::new(data.dir()),
+            ))),
             data,
             loaded,
             auto_save: AtomicBool::new(true),
@@ -375,8 +369,7 @@ impl LevelState {
         self.separate.is_some()
     }
 
-    /// Paper or Spigot plugins run on this server: what they expect of Paper applies where it
-    /// differs from Vanilla.
+    /// Paper or Spigot plugins ran when this server started.
     pub fn java_plugins(&self) -> bool {
         self.java_plugins
     }
@@ -519,6 +512,22 @@ impl LevelState {
     /// Queues the writes of `level.dat`, the main world's clocks, rules and weather and of
     /// every registered world-wide saved data (Vanilla saves these also with `/save-off`).
     pub fn save(&self) {
+        self.save_main_values();
+        for (id, data) in self.maps.take_dirty() {
+            self.data.write(&id, data);
+        }
+        self.data.save();
+        self.save_level_dat();
+    }
+
+    /// Queues the writes of `level.dat` and the main world's clocks, rules and weather ahead of a
+    /// joint cut of the chunks and players: after a crash they are no older than those.
+    pub fn save_with_cut(&self) {
+        self.save_main_values();
+        self.save_level_dat();
+    }
+
+    fn save_main_values(&self) {
         let improved = improved_minecarts(&lock(&self.level_data));
         for (id, data) in world_values::merged(&self.values, &self.loaded, improved) {
             if let Some(per_world) = &self.per_world {
@@ -534,11 +543,6 @@ impl LevelState {
             self.overrides(&self.values, self.separate.is_some(), spawn)
                 .write(per_world);
         }
-        for (id, data) in self.maps.take_dirty() {
-            self.data.write(&id, data);
-        }
-        self.data.save();
-        self.save_level_dat();
     }
 
     /// The generator choice `level.dat` stores for `dimension`.
@@ -640,7 +644,9 @@ fn separate(
     (remembered, last_writer): (Option<bool>, LastWriter),
 ) -> bool {
     let before = remembered == Some(true);
-    let separate = setup.separate.unwrap_or(before || setup.java_plugins);
+    let separate = setup
+        .separate
+        .unwrap_or(before || setup.java_plugins || setup.wanted);
     if separate && !before && in_force && last_writer != LastWriter::Paper {
         let overrides = Overrides {
             game_time: level.game_time,
@@ -758,10 +764,13 @@ fn load_clocks(packs: &LoadedPacks) -> Clocks {
         else {
             continue;
         };
-        let period = json
-            .get("period_ticks")
-            .and_then(Value::as_i64)
-            .and_then(|p| i32::try_from(p).ok());
+        let period = match soulshale_gamedata::environment::timeline_period(&json) {
+            Ok(period) => period,
+            Err(e) => {
+                log::error!("{} {id}: {e}", names::registry::TIMELINE);
+                continue;
+            }
+        };
         if let Some(Value::Object(markers)) = json.get("time_markers") {
             for (marker, value) in markers {
                 let (ticks, show) = match value {
@@ -799,14 +808,7 @@ pub fn load_damage_types(packs: &LoadedPacks) -> DamageTypes {
         .into_iter()
         .map(|(id, json)| {
             let s = |k: &str| json.get(k).and_then(Value::as_str).unwrap_or("");
-            let mut bits = 0;
-            if let Some(tags) = tags {
-                for (name, bit) in tag::NAMES {
-                    if tags.get(name).is_some_and(|members| members.contains(&id)) {
-                        bits |= bit;
-                    }
-                }
-            }
+            let bits = tag::of(&id, |name| tags?.get(name).map(Vec::as_slice));
             let exhaustion = json
                 .get("exhaustion")
                 .and_then(Value::as_f64)
@@ -889,7 +891,7 @@ mod tests {
         soulshale_platform::fs::write(players.join("p.dat"), b"x").unwrap();
         assert!(has_saved_progress(&dir));
         soulshale_platform::fs::remove_file(players.join("p.dat")).unwrap();
-        soulshale_platform::fs::write(region.join("r.0.0.vwr"), b"x").unwrap();
+        soulshale_platform::fs::write(region.join("r.0.0.swr"), b"x").unwrap();
         assert!(has_saved_progress(&dir));
         let _ = soulshale_platform::fs::remove_dir_all(&dir);
     }

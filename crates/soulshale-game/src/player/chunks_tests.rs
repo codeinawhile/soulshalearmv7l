@@ -195,3 +195,136 @@ fn readiness_changes_send_what_checking_everything_sends() {
         assert!(in_view > 50, "seed {seed}: {in_view}");
     }
 }
+
+/// A chunk that goes out whole instead of its changes: it stays on the client meanwhile, its
+/// light and that around it comes from the server until it is settled, and an acknowledgement
+/// that may cross it sends it once more.
+#[test]
+fn a_chunk_goes_out_whole_until_light_and_predictions_are_settled() {
+    let (at, beside, far) = (
+        ChunkPos::new(0, 0),
+        ChunkPos::new(1, 0),
+        ChunkPos::new(3, 0),
+    );
+    let mut player = PlayerChunks::new(false);
+    let sink = Sink::default();
+    let source = Source::default();
+    for x in -8..=8 {
+        for z in -8..=8 {
+            source.0.borrow_mut().insert(ChunkPos::new(x, z));
+        }
+    }
+    player.update_view(at, 3, &sink);
+    for _ in 0..20 {
+        player.send_next_chunks(&source, &sink);
+        player.batch_received(64.0);
+    }
+    assert!(!player.is_pending(at));
+    let limit = 8 << 20;
+    assert!(!player.goes_whole(at, 16 << 10, 0, limit), "room is left");
+    assert!(player.goes_whole(at, 16 << 10, limit / 4, limit));
+    assert!(!player.goes_whole(at, 100, limit / 4, limit), "small");
+    assert!(player.goes_whole(at, 100, limit / 2, limit));
+
+    player.send_whole(at, true);
+    assert!(player.skips_changes(at) && !player.lacks_terrain(at));
+    assert!(player.needs_light(beside) && !player.needs_light(far));
+    // Settled light before the chunk went out does not count: the packet is encoded later.
+    player.changes_broadcast(|_| None);
+    assert!(!player.skips_changes(at) && player.needs_light(at));
+    player.send_next_chunks(&source, &sink);
+    assert!(!player.is_pending(at));
+    player.changes_broadcast(|_| Some(0));
+    assert!(player.needs_light(beside), "its light is still computed");
+    player.changes_broadcast(|_| None);
+    assert!(!player.needs_light(beside));
+
+    // Light that is not final: the rest follows, around the chunk only with its blocks.
+    player.note_unlit(at, false, 7);
+    assert!(player.needs_light(at) && !player.needs_light(beside));
+    player.note_unlit(at, true, 7);
+    for _ in 0..100 {
+        player.changes_broadcast(|_| Some(7));
+    }
+    assert!(player.needs_light(beside) && !player.needs_light(far));
+    player.changes_broadcast(|_| None);
+    assert!(player.needs_light(beside), "the client may lag");
+    for _ in 0..40 {
+        player.changes_broadcast(|_| Some(8));
+    }
+    assert!(!player.needs_light(at));
+
+    // Light that comes at once: the client computes that of later changes itself, however many
+    // follow (a lamp on a clock).
+    player.note_unlit(at, true, 9);
+    player.changes_broadcast(|_| Some(9));
+    assert!(player.needs_light(at));
+    player.changes_broadcast(|_| Some(10));
+    assert!(!player.needs_light(at) && !player.needs_light(beside));
+
+    // Light beside block changes: theirs follows, but not for good (a lamp on a clock).
+    player.note_unlit(at, true, 20);
+    player.note_lit_beside(at, 21);
+    player.changes_broadcast(|_| Some(21));
+    assert!(player.needs_light(at), "the client may draw both at once");
+    player.changes_broadcast(|_| None);
+    assert!(!player.needs_light(at));
+    player.note_unlit(at, true, 22);
+    let mut ticks = 0;
+    while player.needs_light(at) {
+        ticks += 1;
+        assert!(ticks < 20, "the light never ends");
+        player.note_lit_beside(at, 22 + ticks);
+        player.changes_broadcast(|_| Some(22 + ticks));
+    }
+
+    // The client predicted before it had the batch: the chunk goes out again. Not for a player
+    // far away, and not once the batch is confirmed.
+    player.changes_acknowledged(Some(far));
+    assert!(!player.is_pending(at));
+    player.changes_acknowledged(Some(at));
+    assert!(player.is_pending(at));
+    player.send_next_chunks(&source, &sink);
+    player.changes_broadcast(|_| None);
+    player.batch_received(64.0);
+    player.batch_received(64.0);
+    player.changes_acknowledged(None);
+    assert!(!player.has_waiting_changes());
+    player.changes_acknowledged(Some(at));
+    assert!(!player.is_pending(at));
+}
+
+/// The client closes the editor of a sign whose chunk it gets again: the chunk waits for it, and
+/// large changes go out as changes meanwhile. A plugin's refresh does not wait.
+#[test]
+fn the_chunk_of_an_edited_sign_waits_for_the_editor() {
+    let at = ChunkPos::new(0, 0);
+    let mut player = PlayerChunks::new(false);
+    let sink = Sink::default();
+    let source = Source::default();
+    source.0.borrow_mut().insert(at);
+    player.update_view(at, 3, &sink);
+    player.send_next_chunks(&source, &sink);
+    player.batch_received(64.0);
+    assert!(!player.is_pending(at));
+
+    let limit = 8 << 20;
+    player.hold_for_editor(Some(at));
+    player.send_whole(at, false);
+    assert!(!player.goes_whole(at, 16 << 10, limit / 4, limit));
+    assert!(player.goes_whole(at, 16 << 10, limit / 2, limit));
+    player.send_next_chunks(&source, &sink);
+    assert!(player.is_pending(at), "it waits");
+    player.hold_for_editor(None);
+    player.send_next_chunks(&source, &sink);
+    assert!(!player.is_pending(at));
+    player.batch_received(64.0);
+
+    player.changes_broadcast(|_| None);
+    player.changes_acknowledged(None);
+    assert!(!player.has_waiting_changes());
+    player.hold_for_editor(Some(at));
+    player.resend(at);
+    player.send_next_chunks(&source, &sink);
+    assert!(!player.is_pending(at));
+}

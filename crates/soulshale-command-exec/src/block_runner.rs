@@ -83,7 +83,7 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
             .and_then(|id| select::local(&level.entities, self.world, id))
             .map(|t| t.source_entity());
         let successes = Arc::new(std::sync::atomic::AtomicI32::new(0));
-        let source = CommandSource::new(
+        let mut source = CommandSource::new(
             Arc::clone(&frame),
             SourceKind::CommandBlock(Arc::clone(&output)),
             2,
@@ -107,9 +107,11 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
                 level.entities.store.get(id).map_or(0, |e| e.uuid()),
             ),
         };
-        let Some(command) = frame.block_command((level, self.world), sender, command) else {
+        let Some((command, replaced)) = frame.block_command((level, self.world), sender, command)
+        else {
             return soulshale_game::block::CommandOutcome::default();
         };
+        source.sandboxed = replaced || run.sandboxed;
         let command = command.as_ref();
         // The other worlds are the command's while it runs: nothing else reaches them
         // meanwhile, and the lender waits for the command before it takes them back.

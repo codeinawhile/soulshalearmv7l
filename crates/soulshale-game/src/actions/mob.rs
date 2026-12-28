@@ -26,7 +26,7 @@ use crate::state::survival::combat::AttackerName;
 use crate::state::vehicle::BoatData;
 use crate::state::{Entities, Level, MobData, PlayerData};
 use soulshale_base::random::{LegacyRandom, RandomSource};
-use soulshale_base::{Aabb, BlockPos, Vec3};
+use soulshale_base::{Aabb, BlockPos, ChunkPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_data::entity::EntityTypeId;
 use soulshale_data::fluid::FluidState;
@@ -34,6 +34,7 @@ use soulshale_data::tags::BlockTag;
 use soulshale_gamedata::GameData;
 use soulshale_gamedata::enchant::EnchantContext;
 use soulshale_gamedata::predicate::EntityTags;
+use soulshale_item::effect::limits::AttributeLimits;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_protocol::text::Component;
@@ -57,27 +58,13 @@ pub(crate) trait MobActions {
         owner: Option<EntityId>,
     ) -> bool;
     fn burning_ticks(ticks: i32, burning_time: f64) -> i32;
-    fn player_attribute(
-        ents: &Entities,
-        player: EntityId,
-        name: &str,
-        base: f64,
-        min: f64,
-        max: f64,
-    ) -> f64;
-    fn player_data_attribute(p: &PlayerData, name: &str, base: f64, min: f64, max: f64) -> f64;
+    fn player_attribute(ents: &Entities, player: EntityId, name: &str, base: f64) -> f64;
+    fn player_data_attribute(p: &PlayerData, name: &str, base: f64) -> f64;
     fn is_angry(m: &MobData, game_time: i64) -> bool;
     fn target_anger_on_load(ents: &mut Entities, id: EntityId);
     fn constructor_y_rot(seed: i64) -> f32;
     fn entity_nbt_read_attributes(kind: EntityTypeId, tag: Option<&Tag>) -> Vec<NbtAttribute>;
-    fn attribute(
-        data: Option<&GameData>,
-        m: &MobData,
-        name: &str,
-        base: f64,
-        min: f64,
-        max: f64,
-    ) -> f64;
+    fn attribute(data: Option<&GameData>, m: &MobData, name: &str, base: f64) -> f64;
     fn eye_height(mob: &MobData) -> f64;
     fn valid_for_others(ents: &Entities, id: EntityId) -> bool;
     fn mob_has_target(ents: &Entities, difficulty: Difficulty, id: EntityId) -> bool;
@@ -127,6 +114,7 @@ pub(crate) trait MobAnimal {
 pub(crate) trait MobBoss {
     fn apply_darkness_around(
         data: Option<&GameData>,
+        level: Option<&Level>,
         ents: &mut Entities,
         env: Option<&Env<'_>>,
         position: Vec3,
@@ -284,7 +272,7 @@ pub(crate) trait MobMissile {
     ) -> Option<EntityId>;
     fn missile_save(core: &EntityRef<'_>, d: &MissileData, owner: Option<u128>) -> Compound;
     fn shoot_event(out: &mut Vec<Effect>, pos: Vec3, owner: Option<EntityId>);
-    fn missile_spawn(
+    fn make_missile(
         ents: &mut Entities,
         network_ids: &NetworkIds,
         uuid: u128,
@@ -321,7 +309,7 @@ pub(crate) trait MobNbt {
     fn load_boat(tag: &Compound, seed: i64) -> Option<(LoadedEntity, BoatData)>;
     fn load_cloud(tag: &Compound) -> Option<(Vec3, u128, CloudData)>;
     fn load_minecart(tag: &Compound, seed: i64) -> Option<(LoadedEntity, MinecartData)>;
-    fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob>;
+    fn load_mob(tag: &Compound, seed: i64, limits: &AttributeLimits) -> Option<LoadedMob>;
     fn load_orb(seeds: &Seeds, tag: &Compound) -> Option<(Vec3, Vec3, u128, ExperienceOrbData)>;
     fn load_special(
         tag: &Compound,
@@ -398,7 +386,7 @@ pub(crate) trait MobShear {
 }
 
 pub(crate) trait MobUndead {
-    fn dispense_ignite(level: &mut Level, pos: BlockPos) -> bool;
+    fn dispense_ignite(level: &mut Level, pos: BlockPos, dispenser: BlockPos) -> bool;
     fn dispense_swallow(level: &mut Level, pos: BlockPos, stack: &mut ItemStack) -> bool;
     fn set_size(m: &mut MobData, size: i32, update_health: bool);
     fn size(m: &MobData) -> i32;
@@ -421,7 +409,7 @@ pub(crate) trait MobWildlife {
 }
 
 pub(crate) trait Spawn {
-    fn spawn_mob(
+    fn make_mob(
         entities: &mut Entities,
         network_ids: &NetworkIds,
         uuid: u128,
@@ -489,4 +477,5 @@ pub(crate) trait Spawn {
     ) -> bool;
     fn in_block_tag(data: Option<&GameData>, state: BlockState, tag: BlockTag) -> bool;
     fn is_valid_spawn(level: &Level, state: BlockState, type_id: EntityTypeId) -> bool;
+    fn spawn_generation_animals_of(level: &mut Level, chunk: ChunkPos);
 }

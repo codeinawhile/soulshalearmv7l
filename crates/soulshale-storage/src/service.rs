@@ -4,7 +4,7 @@
 //! - [`IoPool`] is the disk IO thread group of the server (`storage.io-threads`, default 2). Its
 //!   threads only make system calls; codec work runs on the compute pool.
 //! - [`RegionStore`] is the built-in `chunk-storage` slot for region files of either world
-//!   format ([`WorldFormat`]): Anvil (`.mca`) or the own format (`.vwr`, [`crate::vwr`]). It
+//!   format ([`WorldFormat`]): Anvil (`.mca`) or the own format (`.swr`, [`crate::swr`]). It
 //!   is owner-agnostic: any thread may submit, results go to the requester's inbox by token.
 //!
 //! Open files live in a table sharded by region file. Each file has one owner at a time: the IO
@@ -24,7 +24,6 @@
 //! still get it, and it is retried by every commit and, with a growing delay, by the store
 //! itself until it is written; the pool's [`StorageHealth`] tells when that starts and ends.
 
-use soulshale_base::jcast;
 use std::collections::BinaryHeap;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -43,7 +42,7 @@ use soulshale_chunk::store::{
 use crate::format::WorldFormat;
 use crate::health::{Backoff, StorageHealth};
 use crate::region::{self, RegionFile};
-use crate::vwr::VwrFile;
+use crate::swr::SwrFile;
 use read_cache::ReadCache;
 
 mod blocked;
@@ -135,7 +134,7 @@ impl PoolQueue {
                 self.jobs.push(job);
             } else {
                 next = Some(next.map_or(at, |n: soulshale_platform::time::Instant| n.min(at)));
-                index += 1;
+                index = index.saturating_add(1);
             }
         }
         next
@@ -218,7 +217,7 @@ impl IoPool {
 
     fn push(&self, priority: Priority, work: Work) {
         let mut queue = lock(&self.inner.queue);
-        queue.seq += 1;
+        queue.seq = queue.seq.saturating_add(1);
         let seq = queue.seq;
         queue.jobs.push(Job {
             priority,
@@ -232,7 +231,7 @@ impl IoPool {
     /// Queues `work` to run at `at` (or later), in the background.
     fn push_at(&self, at: soulshale_platform::time::Instant, work: Work) {
         let mut queue = lock(&self.inner.queue);
-        queue.seq += 1;
+        queue.seq = queue.seq.saturating_add(1);
         let seq = queue.seq;
         queue.delayed.push((
             at,
@@ -356,7 +355,7 @@ fn worker_loop(pool: &PoolInner) {
 /// An open region file of either format.
 pub(crate) enum OpenFile {
     Anvil(Box<RegionFile>),
-    Own(VwrFile),
+    Own(SwrFile),
 }
 
 impl OpenFile {
@@ -369,7 +368,7 @@ impl OpenFile {
             WorldFormat::Anvil => {
                 RegionFile::open(path, create)?.map(|f| OpenFile::Anvil(Box::new(f)))
             }
-            WorldFormat::Soulshale => VwrFile::open(path, create)?.map(OpenFile::Own),
+            WorldFormat::Soulshale => SwrFile::open(path, create)?.map(OpenFile::Own),
         })
     }
 
@@ -380,12 +379,20 @@ impl OpenFile {
         }
     }
 
+    /// Copies no record aside that cannot be read: the file is a copy itself.
+    pub(crate) fn keep_no_damaged(&mut self) {
+        match self {
+            OpenFile::Anvil(file) => file.keep_no_damaged(),
+            OpenFile::Own(file) => file.keep_no_damaged(),
+        }
+    }
+
     /// The slots that hold a record, from the header or index in memory.
     fn present(&self, base: ChunkPos) -> [u64; 16] {
         let mut bits = [0_u64; 16];
-        for z in base.z..base.z + 32 {
-            for x in base.x..base.x + 32 {
-                let pos = ChunkPos::new(x, z);
+        for dz in 0..32 {
+            for dx in 0..32 {
+                let pos = ChunkPos::new(base.x.wrapping_add(dx), base.z.wrapping_add(dz));
                 let held = match self {
                     OpenFile::Anvil(file) => file.contains(pos),
                     OpenFile::Own(file) => file.contains(pos),
@@ -479,6 +486,8 @@ struct PendingRead {
 struct PendingWrite {
     /// A later coalesced write still owes the first write its commit.
     first: u64,
+    /// The batch of the first write.
+    since: Token,
     seq: u64,
     /// `None` deletes.
     record: Option<Record>,
@@ -509,6 +518,8 @@ struct FileSlot {
     writes: FxHashMap<usize, PendingWrite>,
     /// Written since the last sync.
     dirty: bool,
+    /// The oldest batch with a write since then, while `dirty`.
+    dirty_since: Option<Token>,
     last_use: u64,
     /// The slots holding a record on disk, known once the file was opened: a read of another
     /// slot without a pending write is answered at once, also while an IO thread works on it.
@@ -530,6 +541,22 @@ impl FileSlot {
 
     fn idle(&self) -> bool {
         !self.busy && self.reads.is_empty() && self.writes.is_empty() && self.queued.is_none()
+    }
+
+    /// A write of `batch` went into the open file: it is durable after the next sync.
+    fn wrote(&mut self, batch: Token) {
+        if self.region.is_some() {
+            self.dirty = true;
+            self.dirty_since = Some(self.dirty_since.map_or(batch, |since| since.min(batch)));
+        }
+    }
+
+    /// The file was synced (`ok`) or not.
+    fn synced(&mut self, ok: bool) {
+        self.dirty = !ok;
+        if ok {
+            self.dirty_since = None;
+        }
     }
 }
 
@@ -821,7 +848,10 @@ impl StoreInner {
         batch: &Arc<Batch>,
         index: usize,
     ) {
-        let seq = self.put_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let seq = self
+            .put_seq
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
         state.cache.take((key.stream, key.pos));
         let file = state.files.entry(fk).or_default();
         if record.is_some() {
@@ -845,6 +875,7 @@ impl StoreInner {
                     slot_index,
                     PendingWrite {
                         first: seq,
+                        since: batch.token,
                         seq,
                         record,
                         failed: false,
@@ -913,13 +944,7 @@ impl StoreInner {
             self.open.fetch_add(1, Ordering::Relaxed);
         }
         let error = |e: &io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
-        let base = ChunkPos::new(fk.1 * 32, fk.2 * 32);
-        let pos_of = |slot: usize| {
-            ChunkPos::new(
-                base.x + jcast::len(slot & 31),
-                base.z + jcast::len(slot / 32),
-            )
-        };
+        let pos_of = |slot: usize| region::chunk_at((fk.1, fk.2), slot);
 
         let written = self.write_batch(&mut region, open_error.as_ref(), writes, pos_of, error);
         let deferred = if let Some(OpenFile::Own(file)) = &region {
@@ -960,7 +985,7 @@ impl StoreInner {
         file.busy = false;
         file.reads.extend(deferred);
         file.missing = region.is_none() && open_error.is_none();
-        file.present = region.as_ref().map(|r| Box::new(r.present(base)));
+        file.present = region.as_ref().map(|r| Box::new(r.present(pos_of(0))));
         file.region = region;
         let failed = self.settle_writes(file, written, &mut answers);
         let mut found: FxHashMap<usize, ReadOutcome> = FxHashMap::default();
@@ -1039,29 +1064,32 @@ impl StoreInner {
                 w.2.is_some()
                     && self
                         .blocked
-                        .check(ChunkPos::new(
-                            fk.1 * 32 + jcast::len(w.0 & 31),
-                            fk.2 * 32 + jcast::len(w.0 / 32),
-                        ))
+                        .check(region::chunk_at((fk.1, fk.2), w.0))
                         .is_ok()
             });
             if create && let Some(dir) = path.parent() {
                 soulshale_platform::fs::create_dir_all(dir)?;
             }
-            retry(|| OpenFile::open(format, path, create))
-                .inspect_err(|e| {
-                    if blocked::permanent(e) {
-                        self.blocked.region((fk.1, fk.2), e);
-                    }
-                })
-                .map(|mut file| {
-                    if self.settings.sync
-                        && let Some(OpenFile::Anvil(region)) = &mut file
-                    {
-                        region.order_writes();
-                    }
-                    file
-                })
+            retry(|| {
+                let file = OpenFile::open(format, path, create)?;
+                if !create && let Some(file) = &file {
+                    self.check_header(fk, file)?;
+                }
+                Ok(file)
+            })
+            .inspect_err(|e| {
+                if blocked::permanent(e) {
+                    self.blocked.region((fk.1, fk.2), e);
+                }
+            })
+            .map(|mut file| {
+                if self.settings.sync
+                    && let Some(OpenFile::Anvil(region)) = &mut file
+                {
+                    region.order_writes();
+                }
+                file
+            })
         }
     }
 
@@ -1082,7 +1110,7 @@ impl StoreInner {
                 let (tx, tz) = ((slot & 31) & !3, (slot / 32) & !3);
                 for dz in 0..4 {
                     for dx in 0..4 {
-                        let other = tx + dx + (tz + dz) * 32;
+                        let other = (tx | dx) | ((tz | dz) << 5);
                         if wanted.binary_search(&other).is_err() {
                             ahead.push(other);
                         }
@@ -1120,7 +1148,11 @@ impl StoreInner {
         for (slot, seq, result) in written {
             if file.writes.get(&slot).is_none_or(|w| w.seq != seq) {
                 // A newer put of the key arrived meanwhile; it is written next.
-                file.dirty |= result.is_ok();
+                if result.is_ok() {
+                    // It still owes the older one its commit.
+                    let since = file.writes.get(&slot).map_or(Token(0), |w| w.since);
+                    file.wrote(since);
+                }
                 continue;
             }
             if let Err(e) = &result {
@@ -1137,7 +1169,7 @@ impl StoreInner {
                 }
                 let first =
                     failed.get_or_insert_with(|| (0, io::Error::new(e.kind(), e.to_string())));
-                first.0 += 1;
+                first.0 = first.0.saturating_add(1);
                 continue;
             }
             let Some(write) = file.writes.remove(&slot) else {
@@ -1145,7 +1177,8 @@ impl StoreInner {
             };
             self.backlog.fetch_sub(write.len(), Ordering::Relaxed);
             if result.is_ok() {
-                file.dirty = true;
+                // Deleting from a file that does not exist creates none: nothing to sync.
+                file.wrote(write.since);
                 self.counters
                     .records_written
                     .fetch_add(1, Ordering::Relaxed);
@@ -1163,7 +1196,7 @@ impl StoreInner {
 
     /// Closes the least recently used idle files until a quarter of the limit is free again.
     fn evict(self: &Arc<Self>) {
-        self.evict_to(self.settings.max_open_files * 3 / 4);
+        self.evict_to(self.settings.max_open_files.saturating_mul(3) / 4);
     }
 
     /// Closes every idle file and drops the records read ahead (nobody plays in the
@@ -1198,7 +1231,7 @@ impl StoreInner {
             }
         }
         candidates.sort_unstable();
-        for (_, index, fk) in candidates.into_iter().take(open - target) {
+        for (_, index, fk) in candidates.into_iter().take(open.saturating_sub(target)) {
             let shard = &self.shards[index];
             let taken = {
                 let mut state = lock(&shard.state);
@@ -1233,7 +1266,7 @@ impl StoreInner {
                 .get_mut(&fk)
                 .expect("a busy file stays in the table");
             file.busy = false;
-            file.dirty = result.is_err();
+            file.synced(result.is_ok());
             let requeue = if file.has_work() || result.is_err() {
                 // Work arrived meanwhile, or the file must stay open to be synced again.
                 file.region = Some(region);
@@ -1339,6 +1372,15 @@ impl ChunkStore for RegionStore {
         self.inner.cancel(token);
     }
 
+    fn confirm_missing(&self, pos: ChunkPos) -> io::Result<()> {
+        // Asked before the files: what leaves the journal is in them.
+        let staged = self.staging.as_ref();
+        if staged.is_some_and(|stage| stage.deleted(Stream::Chunk, pos)) {
+            return self.inner.check(pos);
+        }
+        self.inner.confirm_missing(pos)
+    }
+
     fn commit(&self, round: u64, to: CompletionTarget) {
         if let Some(stage) = &self.staging {
             return stage.commit(round, to);
@@ -1359,7 +1401,16 @@ impl ChunkStore for RegionStore {
         self.staging
             .as_ref()
             .map_or(0, crate::journal::Staging::backlog)
-            + self.inner.backlog.load(Ordering::Relaxed)
+            .saturating_add(self.inner.backlog.load(Ordering::Relaxed))
+    }
+
+    fn unsaved_since(&self, pos: ChunkPos) -> Option<Token> {
+        if self.inner.refuses(pos) {
+            return Some(Token(0));
+        }
+        // In the order a record moves on, so it is seen at one of them.
+        let staged = self.staging.as_ref().and_then(|s| s.unsaved_since(pos));
+        staged.or_else(|| self.inner.unsaved_since(pos))
     }
 
     fn release_memory(&self) {
@@ -1374,7 +1425,7 @@ impl ChunkStore for RegionStore {
 }
 
 pub use mixed::RegionStoreProvider;
-pub(crate) use mixed::{INVENTORY, check_groups};
+pub(crate) use mixed::{Group, INVENTORY, check_groups, forget_regions, groups};
 
 #[cfg(test)]
 mod tests;

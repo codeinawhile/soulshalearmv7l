@@ -29,6 +29,7 @@ impl ServerWorld {
         };
         soulshale_game::raid::start_pending_raids(
             &self.level.seeds,
+            Some(&self.level),
             &mut ents,
             self.level
                 .values

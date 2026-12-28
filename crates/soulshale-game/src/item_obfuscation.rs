@@ -112,7 +112,7 @@ impl ItemObfuscation {
         Cow::Owned(ItemStack {
             item: stack.item,
             count: stack.count,
-            patch: (!out.is_empty()).then(|| Box::new(out)),
+            patch: (!out.is_empty()).then(|| std::sync::Arc::new(out)),
         })
     }
 }

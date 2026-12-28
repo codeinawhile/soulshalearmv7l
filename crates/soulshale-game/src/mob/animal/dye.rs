@@ -29,7 +29,7 @@ pub(super) fn dye_sheep(
     let uuid = |ents: &Entities, id| ents.store.get(id).map_or(0, |e| e.uuid());
     let name = crate::block::sign::DYE_COLORS[usize::from(color)];
     if !env.hooks.sheep_dye_wool(
-        crate::hooks::HookWorld::entities(ents),
+        crate::hooks::HookWorld::split(env.level, ents),
         uuid(ents, target),
         name,
         uuid(ents, player),

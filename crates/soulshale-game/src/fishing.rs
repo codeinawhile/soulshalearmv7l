@@ -142,7 +142,15 @@ pub fn use_rod(
         )
     });
     let lure_speed = (lure * 20.0) as i32;
-    cast(env.seeds, ents, network_ids, player, luck, lure_speed);
+    cast(
+        env.seeds,
+        Some(level),
+        ents,
+        network_ids,
+        player,
+        luck,
+        lure_speed,
+    );
     if let Some(p) = ents.player_mut(player) {
         p.stats.award(
             crate::stats::Stat::of(crate::stats::StatType::Used, stack.item),
@@ -155,6 +163,7 @@ pub fn use_rod(
 /// `new FishingHook(player, level, luck, lureSpeed)` and `addFreshEntity`.
 fn cast(
     seeds: &crate::seeds::Seeds,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     network_ids: &NetworkIds,
     player: EntityId,
@@ -208,7 +217,7 @@ fn cast(
         synced_state: LegacyRandom::new(0).state(),
         ..Bobber::default()
     }));
-    let id = missile::spawn(ents, network_ids, hook_uuid, start, m, r, d);
+    let id = missile::spawn(level, ents, network_ids, hook_uuid, start, m, r, d);
     if let Some(p) = ents.player_mut(player) {
         p.survival.fishing = Some(id);
     }
@@ -284,19 +293,6 @@ fn should_stop(ents: &Entities, bobber: EntityId, owner: EntityId) -> bool {
     !(usable && holds && near)
 }
 
-/// Removes the bobber and clears the owner's `fishing`.
-fn discard(ents: &mut Entities, bobber: EntityId) {
-    let owner = ents.missile(bobber).and_then(|d| d.owner);
-    if let Some(m) = ents.missile_mut(bobber) {
-        m.removed = true;
-    }
-    if let Some(p) = owner.and_then(|o| ents.player_mut(o))
-        && p.survival.fishing == Some(bobber)
-    {
-        p.survival.fishing = None;
-    }
-}
-
 /// The water height at `pos` (`FluidState.getHeight` of water), 0 elsewhere.
 fn water_height(level: &Level, pos: BlockPos) -> f32 {
     let fluid = level.block(pos).fluid_state();
@@ -313,11 +309,12 @@ fn water_height(level: &Level, pos: BlockPos) -> f32 {
 /// `FishingHook.tick`.
 pub fn tick(t: &mut MissileTick<'_, '_>) {
     let id = t.id;
-    let Some(mut d) = t.ents.missile(id).filter(|d| !d.removed).cloned() else {
+    let live = t.ents.missile(id).filter(|d| !d.removed);
+    let Some(mut d) = live.map(crate::state::cut::lent_copy) else {
         return;
     };
     let Some(mut b) = d.bobber.take().map(|b| *b) else {
-        discard(t.ents, id);
+        missile::discard_bobber(t.ents, id);
         return;
     };
     let Some(e) = t.core() else {
@@ -340,19 +337,19 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
     }
     let Some(owner) = player_owner(t.ents, &d) else {
         store(t, d, b, &own);
-        discard(t.ents, id);
+        missile::discard_bobber(t.ents, id);
         return;
     };
     if should_stop(t.ents, id, owner) {
         store(t, d, b, &own);
-        discard(t.ents, id);
+        missile::discard_bobber(t.ents, id);
         return;
     }
     if on_ground {
         b.ground_life += 1;
         if b.ground_life >= 1200 {
             store(t, d, b, &own);
-            discard(t.ents, id);
+            missile::discard_bobber(t.ents, id);
             return;
         }
     } else {
@@ -710,7 +707,7 @@ fn find_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, pos: Vec3, v: Vec3, aa
     let to = pos + v;
     let block_hit = physics::clip(t.level as &dyn Blocks, pos, to);
     let end = block_hit.map_or(to, |(_, p)| p);
-    let m = missile::margin(d.life);
+    let m = missile::margin(d.tick_count);
     let area = aabb.expand_towards(v.x, v.y, v.z).inflate(1.0, 1.0, 1.0);
     let mut candidates = std::mem::take(&mut t.cx.ids);
     candidates.clear();
@@ -983,7 +980,7 @@ fn retrieve(
 ) -> i32 {
     let _ = cx;
     if should_stop(ents, bobber, owner) {
-        discard(ents, bobber);
+        missile::discard_bobber(ents, bobber);
         return 0;
     }
     let Some(d) = ents.missile(bobber).cloned() else {
@@ -1122,7 +1119,7 @@ fn retrieve(
     if on_ground {
         damage = 2;
     }
-    discard(ents, bobber);
+    missile::discard_bobber(ents, bobber);
     damage
 }
 
@@ -1142,15 +1139,7 @@ fn fishing_loot(
         return Vec::new();
     };
     let table = names::loot_table::GAMEPLAY_FISHING;
-    let luck_attr = crate::mob::attack::player_attribute(
-        ents,
-        owner,
-        names::mob_effect::LUCK,
-        0.0,
-        -1024.0,
-        1024.0,
-    );
-    let luck = b.luck as f32 + luck_attr as f32;
+    let luck = b.luck as f32 + crate::mob::attack::player_luck(ents, owner);
     let at = BlockPos::containing(origin.x, origin.y, origin.z);
     let biome: Option<String> = level
         .climate()
@@ -1234,6 +1223,6 @@ pub fn drop_player_bobber(ents: &mut Entities, player: EntityId) {
         .and_then(|p| p.survival.fishing.take())
         && active_owner(ents, b) == Some(player)
     {
-        discard(ents, b);
+        missile::discard_bobber(ents, b);
     }
 }

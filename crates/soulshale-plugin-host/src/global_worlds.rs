@@ -39,8 +39,12 @@ pub trait GlobalWorlds {
     ) -> Status;
 
     /// Save a loaded generation, optionally waiting for its writes.
-    fn save_now(&mut self, _world: soulshale_abi::WorldHandle, _flush: bool) -> Result<(), Status> {
-        Err(soulshale_abi::status::UNSUPPORTED)
+    fn save_now(
+        &mut self,
+        _world: soulshale_abi::WorldHandle,
+        _flush: bool,
+    ) -> crate::api::Result<()> {
+        Err(crate::api::Error::unsupported())
     }
 
     /// Remove an idle extra generation, optionally after a confirmed save.
@@ -48,8 +52,8 @@ pub trait GlobalWorlds {
         &mut self,
         _world: soulshale_abi::WorldHandle,
         _save: bool,
-    ) -> Result<(), Status> {
-        Err(soulshale_abi::status::UNSUPPORTED)
+    ) -> crate::api::Result<()> {
+        Err(crate::api::Error::unsupported())
     }
 
     /// Fire a mode change before borrowing the player's world for the write.
@@ -106,7 +110,7 @@ pub trait GlobalWorlds {
     /// Opens an extra world now, created from `creator` when its folder holds none and
     /// `create`, and lends it as well; its world index (`world_open`). Its
     /// [`soulshale_abi::events::event::WORLD_LOAD`] follows in the next global phase.
-    fn open_world(&mut self, creator: &WorldCreator<'_>, create: bool) -> Result<u32, Status>;
+    fn open_world(&mut self, creator: &WorldCreator<'_>, create: bool) -> crate::api::Result<u32>;
 
     /// The index of the loaded world that holds an entity (after [`GlobalWorlds::lend`]).
     fn entity_world(&mut self, entity: u128) -> Option<u32>;
@@ -116,6 +120,11 @@ pub trait GlobalWorlds {
     fn travelling(&mut self, _entity: u128) -> bool {
         false
     }
+
+    /// Before a plugin's `disable`, which may never return: what is on its way between two worlds
+    /// arrives and waiting commands run where that needs no waiting (after
+    /// [`GlobalWorlds::lend`]), so that a save during the call has them.
+    fn settle(&mut self) {}
 
     /// Runs `f` while this thread holds the worlds lent to it: the waits inside `f` lend them
     /// to the threads that wait for them ([`Handover::hold`]).

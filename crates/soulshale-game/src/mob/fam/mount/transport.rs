@@ -140,7 +140,7 @@ fn has_valid_target(t: &mut Tick<'_, '_>, s: &mut Transport) -> bool {
     let unchanged = t.level.block(pos).block() == state.block()
         && matches!(t.level.block_entity(pos), Some(BlockEntity::Container(_)));
     if !(wanted_block(t, state) && unchanged)
-        || crate::block::container::chest_blocked_with(t.level, t.ents, pos)
+        || crate::block::container::chest_blocked(t.level, t.ents, pos)
     {
         return false;
     }
@@ -405,14 +405,14 @@ fn target_container(t: &Tick<'_, '_>, pos: BlockPos, state: BlockState) -> Optio
             kind_of(state.block()),
             Some(ContainerKind::Chest | ContainerKind::TrappedChest)
         )
-        || crate::block::container::chest_blocked_with(level, t.ents, pos)
+        || crate::block::container::chest_blocked(level, t.ents, pos)
     {
         return None;
     }
     let Some(other) = crate::block::container::double_chest_partner(level, state, pos) else {
         return Some(ContainerRef::Block(pos));
     };
-    if crate::block::container::chest_blocked_with(level, t.ents, other) {
+    if crate::block::container::chest_blocked(level, t.ents, other) {
         return None;
     }
     Some(if state.get(CHEST_TYPE) == Some(ChestType::Right) {
@@ -588,6 +588,62 @@ fn enter_cooldown(t: &mut Tick<'_, '_>, s: &mut Transport) {
     b.erase(M::UnreachableTransportBlockPositions);
 }
 
+/// `INVENTORY_MOVE_ITEM` of the golem moving `stack` out of the chest `c`, or into it (`puts`):
+/// whether it may. Handlers only read: the chest and the hand stay as the golem saw them, and what
+/// they write waits until the chest has the change ([`settle_containers`]).
+fn may_move(t: &Tick<'_, '_>, c: ContainerRef, stack: &ItemStack, puts: bool) -> bool {
+    let kind = crate::hooks::EventKind::InventoryMoveItem;
+    let Some(hooks) = t.ents.hooks_for(kind) else {
+        return true;
+    };
+    let (ContainerRef::Block(p) | ContainerRef::Double(p, _) | ContainerRef::Composter(p, _)) = c
+    else {
+        return true;
+    };
+    let chest = crate::hooks::Place::at(crate::level::game_event::center(p));
+    let golem = crate::hooks::Place::at(t.pos());
+    let (from, to) = if puts { (golem, chest) } else { (chest, golem) };
+    let mut ev = crate::hooks::Event {
+        from,
+        to,
+        other: t.core().uuid(),
+        item: crate::hooks::event_item(stack),
+        value: i64::from(puts),
+        ..crate::hooks::Event::new(kind)
+    };
+    hooks.event(crate::hooks::HookWorld::split(t.level, t.ents), &mut ev);
+    !ev.cancelled
+}
+
+/// Writes what the mob that just ticked put into or took out of containers (the actions from
+/// `first` on), before anything else can change them: a later write would bring back the copy the
+/// mob saw and double or lose what others moved since.
+pub fn settle_containers(
+    level: &mut crate::state::Level,
+    ents: &mut Box<crate::state::Entities>,
+    cx: &mut crate::mob::MobContext,
+    first: usize,
+) {
+    let moves = |a: &WorldAction| matches!(a, WorldAction::ContainerSlots(..));
+    if !cx
+        .actions
+        .get(first..)
+        .is_some_and(|new| new.iter().any(moves))
+    {
+        return;
+    }
+    std::mem::swap(&mut level.entities, ents);
+    let mut i = first;
+    while let Some(action) = cx.actions.get(i) {
+        if moves(action) {
+            cx.actions.remove(i).apply_to_level(level);
+        } else {
+            i += 1;
+        }
+    }
+    std::mem::swap(&mut level.entities, ents);
+}
+
 /// `pickUpItems`: up to 16 items of the first stack go into the hand, which always drops.
 fn pick_up_items(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
     let mut taken = ItemStack::default();
@@ -595,6 +651,11 @@ fn pick_up_items(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
         let mut stack = c.get(t.level, slot);
         if !stack.is_empty() {
             taken = stack.split(stack.count.min(MAX_STACK));
+            if !may_move(t, c, &taken, false) {
+                // Nothing is taken: the chest counts as visited, another one is next.
+                stop_targeting(t, s);
+                return;
+            }
             t.cx.actions
                 .push(WorldAction::ContainerSlots(c, vec![(slot, stack)]));
             break;
@@ -612,11 +673,13 @@ fn pick_up_items(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
 /// count, not the items moved).
 fn put_down_item(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
     let mut held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
+    let (item, mut moved) = (held.clone(), 0);
     let mut changed = Vec::new();
     let mut placed = false;
     for slot in 0..c.size(t.level) {
         let mut stack = c.get(t.level, slot);
         if stack.is_empty() {
+            moved += held.count;
             changed.push((slot, held.clone()));
             placed = true;
             break;
@@ -625,6 +688,7 @@ fn put_down_item(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
         if stack.same_item_same_components(&held) && stack.count < max {
             let room = max - stack.count;
             stack.count += room.min(held.count);
+            moved += room.min(held.count);
             held.count -= room;
             changed.push((slot, stack));
             if held.count <= 0 {
@@ -632,6 +696,11 @@ fn put_down_item(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
                 break;
             }
         }
+    }
+    if moved > 0 && !may_move(t, c, &item.with_count(moved), true) {
+        // It keeps the items: the chest counts as visited, another one is next.
+        stop_targeting(t, s);
+        return;
     }
     t.cx.actions.push(WorldAction::ContainerSlots(c, changed));
     let empty = placed || held.is_empty();
@@ -648,3 +717,6 @@ fn put_down_item(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
         stop_targeting(t, s);
     }
 }
+
+#[cfg(test)]
+mod tests;

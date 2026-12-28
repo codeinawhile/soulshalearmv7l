@@ -11,6 +11,7 @@ use soulshale_base::hash::FxHashMap;
 use soulshale_data::block::{BLOCKS, BlockState};
 use soulshale_data::item::ITEMS;
 use soulshale_data::names;
+use soulshale_nbt::json::reading_nbt;
 use soulshale_protocol::item::ItemStack;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -45,7 +46,10 @@ impl LootTables {
             }
             let data = root.join("data");
             let Ok(dir) = soulshale_datapack::files::read_dir(&data) else {
-                log::warn!("loot tables: {} has no data directory", root.display());
+                // A pack may have no data, like Vanilla's `minecart_improvements`.
+                if !soulshale_datapack::files::is_file(&root.join("pack.mcmeta")) {
+                    log::warn!("loot tables: {} has no data directory", root.display());
+                }
                 continue;
             };
             let mut namespaces: Vec<(String, PathBuf)> = dir
@@ -345,6 +349,11 @@ impl LootTables {
     ) {
         let mut stacks = Vec::new();
         self.roll(game_data, table_id, ctx, rng, &mut stacks);
+        Self::spread(stacks, rng, items);
+    }
+
+    /// The second half of [`Self::fill`]: spreads what [`Self::roll`] gave with the same random.
+    pub fn spread(mut stacks: Vec<ItemStack>, rng: &mut dyn LootRandom, items: &mut [ItemStack]) {
         // `getAvailableSlots`.
         let mut slots: Vec<usize> = items
             .iter()
@@ -407,7 +416,7 @@ impl LootTables {
         rng: &mut dyn LootRandom,
         out: &mut Vec<ItemStack>,
     ) -> Result<(), String> {
-        let table = self.parser().table(json)?;
+        let table = reading_nbt(|| self.parser().table(json))?;
         let mut eval = Eval {
             tables: self,
             ctx,
@@ -434,6 +443,12 @@ impl LootTables {
     #[inline]
     pub fn has_modifier(&self, id: &str) -> bool {
         self.modifier_ids.contains_key(id)
+    }
+
+    /// The ids of the predicates in a tag (without `#`); `None` for an unknown tag.
+    #[inline]
+    pub fn predicate_tag(&self, tag: &str) -> Option<&[String]> {
+        self.tags.predicates.get(tag).map(Vec::as_slice)
     }
 
     /// The JSON of the named predicate `id` (`data/<ns>/predicate/`).
@@ -467,13 +482,13 @@ impl LootTables {
                 let mut parser = self.parser();
                 let all = list
                     .iter()
-                    .map(|c| parser.cond(c))
+                    .map(|c| reading_nbt(|| parser.cond(c)))
                     .collect::<Res<Vec<_>>>()?;
                 owned = Cond::AllOf(all.into());
                 &owned
             }
             (None, Some(v)) => {
-                owned = self.parser().cond(v)?;
+                owned = reading_nbt(|| self.parser().cond(v))?;
                 &owned
             }
             (None, None) => return Err("no predicate".to_owned()),
@@ -523,7 +538,7 @@ impl LootTables {
                     .get(id)
                     .ok_or_else(|| format!("unknown context_int_provider {id}"))?,
             ),
-            (None, Some(v)) => self.parser().int_provider(v)?,
+            (None, Some(v)) => reading_nbt(|| self.parser().int_provider(v))?,
             (None, None) => return Err("no provider".to_owned()),
         };
         let mut out = Vec::new();
@@ -560,7 +575,7 @@ impl LootTables {
                     .get(id)
                     .ok_or_else(|| format!("unknown context_float_provider {id}"))?,
             ),
-            (None, Some(v)) => self.parser().float_provider(v)?,
+            (None, Some(v)) => reading_nbt(|| self.parser().float_provider(v))?,
             (None, None) => return Err("no provider".to_owned()),
         };
         let mut out = Vec::new();
@@ -606,7 +621,7 @@ impl LootTables {
                 let mut parser = self.parser();
                 let all = list
                     .iter()
-                    .map(|f| parser.func(f))
+                    .map(|f| reading_nbt(|| parser.func(f)))
                     .collect::<Res<Vec<_>>>()?;
                 owned = Func {
                     condition: None,
@@ -615,7 +630,7 @@ impl LootTables {
                 &owned
             }
             (None, Some(v)) => {
-                owned = self.parser().func(v)?;
+                owned = reading_nbt(|| self.parser().func(v))?;
                 &owned
             }
             (None, None) => return Err("no item modifier".to_owned()),
@@ -672,7 +687,7 @@ impl LootTables {
         clippy::needless_pass_by_value,
         reason = "test helper: takes the file lists as the tests build them"
     )]
-    pub(super) fn from_files(
+    pub(crate) fn from_files(
         tables: Vec<(String, Result<Value, String>)>,
         predicates: Vec<(String, Result<Value, String>)>,
         modifiers: Vec<(String, Result<Value, String>)>,
@@ -856,6 +871,22 @@ impl LootTables {
     #[inline]
     pub fn slot_source_tag(&self, tag: &str) -> Option<&[String]> {
         self.slot_source_tags.get(tag).map(Vec::as_slice)
+    }
+
+    /// The ids of a registry the loot data holds, in no order; `None` for another registry.
+    pub fn registry_ids(&self, registry: &str) -> Option<Vec<String>> {
+        fn ids<K: ToString, V, S>(map: &HashMap<K, V, S>) -> Vec<String> {
+            map.keys().map(ToString::to_string).collect()
+        }
+        Some(match registry {
+            names::registry::LOOT_TABLE => ids(&self.by_name),
+            names::registry::PREDICATE => ids(&self.predicate_ids),
+            names::registry::ITEM_MODIFIER => ids(&self.modifier_ids),
+            names::registry::CONTEXT_INT_PROVIDER => ids(&self.int_ids),
+            names::registry::CONTEXT_FLOAT_PROVIDER => ids(&self.float_ids),
+            names::registry::SLOT_SOURCE => ids(&self.slot_sources),
+            _ => return None,
+        })
     }
 }
 

@@ -194,6 +194,44 @@ fn ahead(world: &World, packets: &[ServerboundPlay]) -> MovesAhead {
     out
 }
 
+/// Numbers no client sends kick with Vanilla's reason, before any collision; infinite coordinates
+/// end at the world's limits.
+#[test]
+fn impossible_numbers_kick() {
+    let world = World::default();
+    let rules = rules();
+    let go = |pos: Vec3, y_rot: f32| {
+        let (mut movement, mut body) = start();
+        let request = MoveRequest {
+            pos: Some(pos),
+            rot: Some((y_rot, 0.0)),
+            on_ground: false,
+            horizontal_collision: false,
+        };
+        movement.handle_move(request, &mut body, ctx(&rules, &world), &Sink::default())
+    };
+    let near = Vec3::new(0.6, 64.0, 0.5);
+    for (pos, y_rot) in [
+        (Vec3::new(f64::NAN, 64.0, 0.5), 0.0),
+        (Vec3::new(0.6, f64::NAN, 0.5), 0.0),
+        (near, f32::NAN),
+        (near, f32::INFINITY),
+    ] {
+        assert_eq!(go(pos, y_rot), Err(Kick::invalid_movement()));
+    }
+    assert_eq!(go(near, 0.0), Ok(()));
+    assert_eq!(go(Vec3::new(f64::INFINITY, 64.0, 0.5), 0.0), Ok(()));
+    world.reads.set(0);
+    let packet = ServerboundPlay::MovePlayerPos(MovePlayerPos {
+        x: 0.6,
+        y: f64::NAN,
+        z: 0.5,
+        flags: MoveFlags::default(),
+    });
+    ahead(&world, &[packet]);
+    assert_eq!(world.reads.get(), 0);
+}
+
 /// A move into a wall asks the plugins in Paper's order (wrong, then clipped into the wall) with
 /// the player's look, and goes where they let it; a creative player's is only clipped.
 #[test]
@@ -704,4 +742,18 @@ fn a_late_accepted_teleport_starts_at_its_target() {
 
 fn start_body() -> Body {
     start().1
+}
+
+#[test]
+fn vehicle_moves_of_a_tick_count_from_its_first() {
+    let (mut movement, body) = start();
+    let mut ids = soulshale_base::slot_map::SlotMap::default();
+    let (boat, pig): (soulshale_world::entity::EntityId, _) = (ids.insert(()), ids.insert(()));
+    let at = |x: f64| Vec3::new(x, 64.0, 0.0);
+    assert_eq!(movement.vehicle_way(boat, at(0.0), at(9.0)), 81.0);
+    assert_eq!(movement.vehicle_way(boat, at(9.0), at(18.0)), 324.0);
+    // Another vehicle and the next tick start anew.
+    assert_eq!(movement.vehicle_way(pig, at(9.0), at(18.0)), 81.0);
+    movement.tick(&body);
+    assert_eq!(movement.vehicle_way(pig, at(18.0), at(27.0)), 81.0);
 }

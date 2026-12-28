@@ -8,7 +8,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{FireworkActions, Game};
+use crate::actions::{FireworkActions, Game, PlayerActions};
 use soulshale_data::names;
 
 use soulshale_base::Vec3;
@@ -89,7 +89,6 @@ pub fn start_fall_flying(
                     entities: Some(ents),
                     player: None,
                     attributes: None,
-                    held: None,
                 },
                 player,
                 crate::gameplay_events::toggle_kind::GLIDE,
@@ -390,11 +389,7 @@ pub fn swap_with_equipment(
         }
         p.inventory.set(index, one);
         if !back.is_empty() && !p.inventory.add(None, &mut back, false) {
-            crate::mob::fam::companion::horse::drop_item(
-                env,
-                ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos()),
-                back,
-            );
+            Game::drop_from_player(ents, env, player, back, false);
         }
     }
     // `onEquipItem`: the equip sound.

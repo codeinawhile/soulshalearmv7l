@@ -298,17 +298,16 @@ mod tests {
             configs.len()
         );
 
-        let mut parser = FeatureParser::new(packs, generator.biomes(), generator.random_state());
+        let mut parser = FeatureParser::new(packs, generator.biomes());
         let ids: Vec<FeatureId> = configs
             .iter()
             .map(|c| parser.feature(c).unwrap_or_else(|e| panic!("{c}: {e}")))
             .collect();
-        let env = FeatureEnv {
-            registry: parser.finish(),
-            context: generator.features().env.context,
-            biome_feature_sets: Vec::new(),
-            java_math: std::sync::OnceLock::new(),
-        };
+        let env = FeatureEnv::new(
+            crate::feature::ParsedFeatures::of(parser.finish()),
+            generator.features().env.context,
+            12345,
+        );
         let base = terrain(&generator);
         for (config, id) in configs.iter().zip(ids) {
             let mut changed = false;

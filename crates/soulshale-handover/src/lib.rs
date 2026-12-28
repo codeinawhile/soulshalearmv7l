@@ -13,23 +13,39 @@
 //!   thread uses it at once. It ends when the caller has been idle for [`IDLE_LEASE`], when
 //!   other callers wait and the caller is between calls, or when the caller ends its leases
 //!   ([`end_leases`], at the end of its callback). Then the owner serves the next caller.
+//! - **Turns.** An owner lends for a bounded time, then goes on itself, however many threads ask
+//!   again at once. Between ticks the requests left wake it anew ([`Slot::serve`]), after what
+//!   else it was sent; inside a tick a caller that was served rests for a multiple of the time it
+//!   had the world ([`Slot::serve_in_tick`]). Threads that read without a pause so slow neither
+//!   the tick much nor hold up a stop.
 //! - **Waits that serve.** Every blocking wait of an owner goes through [`owner_wait`] (lint
 //!   `owner_waits` of `cargo xtask lints`). While it waits it lends the worlds this thread holds
 //!   in a [`Slot::hold`] scope: what it can share at that moment. So every waiting owner keeps
 //!   answering, and A waiting for B while B waits for A, a chain A → B → C → A, a plugin lock
-//!   held by a thread that waits for a world, all resolve. A synchronous chunk load that cannot
-//!   lend its world declines the requests of the generator threads that run its chunk jobs
-//!   ([`as_generator`], [`as_job`], [`Refused::Generator`]) instead of waiting for them
-//!   forever. A request
+//!   held by a thread that waits for a world, all resolve. A synchronous chunk load lends a
+//!   view of its world to generator threads and to nobody else ([`as_generator`],
+//!   [`Slot::hold_for_generators`]); what it cannot lend those that run its chunk jobs
+//!   ([`as_job`]) it declines ([`Refused::Generator`]) instead of waiting for them forever. A
+//!   request
 //!   for more than a waiting owner can lend (the whole world while it holds the view of a
 //!   step) from a thread that owner waits for, directly or through others' waits (a ring of
-//!   worlds), is declined the same way ([`Refused::Cycle`]). A world lent to a thread that is
-//!   between its calls is no such wait: its lender takes it back.
+//!   worlds), is declined the same way ([`Refused::Cycle`]), once every thread of the cycle
+//!   sleeps in its wait. A world lent to a thread that is between its calls is no such wait: its
+//!   lender takes it back.
 //! - **Lock holders help.** An owner that waits for a lock whose holder waits for it and that
 //!   cannot serve the holder hands its own call to the holder ([`owner_wait_or_help`],
 //!   [`offer_help`]): the holder runs it nested at its next wait, under the lock it holds, and
 //!   the owner serves the holder at its next safe point. Waits through such a lock wait decline
-//!   nothing ([`Refused::LockHolder`] only for a wait without help).
+//!   nothing ([`Refused::LockHolder`] only for a wait without help). The same ends a cycle
+//!   without a request: two threads that wait for each other's locks, and a borrower of a world
+//!   that waits for a lock of the thread it borrowed the world from. A call that cannot run on
+//!   the holder declines it, or ends without the lock when nobody else can end the cycle
+//!   ([`owner_wait_or_refuse`]).
+//! - **Chunk jobs that need a lock.** A thread that waits for chunks names no thread it waits
+//!   for. So a lock wait inside a chunk job ([`as_job`]) looks whether the waits of the lock's
+//!   holder end at one for chunks, and hands its call to the holder in the same way. If the call
+//!   cannot run there either, the job tells the holder ([`Waker::refuse`]) and gives up its step;
+//!   the holder's wait then ends without the chunk or the world ([`refused`]).
 //! - **Open worlds.** A thread that holds worlds at a safe point and runs plugin code with them
 //!   (a command, a scheduled task, a plugin's enable or disable) opens them for that code
 //!   ([`Slot::open`], [`away`]): plugin code can block on threads that wait for these worlds
@@ -59,10 +75,11 @@ mod loom_tests;
 
 pub use bell::{
     Helped, LockWait, PollingWait, ThreadToken, Waker, offer_help, owner_wait, owner_wait_for,
-    owner_wait_or_help, thread_token, waker,
+    owner_wait_or_help, owner_wait_or_refuse, refused, thread_token, waker,
 };
 pub use lend::{
-    Back, Owned, Slot, as_generator, as_job, as_part, away, back, end_leases, withdraw,
+    Back, Owned, Slot, as_event, as_generator, as_job, as_part, as_server, away, back, end_leases,
+    generating, in_event_world, job, nested, open_inside, opens_worlds, withdraw,
 };
 
 use sync::Duration;
@@ -85,12 +102,17 @@ pub enum Refused {
     /// world): waiting would close a cycle.
     LockHolder,
     /// The owner waits for a synchronous chunk load this generator thread makes and cannot
-    /// lend the world at the moment.
+    /// lend the world at the moment, or the thread that prepared a new world gave it up and it
+    /// has no other owner yet.
     Generator,
     /// The owner waits for this thread through a chain of other threads' waits (worlds that
     /// wait for each other in a ring) and has no free view of the world that can make the
     /// call: waiting would close a cycle.
     Cycle,
+    /// The owner, or a thread it waits for, runs the same plugin code for [`HANG_AFTER`] and
+    /// has no view of the world open that can make the call: that code may wait for this
+    /// thread.
+    Kept,
     /// This thread uses the world already (a call inside a call on it) or owns it and is not
     /// at a point where it may lend it.
     Reentrant,
@@ -113,6 +135,10 @@ pub enum Wait {
     /// For a chunk a thread that holds no world requested from a world's chunk pipeline, which
     /// loads it while the world ticks on.
     ChunkRequest,
+    /// For the files of a world that another thread converts before it opens.
+    Conversion,
+    /// For the files of a world that another thread writes after it left.
+    Unload,
     /// For the other world threads at a phase barrier.
     Barrier,
     /// For a message.
@@ -128,7 +154,8 @@ impl Wait {
             Wait::Join => Duration::from_micros(200),
             Wait::ChunkLoad | Wait::Receive => Duration::from_millis(1),
             Wait::Barrier => Duration::from_millis(10),
-            Wait::ChunkRequest => Duration::from_millis(100),
+            Wait::Unload => Duration::from_millis(1),
+            Wait::ChunkRequest | Wait::Conversion => Duration::from_millis(100),
         }
     }
 
@@ -136,9 +163,10 @@ impl Wait {
     /// for a lent world: the borrower runs plugin code as long as it needs (a plugin's
     /// `onEnable` at the start), the waiting thread holds nothing meanwhile, and a stuck
     /// borrower shows in its own waits and the watchdog. Nor one for a requested chunk: it
-    /// generates as long as it takes while its world ticks on, and the thread holds nothing.
+    /// generates as long as it takes while its world ticks on, and the thread holds nothing. Nor
+    /// one for a conversion: it works on files alone and takes as long as the world is large.
     fn reported(self) -> bool {
-        !matches!(self, Wait::Lent | Wait::ChunkRequest)
+        !matches!(self, Wait::Lent | Wait::ChunkRequest | Wait::Conversion)
     }
 
     /// What the thread waits for, in the wait chains.
@@ -148,8 +176,10 @@ impl Wait {
             Wait::Lent => "its lent world to come back",
             Wait::PluginLock => "a plugin's lock",
             Wait::Join => "the parts of a parallel phase",
-            Wait::ChunkLoad => "a synchronous chunk load",
+            Wait::ChunkLoad => "the chunk jobs of a synchronous load or save",
             Wait::ChunkRequest => "a chunk it requested",
+            Wait::Conversion => "the conversion of a world's files",
+            Wait::Unload => "the last save of a world",
             Wait::Barrier => "the other worlds at a phase barrier",
             Wait::Receive => "a message",
         }

@@ -30,7 +30,7 @@ impl Chunks {
         self.visibility_check.push(pos);
         let blocks = std::mem::take(&mut chunk.block_ticks);
         let fluids = std::mem::take(&mut chunk.fluid_ticks);
-        if !chunk.post_processing.is_empty() {
+        if !chunk.post_processing.is_empty() || chunk.upgrade_pending {
             self.post_process.push((pos, 0));
         }
         self.promoted.push(pos);
@@ -92,6 +92,18 @@ impl Chunks {
     /// Chunks that became live since the last call (the game loads their block entities).
     pub fn take_promoted(&mut self, out: &mut Vec<ChunkPos>) {
         out.append(&mut self.promoted);
+    }
+
+    /// Live chunks that got blocks with a block entity, but not the block entities, from the
+    /// generation of the chunks next to them since the last call.
+    pub fn take_patched(&mut self) -> Vec<ChunkPos> {
+        std::mem::take(&mut self.patched)
+    }
+
+    /// Whether the chunk became live since the last [`Chunks::take_promoted`]: the game has not
+    /// loaded its block entities yet.
+    pub fn awaits_block_entities(&self, pos: ChunkPos) -> bool {
+        self.promoted.contains(&pos)
     }
 
     /// The chunks that may have become ready to be sent ([`Chunks::is_ready_to_send`], or

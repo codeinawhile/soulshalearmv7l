@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use soulshale_data::block::{BlockId, PROPERTIES};
 use soulshale_data::names;
 use soulshale_data::registry::{HolderSetRef, qualify, qualify_entry};
+use soulshale_nbt::json::{as_bool, flag};
 use soulshale_protocol::components::ids;
 use soulshale_protocol::item::ItemStack;
 
@@ -20,7 +21,7 @@ impl Parser<'_> {
         let kind = match ty.as_str() {
             names::loot_function_type::SET_COUNT => FuncKind::SetCount {
                 count: self.int_provider(field(o, "count")?)?,
-                add: o.get("add").and_then(Value::as_bool).unwrap_or(false),
+                add: flag(o, "add")?.unwrap_or(false),
             },
             names::loot_function_type::APPLY_BONUS => {
                 let formula = qualify(string(field(o, "formula")?)?);
@@ -119,22 +120,13 @@ impl Parser<'_> {
             names::loot_function_type::COPY_CUSTOM_DATA => copy_custom_data_kind(o)?,
             names::loot_function_type::ENCHANT_RANDOMLY => FuncKind::EnchantRandomly {
                 options: o.get("options").map(holder_entries).transpose()?,
-                only_compatible: o
-                    .get("only_compatible")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true),
-                additional_cost: o
-                    .get("include_additional_cost_component")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                only_compatible: flag(o, "only_compatible")?.unwrap_or(true),
+                additional_cost: flag(o, "include_additional_cost_component")?.unwrap_or(false),
             },
             names::loot_function_type::ENCHANT_WITH_LEVELS => FuncKind::EnchantWithLevels {
                 levels: self.int_provider(field(o, "levels")?)?,
                 options: o.get("options").map(holder_entries).transpose()?,
-                additional_cost: o
-                    .get("include_additional_cost_component")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                additional_cost: flag(o, "include_additional_cost_component")?.unwrap_or(false),
             },
             names::loot_function_type::SET_RANDOM_DYES => {
                 FuncKind::SetRandomDyes(self.int_provider(field(o, "number_of_dyes")?)?)
@@ -151,12 +143,12 @@ impl Parser<'_> {
                 }
                 FuncKind::SetEnchantments {
                     enchantments: enchantments.into(),
-                    add: o.get("add").and_then(Value::as_bool).unwrap_or(false),
+                    add: flag(o, "add")?.unwrap_or(false),
                 }
             }
             names::loot_function_type::SET_DAMAGE => FuncKind::SetDamage {
                 damage: self.float_provider(field(o, "damage")?)?,
-                add: o.get("add").and_then(Value::as_bool).unwrap_or(false),
+                add: flag(o, "add")?.unwrap_or(false),
             },
             names::loot_function_type::SET_NAME => {
                 let target = match o.get("target").and_then(Value::as_str) {
@@ -323,7 +315,7 @@ impl Parser<'_> {
                     .collect::<Res<Box<[_]>>>()?;
                 FuncKind::SetAttributes {
                     modifiers,
-                    replace: o.get("replace").and_then(Value::as_bool).unwrap_or(true),
+                    replace: flag(o, "replace")?.unwrap_or(true),
                 }
             }
             names::loot_function_type::SET_CONTENTS => FuncKind::SetContents {
@@ -440,9 +432,7 @@ impl Parser<'_> {
                 }
                 for (key, nbt) in [("trail", "has_trail"), ("twinkle", "has_twinkle")] {
                     if let Some(v) = o.get(key) {
-                        let b = v
-                            .as_bool()
-                            .ok_or_else(|| format!("`{key}` is not a boolean"))?;
+                        let b = as_bool(v).ok_or_else(|| format!("`{key}` is not a boolean"))?;
                         fields.insert(nbt, soulshale_nbt::Tag::Byte(i8::from(b)));
                     }
                 }
@@ -455,9 +445,7 @@ impl Parser<'_> {
                 names::data_component_type::BANNER_PATTERNS,
                 ComponentEdit::Layers {
                     patterns: nbt_list(field(o, "patterns")?)?,
-                    append: field(o, "append")?
-                        .as_bool()
-                        .ok_or("`append` is not a boolean")?,
+                    append: as_bool(field(o, "append")?).ok_or("`append` is not a boolean")?,
                 },
             )?,
             names::loot_function_type::TOGGLE_TOOLTIPS => {
@@ -467,7 +455,7 @@ impl Parser<'_> {
                         let name = qualify(k);
                         soulshale_protocol::components_nbt::type_by_name(&name)
                             .ok_or_else(|| format!("unknown component {name}"))?;
-                        let shown = v.as_bool().ok_or("toggle is not a boolean")?;
+                        let shown = as_bool(v).ok_or("toggle is not a boolean")?;
                         Ok((Box::from(name.as_ref()), shown))
                     })
                     .collect::<Res<Box<[_]>>>()?;
@@ -503,7 +491,7 @@ impl Parser<'_> {
                     .iter()
                     .map(|v| {
                         if bools {
-                            v.as_bool()
+                            as_bool(v)
                                 .map(|b| soulshale_nbt::Tag::Byte(i8::from(b)))
                                 .ok_or_else(|| "flag is not a boolean".to_owned())
                         } else {
@@ -925,10 +913,7 @@ fn exploration_map_kind(o: &Map<String, Value>) -> Res<FuncKind> {
         .and_then(Value::as_i64)
         .and_then(|r| i32::try_from(r).ok())
         .unwrap_or(50);
-    let skip_existing_chunks = o
-        .get("skip_existing_chunks")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let skip_existing_chunks = flag(o, "skip_existing_chunks")?.unwrap_or(true);
     Ok(FuncKind::ExplorationMap(Box::new(ExplorationMap {
         destination,
         decoration,

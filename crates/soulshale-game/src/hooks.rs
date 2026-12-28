@@ -16,19 +16,22 @@ pub(crate) mod stat_events;
 pub use stat_events::{StatEventsExt, listened};
 
 pub use crate::event::{
-    Death, Event, EventKind, FishCatch, GoalAction, GoalMob, MAX_DROPS, MAX_EXPERIENCE,
-    MAX_EXPLOSION_RADIUS, NewText, PhysicsEntry, Place, drops_out, experience_value, ids_text,
-    item_snbt, items_snbt, parse_ids, parse_item, parse_items, parse_positions, positions_text,
+    Death, DeathSound, Dying, Event, EventItems, EventKind, FishCatch, GoalAction, GoalMob,
+    LevelFate, MAX_DROPS, MAX_EXPERIENCE, MAX_EXPLOSION_RADIUS, MAX_PHYSICS_BATCH, NewText,
+    PhysicsEntry, Place, PlannedBlock, drops_out, event_item, event_items, experience_value,
+    ids_text, parse_ids, parse_positions, positions_text,
 };
 
 use crate::state::Entities;
 use crate::state::Level;
+use crate::state::block::container::access::ContainerRef;
 
 pub use crate::state::hooks::{
-    BlockPlaced, DamageReductions, DamageWorld, GameHooks, HeldEntity, HookWorld, InteractBlock,
-    LentAttributes, LentConnection, LentLevel, LentMenu, LentPlay, LentStats, LentWrites,
-    PluginGoal,
+    BlockPlaced, Click, DamageReductions, DamageWorld, DamagedBy, GameHooks, HookWorld,
+    InteractBlock, ItemUse, LentAttributes, LentLevel, LentMenu, LentPlay, LentStats, LentWrites,
+    PluginGoal, SeenConnection, SpawnChange, Stands,
 };
+pub use crate::state::player::lent::{LentConnection, Stand};
 
 impl LentStats for std::cell::RefCell<&mut crate::stats::StatsCounter> {
     fn get(&self, stat: crate::stats::Stat) -> i32 {
@@ -51,9 +54,26 @@ impl DamageWorld<'_> {
     pub fn read(&self) -> HookWorld<'_> {
         match self {
             Self::Level(level) => HookWorld::of(level),
-            Self::Split(Some(level), entities) => HookWorld::split(level, entities),
-            Self::Split(None, entities) => HookWorld::entities(entities),
+            Self::Split(level, entities) => HookWorld::split(*level, entities),
             Self::Read(world) => *world,
+        }
+    }
+
+    /// The same world for one call.
+    pub(crate) fn lend(&mut self) -> DamageWorld<'_> {
+        match self {
+            Self::Level(level) => DamageWorld::Level(&mut **level),
+            Self::Split(level, entities) => DamageWorld::Split(*level, &mut **entities),
+            Self::Read(world) => DamageWorld::Read(*world),
+        }
+    }
+
+    /// Notes that a plugin cancelled the damage of `entity`.
+    pub(crate) fn refused(&mut self, entity: u128) {
+        match self {
+            Self::Level(level) => level.entities.refused_damage = entity,
+            Self::Split(_, entities) => entities.refused_damage = entity,
+            Self::Read(_) => {}
         }
     }
 }
@@ -65,34 +85,23 @@ impl<'a> HookWorld<'a> {
         entities: None,
         player: None,
         attributes: None,
-        held: None,
     };
 
     /// A whole level.
     pub fn of(level: &'a Level) -> Self {
-        HookWorld {
-            level: Some(level),
-            ..Self::entities(&level.entities)
-        }
+        Self::split(level, &level.entities)
     }
 
-    /// A level whose entities are lent out to `entities`.
-    pub fn split(level: &'a Level, entities: &'a Entities) -> Self {
-        HookWorld {
-            level: Some(level),
-            ..Self::entities(entities)
-        }
-    }
-
-    /// Only entities, with the acting player's data among them ([`Entities::acting`]).
-    pub fn entities(entities: &'a Entities) -> Self {
+    /// The `level` whose entities are lent out to `entities`, with the acting player's data among
+    /// them ([`Entities::acting`]). As on Paper plugins read blocks in every event of a world:
+    /// `None` only where there is no level (tests).
+    pub fn split(level: impl Into<Option<&'a Level>>, entities: &'a Entities) -> Self {
         let acting = entities.acting.as_deref();
         HookWorld {
-            level: None,
+            level: level.into(),
             entities: Some(entities),
             player: acting.and_then(crate::state::acting::Acting::player),
             attributes: acting.map(crate::state::acting::Acting::attributes),
-            held: None,
         }
     }
 }
@@ -106,13 +115,6 @@ impl<'a> HookWorld<'a> {
         inventory: &'a crate::state::inventory::PlayerInventory,
     ) -> Self {
         self.player = Some((uuid, inventory));
-        self
-    }
-
-    /// With the current values of the entity the site holds outside the store.
-    #[must_use]
-    pub fn with_held(mut self, held: &'a HeldEntity) -> Self {
-        self.held = Some(held);
         self
     }
 
@@ -144,10 +146,26 @@ impl<'a> LentLevel<'a> {
         }
     }
 
+    /// A whole level with the inventory of the acting player ([`LentWrites::WorldAndPlayer`]).
+    pub fn with_player(level: &'a mut Level) -> Self {
+        LentLevel {
+            writes: LentWrites::WorldAndPlayer,
+            ..Self::of(level)
+        }
+    }
+
     /// An action that can resume by looking up its entity again after the callback.
     pub fn with_entities(level: &'a mut Level) -> Self {
         LentLevel {
             writes: LentWrites::WorldAndEntities,
+            ..Self::of(level)
+        }
+    }
+
+    /// A level between two steps of its entities ([`LentWrites::Released`]).
+    pub fn released(level: &'a mut Level) -> Self {
+        LentLevel {
+            writes: LentWrites::Released,
             ..Self::of(level)
         }
     }
@@ -157,6 +175,15 @@ impl<'a> LentLevel<'a> {
     pub fn plugin_data(level: &'a mut Level) -> Self {
         LentLevel {
             writes: LentWrites::PluginData,
+            ..Self::of(level)
+        }
+    }
+
+    /// A level of which the handlers change the slots of `container` and, with `player`, the
+    /// acting player's inventory ([`LentWrites::Slots`]).
+    pub fn slots(level: &'a mut Level, container: ContainerRef, player: bool) -> Self {
+        LentLevel {
+            writes: LentWrites::Slots { container, player },
             ..Self::of(level)
         }
     }

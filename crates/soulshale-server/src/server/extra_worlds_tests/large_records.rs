@@ -19,6 +19,8 @@ const CHEST_AT: BlockPos = BlockPos::new(8, 100, 8);
 /// In a chunk of its own.
 const GLASS_AT: BlockPos = BlockPos::new(24, 100, 8);
 const PLAYERS: [u128; 2] = [0x61, 0x62];
+/// Never online: only an entry of this player changes.
+const AWAY: u128 = 0xa3a7;
 
 /// The stacks of a container or inventory list: full shulker boxes.
 fn stacks() -> List {
@@ -156,7 +158,11 @@ fn large_records_are_saved_with_everything_else(format: &str) {
     });
 
     let (done, result) = std::sync::mpsc::channel();
-    server.save_everything(true, true, Some(Box::new(move |ok| done.send(ok).unwrap())));
+    server.save_everything(
+        true,
+        true,
+        Some(Box::new(move |ok| done.send(ok.is_ok()).unwrap())),
+    );
     let deadline = Instant::now() + WAIT;
     let saved = loop {
         if let Ok(ok) = result.try_recv() {
@@ -185,8 +191,10 @@ fn large_records_are_saved_with_everything_else_soulshale() {
     large_records_are_saved_with_everything_else("soulshale");
 }
 
-/// A player file that can be neither read nor written does not hold back the other players and
-/// the chunks, and the stop says that not everything is saved.
+/// Player files that cannot be read do not hold back the other players and the chunks. The whole
+/// state of a player replaces such a file at the stop; a single entry never does, and the stop
+/// says that not everything is saved. The stopped server does not try it again: the next one may
+/// run by then.
 #[test]
 fn a_failed_file_holds_nothing_else_back() {
     let (dir, mut server) = start("failed-file", "");
@@ -198,13 +206,19 @@ fn a_failed_file_holds_nothing_else_back() {
     for id in PLAYERS {
         server.step_until_held(WorldId(0), id);
     }
-    let path = dir.join("world/players/data").join(format!(
-        "{}.dat",
-        soulshale_storage::player_data::uuid_string(PLAYERS[0])
-    ));
+    let [broken, away] = [PLAYERS[0], AWAY].map(|id| {
+        dir.join("world/players/data").join(format!(
+            "{}.dat",
+            soulshale_storage::player_data::uuid_string(id)
+        ))
+    });
     server.global.world.level.writer().flush();
-    let _ = fs::remove_file(&path);
-    fs::create_dir_all(&path).unwrap();
+    // Reading a folder fails like a bad disk, whoever runs the test.
+    for path in [&broken, &away] {
+        let _ = fs::remove_file(path);
+        fs::create_dir_all(path).unwrap();
+    }
+    server.player_store.update(AWAY, |_| ());
     with_overworld(&mut server, |world| {
         let level = world.level_mut();
         level.load_chunk(GLASS_AT.chunk());
@@ -218,10 +232,16 @@ fn a_failed_file_holds_nothing_else_back() {
     let (_, saved) = server.shutdown_keeping(false);
     assert!(
         !saved,
-        "the stop knows of the player that is not in its file"
+        "the stop knows of the entry that is not in its file"
     );
+    assert!(broken.is_file(), "the whole state took the file's place");
 
-    fs::remove_dir(&path).unwrap();
+    fs::remove_dir(&away).unwrap();
+    // A stopping server tries kept writes every second: one that still did would now open a
+    // log, and the next server could not open its own.
+    std::thread::sleep(Duration::from_millis(1500));
+    let log = dir.join("world/soulshale/transfer.tmp");
+    assert!(!log.exists(), "the stopped server still writes");
     let mut server = start_in(&dir, "");
     with_overworld(&mut server, |world| {
         let level = world.level_mut();
@@ -231,7 +251,9 @@ fn a_failed_file_holds_nothing_else_back() {
     let (_, saved) = server.shutdown_keeping(false);
     assert!(saved);
     let players = PlayerFiles::new(&dir.join("world"));
-    let data = players.read_data(PLAYERS[1]).unwrap().unwrap();
-    assert_eq!(data.get("XpLevel"), Some(&Tag::Int(7)));
+    for id in PLAYERS {
+        let data = players.read_data(id).unwrap().unwrap();
+        assert_eq!(data.get("XpLevel"), Some(&Tag::Int(7)));
+    }
     let _ = fs::remove_dir_all(&dir);
 }

@@ -14,7 +14,7 @@ macro_rules! decl {
             }
         )* }
         structs { $(
-            $(#[doc = $sdoc:literal])* pub struct $sname:ident {
+            $(#[doc = $sdoc:literal])* $(#[derive($($derive:ident),*)])? pub struct $sname:ident {
                 $( $(#[doc = $fdoc:literal])* pub $fname:ident: $fty:ty, )*
             }
         )* }
@@ -30,7 +30,7 @@ macro_rules! decl {
         $(
             $(#[doc = $sdoc])*
             #[repr(C)]
-            #[derive(Clone, Copy, Debug)]
+            #[derive(Clone, Copy, Debug $($(, $derive)*)?)]
             pub struct $sname { $( $(#[doc = $fdoc])* pub $fname: $fty, )* }
         )*
 

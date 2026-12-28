@@ -7,6 +7,7 @@
 )]
 
 use soulshale_base::Aabb;
+use soulshale_data::entity::ids::PLAYER;
 use soulshale_world::entity::EntityId;
 
 use super::{MemValue, MemoryType, Tick, Visible, brain, brain_ref, sensing};
@@ -119,21 +120,49 @@ pub fn tick(t: &mut Tick<'_, '_>, kind: SensorKind) {
     }
 }
 
-/// The living entities (players and mobs) in a box around the mob, sorted by distance.
-pub fn living_in(t: &mut Tick<'_, '_>, area: &Aabb, out: &mut Vec<EntityId>) {
+/// The living entities (players and mobs) in a box around the mob, sorted by distance, into
+/// `out`, and the indices of the players among them into `players`.
+pub fn living_in(
+    t: &mut Tick<'_, '_>,
+    area: &Aabb,
+    out: &mut Vec<EntityId>,
+    players: &mut Vec<u32>,
+) {
     let mut found = std::mem::take(&mut t.cx.ids);
     found.clear();
     t.ents.store.for_each_in(area, false, |id| found.push(id));
     let p = t.pos();
     let me = t.id;
-    let mut with_dist: Vec<(f64, EntityId)> = found
-        .iter()
-        .copied()
-        .filter(|&id| id != me && t.other(id).is_some())
-        .filter_map(|id| Some((t.ents.store.get(id)?.pos().distance_to_sqr(p), id)))
-        .collect();
-    with_dist.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut any_player = false;
+    let mut with_dist: Vec<(u64, EntityId)> = Vec::with_capacity(found.len());
+    for &id in &found {
+        let Some((e, loc)) = t.ents.store.get_at(id).filter(|_| id != me) else {
+            continue;
+        };
+        let alive = if crate::mob_kind::is_mob_kind(loc.kind) {
+            t.ents
+                .kinds
+                .mobs
+                .get(loc.kind_row)
+                .is_some_and(crate::mob::MobData::is_alive)
+        } else {
+            any_player |= loc.kind == PLAYER;
+            t.other(id).is_some()
+        };
+        if alive {
+            // The bits of floats from 0 up order like the floats, and compare faster.
+            with_dist.push((e.pos().distance_to_sqr(p).to_bits(), id));
+        }
+    }
+    with_dist.sort_by_key(|e| e.0);
     out.extend(with_dist.into_iter().map(|(_, id)| id));
+    players.clear();
+    if any_player {
+        players.extend((0u32..).zip(&*out).filter_map(|(i, &id)| {
+            let loc = t.ents.store.loc(id)?;
+            (loc.kind == PLAYER).then_some(i)
+        }));
+    }
     t.cx.ids = found;
 }
 
@@ -147,7 +176,11 @@ fn nearest_living_entities(t: &mut Tick<'_, '_>) {
         _ => Vec::new(),
     };
     list.clear();
-    living_in(t, &area, &mut list);
+    let mut players = match brain(t).get_mut(MemoryType::NearestVisibleLivingEntities) {
+        Some(MemValue::Visible(v)) => std::mem::take(&mut v.players),
+        _ => Vec::new(),
+    };
+    living_in(t, &area, &mut list, &mut players);
     let b = brain(t);
     let mut visible = match b.get_mut(MemoryType::NearestVisibleLivingEntities) {
         Some(MemValue::Visible(v)) => std::mem::take(v),
@@ -157,6 +190,7 @@ fn nearest_living_entities(t: &mut Tick<'_, '_>) {
     visible.entities.extend_from_slice(&list);
     visible.sight.clear();
     visible.sight.resize(list.len(), 0);
+    visible.players = players;
     if list.is_empty() {
         b.erase(MemoryType::NearestLivingEntities);
     } else {

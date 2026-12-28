@@ -25,6 +25,21 @@ decl! {
             /// The open menu of the player `Holder::entity`, slots numbered as `menu_slot`
             /// numbers them; for `offers` and `set_offers` its merchant menu.
             MENU = 5,
+            /// Since 1.14. The own inventory menu of the player `Holder::entity`, also while another
+            /// menu is open over it: 0 the crafting result, 1 to 4 its grid, 5 to 8 the armour from
+            /// head to feet, 9 to 44 the inventory with the hotbar last, 45 the offhand.
+            OWN_MENU = 6,
+            /// Since 1.16. All 73 slots of the player `Holder::entity`, numbered as `player_stamps`
+            /// numbers them: 0 to 40 as `ENTITY`, 41 the cursor, 42 to 45 the crafting grid of its own
+            /// inventory, 46 to 72 the ender chest. A write to the grid computes its result anew.
+            PLAYER = 7,
+        }
+        /// Since 1.13. What giving stacks to a player would do (`give_outcome`), as bits.
+        pub mod give_effect: u32 {
+            /// Not all of them fit: the rest would be dropped.
+            LEFT_OVER = 1,
+            /// The player would obtain a criterion of an advancement (`inventory_changed`).
+            ADVANCES = 2,
         }
     }
     structs {
@@ -35,7 +50,7 @@ decl! {
             pub size: u32,
             /// One of [`holder`].
             pub kind: u32,
-            /// The entity (`ENTITY`) or the player (`MENU`).
+            /// The entity (`ENTITY`) or the player (`MENU`, `OWN_MENU`, `PLAYER`).
             pub entity: Uuid,
             /// The block (`BLOCK`, `BLOCK_ENTITY`).
             pub pos: BlockPos,
@@ -101,14 +116,16 @@ decl! {
             /// The menu type: `minecraft:generic_9x1` to `generic_9x6`, `generic_3x3`,
             /// `crafter_3x3`, `hopper`, `shulker_box`; since 1.2 also the workstations
             /// `anvil`, `crafting`, `grindstone`, `stonecutter`, `smithing`, `loom` and
-            /// `cartography_table`, which work as at their block (without a `container`).
+            /// `cartography_table`, which work as at their block. With a `container` they and
+            /// `enchantment` and `beacon` are only a screen over its slots: no results, prices
+            /// or buttons.
             pub menu_type: Str,
             /// The title.
             pub title: Text,
             /// The items (ignored with a `container`).
             pub items: Items<SlotItem>,
-            /// Since 1.1. A container of `create_container` whose slots the menu shows and
-            /// changes, shared with every other menu over it; 0: the menu's own `items`.
+            /// Since 1.1. A container of `create_container` whose first slots (at least as many
+            /// as the menu has) the menu shows and changes, shared with every other menu over it; 0: the menu's own `items`.
             pub container: u64,
             /// Since 1.3. The menu belongs to the workstation at `block` in the player's world
             /// (the workstations above and `minecraft:enchantment`): it works as one the block
@@ -124,6 +141,13 @@ decl! {
             /// maxUses:12,uses:0}, ...]`). Trades work as Vanilla's and count the offers' uses;
             /// no levels or experience as a villager has (`menu_offers` reads them back).
             pub offers: Str,
+            /// Since 1.12. With `menu_type` `minecraft:grindstone` or `minecraft:loom` and
+            /// neither `container` nor `bound`: the menu works out results without a place
+            /// (Bukkit's `Server.createInventory`): a result taken gives no experience and
+            /// makes no sound, and the loom's patterns cannot be picked, so only a pattern item
+            /// with a single pattern makes a result. Its inputs go back to the player when it
+            /// closes. Records before 1.12 end before it.
+            pub placeless: Bool,
         }
         /// Since 1.3. The player's open merchant menu (`merchant`).
         pub struct MerchantMenuInfo {
@@ -156,12 +180,15 @@ interface! {
     /// Items of entities and menus. Slots of entities are named as `/item` names them
     /// (`container.0`, `weapon.mainhand`, `armor.head`, `enderchest.3`, ...); slots of menus
     /// are numbered as click events report them.
-    pub interface Inventories = "soulshale.inventories" (1, 8), export soulshale_inventories {
+    pub interface Inventories = "soulshale.inventories" (1, 16), export soulshale_inventories {
         /// A copy of the stack in a slot of an entity (the empty stack for an empty slot).
         fn slot(ctx: Ctx, holder: Uuid, slot: Str) -> ItemStack [read(holder)];
         /// Puts a copy of a stack into a slot of an entity ([`item_stack::EMPTY`] clears it).
+        /// What a dead player gets into its inventory is gone after the respawn, as with `give`.
         fn set_slot(ctx: Ctx, holder: Uuid, slot: Str, stack: ItemStack) [write(holder)];
-        /// Gives a player a copy of a stack as `/give` does (what does not fit drops).
+        /// Gives a player a copy of a stack as `/give` does (what does not fit drops). What a
+        /// dead player gets is gone after the respawn, unless it keeps its inventory: check the
+        /// health first, or wait for `PLAYER_RESPAWN`.
         fn give(ctx: Ctx, player: Uuid, stack: ItemStack) [write(player)];
         /// Opens a plugin menu for a player (its old menu closes) and writes the container id.
         /// Clicks fire `INVENTORY_CLICK` marked as a plugin menu; uncancelled clicks move items
@@ -171,18 +198,22 @@ interface! {
         fn menu_slot(ctx: Ctx, player: Uuid, slot: u32) -> ItemStack [read(player)];
         /// Puts a copy of a stack into a slot of the player's open menu.
         fn set_menu_slot(ctx: Ctx, player: Uuid, slot: u32, stack: ItemStack) [write(player)];
-        /// Closes the player's open menu.
+        /// Closes the player's open menu. Without one it closes the player's own inventory, as
+        /// Vanilla's `closeContainer` does: the stack on the cursor and the crafting grid go back
+        /// into the inventory, and what has no room there drops.
         fn close_menu(ctx: Ctx, player: Uuid) [write(player)];
         /// Since 1.1. Creates a container of `size` empty slots (at most 54) that plugin menus
         /// show (`MenuSpec::container`): every viewer's menu shows and changes the same slots,
-        /// and they stay when the menus close. Returns its handle; it lives until released.
+        /// and they stay when the menus close. Returns its handle; it lives until released and is
+        /// this plugin's alone ([`status::NOT_FOUND`] for another one).
         fn create_container(plugin: PluginId, size: u32) -> u64 [global];
         /// Since 1.1. Releases a container: menus open over it keep it until they close.
         fn release_container(plugin: PluginId, container: u64) [global];
         /// Since 1.1. A copy of the stack in a slot of a container.
         fn container_slot(plugin: PluginId, container: u64, slot: u32) -> ItemStack [global];
         /// Since 1.1. Puts a copy of a stack into a slot of a container; the menus over it show
-        /// it with their next tick. Callable from any thread and inside events.
+        /// it with their next tick. Callable from any thread and inside events. The stack is
+        /// stored whole, whatever `set_container_max_stack` set.
         fn set_container_slot(plugin: PluginId, container: u64, slot: u32, stack: ItemStack) [global];
         /// Since 1.1. The version of a container's slots: it changes with every change, by
         /// plugins or by clicks.
@@ -265,17 +296,19 @@ interface! {
         /// see the new offers at once, and the result slot of their menu is made again from
         /// them. At most 1024 offers.
         fn set_offers(ctx: Ctx, holder: In<Holder>, offers: Items<MerchantOffer>) [write(holder)];
-        /// Since 1.7. The most items of one slot of a container block (`BLOCK`,
-        /// `BLOCK_ENTITY`; Vanilla's `Container.getMaxStackSize`, Bukkit's
-        /// `Inventory.getMaxStackSize`): what a plugin set, else 99. A double chest reads its
-        /// first half. [`status::UNSUPPORTED`] for other holders and for block entities
-        /// without the setting (hoppers, furnaces, brewing stands, crafters, ...).
+        /// Since 1.7. The most items of one slot of a container block (`BLOCK`, `BLOCK_ENTITY`)
+        /// or, since 1.11, of a container of `create_container` (`CONTAINER`): Vanilla's
+        /// `Container.getMaxStackSize`, Bukkit's `Inventory.getMaxStackSize`. What a plugin set,
+        /// else 99. A double chest reads its first half. [`status::UNSUPPORTED`] for other
+        /// holders and for block entities without the setting (hoppers, furnaces, brewing
+        /// stands, crafters, ...).
         fn holder_max_stack(ctx: Ctx, holder: In<Holder>) -> u32 [read(holder)];
         /// Since 1.7. Sets it (Bukkit's `Inventory.setMaxStackSize`, any value): it limits
         /// `setItem`, the slots of menus over the container and the comparator signal, as
         /// Paper's; hoppers still merge up to the item's own size. Lowering it shortens no
         /// stack. Kept in memory only: it is gone when the block entity unloads. Both halves of
-        /// a double chest. [`status::UNSUPPORTED`] as for [`holder_max_stack`](Self::holder_max_stack).
+        /// a double chest. [`status::UNSUPPORTED`] as for [`holder_max_stack`](Self::holder_max_stack)
+        /// and for `CONTAINER`, which [`set_container_max_stack`](Self::set_container_max_stack) sets.
         fn set_holder_max_stack(ctx: Ctx, holder: In<Holder>, max: u32) [write(holder)];
         /// Since 1.8. The slots `first` to `first + out.len - 1` of a holder as
         /// [`slots`](Self::slots) reads them, in one call: a stack without component changes
@@ -284,6 +317,46 @@ interface! {
         /// Since 1.8. Writes the slots from `first` on as [`set_slots`](Self::set_slots) does.
         /// [`status::INVALID_ARGUMENT`] for an unknown item.
         fn set_slot_contents(ctx: Ctx, holder: In<Holder>, first: u32, contents: Items<SlotContent>) [write(holder)];
+        /// Since 1.9. A stamp of each stack of a player, without copying one: equal stamps of a
+        /// slot are equal stacks, so a plugin that keeps a copy of them reads only the slots
+        /// whose stamp changed. `out[0..41]` are the slots of the inventory (`container.0` to
+        /// `35`, the armour from the feet up, the off hand), then the cursor, the 4 slots of the
+        /// crafting grid and the 27 of the ender chest ([`holder::PLAYER`]); `out` may be shorter.
+        /// 0 for a slot that a queued write changes (read it with `slot`).
+        /// Stamps hold until the server stops: they are other ones after every start, so do not
+        /// store them. [`status::INVALID_ARGUMENT`] for a longer `out`.
+        fn player_stamps(ctx: Ctx, player: Uuid, out: ItemsMut<u64>) [read(player)];
+        /// Since 1.10. [`slot_contents`](Self::slot_contents) for a plugin that wants the loot
+        /// too: [`status::WRONG_PHASE`] while a container of the slots still has a loot table
+        /// that Vanilla's `Container.getItem` rolls first (a crafter's does not).
+        /// [`roll_loot`](Self::roll_loot) rolls it. Costs nothing more than `slot_contents`.
+        fn rolled_slot_contents(ctx: Ctx, holder: In<Holder>, first: u32, out: ItemsMut<SlotContent>) [read(holder)];
+        /// Since 1.10. Rolls the loot tables of the container of the slots `first` to
+        /// `first + count - 1` as Vanilla's `Container.getItem` does, with `LOOT_GENERATE` and
+        /// without a player; whether there was one. [`status::WRONG_OWNER`] in an event that
+        /// lends its world read-only: the table stays.
+        fn roll_loot(ctx: Ctx, holder: In<Holder>, first: u32, count: u32) -> Bool [write(holder)];
+        /// Since 1.11. Sets the most items of one slot of a container of `create_container`
+        /// (Bukkit's `Inventory.setMaxStackSize`, any value; 99 without it): the slots of the
+        /// menus over it, `set_slots` and `take_into` put no more than that and the item's own
+        /// maximum into a slot, and what does not fit stays with the player. Lowering it shortens
+        /// no stack. Read it with [`holder_max_stack`](Self::holder_max_stack). Callable from any
+        /// thread and inside events. [`status::NOT_FOUND`] for a released container.
+        fn set_container_max_stack(plugin: PluginId, container: u64, max: u32) [global];
+        /// Since 1.13. What `/give` of `stacks` to a player would do besides filling its
+        /// inventory, without doing it: bits of [`give_effect`]. A queued write to the inventory
+        /// does not count yet. An event that lends the player's inventory alone does not tell
+        /// `ADVANCES`.
+        fn give_outcome(ctx: Ctx, player: Uuid, stacks: Items<ItemStack>) -> u32 [read(player)];
+        /// Since 1.15. [`set_slot`](Self::set_slot) with the stack that lies there, only changed
+        /// (Bukkit's `ItemStack.setAmount` of a stack in an inventory): an item use that runs
+        /// eats, shoots with or wears the changed stack. `set_slot` puts another stack there,
+        /// which such a use leaves alone. For a dead player as `set_slot`.
+        fn change_slot(ctx: Ctx, holder: Uuid, slot: Str, stack: ItemStack) [write(holder)];
+        /// Since 1.16. The type of the menu the player has open, as `INVENTORY_OPEN` names it (such as
+        /// `minecraft:generic_9x3`); empty without one. A client does not tell that it opened its own
+        /// inventory, so that counts as none. [`status::NOT_FOUND`] for a player not in this world.
+        fn open_menu_type(ctx: Ctx, player: Uuid) -> Str [read(player)];
     }
 }
 

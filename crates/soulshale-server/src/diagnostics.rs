@@ -7,6 +7,8 @@
     reason = "statistics, timings and test data: counts and durations stay far below 2^52 and the target ranges"
 )]
 
+pub(crate) mod memory_report;
+
 use soulshale_base::jcast;
 use soulshale_platform::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
@@ -19,13 +21,43 @@ use crate::profiler::Profiler;
 use crate::profiler::lag::LagReport;
 use crate::world::ServerWorld;
 
+/// The last finished report of a kind, with [`Diagnostics::uptime_millis`] when it finished.
+#[derive(Debug)]
+pub(crate) struct LastReport<T>(Mutex<Option<(u64, Arc<T>)>>);
+
+impl<T> Default for LastReport<T> {
+    fn default() -> Self {
+        LastReport(Mutex::new(None))
+    }
+}
+
+impl<T> LastReport<T> {
+    pub(crate) fn get(&self) -> Option<(u64, Arc<T>)> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn set(&self, uptime_millis: u64, report: Arc<T>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((uptime_millis, report));
+    }
+}
+
 /// Server-wide state of the diagnostics (in [`Global`](crate::global::Global)).
 #[derive(Debug)]
 pub(crate) struct Diagnostics {
     /// `/soulshale profile` and `/soulshale lag`.
     pub(crate) profiler: Profiler,
-    /// The report of the last `/soulshale lag`, for its pages.
-    pub(crate) lag: Mutex<Option<Arc<LagReport>>>,
+    /// The report of the last `/soulshale lag`, for its pages and for plugins.
+    pub(crate) lag: LastReport<LagReport>,
+    /// The report of the last `/soulshale profile`, for plugins.
+    pub(crate) profile: LastReport<crate::profiler::Report>,
+    /// What `/soulshale memory` shows, for plugins.
+    pub(crate) memory: memory_report::MemoryReport,
     /// When the server started.
     pub(crate) started: Instant,
     /// The CPU time of the process at the last `/soulshale status`.
@@ -33,13 +65,20 @@ pub(crate) struct Diagnostics {
 }
 
 impl Diagnostics {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(started: Instant) -> Self {
         Diagnostics {
             profiler: Profiler::default(),
-            lag: Mutex::new(None),
-            started: soulshale_platform::time::now(),
+            lag: LastReport::default(),
+            profile: LastReport::default(),
+            memory: memory_report::MemoryReport::default(),
+            started,
             cpu: Mutex::new(None),
         }
+    }
+
+    /// The milliseconds since the server started, as plugins read them (`uptime`).
+    pub(crate) fn uptime_millis(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     /// The CPU use of the process in percent of one core since the last call (at most the
@@ -94,6 +133,41 @@ pub(crate) struct WorldMemory {
     pub(crate) generation_jobs: usize,
     /// The world generator's tables are in memory.
     pub(crate) generator: bool,
+}
+
+impl WorldMemory {
+    /// The memory of all worlds together; `generator` when one of them has it in memory.
+    pub(crate) fn total(worlds: &[WorldSnapshot]) -> WorldMemory {
+        let mut total = WorldMemory::default();
+        for m in worlds.iter().filter_map(|w| w.memory) {
+            total.chunks += m.chunks;
+            total.entities += m.entities;
+            total.block_entities += m.block_entities;
+            total.packets += m.packets;
+            total.chunk_stored += m.chunk_stored;
+            total.generation_state += m.generation_state;
+            total.generation += m.generation;
+            total.generation_jobs += m.generation_jobs;
+            total.generator |= m.generator;
+        }
+        total
+    }
+
+    /// All parts together.
+    pub(crate) fn bytes(&self) -> u64 {
+        [
+            self.chunks,
+            self.entities,
+            self.block_entities,
+            self.packets,
+            self.chunk_stored,
+            self.generation_state,
+            self.generation,
+        ]
+        .iter()
+        .map(|&part| part as u64)
+        .sum()
+    }
 }
 
 /// One chunk of a top list.
@@ -307,7 +381,7 @@ mod tests {
 
     #[test]
     fn cpu_percent_covers_the_time_since_the_last_call() {
-        let d = Diagnostics::new();
+        let d = Diagnostics::new(soulshale_platform::time::now());
         let (_, first) = d.cpu_percent(0.0);
         let (percent, second) = d.cpu_percent(0.0);
         assert!(second <= first + Duration::from_secs(1));

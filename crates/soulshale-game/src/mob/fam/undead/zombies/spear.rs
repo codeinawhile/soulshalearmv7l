@@ -148,7 +148,10 @@ pub fn spear_use_tick(t: &mut Tick<'_, '_>) {
         return;
     }
     if !Game::mob_holds_kinetic(t.mob_ref()) {
-        crate::mob::projectile::stop_using_item(t);
+        // What a plugin made the mob use goes on in `consume::plugin_use_tick`.
+        if t.mob_ref().plugin_use.is_none() {
+            crate::mob::projectile::stop_using_item(t);
+        }
         return;
     }
     let m = t.mob();

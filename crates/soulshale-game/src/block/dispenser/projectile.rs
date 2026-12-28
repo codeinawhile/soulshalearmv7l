@@ -12,6 +12,7 @@ use super::{SOUND_BLOCKS, Source, sound_id};
 use crate::item::{self, ItemStack};
 use crate::state::Level;
 use soulshale_base::random::RandomSource;
+use soulshale_gamedata::dispense::Shot;
 
 /// The dispense configuration of a projectile item (`ProjectileItem.createDispenseConfig`):
 /// uncertainty, power and the level event that replaces the dispense sound (if any).
@@ -43,11 +44,12 @@ pub fn projectile_item_config(stack: &ItemStack) -> Option<(f32, f32, Option<i32
 
 /// `ProjectileItem.asProjectile(level, at, stack, direction)` and
 /// `Projectile.spawnProjectileUsingShoot(projectile, level, stack, step, power, uncertainty)`:
-/// the projectile of `stack` at `at`, shot along `direction`. Returns the new entity.
+/// the projectile of `stack` at `at`, shot along `step` (`direction`'s unless a plugin set another).
+/// Returns the new entity, none when a plugin cancelled its launch.
 pub fn spawn_projectile_item(
     level: &mut Level,
     at: Vec3,
-    direction: Direction,
+    (direction, step): (Direction, Vec3),
     stack: &ItemStack,
     power: f32,
     uncertainty: f32,
@@ -57,7 +59,7 @@ pub fn spawn_projectile_item(
     use soulshale_base::random::{LegacyRandom, RandomSource};
     let [sx, sy, sz] = direction.normal();
     let (sx, sy, sz) = (f64::from(sx), f64::from(sy), f64::from(sz));
-    let dir = Vec3::new(sx, sy, sz);
+    let dir = step;
     let network_ids = std::sync::Arc::clone(level.network_ids_arc());
     let id = item::item_id(stack);
     if [items::ARROW, items::TIPPED_ARROW, items::SPECTRAL_ARROW].contains(&id) {
@@ -83,7 +85,7 @@ pub fn spawn_projectile_item(
     }
     if id == items::FIREWORK_ROCKET {
         // `new FireworkRocketEntity(level, stack, x, y, z, true)`, then `shoot`.
-        let rocket = Game::spawn_rocket(
+        let rocket = Game::make_rocket(
             &level.seeds,
             &mut level.entities,
             &network_ids,
@@ -93,8 +95,11 @@ pub fn spawn_projectile_item(
             None,
             Some(Vec3::ZERO),
         );
+        level.added(rocket);
         shoot_missile(level, rocket, dir, power, uncertainty);
-        return Some(rocket);
+        return level.with_spawn_world(|entities, level, _| {
+            entities.launched(level, rocket, None).then_some(rocket)
+        });
     }
     if id == items::SPLASH_POTION || id == items::LINGERING_POTION {
         // `ThrowablePotionItem.createPotion` at the position, then `shoot`.
@@ -139,15 +144,12 @@ pub fn spawn_projectile_item(
     let (velocity, rot) = Game::shoot(&mut own, dir, power, uncertainty);
     let mut data = data;
     data.random_state = own.state();
-    Some(Game::missile_spawn(
-        &mut level.entities,
-        &network_ids,
-        crate::seeds::new_uuid(&level.seeds),
-        at,
-        velocity,
-        rot,
-        data,
-    ))
+    let uuid = crate::seeds::new_uuid(&level.seeds);
+    level.with_spawn_world(|entities, level, network_ids| {
+        let id = Game::make_missile(entities, network_ids, uuid, at, velocity, rot, data);
+        crate::gameplay_actions::added_to_world(level, entities, id);
+        entities.launched(level, id, None).then_some(id)
+    })
 }
 
 /// `Projectile.shoot` of a spawned missile with its own random.
@@ -213,8 +215,27 @@ pub(super) fn play_launch_sound(level: &mut Level, source: Source, stack: &ItemS
     } else if id == items::FIREWORK_ROCKET {
         ("entity.firework_rocket.shoot", 1.0, 1.2)
     } else {
-        ("block.dispenser.launch", 1.0, 1.2)
+        LAUNCH
     };
+    launch_sound(level, source, name, volume, pitch);
+}
+
+/// `ShootProjectileDispenseBehavior.DEFAULT_SOUND`.
+const LAUNCH: (&str, f32, f32) = ("block.dispenser.launch", 1.0, 1.2);
+
+/// [`play_launch_sound`] of a `shot` with settings of its own.
+pub(super) fn play_shot_sound(level: &mut Level, source: Source, shot: &Shot) {
+    let Some(sound) = &shot.sound else {
+        let (name, volume, pitch) = LAUNCH;
+        launch_sound(level, source, name, volume, pitch);
+        return;
+    };
+    let volume = sound.volume.sample(level.random());
+    let pitch = sound.pitch.sample(level.random());
+    launch_sound(level, source, &sound.sound, volume, pitch);
+}
+
+fn launch_sound(level: &mut Level, source: Source, name: &str, volume: f32, pitch: f32) {
     let [sx, sy, sz] = source.facing.normal();
     let at = Vec3::new(
         f64::from(source.pos.x) + 0.5 + 0.5 * f64::from(sx),
@@ -237,12 +258,36 @@ pub(super) fn play_launch_sound(level: &mut Level, source: Source, stack: &ItemS
 /// `spawnProjectileUsingShoot` along the facing.
 pub(super) fn shoot_projectile(level: &mut Level, source: Source, stack: &ItemStack) {
     let (scale, up, uncertainty, power, _) = projectile_config(stack);
+    shoot(
+        level,
+        source,
+        stack,
+        ([0.0, up, 0.0], scale),
+        (power, uncertainty),
+    );
+}
+
+/// [`shoot_projectile`] with the settings of `shot`.
+pub(super) fn shoot_shot(level: &mut Level, source: Source, stack: &ItemStack, shot: &Shot) {
+    let start = (shot.offset, shot.scale);
+    shoot(level, source, stack, start, (shot.power, shot.uncertainty));
+}
+
+fn shoot(
+    level: &mut Level,
+    source: Source,
+    stack: &ItemStack,
+    ([ox, oy, oz], scale): ([f64; 3], f64),
+    (power, uncertainty): (f32, f32),
+) {
     let [sx, sy, sz] = source.facing.normal();
     let (sx, sy, sz) = (f64::from(sx), f64::from(sy), f64::from(sz));
     let at = Vec3::new(
-        f64::from(source.pos.x) + 0.5 + scale * sx,
-        f64::from(source.pos.y) + 0.5 + scale * sy + up,
-        f64::from(source.pos.z) + 0.5 + scale * sz,
+        f64::from(source.pos.x) + 0.5 + scale * sx + ox,
+        f64::from(source.pos.y) + 0.5 + scale * sy + oy,
+        f64::from(source.pos.z) + 0.5 + scale * sz + oz,
     );
-    let _ = spawn_projectile_item(level, at, source.facing, stack, power, uncertainty);
+    let step = source.velocity.unwrap_or(Vec3::new(sx, sy, sz));
+    let aim = (source.facing, step);
+    let _ = spawn_projectile_item(level, at, aim, stack, power, uncertainty);
 }

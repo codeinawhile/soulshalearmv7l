@@ -17,7 +17,7 @@ use soulshale_world::entity::{EntityFlags, EntityId};
 use super::{SpawnContext, convert_to, make_sound, nbt_int, state, state_mut};
 use crate::entity_data::DataWriter;
 use crate::mob::animal::Interaction;
-use crate::mob::brain::behavior::{self as bh, Spec, for_manhattan};
+use crate::mob::brain::behavior::{self as bh, LookFilter, Spec, for_manhattan};
 use crate::mob::brain::{
     self, Activity, ActivitySpec, Brain, BrainSpec, MemValue, MemoryType as M, SensorKind,
     brain_ref, sensing,
@@ -74,7 +74,7 @@ pub(super) fn hoglin_brain() -> BrainSpec {
                 is_adult,
                 Spec::walk_away_from(M::NearestVisibleAdultPiglin, 0.4, 8, false),
             ),
-            Spec::look_at_entity_sometimes(None, 8.0, 30, 60),
+            Spec::look_at_entity_sometimes(LookFilter::Any, 8.0, 30, 60),
             Spec::baby_follow_adult(5, 16, 0.6),
             idle_movement(),
         ],
@@ -99,7 +99,7 @@ pub(super) fn hoglin_brain() -> BrainSpec {
         vec![
             Spec::walk_away_from(M::AvoidTarget, 1.3, 15, false),
             idle_movement(),
-            Spec::look_at_entity_sometimes(None, 8.0, 30, 60),
+            Spec::look_at_entity_sometimes(LookFilter::Any, 8.0, 30, 60),
             Spec::erase_if(wants_to_stop_fleeing, M::AvoidTarget),
         ],
         M::AvoidTarget,
@@ -130,7 +130,7 @@ pub(super) fn zoglin_brain() -> BrainSpec {
         10,
         vec![
             Spec::start_attacking(None, zoglin_target),
-            Spec::look_at_entity_sometimes(None, 8.0, 30, 60),
+            Spec::look_at_entity_sometimes(LookFilter::Any, 8.0, 30, 60),
             idle_movement(),
         ],
     );

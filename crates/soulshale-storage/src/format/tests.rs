@@ -11,6 +11,8 @@ use crate::chunk_nbt::tests::{codec, diff, golden, without};
 use crate::region::RegionFile;
 use soulshale_nbt::{Budget, Tag};
 
+mod names;
+
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("soulshale-format-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -52,6 +54,7 @@ fn settings(backup: Option<PathBuf>) -> ConvertSettings {
         level: 3,
         backup,
         light: None,
+        old_chunks: crate::OldChunks::default(),
     }
 }
 
@@ -223,7 +226,7 @@ fn other_files(dir: &Path, below: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
             if name != "soulshale" {
                 other_files(&path, below, out);
             }
-        } else if !(name.ends_with(".mca") || name.ends_with(".vwr") || name == "session.lock") {
+        } else if !(name.ends_with(".mca") || name.ends_with(".swr") || name == "session.lock") {
             let relative = path.strip_prefix(below).unwrap().to_path_buf();
             out.push((relative, fs::read(&path).unwrap()));
         }
@@ -449,7 +452,7 @@ fn generated_world_converts_both_ways() {
         for (i, &(x, z)) in positions.iter().enumerate() {
             let pos = ChunkPos::new(x, z);
             let chunk = generated_chunk(info, pos, statuses[i % statuses.len()]);
-            let path = region_path(&info.dir, "region", pos, "vwr");
+            let path = region_path(&info.dir, "region", pos, "swr");
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             let mut file = OpenFile::open(WorldFormat::Soulshale, &path, true)
                 .unwrap()
@@ -495,7 +498,7 @@ fn generated_world_converts_both_ways() {
         let pos = chunk.pos;
         let file = OpenFile::open(
             WorldFormat::Soulshale,
-            &region_path(&info.dir, "region", pos, "vwr"),
+            &region_path(&info.dir, "region", pos, "swr"),
             false,
         )
         .unwrap()
@@ -745,6 +748,210 @@ fn a_killed_conversion_resumes() {
     fs::remove_dir_all(server).unwrap();
 }
 
+/// Writes a chunk into the own format's region file of `folder`.
+fn own_chunk(info: &WorldInfo, folder: &str, pos: ChunkPos) -> PathBuf {
+    let path = region_path(&info.dir, folder, pos, "swr");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let chunk = generated_chunk(info, pos, ChunkStatus::Full);
+    let (meta, bytes) = OwnCodec::new(info, 3).encode(&chunk).unwrap();
+    let mut file = crate::swr::SwrFile::open(&path, true).unwrap().unwrap();
+    file.write_record(pos, meta, &bytes).unwrap();
+    file.flush(true).unwrap();
+    path
+}
+
+/// An Anvil world copied into the folder of an own-format one (#2493): two dimensions, the
+/// golden chunks and points of interest in Anvil files, one region of each dimension in the
+/// own format; `doubled`: one region of the first dimension in both.
+fn copied_world(server: &Path, doubled: bool) -> (Vec<WorldInfo>, Vec<PathBuf>, PathBuf) {
+    let level = server.join("world");
+    let dirs = ["overworld", "the_nether"].map(|d| level.join("dimensions/minecraft").join(d));
+    let mut infos = Vec::new();
+    for dir in &dirs {
+        let (info, chunks) = anvil_world(dir);
+        let entities = region_path(dir, "entities", chunks[0].0, "mca");
+        let poi = region_path(dir, "poi", chunks[0].0, "mca");
+        fs::create_dir_all(poi.parent().unwrap()).unwrap();
+        fs::copy(entities, poi).unwrap();
+        own_chunk(&info, "region", ChunkPos::new(700, 700));
+        infos.push(info);
+    }
+    fs::write(level.join("level.dat"), b"level").unwrap();
+    mark_own_format(&level).unwrap();
+    // Records of an older version may be left: the conversion must not forget it.
+    fs::write(id_table_path(&level, DATA_VERSION - 1), b"").unwrap();
+    write_marker(&level, &[DATA_VERSION - 1]).unwrap();
+    let (x, z) = region_files(&dirs[0].join("region"), WorldFormat::Anvil).unwrap()[0].1;
+    let pos = ChunkPos::new(x * 32, z * 32);
+    if doubled {
+        own_chunk(&infos[0], "region", pos);
+    }
+    let twice = region_path(&dirs[0], "region", pos, "swr");
+    (infos, dirs.to_vec(), twice)
+}
+
+/// The Anvil regions of an own-format world are converted, terrain, entities and points of
+/// interest of every dimension; a region in both formats stays as it is, byte for byte, until
+/// the operator takes one of the two away.
+#[test]
+fn a_copied_world_is_converted_without_choosing() {
+    for doubled in [false, true] {
+        let server = temp(&format!("copied-{doubled}"));
+        let level = server.join("world");
+        let (infos, dirs, twice) = copied_world(&server, doubled);
+        assert_eq!(detect(&level, &dirs).unwrap(), Some(WorldFormat::Soulshale));
+        let mut before = std::collections::BTreeMap::new();
+        snapshot(&level, &mut before);
+        let count = |dirs: &[PathBuf], format| -> usize {
+            dirs.iter().map(|d| count_files(d, format)).sum()
+        };
+        let anvil = count(&dirs, WorldFormat::Anvil);
+        let found = remaining(&server, &level, &dirs).unwrap();
+        assert_eq!(found.doubled.len(), usize::from(doubled));
+        let locked: Vec<PathBuf> = found
+            .doubled
+            .iter()
+            .flat_map(|d| d.files.iter().map(|f| d.dir.join(f)))
+            .collect();
+        assert_eq!(locked.contains(&twice), doubled);
+        let left = locked.iter().filter(|p| **p != twice).count();
+        assert_eq!(found.files, anvil - left);
+
+        let backup = server.join("backup");
+        let run = |backup: &str| {
+            let settings = settings(Some(server.join(backup)));
+            convert_world(&server, &level, &infos, WorldFormat::Soulshale, &settings).unwrap()
+        };
+        let stats = run("backup");
+        assert_eq!(stats.files, found.files as u64);
+        assert_eq!(count(&dirs, WorldFormat::Anvil), left);
+        let mut after = std::collections::BTreeMap::new();
+        snapshot(&server, &mut after);
+        for (path, bytes) in &before {
+            let moved = backup.join(path.strip_prefix(&server).unwrap());
+            let gone = path.extension().is_some_and(|e| e == "mca") && !locked.contains(path);
+            let now = if gone { &moved } else { path };
+            assert!(after.get(now) == Some(bytes), "{}", now.display());
+        }
+        assert_eq!(older_data_versions(&level).unwrap(), [DATA_VERSION - 1]);
+        assert!(!journal_path(&level).exists());
+        assert_eq!(detect(&level, &dirs).unwrap(), Some(WorldFormat::Soulshale));
+        // Nothing left to do: nothing changes.
+        assert_eq!(run("again"), ConvertStats::default());
+
+        if doubled {
+            // The server opened the world meanwhile and noted its files.
+            let provider = crate::RegionStoreProvider {
+                pool: crate::IoPool::new(1).unwrap(),
+                format: WorldFormat::Soulshale,
+                settings: crate::StoreSettings::default(),
+            };
+            let open = || {
+                provider
+                    .paired(&infos[0], Compression::Deflate, 3, Upgrades::none())
+                    .unwrap()
+            };
+            let inventory = dirs[0].join(crate::service::INVENTORY);
+            drop(open());
+            assert!(inventory.exists());
+            fs::rename(&twice, server.join("not-wanted.swr")).unwrap();
+            assert_eq!(remaining(&server, &level, &dirs).unwrap().files, left);
+            assert_eq!(run("backup-2").files, left as u64);
+            assert_eq!(count(&dirs, WorldFormat::Anvil), 0);
+            drop(open());
+            assert!(!inventory.exists());
+            provider.pool.shutdown();
+        }
+        fs::remove_dir_all(server).unwrap();
+    }
+}
+
+/// A conversion of a copied world killed at any point goes on at the next run and leaves what
+/// an undisturbed one does; until then every original is in its place and the world stays an
+/// own-format one.
+#[test]
+fn a_killed_conversion_of_a_copied_world_goes_on() {
+    let server = temp("copied-killed");
+    let level = server.join("world");
+    let (infos, dirs, _) = copied_world(&server, true);
+    let start = server.join("start");
+    copy_all(&level, &start);
+    let convert = |backup: &str| {
+        let settings = settings(Some(server.join(backup)));
+        convert_world(&server, &level, &infos, WorldFormat::Soulshale, &settings)
+    };
+    convert("backup").unwrap();
+    let mut done = std::collections::BTreeMap::new();
+    snapshot(&level, &mut done);
+
+    // The journal of that run.
+    let mut targets = Vec::new();
+    for path in done
+        .keys()
+        .filter(|p| p.extension().is_some_and(|e| e == "swr"))
+    {
+        let relative = path.strip_prefix(&level).unwrap();
+        if start.join(relative).exists() {
+            continue;
+        }
+        let region = journal::region_of(path).unwrap();
+        let source = journal::stamp(&start.join(relative).with_extension("mca"), region).unwrap();
+        let target = path.strip_prefix(&server).unwrap().to_path_buf();
+        targets.push((target, source, journal::stamp(path, region).unwrap()));
+    }
+    assert!(targets.len() > 4);
+    let line = |t: &(PathBuf, String, String)| serde_json::to_string(t).unwrap() + "\n";
+    // Killed after `listed` files; the next one linked but not listed; `retired`: after the
+    // commit, with that many originals moved away.
+    for (listed, retired) in [(0, 0), (3, 0), (targets.len(), 0), (targets.len(), 2)] {
+        fs::remove_dir_all(&level).unwrap();
+        copy_all(&start, &level);
+        let mut text = journal::header(WorldFormat::Soulshale, true);
+        for target in &targets[..listed] {
+            fs::write(server.join(&target.0), &done[&server.join(&target.0)]).unwrap();
+            text.push_str(&line(target));
+        }
+        if let Some((target, ..)) = targets.get(listed) {
+            let path = server.join(target);
+            let staged = crate::files::with_suffix(&path, ".convert.tmp");
+            fs::create_dir(&staged).unwrap();
+            fs::write(&path, &done[&path]).unwrap();
+            fs::write(staged.join(path.file_name().unwrap()), &done[&path]).unwrap();
+        }
+        if retired > 0 {
+            text.push_str("committed\n");
+        }
+        for (target, ..) in &targets[..retired] {
+            fs::remove_file(server.join(target).with_extension("mca")).unwrap();
+        }
+        fs::write(journal_path(&level), text).unwrap();
+        assert_eq!(detect(&level, &dirs).unwrap(), Some(WorldFormat::Soulshale));
+        if retired == 0 {
+            let found = remaining(&server, &level, &dirs).unwrap();
+            assert!(found.pending);
+            assert_eq!(
+                found.doubled.len(),
+                if listed < targets.len() { 2 } else { 1 }
+            );
+        }
+        convert(&format!("backup-{listed}-{retired}")).unwrap();
+        let mut again = std::collections::BTreeMap::new();
+        snapshot(&level, &mut again);
+        assert!(again == done, "{listed} {retired}");
+    }
+    fs::remove_dir_all(server).unwrap();
+}
+
+fn copy_all(from: &Path, to: &Path) {
+    let mut files = std::collections::BTreeMap::new();
+    snapshot(from, &mut files);
+    for (path, bytes) in files {
+        let path = to.join(path.strip_prefix(from).unwrap());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+}
+
 /// A conversion killed after its commit point is finished before the world opens: the
 /// marker is set and the originals are removed.
 #[test]
@@ -772,7 +979,7 @@ fn a_committed_conversion_is_finished() {
     let mut text = String::from("to=soulshale\n");
     for folder in ["region", "entities"] {
         for (source, region) in region_files(&level.join(folder), WorldFormat::Anvil).unwrap() {
-            let target = source.with_extension("vwr");
+            let target = source.with_extension("swr");
             text.push_str(
                 &serde_json::to_string(&(
                     target.strip_prefix(&server).unwrap(),
@@ -968,11 +1175,11 @@ fn mixed_groups_keep_one_owner_across_deletes_and_conflicts() {
     let level = root.join("world");
     let (info, chunks) = anvil_world(&level);
     let pos = ChunkPos::new(-65, 98);
-    let path = region_path(&level, "region", pos, "vwr");
+    let path = region_path(&level, "region", pos, "swr");
     let chunk = generated_chunk(&info, pos, ChunkStatus::Full);
     let own = OwnCodec::new(&info, 3);
     let (meta, bytes) = own.encode(&chunk).unwrap();
-    let mut file = crate::vwr::VwrFile::open(&path, true).unwrap().unwrap();
+    let mut file = crate::swr::SwrFile::open(&path, true).unwrap().unwrap();
     file.write_record(pos, meta, &bytes).unwrap();
     file.flush(true).unwrap();
     drop(file);

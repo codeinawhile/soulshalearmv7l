@@ -6,7 +6,7 @@ fn a_world_callback_in_sequential_mode_uses_a_waiting_world_at_once() {
     use soulshale_abi::{BlockPos, blocks::set_mode};
     use soulshale_handover::Refused;
     use soulshale_plugin_host::Handover;
-    use soulshale_plugin_host::api::{BlocksRead, BlocksWrite, ChunksWrite, Owned};
+    use soulshale_plugin_host::api::{BlocksRead, BlocksWrite, ChunksWrite, Owned, Subject};
 
     let (dir, mut server) = start("idle-world", "[extra-worlds.arena]\ngenerator = \"void\"\n");
     server.step_once();
@@ -24,6 +24,7 @@ fn a_world_callback_in_sequential_mode_uses_a_waiting_world_at_once() {
         .collect();
     let pos = BlockPos { x: 3, y: 80, z: 5 };
     let stone = u32::from(soulshale_data::block::ids::STONE.default_state().0);
+    let dirt = u32::from(soulshale_data::block::ids::DIRT.default_state().0);
     let Worlds::Sequential(worlds) = &mut server.worlds else {
         unreachable!("sequential test server")
     };
@@ -55,6 +56,19 @@ fn a_world_callback_in_sequential_mode_uses_a_waiting_world_at_once() {
                             assert_eq!(again, Err(Refused::Reentrant));
                         })
                         .unwrap();
+                    // A write that waits there is made before the next call reads the world.
+                    let writes = &crate::plugins::world_slot(&global, arena)
+                        .expect("a slot")
+                        .writes;
+                    writes.push(
+                        Subject::Any,
+                        None,
+                        Vec::new(),
+                        Box::new(move |w| {
+                            BlocksWrite::set(w, w.handle(), pos, dirt, set_mode::NO_PHYSICS)
+                                .map(drop)
+                        }),
+                    );
                     services
                         .with_world(index, false, &mut |w, _| {
                             read = Some(BlocksRead::get(w, w.handle(), pos).unwrap());
@@ -64,10 +78,10 @@ fn a_world_callback_in_sequential_mode_uses_a_waiting_world_at_once() {
         });
     }
     drop(owned);
-    assert_eq!(read, Some(stone));
+    assert_eq!(read, Some(dirt));
     let w = worlds[arena.index()].as_mut().expect("the arena is loaded");
     let world = PluginWorld(w, &*frame);
-    assert_eq!(BlocksRead::get(&world, world.handle(), pos).unwrap(), stone);
+    assert_eq!(BlocksRead::get(&world, world.handle(), pos).unwrap(), dirt);
     server.step_once();
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
@@ -372,6 +386,96 @@ fn a_level_an_execution_left_answers_the_plugin_calls_of_its_events() {
             Err(Refused::Reentrant)
         ])
     );
+    server.step_once();
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A world that loads a chunk inside its tick answers generator code (a structure event) from
+/// another thread and on its own: blocks and entities of itself, and the worlds that wait for
+/// their turn. On its own thread a call for the whole loading world is refused.
+#[test]
+fn a_loading_world_answers_generator_code() {
+    use soulshale_abi::BlockPos;
+    use soulshale_base::ChunkPos;
+    use soulshale_handover::{Refused, as_generator, end_leases};
+    use soulshale_plugin_host::Handover;
+    use soulshale_plugin_host::api::{BlocksRead, EntitiesRead};
+    use std::sync::Arc;
+
+    /// The step of the loading world and a world that waits for its turn, whole.
+    const CALLS: [(u32, bool); 2] = [(0, false), (1, true)];
+
+    let (dir, mut server) = start("generator-reads", "");
+    let uuid = 0x2124;
+    let _inbound = server.join_unread("Reader", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    let global = server.global.clone();
+    global
+        .plugin
+        .plugins
+        .set_server(Arc::new(server.services()));
+    // The worlds' plugin slots, which only exist with plugins: their hooks own them.
+    let hooks: Vec<_> = (0..3)
+        .map(|i| Arc::new(crate::plugins::world_hooks(&global, WorldId(i))))
+        .collect();
+    let services = server.services();
+    let reads = |index: u32, whole: bool| {
+        as_generator(|| {
+            let mut player = None;
+            let asked = services.with_world(index, whole, &mut |w, _| {
+                assert_eq!(w.handle().index, index);
+                let at = BlockPos { x: 0, y: 0, z: 0 };
+                BlocksRead::get(w, w.handle(), at).expect("a block");
+                player = Some(EntitiesRead::location(w, Uuid::from_u128(uuid)).is_ok());
+            });
+            end_leases();
+            asked.map(|()| player)
+        })
+    };
+    let answers = CALLS.map(|_| std::sync::OnceLock::new());
+    let slots = [WorldId(0), WorldId(1)]
+        .map(|world| crate::plugins::world_slot(&global, world).expect("a slot"));
+    let Worlds::Sequential(worlds) = &mut server.worlds else {
+        unreachable!("sequential test server")
+    };
+    let owned = crate::plugins::own_worlds(&global, worlds.iter().flatten());
+    let (current, after) = worlds.split_first_mut().expect("the overworld");
+    let current = current.as_mut().expect("the overworld is loaded");
+    let others = crate::world::idle::IdleWorlds::new(&mut [], after);
+    crate::world::idle::with_registered(&others, || {
+        let level = current.level_mut();
+        level.set_hooks(hooks[0].clone());
+        std::thread::scope(|scope| {
+            for (answer, (index, whole)) in answers.iter().zip(CALLS) {
+                let reads = &reads;
+                scope.spawn(move || answer.set(reads(index, whole)));
+            }
+            // Both threads wait for their world before the load starts, so it must answer them
+            // whichever thread runs its chunk jobs.
+            while !slots.iter().all(|slot| slot.handover.pending()) {
+                std::thread::yield_now();
+            }
+            level.load_chunk(ChunkPos::new(100, 0));
+            // Failed: the calls that still wait end, so the test does.
+            for slot in slots.iter().filter(|slot| slot.handover.pending()) {
+                slot.handover.close();
+            }
+        });
+        let answers = answers.each_ref().map(std::sync::OnceLock::get);
+        assert_eq!(answers, [Some(&Ok(Some(true))), Some(&Ok(Some(false)))]);
+        // A chunk job the loading thread runs itself.
+        let mut answers = Vec::new();
+        soulshale_game::hooks::GameHooks::while_loading(&*hooks[0], level, &mut || {
+            answers.extend(CALLS.map(|(index, whole)| reads(index, whole)));
+            answers.push(reads(0, true));
+        });
+        assert_eq!(
+            answers,
+            [Ok(Some(true)), Ok(Some(false)), Err(Refused::Reentrant)]
+        );
+    });
+    drop(owned);
     server.step_once();
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);

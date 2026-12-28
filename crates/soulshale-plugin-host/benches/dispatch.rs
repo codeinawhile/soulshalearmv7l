@@ -121,7 +121,7 @@ fn dispatch(c: &mut Bench) {
     let facts = PlaceFacts {
         against: [1, 63, 2],
         hand: 0,
-        item: "{id:\"minecraft:stone\",count:1}",
+        item: soulshale_abi::item_stack::EMPTY,
     };
     group.bench_function("block_place_one_upcall", |b| {
         b.iter(|| {

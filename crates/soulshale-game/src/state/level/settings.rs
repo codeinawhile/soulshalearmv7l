@@ -33,6 +33,8 @@ pub struct StructureSearchSettings {
     pub loot_maps_find_discovered: Option<bool>,
     /// Fed dolphins search treasure.
     pub dolphin_treasure: bool,
+    /// Searches run beside the tick; what needs one waits for it.
+    pub in_background: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,8 +113,13 @@ pub struct LevelSettings {
     pub end_stem: bool,
     /// Exploit switches (D1).
     pub exploits: ExploitSettings,
+    /// The highest values of attributes, the server's one table (`[attributes.max]`).
+    pub attribute_limits: soulshale_item::effect::limits::AttributeLimits,
     /// What the world hides of the items other players see (`anticheat.obfuscation.items`).
     pub item_obfuscation: crate::item_obfuscation::ItemObfuscation,
+    /// Anti-Xray hides covered blocks below this height from clients
+    /// ([`Level::hides_block`](crate::level::Level::hides_block)); `None` without Anti-Xray.
+    pub hidden_below: Option<i32>,
     /// Book and sign limits.
     pub writing: WritingSettings,
     /// Switches of the structure searches in the tick.

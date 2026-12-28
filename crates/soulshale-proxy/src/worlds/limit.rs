@@ -2,11 +2,10 @@
 //! together over the last hour. Nothing is kept while the limit is off.
 
 use soulshale_protocol::text::Component;
-use soulshale_protocol::text::style;
 use soulshale_protocol::types::Uuid;
 
 use super::command::Outcome;
-use super::text::err;
+use super::text::{err_hint, note};
 use super::{Book, Worlds, now_secs};
 
 /// The window the limit counts in, in seconds.
@@ -77,13 +76,17 @@ impl Worlds {
         };
         match wait(times, max, now_secs()) {
             None => Ok(()),
-            Some(minutes) => Err(err(&[
-                "You can create or delete a world ",
-                &count(wide(max), "time", "times"),
-                " an hour. Please wait ",
-                &count(minutes, "minute", "minutes"),
-                ".",
-            ])),
+            Some(minutes) => Err(err_hint(
+                &[&format!(
+                    "You can create or delete a world {} an hour.",
+                    count(wide(max), "time", "times")
+                )],
+                &[
+                    "The next is possible in ",
+                    &count(minutes, "minute", "minutes"),
+                    ".",
+                ],
+            )),
         }
     }
 
@@ -94,16 +97,17 @@ impl Worlds {
             return None;
         }
         let times = state.changes.entry(owner).or_default();
-        let text = match record(times, max, now_secs())? {
-            Notice::Left(left) => format!(
-                "You can create or delete a world {} more this hour, then you have to wait.",
-                count(wide(left), "time", "times")
-            ),
-            Notice::Wait(minutes) => format!(
-                "That was your last world change this hour: the next is possible in {}.",
-                count(minutes, "minute", "minutes")
-            ),
-        };
-        Some(style::colored(text, style::WARNING))
+        Some(match record(times, max, now_secs())? {
+            Notice::Left(left) => note(&[
+                "You can create or delete a world ",
+                &count(wide(left), "time", "times"),
+                " more this hour, then you have to wait.",
+            ]),
+            Notice::Wait(minutes) => note(&[
+                "That was your last world change this hour, the next is possible in ",
+                &count(minutes, "minute", "minutes"),
+                ".",
+            ]),
+        })
     }
 }

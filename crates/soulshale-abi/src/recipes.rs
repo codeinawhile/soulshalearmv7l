@@ -26,7 +26,8 @@ decl! {
             CAMPFIRE_COOKING = 7,
             /// `stonecutting`: one ingredient.
             STONECUTTING = 8,
-            /// `smithing_transform`: `ingredients` are template, base and addition.
+            /// `smithing_transform`: `ingredients` are template, base and addition; a template or
+            /// addition without choices is a slot that stays empty.
             SMITHING_TRANSFORM = 9,
             /// `smithing_trim`: `ingredients` are template, base and addition; `trim_pattern`.
             SMITHING_TRIM = 10,
@@ -112,6 +113,11 @@ decl! {
             pub show_notification: Bool,
             /// The trim pattern of a smithing trim recipe, e.g. `minecraft:coast`.
             pub trim_pattern: Str,
+            /// Since 1.5. Set by `info` when the recipe has something this record does not hold,
+            /// so that `add` would make another one: a transmute recipe with a material count or
+            /// with components of its result, or one that keeps the input's item, and a smithing
+            /// slot whose item tag is empty. `add` does not read it.
+            pub incomplete: Bool,
         }
     }
 }
@@ -121,7 +127,7 @@ interface! {
     /// manager; after a change every player gets the recipes and the recipe book again
     /// (changes are applied together at the next tick). A plugin's recipes go when it is
     /// disabled. From any thread.
-    pub interface Recipes = "soulshale.recipes" (1, 4), export soulshale_recipes {
+    pub interface Recipes = "soulshale.recipes" (1, 5), export soulshale_recipes {
         /// The ids of all loaded recipes.
         fn list(plugin: PluginId) -> Each<Str> [global];
         /// A recipe (one element); [`status::NOT_FOUND`] for an unknown id. Special recipes

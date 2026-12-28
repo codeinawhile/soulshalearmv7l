@@ -5,7 +5,8 @@
 //! The choice is stored in the world's `level.dat` ([`GeneratorRecord`]) when the world is first
 //! started and wins on every later start: a changed configuration or profile never switches an
 //! existing world, unless `generation.switch` is on (with a warning about the border between
-//! the old and the new chunks). A world whose plugin generator is missing does not start.
+//! the old and the new chunks) or a plugin takes the world over ([`take_over`]). A world whose
+//! plugin generator is missing does not start.
 
 use soulshale_data::names;
 use std::path::Path;
@@ -36,6 +37,52 @@ pub(crate) fn is_plugin(record: &GeneratorRecord) -> bool {
     matches!(plugin_generator(&record.generator), Some(Ok(_)))
 }
 
+/// What [`running`] names a world's generator by when the plugin after it makes the chunks from
+/// the `chunk-generator` slot. No value of a configuration or a `level.dat`: there such a world
+/// has the server's generator, whoever fills the slot.
+const SLOT: &str = "chunk-generator:";
+
+/// The generator a world of the choice `record` runs with, now that `generator` was made for it:
+/// `chunk-generator:<plugin>` when that is the one of the plugin in the slot, else the choice.
+pub(crate) fn running(
+    plugins: &PluginHost,
+    record: &GeneratorRecord,
+    generator: &dyn ChunkGenerator,
+) -> GeneratorRecord {
+    let mut running = record.clone();
+    // The plugin may leave the world to the built-in generator.
+    if record.generator.is_empty()
+        && generator.runs_plugin_code()
+        && let Some(slot) = plugins.chunk_generator()
+    {
+        running.generator = format!("{SLOT}{}", slot.plugin());
+    }
+    running
+}
+
+/// The stored choice of a world that is [`running`] with `running`.
+pub(crate) fn choice_of(running: &GeneratorRecord) -> GeneratorRecord {
+    let mut choice = running.clone();
+    if choice.generator.starts_with(SLOT) {
+        choice.generator.clear();
+    }
+    choice
+}
+
+/// Whether `plugin` provides `generator` (as [`running`] names it). Never for the Open Bukkit
+/// Layer's: it stands for every Bukkit plugin.
+pub(crate) fn provides(plugins: &PluginHost, plugin: &str, generator: &str) -> bool {
+    let provider = if generator.starts_with(SLOT) {
+        plugins.chunk_generator()
+    } else {
+        match plugin_generator(generator) {
+            Some(Ok((name, _))) if name != "bukkit" => plugins.named_generator(name),
+            _ => None,
+        }
+    };
+    provider.is_some_and(|g| g.plugin() == plugin)
+}
+
 /// What the configuration asks for: an extra world's `generator` when it names a plugin
 /// generator, else `generation.generator`, else the plugin generator a Bukkit server gave the
 /// world in its `bukkit.yml` (`bukkit`, see [`bukkit_yml`]), with `generation.engine`.
@@ -52,6 +99,7 @@ pub(crate) fn configured(
     GeneratorRecord {
         generator: generator.to_owned(),
         engine: rules.engine.name().to_owned(),
+        replaced: String::new(),
     }
 }
 
@@ -73,7 +121,7 @@ pub(crate) fn bukkit_yml(server_dir: &Path, world: &str) -> Option<String> {
     if let Some(Ok(_)) = plugin_generator(&generator) {
         Some(generator)
     } else {
-        log::warn!("bukkit.yml: ignoring the generator {generator:?} of world {world}");
+        log::warn!("bukkit.yml: ignoring the generator of world {world}: it names no plugin");
         None
     }
 }
@@ -165,10 +213,13 @@ pub(crate) fn resolve(
         if new_world {
             return Ok((configured, true));
         }
-        let record = GeneratorRecord {
+        let mut record = GeneratorRecord {
             engine: GeneratorEngine::Exact.name().to_owned(),
             ..configured
         };
+        if !record.generator.is_empty() && !switch {
+            UNKNOWN.clone_into(&mut record.replaced);
+        }
         if !record.generator.is_empty() {
             log::warn!(
                 "World {world} was created before its generator was stored: it is generated with \
@@ -179,14 +230,8 @@ pub(crate) fn resolve(
         }
         return Ok((record, true));
     };
-    if GeneratorEngine::parse(&stored.engine).is_none() {
-        return Err(format!(
-            "world {world} was created with the generator engine {:?}, which this server does \
-             not have",
-            stored.engine
-        ));
-    }
-    if stored == configured {
+    known_engine(world, &stored)?;
+    if stored.generator == configured.generator && stored.engine == configured.engine {
         return Ok((stored, false));
     }
     if switch {
@@ -200,18 +245,80 @@ pub(crate) fn resolve(
         return Ok((configured, true));
     }
     log::warn!(
-        "World {world} keeps {}, which it was created with; the configured {} only applies to new \
-         worlds (generation.switch = true changes it, with a visible border to the old chunks)",
+        "World {world} keeps {}, which it was created with; the configuration names {}, which only \
+         applies to new worlds (generation.switch = true changes it, with a visible border to the \
+         old chunks)",
         describe(&stored),
         describe(&configured)
     );
     Ok((stored, false))
 }
 
+/// Refuses a world with an engine this server does not have.
+fn known_engine(world: &str, stored: &GeneratorRecord) -> Result<(), String> {
+    if GeneratorEngine::parse(&stored.engine).is_some() {
+        return Ok(());
+    }
+    Err(format!(
+        "world {world} was created with the generator engine {:?}, which this server does not have",
+        stored.engine
+    ))
+}
+
+/// What plugins call the server's own generator, which a record leaves empty.
+const SERVER: &str = "server";
+
+/// What [`GeneratorRecord::replaced`] has for a world from before its generator was stored.
+const UNKNOWN: &str = "unknown";
+
+/// [`resolve`] for a plugin that takes `world` over from the generator `from`, or with an empty
+/// `from` from a missing one, by the `configured` one. The world remembers what it had, so nobody
+/// takes its old chunks for chunks of the new generator.
+pub(crate) fn take_over(
+    plugins: &PluginHost,
+    world: &str,
+    stored: GeneratorRecord,
+    configured: GeneratorRecord,
+    from: &str,
+) -> Result<(GeneratorRecord, bool), String> {
+    known_engine(world, &stored)?;
+    if stored.generator == configured.generator {
+        return Ok((stored, false));
+    }
+    let had = match stored.generator.as_str() {
+        "" => SERVER,
+        generator => generator,
+    };
+    let allowed = if from.is_empty() {
+        matches!(plugin_generator(had), Some(Ok((name, _))) if plugins.named_generator(name).is_none())
+    } else {
+        from == had
+    };
+    if !allowed {
+        let wanted = if from.is_empty() {
+            "a missing one"
+        } else {
+            from
+        };
+        return Err(format!(
+            "world {world} has the generator {had}; a plugin asked to replace {wanted}"
+        ));
+    }
+    let replaced = had.to_owned();
+    Ok((
+        GeneratorRecord {
+            replaced,
+            ..configured
+        },
+        true,
+    ))
+}
+
 /// The generator of the world `name` with the choice `record`: the named plugin generator, or
-/// `built_in` (the `chunk-generator` slot) with the record's engine. The world is never
-/// generated with another one: when the plugin generator is missing or creates none, an error,
-/// or with `keep` (an existing world loading at the start) a generator that generates nothing
+/// `built_in` (the `chunk-generator` slot) with the record's engine; the plugins' chunk
+/// populators run after its steps. The world is never generated with another one: when the
+/// plugin generator is missing or creates none, an error, or with `keep` (an existing world
+/// loading at the start) a generator that generates nothing
 /// ([`PluginHost::missing_generator`]), so the server starts and the world loads its saved
 /// chunks (#763).
 pub(crate) fn create(
@@ -236,7 +343,9 @@ pub(crate) fn create(
                 format!("missing: {e}"),
             ))
         }
-        other => other,
+        other => other.map(|generator| {
+            crate::plugins::with_populators(generator, info, name, plugins.chunk_populators())
+        }),
     }
 }
 
@@ -291,6 +400,7 @@ mod tests {
         GeneratorRecord {
             generator: generator.to_owned(),
             engine: "exact".to_owned(),
+            replaced: String::new(),
         }
     }
 
@@ -318,15 +428,51 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_takes_over_only_from_the_named_or_a_missing_generator() {
+        let plugins = PluginHost::empty();
+        let take =
+            |stored, from| take_over(&plugins, "w", record(stored), record("plugin:a"), from);
+        let taken = |from: &str| {
+            let replaced = from.to_owned();
+            Ok((
+                GeneratorRecord {
+                    replaced,
+                    ..record("plugin:a")
+                },
+                true,
+            ))
+        };
+        assert_eq!(take("", "server"), taken("server"));
+        assert_eq!(take("bukkit:Old:x", "bukkit:Old:x"), taken("bukkit:Old:x"));
+        assert_eq!(take("bukkit:Old:x", ""), taken("bukkit:Old:x"));
+        assert!(take("", "").is_err());
+        assert!(take("bukkit:Old:x", "bukkit:Old").is_err());
+        // Taken over before.
+        let (own, _) = take("", "server").unwrap();
+        let again = take_over(&plugins, "w", own.clone(), record("plugin:a"), "server");
+        assert_eq!(again, Ok((own.clone(), false)));
+        assert_eq!(
+            resolve("w", Some(own.clone()), record("plugin:a"), false, false),
+            Ok((own, false))
+        );
+    }
+
+    #[test]
     fn worlds_from_before_keep_the_exact_engine_and_take_the_generator() {
         let configured = GeneratorRecord {
             generator: "bukkit:Iris".to_owned(),
             engine: "later".to_owned(),
+            replaced: String::new(),
         };
-        assert_eq!(
-            resolve("w", None, configured, false, false).unwrap(),
-            (record("bukkit:Iris"), true)
-        );
+        // Other chunks than the generator's are in it, unless the owner says to switch.
+        for (switch, replaced) in [(false, UNKNOWN), (true, "")] {
+            let (record, store) = resolve("w", None, configured.clone(), false, switch).unwrap();
+            assert_eq!((record.generator.as_str(), store), ("bukkit:Iris", true));
+            assert_eq!(
+                (record.engine.as_str(), &*record.replaced),
+                ("exact", replaced)
+            );
+        }
     }
 
     #[test]
@@ -334,6 +480,7 @@ mod tests {
         let stored = GeneratorRecord {
             generator: String::new(),
             engine: "fast".to_owned(),
+            replaced: String::new(),
         };
         assert!(resolve("w", Some(stored), record(""), false, true).is_err());
     }

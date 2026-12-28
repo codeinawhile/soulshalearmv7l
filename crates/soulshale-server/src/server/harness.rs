@@ -137,7 +137,7 @@ impl Server {
                 continue;
             };
             let others = crate::world::idle::IdleWorlds::new(before, after);
-            let mut ctx = TickContext::new(
+            let mut ctx = crate::world::TickContext::new(
                 world.id(),
                 tick,
                 packet_time,

@@ -60,6 +60,50 @@ pub struct AttributeInfo {
     pub sentiment: &'static str,
 }
 
+/// `RangedAttribute` minimum and maximum in Vanilla, by registry id like [`ATTRIBUTES`].
+pub const ATTRIBUTE_RANGES: [(f64, f64); 40] = [
+    (0.0, 2048.0),     // air_drag_modifier
+    (0.0, 30.0),       // armor
+    (0.0, 20.0),       // armor_toughness
+    (0.0, 2048.0),     // attack_damage
+    (0.0, 5.0),        // attack_knockback
+    (0.0, 1024.0),     // attack_speed
+    (0.0, 512.0),      // below_name_distance
+    (0.0, 1024.0),     // block_break_speed
+    (0.0, 64.0),       // block_interaction_range
+    (0.0, 1.0),        // bounciness
+    (0.0, 1024.0),     // burning_time
+    (0.0, 32.0),       // camera_distance
+    (0.0, 1.0),        // explosion_knockback_resistance
+    (0.0, 64.0),       // entity_interaction_range
+    (0.0, 100.0),      // fall_damage_multiplier
+    (0.0, 1024.0),     // flying_speed
+    (0.0, 2048.0),     // follow_range
+    (0.0, 2048.0),     // friction_modifier
+    (-1.0, 1.0),       // gravity
+    (0.0, 32.0),       // jump_strength
+    (-2.0, 1.0),       // knockback_resistance
+    (-1024.0, 1024.0), // luck
+    (0.0, 2048.0),     // max_absorption
+    (1.0, 1024.0),     // max_health
+    (0.0, 1024.0),     // mining_efficiency
+    (0.0, 1.0),        // movement_efficiency
+    (0.0, 1024.0),     // movement_speed
+    (0.0, 512.0),      // name_tag_distance
+    (0.0, 1024.0),     // oxygen_bonus
+    (-1024.0, 1024.0), // safe_fall_distance
+    (0.0625, 16.0),    // scale
+    (0.0, 1.0),        // sneaking_speed
+    (0.0, 1.0),        // spawn_reinforcements
+    (0.0, 10.0),       // step_height
+    (0.0, 20.0),       // submerged_mining_speed
+    (0.0, 1.0),        // sweeping_damage_ratio
+    (0.0, 2048.0),     // tempt_range
+    (0.0, 1.0),        // water_movement_efficiency
+    (0.0, 6.0e7),      // waypoint_transmit_range
+    (0.0, 6.0e7),      // waypoint_receive_range
+];
+
 impl EntityTypeId {
     #[inline]
     pub fn info(self) -> &'static EntityTypeInfo {

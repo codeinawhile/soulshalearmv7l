@@ -15,20 +15,23 @@ impl EffectActions for Game {
     #[inline(always)]
     fn add_detached(
         data: Option<&GameData>,
+        level: Option<&crate::state::Level>,
         ents: &mut Entities,
         id: EntityId,
         new: EffectInstance,
     ) -> bool {
-        crate::effect::living::add_detached(data, ents, id, new)
+        crate::effect::living::add_detached(data, level, ents, id, new)
     }
     #[inline(always)]
     fn add_to_player(
         data: Option<&GameData>,
+        level: Option<&crate::state::Level>,
         ents: &mut Entities,
         player: EntityId,
         new: EffectInstance,
+        cause: u32,
     ) -> bool {
-        crate::effect::living::add_to_player(data, ents, player, new)
+        crate::effect::living::add_to_player(data, level, ents, player, new, cause)
     }
     #[inline(always)]
     fn on_hurt(

@@ -17,6 +17,7 @@ impl Default for StructureSearchSettings {
             trade_maps_find_discovered: false,
             loot_maps_find_discovered: None,
             dolphin_treasure: true,
+            in_background: false,
         }
     }
 }
@@ -91,7 +92,13 @@ impl VoidDamage {
     /// `min_y`, `None` above the threshold (`LivingEntity.onBelowWorld` from
     /// `Entity.checkBelowWorld`).
     pub fn damage_at(&self, y: f64, min_y: i32) -> Option<f32> {
-        (self.enabled && y < f64::from(min_y) + self.offset).then_some(self.amount)
+        self.reaches(y, min_y).then_some(self.amount)
+    }
+
+    /// `Entity.checkBelowWorld`: whether an entity at height `y` is lost to the void of a world
+    /// whose lowest block is `min_y`.
+    pub fn reaches(&self, y: f64, min_y: i32) -> bool {
+        self.enabled && y < f64::from(min_y) + self.offset
     }
 }
 
@@ -142,12 +149,14 @@ impl Default for LevelSettings {
             portal_dimension: true,
             end_stem: false,
             exploits: ExploitSettings::default(),
+            attribute_limits: soulshale_item::effect::limits::AttributeLimits::default(),
             item_obfuscation: crate::item_obfuscation::ItemObfuscation::default(),
             writing: WritingSettings::default(),
             structure_searches: StructureSearchSettings::default(),
             hopper_transfer_cooldown: 8,
             hopper_check_cooldown: 1,
             hopper_sleep: true,
+            hidden_below: None,
             report_partial_pickups: false,
             invulnerable_heal_exhaustion: true,
             dismount_releases_sneak: false,

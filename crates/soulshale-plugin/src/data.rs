@@ -3,10 +3,14 @@
 use std::path::PathBuf;
 
 use soulshale_abi as abi;
+use soulshale_abi::data::{BlockStateFacts, map_rgb};
 
+use crate::color::Color;
 use crate::error::{ErrorCode, Result};
+use crate::item::ItemStack;
 use crate::key::Key;
 use crate::raw;
+use crate::world::BlockState;
 
 /// The plugin's `config.toml` ([`Load::config`](crate::Load::config)); keys are dotted paths
 /// (`menu.title`).
@@ -63,7 +67,9 @@ impl Config {
         raw::data::config_set(key, toml)
     }
 
-    /// Writes the config back to `config.toml`.
+    /// Writes the values that were [`set`](Self::set) to `config.toml`. The rest of the file
+    /// stays as it is: comments, order and formatting, also what the owner changed since
+    /// `load`.
     pub fn save(&self) -> Result<()> {
         raw::data::config_save()
     }
@@ -90,12 +96,14 @@ pub fn registry_entry(registry: &str, entry: &str) -> Result<String> {
     raw::data::registry_entry(registry, entry)
 }
 
-/// The tags of a registry.
+/// The tags of a registry, as the data packs have them now (see
+/// [`ResourcesReloaded`](crate::event::ResourcesReloaded)).
 pub fn registry_tags(registry: &str) -> Result<Vec<String>> {
     raw::strings(|out| raw::data::registry_tags(registry, out))
 }
 
-/// The entries of a tag (`minecraft:logs` of `minecraft:block`).
+/// The entries of a tag (`minecraft:logs` of `minecraft:block`), as the data packs have them now
+/// (see [`ResourcesReloaded`](crate::event::ResourcesReloaded)).
 pub fn tag_entries(registry: &str, tag: &str) -> Result<Vec<String>> {
     raw::strings(|out| raw::data::tag_entries(registry, tag, out))
 }
@@ -111,12 +119,189 @@ pub fn block_type(block: Key) -> Result<abi::data::BlockTypeInfo> {
     raw::data::block_type(block.raw())
 }
 
+/// Fills the arrays with the facts of the states from `first` on; the number of block states.
+pub(crate) fn block_state_facts(
+    first: BlockState,
+    light_opacity: &mut [u8],
+    map_rgb: &mut [u32],
+) -> Result<usize> {
+    let mut facts = BlockStateFacts {
+        size: abi::size_of::<BlockStateFacts>(),
+        first: first.0,
+        total: 0,
+        light_opacity: abi::ItemsMut {
+            ptr: light_opacity.as_mut_ptr(),
+            len: light_opacity.len(),
+        },
+        map_rgb: abi::ItemsMut {
+            ptr: map_rgb.as_mut_ptr(),
+            len: map_rgb.len(),
+        },
+    };
+    // SAFETY: both arrays are borrowed for the call, with their own lengths.
+    unsafe { raw::data::block_state_facts(&mut facts) }?;
+    Ok(facts.total as usize)
+}
+
+/// The colour of a [`BlockStateFacts::map_rgb`] entry.
+pub(crate) fn map_color(rgb: u32) -> Option<Color> {
+    (rgb != map_rgb::NONE).then(|| Color::rgb(rgb))
+}
+
+/// The number of block states: their ids ([`BlockState`]) are 0 to this number, without it.
+pub fn block_state_count() -> Result<usize> {
+    block_state_facts(BlockState(0), &mut [], &mut [])
+}
+
+/// [`BlockState::light_opacity`] of every block state, by its id. It never changes while the
+/// server runs: read it once, also in `load`.
+pub fn light_opacities() -> Result<Vec<u8>> {
+    let mut out = vec![0; block_state_count()?];
+    block_state_facts(BlockState(0), &mut out, &mut [])?;
+    Ok(out)
+}
+
+/// [`BlockState::map_color`] of every block state, by its id. It never changes while the server
+/// runs: read it once, also in `load`.
+pub fn map_colors() -> Result<Vec<Option<Color>>> {
+    let mut out = vec![0; block_state_count()?];
+    block_state_facts(BlockState(0), &mut [], &mut out)?;
+    Ok(out.into_iter().map(map_color).collect())
+}
+
 /// Facts about an item type.
 pub fn item_type(item: Key) -> Result<abi::data::ItemTypeInfo> {
     raw::data::item_type(item.raw())
 }
 
-/// The loaded plugins: (id, version).
+/// The data version a plugin's data was saved with (`DataVersion` in Vanilla's files), to
+/// upgrade data of older Minecraft versions: blocks and biomes back to 1.12 (1139), block entities,
+/// entities and items back to 1.9 (169, at the lowest 165; a server older than `soulshale.data`
+/// 1.12 refuses them below 1139). Save [`DataVersion::current`] next to such data.
+///
+/// ```no_run
+/// # use soulshale_plugin::{BlockState, DataVersion, Result};
+/// # fn palette(saved_version: i32, texts: &[String], air: BlockState) -> Result<Vec<BlockState>> {
+/// let saved = DataVersion(saved_version);
+/// let mut palette = Vec::new();
+/// for text in texts {
+///     // `None`: the block is gone.
+///     palette.push(saved.block_state(text)?.unwrap_or(air));
+/// }
+/// # Ok(palette)
+/// # }
+/// ```
+///
+/// Data of an unknown block, item or field, e.g. of a mod, comes back unchanged and without an
+/// error. On an error keep the original data: `Unsupported` for a version the server cannot
+/// upgrade (also a newer one), `InvalidArgument` for data that is not what it should be,
+/// `Limit` for a record that is too large or nested too deep, `Other` when the system starts no
+/// thread for a deep one now.
+///
+/// Every function works on any thread. Upgrade at most a few small records in a callback;
+/// whatever comes from players or in bulk belongs into
+/// [`scheduler::run_async`](crate::scheduler::run_async).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DataVersion(pub i32);
+
+impl DataVersion {
+    /// The server's.
+    pub fn current() -> Result<DataVersion> {
+        let mut version = None;
+        raw::data::game(&mut |info: &abi::data::GameInfo| {
+            version = Some(DataVersion(info.data_version));
+        })?;
+        version.ok_or_else(|| ErrorCode::NotFound.into())
+    }
+
+    /// The state the server has now for the text of a saved one (`minecraft:oak_log[axis=y]`),
+    /// `None` when there is no such block any more. Save the text, never the state's number.
+    pub fn block_state(self, text: &str) -> Result<Option<BlockState>> {
+        match raw::blocks::upgrade_state(self.0, text) {
+            Ok(state) => Ok(Some(BlockState(state))),
+            Err(e) if e.code() == ErrorCode::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The name a biome has now, with its namespace.
+    pub fn biome(self, name: &str) -> Result<String> {
+        raw::data::upgrade_biome(self.0, name)
+    }
+
+    /// A block entity (binary NBT with its `id`) in the server's format.
+    pub fn block_entity(self, nbt: &[u8]) -> Result<Vec<u8>> {
+        raw::data::upgrade_nbt(abi::data::upgrade_kind::BLOCK_ENTITY, self.0, nbt)
+    }
+
+    /// An entity (binary NBT with its `id`) and its passengers in the server's format.
+    pub fn entity(self, nbt: &[u8]) -> Result<Vec<u8>> {
+        raw::data::upgrade_nbt(abi::data::upgrade_kind::ENTITY, self.0, nbt)
+    }
+
+    /// The stack of a saved item (binary NBT, [`ItemStack::to_nbt`]).
+    /// Not in `load`: stacks need the running server.
+    pub fn item(self, nbt: &[u8]) -> Result<ItemStack> {
+        ItemStack::from_nbt(&raw::data::upgrade_nbt(
+            abi::data::upgrade_kind::ITEM,
+            self.0,
+            nbt,
+        )?)
+    }
+}
+
+/// This plugin's id, as its `plugin.toml` has it: for a library that names things after the plugin
+/// it is built into (`<plugin id>:<name>`). Works in `load` too and never changes while the plugin
+/// runs. A server older than `soulshale.lifecycle` 1.2 answers
+/// [`ErrorCode::Unsupported`](crate::ErrorCode).
+pub fn plugin_id() -> Result<String> {
+    raw::lifecycle::plugin_id()
+}
+
+/// The generator of the dimension a saved chunk is of ([`upgrade_chunk`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum GeneratorType {
+    /// Terrain from noise: the overworld, nether and end of a normal world.
+    Noise = abi::data::chunk_generator::NOISE,
+    /// A flat world.
+    Flat = abi::data::chunk_generator::FLAT,
+    /// The debug world of all block states.
+    Debug = abi::data::chunk_generator::DEBUG,
+}
+
+/// A chunk an older Minecraft version saved, back to 1.12, in the server's format: for chunk data
+/// the plugin already has, such as its own backups or schematics, not for converting worlds.
+///
+/// `nbt` is a chunk record as in `region/` files (binary NBT, uncompressed, at most 4 MiB) with
+/// its `DataVersion`; `dimension` (`minecraft:overworld`) and `generator` are those of the world
+/// it was saved in. The result can be several times as large.
+///
+/// Success means that every fix the server knows was applied: blocks and entities it does not
+/// know come back unchanged, and some things are not in a chunk record or depend on the chunks
+/// around it ([what is missing](https://docs.soulshale.org/plugins-worlds#chunks-of-older-versions)).
+/// On an error keep the original: `Unsupported` for a version the server cannot upgrade,
+/// `InvalidArgument` for data that is no chunk of its version, `Limit` for a chunk that is too
+/// large or nested too deep, `Other` when the system starts no thread for a deep one now.
+///
+/// The worst chunks take about 10 seconds and 350 MiB of memory, and several calls at once add up:
+/// call it only in [`scheduler::run_async`](crate::scheduler::run_async), one at a time unless you
+/// know that the chunks are small.
+pub fn upgrade_chunk(dimension: &str, generator: GeneratorType, nbt: &[u8]) -> Result<Vec<u8>> {
+    raw::data::upgrade_chunk(dimension, generator as u32, nbt)
+}
+
+/// Sets the highest value of an attribute (`minecraft:max_health`) for the whole server until it
+/// stops, like `[attributes.max]` of `soulshale.toml` does from the start. Base values and modifiers
+/// stay as they are, only the value computed from them is limited: that of a player follows at
+/// once, that of a mob when something changes one of its attributes. `InvalidArgument` for a
+/// maximum that is not finite or below the attribute's lowest value.
+pub fn set_attribute_max(attribute: Key, max: f64) -> Result<()> {
+    raw::data::set_attribute_max(attribute.raw(), max)
+}
+
+/// The running native and WebAssembly plugins: (id, version). [`plugins::all`](crate::plugins::all)
+/// also has Java plugins and those that do not run.
 pub fn plugins() -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
     raw::lifecycle::plugins(&mut |e: &abi::lifecycle::PluginEntry| {

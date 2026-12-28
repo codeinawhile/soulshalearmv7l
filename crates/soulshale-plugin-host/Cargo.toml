@@ -16,8 +16,9 @@ categories = ["game-development", "api-bindings"]
 arc-swap.workspace = true
 soulshale-abi.workspace = true
 soulshale-handover.workspace = true
-soulshale-nbt.workspace = true
+soulshale-nbt = { workspace = true, features = ["json"] }
 soulshale-platform.workspace = true
+soulshale-toml.workspace = true
 log.workspace = true
 memchr.workspace = true
 rustc-hash.workspace = true

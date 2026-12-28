@@ -15,14 +15,14 @@ use crate::level::{Level, update};
 
 const DISPENSER: BlockPos = BlockPos::new(0, -60, 0);
 /// The block in front (the dispenser faces east).
-const TARGET: BlockPos = BlockPos::new(1, -60, 0);
+pub(super) const TARGET: BlockPos = BlockPos::new(1, -60, 0);
 
-fn stack(item: soulshale_data::item::ItemId, count: i32) -> ItemStack {
+pub(super) fn stack(item: soulshale_data::item::ItemId, count: i32) -> ItemStack {
     ItemStack::new(item.0, count)
 }
 
 /// A flat level with an east-facing dispenser holding `contents` from slot 0 on.
-fn level_with(contents: &[ItemStack]) -> Level {
+pub(super) fn level_with(contents: &[ItemStack]) -> Level {
     let mut level = flat_level();
     let state = ids::DISPENSER.default_state().set(FACING, Direction::East);
     assert!(level.set_block(DISPENSER, state, update::ALL));
@@ -34,12 +34,12 @@ fn level_with(contents: &[ItemStack]) -> Level {
 }
 
 /// Runs one dispense.
-fn fire(level: &mut Level) {
+pub(super) fn fire(level: &mut Level) {
     let state = level.block(DISPENSER);
     tick(level, state, DISPENSER);
 }
 
-fn contents(level: &Level) -> Vec<ItemStack> {
+pub(super) fn contents(level: &Level) -> Vec<ItemStack> {
     container::items(level, DISPENSER)
         .expect("dispenser block entity")
         .iter()
@@ -48,7 +48,7 @@ fn contents(level: &Level) -> Vec<ItemStack> {
         .collect()
 }
 
-fn events(level: &mut Level) -> Vec<i32> {
+pub(super) fn events(level: &mut Level) -> Vec<i32> {
     level
         .output()
         .level_events
@@ -57,7 +57,7 @@ fn events(level: &mut Level) -> Vec<i32> {
         .collect()
 }
 
-fn items_on_ground(level: &Level) -> usize {
+pub(super) fn items_on_ground(level: &Level) -> usize {
     level.entities.all_items().count()
 }
 
@@ -201,6 +201,36 @@ fn flint_and_steel_lights_fire_and_wears_out() {
     assert!(level.block(TARGET).is(ids::FIRE));
     let left = contents(&level);
     assert_eq!(item::damage(&left[0]), 1);
+}
+
+/// Refuses every fire.
+struct NoFire;
+
+impl crate::hooks::GameHooks for NoFire {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::BlockIgnite
+    }
+
+    fn event(&self, _: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
+        assert_eq!((event.pos, event.player), (TARGET, 0));
+        let dispenser = crate::hooks::Place::at(crate::game_events::center(DISPENSER));
+        assert_eq!(
+            (event.flags, event.from),
+            (1, dispenser),
+            "lit by the dispenser"
+        );
+        event.cancelled = true;
+    }
+}
+
+/// As on Paper the refused fire still wears the item.
+#[test]
+fn a_plugin_can_refuse_the_fire_of_a_dispenser() {
+    let mut level = level_with(&[stack(items::FLINT_AND_STEEL, 1)]);
+    level.set_hooks(std::sync::Arc::new(NoFire));
+    fire(&mut level);
+    assert!(level.block(TARGET).is_air());
+    assert_eq!(item::damage(&contents(&level)[0]), 1);
 }
 
 #[test]
@@ -365,4 +395,306 @@ fn dispense_handler_that_writes_elsewhere_dispenses() {
     fire(&mut level);
     assert_eq!(contents(&level), vec![stack(items::STONE, 4)]);
     assert_eq!(items_on_ground(&level), 1);
+}
+
+/// Runs `.0` on the lent level in every handler of the event before a dispense, as a plugin's write.
+struct BeforeDispense(fn(&mut Level));
+
+impl crate::hooks::GameHooks for BeforeDispense {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::BlockPreDispense
+    }
+
+    fn event_level(&self, lent: &mut crate::hooks::LentLevel<'_>, _: &mut crate::hooks::Event) {
+        (self.0)(lent.level);
+        lent.level.note_plugin_write();
+    }
+}
+
+/// Handlers of the event before a dispense write the world inside it, as on Paper. A slot they
+/// changed dispenses nothing: no copy of the stack read before comes out or goes back.
+#[test]
+fn a_changed_slot_dispenses_no_stack_read_before_the_event() {
+    let mut level = level_with(&[stack(items::STONE, 3)]);
+    level.set_hooks(std::sync::Arc::new(BeforeDispense(|level| {
+        level.set_block(TARGET.above(), ids::STONE.default_state(), update::ALL);
+    })));
+    fire(&mut level);
+    assert_eq!(level.block(TARGET.above()), ids::STONE.default_state());
+    assert_eq!(contents(&level), [stack(items::STONE, 2)]);
+    assert_eq!(items_on_ground(&level), 1);
+
+    let mut level = level_with(&[stack(items::STONE, 3)]);
+    level.set_hooks(std::sync::Arc::new(BeforeDispense(|level| {
+        let items = container::items_mut(level, DISPENSER).expect("dispenser block entity");
+        items[0] = ItemStack::EMPTY;
+    })));
+    fire(&mut level);
+    assert_eq!(contents(&level), []);
+    assert_eq!(items_on_ground(&level), 0);
+}
+
+/// Runs `.1` on every event of the kind `.0`, as a plugin's handler.
+struct OnEvent(crate::hooks::EventKind, fn(&mut crate::hooks::Event));
+
+impl crate::hooks::GameHooks for OnEvent {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == self.0
+    }
+
+    fn event(&self, _: crate::hooks::HookWorld<'_>, ev: &mut crate::hooks::Event) {
+        (self.1)(ev);
+    }
+
+    fn event_level(&self, _: &mut crate::hooks::LentLevel<'_>, ev: &mut crate::hooks::Event) {
+        (self.1)(ev);
+    }
+}
+
+/// A level as [`level_with`] whose dispenses `handler` changes.
+fn level_changing(contents: &[ItemStack], handler: fn(&mut crate::hooks::Event)) -> Level {
+    let mut level = level_with(contents);
+    let kind = crate::hooks::EventKind::BlockDispense;
+    level.set_hooks(std::sync::Arc::new(OnEvent(kind, handler)));
+    level
+}
+
+#[test]
+fn an_empty_dispenser_is_silent_when_a_plugin_says_so() {
+    let mut level = level_with(&[]);
+    fire(&mut level);
+    assert_eq!(events(&mut level), vec![1001]);
+
+    let mut level = level_with(&[]);
+    let kind = crate::hooks::EventKind::BlockFailedDispense;
+    level.set_hooks(std::sync::Arc::new(OnEvent(kind, |ev| ev.cancelled = true)));
+    fire(&mut level);
+    assert_eq!(events(&mut level), Vec::<i32>::new());
+}
+
+/// The velocity of the event is the movement of an item and the place of TNT.
+#[test]
+fn plugins_choose_the_velocity_of_a_dispense() {
+    let mut level = level_changing(&[stack(items::STONE, 2)], |ev| {
+        assert_ne!(ev.to.pos, [0.0; 3], "the movement drawn before the event");
+        ev.to.pos = [0.0, 0.5, 0.25];
+    });
+    fire(&mut level);
+    let id = level.entities.all_items().next().expect("an item").0;
+    let item = level.entities.store.get(id).expect("the item's entity");
+    assert_eq!(item.velocity(), soulshale_base::Vec3::new(0.0, 0.5, 0.25));
+
+    let mut level = level_changing(&[stack(items::TNT, 1)], |ev| {
+        assert_eq!(ev.to.pos, [1.5, -60.0, 0.5]);
+        ev.to.pos = [4.5, -58.0, 3.5];
+    });
+    fire(&mut level);
+    let mut found = Vec::new();
+    let around = soulshale_base::Aabb::of_block(BlockPos::new(4, -58, 3));
+    let store = &level.entities.store;
+    store.for_each_in(&around, false, |id| found.push(id));
+    let at = found.first().and_then(|&id| store.get(id)).map(|e| e.pos());
+    assert_eq!(at, Some(soulshale_base::Vec3::new(4.5, -58.0, 3.5)));
+    assert_eq!(contents(&level), Vec::new());
+}
+
+/// Another item of the same behaviour drops for one of the slot, one of another behaviour goes out
+/// in its own way and the slot keeps its stack: neither copies an item of the dispenser.
+#[test]
+fn a_replaced_drop_uses_up_one_item() {
+    let mut level = level_changing(&[stack(items::STONE, 3)], |ev| {
+        ev.item_out = Some(vec![stack(items::EMERALD, 2)]);
+    });
+    fire(&mut level);
+    assert_eq!(contents(&level), vec![stack(items::STONE, 2)]);
+    assert_eq!(items_on_ground(&level), 1);
+
+    let mut level = level_changing(&[stack(items::STONE, 3)], |ev| {
+        ev.item_out = Some(vec![stack(items::WATER_BUCKET, 2)]);
+    });
+    fire(&mut level);
+    assert!(level.block(TARGET).is(ids::WATER));
+    assert_eq!(contents(&level), vec![stack(items::STONE, 3)]);
+    assert_eq!(items_on_ground(&level), 0);
+}
+
+/// What finds nothing to act on in front drops: the event has the movement of the item then, not
+/// the place of the block (a plugin that doubles it does not shoot the item away).
+#[test]
+fn the_event_of_a_fallback_has_the_movement_of_the_drop() {
+    for item in [
+        items::GLASS_BOTTLE,
+        items::BUCKET,
+        items::HONEYCOMB,
+        items::CHEST,
+        items::IRON_HELMET,
+        items::MINECART,
+        items::OAK_BOAT,
+    ] {
+        let mut level = level_changing(&[stack(item, 1)], |ev| {
+            assert!(ev.to.pos[1].abs() < 1.0, "a movement, not a place");
+            ev.to.pos = [0.0, 0.5, 0.25];
+        });
+        fire(&mut level);
+        let id = level.entities.all_items().next().expect("an item").0;
+        let dropped = level.entities.store.get(id).expect("the item's entity");
+        let expected = soulshale_base::Vec3::new(0.0, 0.5, 0.25);
+        assert_eq!(dropped.velocity(), expected, "{}", item.name());
+    }
+}
+
+/// A plugin that hears `BLOCK_FERTILIZE` and lets it pass or cancels it.
+struct Fertilize {
+    cancel: bool,
+    at: std::sync::Mutex<Vec<BlockPos>>,
+}
+
+impl crate::hooks::GameHooks for Fertilize {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::BlockFertilize
+    }
+
+    fn event(&self, _: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
+        self.at.lock().expect("one thread").push(event.pos);
+        event.cancelled = self.cancel;
+    }
+}
+
+/// A `GROWTH_BLOCKS` a plugin cancels: a dispenser uses the bone meal up, and shows it.
+#[test]
+fn a_dispenser_uses_up_cancelled_growth() {
+    for cancel in [false, true] {
+        let mut level = level_with(&[stack(items::BONE_MEAL, 2)]);
+        level.set_block(TARGET, ids::ROOTED_DIRT.default_state(), update::ALL);
+        level.set_block(TARGET.below(), ids::AIR.default_state(), update::ALL);
+        let kind = crate::hooks::EventKind::GrowthBlocks;
+        let handler: fn(&mut crate::hooks::Event) = if cancel {
+            |ev| ev.cancelled = true
+        } else {
+            |ev| assert_eq!(ev.cause, crate::hooks::codes::grow_cause::DISPENSER)
+        };
+        level.set_hooks(std::sync::Arc::new(OnEvent(kind, handler)));
+        fire(&mut level);
+        assert_eq!(level.block(TARGET.below()).is_air(), cancel);
+        assert_eq!(contents(&level), vec![stack(items::BONE_MEAL, 1)]);
+        assert!(events(&mut level).contains(&1505));
+    }
+}
+
+/// `BLOCK_FERTILIZE` fires once for bone meal in water too, and a cancelled one grows nothing:
+/// not in the water next to the block either. A dispenser uses the bone meal up all the same
+/// (Paper's `GrowPlantDispenseBehavior`).
+#[test]
+fn plugins_hear_and_cancel_bone_meal_in_water_and_next_to_it() {
+    let bank = TARGET.above();
+    let (ground, side) = (TARGET.below(), Direction::North);
+    for cancel in [false, true] {
+        let on = || {
+            std::sync::Arc::new(Fertilize {
+                cancel,
+                at: std::sync::Mutex::default(),
+            })
+        };
+        let seagrass = |level: &Level, around: BlockPos| {
+            (-8..=8).any(|x| {
+                (-8..=8).any(|z| {
+                    (-1..=1).any(|y| level.block(around.offset(x, y, z)).is(ids::SEAGRASS))
+                })
+            })
+        };
+
+        let mut level = level_with(&[stack(items::BONE_MEAL, 2)]);
+        level.set_block(TARGET, ids::WATER.default_state(), update::ALL);
+        let hooks = on();
+        level.set_hooks(hooks.clone());
+        fire(&mut level);
+        assert_eq!(*hooks.at.lock().expect("one thread"), [TARGET]);
+        assert_eq!(seagrass(&level, TARGET), !cancel);
+        assert_eq!(contents(&level), vec![stack(items::BONE_MEAL, 1)]);
+        assert!(events(&mut level).contains(&1505));
+
+        // The plugin function, on the ground below the water.
+        let mut level = flat_level();
+        level.set_block(TARGET, ids::WATER.default_state(), update::ALL);
+        let hooks = on();
+        level.set_hooks(hooks.clone());
+        let used = crate::block::bonemeal_apply(&mut level, ground, Direction::Up);
+        assert_eq!(used, !cancel);
+        assert_eq!(*hooks.at.lock().expect("one thread"), [ground]);
+        assert_eq!(seagrass(&level, TARGET), !cancel);
+
+        // A grass block, a target itself, clicked at the side the water is at.
+        let mut level = flat_level();
+        let water = TARGET.relative(side);
+        level.set_block(TARGET, ids::GRASS_BLOCK.default_state(), update::ALL);
+        level.set_block(water, ids::WATER.default_state(), update::ALL);
+        let hooks = on();
+        level.set_hooks(hooks.clone());
+        assert!(level.block(bank).is_air());
+        let used = crate::block::bonemeal_apply(&mut level, TARGET, side);
+        assert_eq!(used, !cancel);
+        assert_eq!(*hooks.at.lock().expect("one thread"), [TARGET]);
+        assert!(!seagrass(&level, TARGET));
+    }
+}
+
+/// Counts what the slots hold as the dispensed thing joins the world, and cancels it with `cancels`.
+struct AsItGoes {
+    cancels: bool,
+    seen: std::sync::Mutex<Vec<i32>>,
+}
+
+impl crate::hooks::GameHooks for AsItGoes {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        use crate::hooks::EventKind as K;
+        matches!(kind, K::ProjectileLaunch | K::EntitySpawn)
+    }
+
+    fn event(&self, world: crate::hooks::HookWorld<'_>, ev: &mut crate::hooks::Event) {
+        let slots = contents(world.level.expect("a level"));
+        let count = slots.iter().map(|s| s.count).sum();
+        self.seen.lock().expect("seen").push(count);
+        ev.cancelled = self.cancels;
+    }
+
+    fn slots_wait(&self, pos: BlockPos) -> bool {
+        self.cancels && pos == DISPENSER
+    }
+}
+
+/// The item that goes out is no more in its slot when plugins hear of it, so none can take it there
+/// too; one that did not go out drops when a plugin's write to the slots waits.
+#[test]
+fn plugins_do_not_see_the_dispensed_item_in_its_slot() {
+    for (item, events) in [
+        (items::STONE, 1),
+        (items::SNOWBALL, 2),
+        (items::ARROW, 2),
+        (items::FIREWORK_ROCKET, 2),
+        (items::SPLASH_POTION, 2),
+        (items::PIG_SPAWN_EGG, 1),
+    ] {
+        for cancels in [false, true] {
+            let mut level = level_with(&[stack(item, 5)]);
+            let hooks = std::sync::Arc::new(AsItGoes {
+                cancels,
+                seen: std::sync::Mutex::default(),
+            });
+            level.set_hooks(std::sync::Arc::clone(&hooks) as _);
+            fire(&mut level);
+            let seen = hooks.seen.lock().expect("seen").clone();
+            assert!(seen.iter().all(|&count| count == 4), "{item:?}: {seen:?}");
+            // The egg of a cancelled spawn is not used up: it drops, which plugins hear as well.
+            let egg = cancels && item == items::PIG_SPAWN_EGG;
+            let expected = if egg {
+                2
+            } else if cancels {
+                1
+            } else {
+                events
+            };
+            assert_eq!(seen.len(), expected, "{item:?}, cancelled: {cancels}");
+            assert_eq!(contents(&level), [stack(item, 4)], "{item:?}");
+        }
+    }
 }

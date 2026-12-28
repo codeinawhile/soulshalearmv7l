@@ -1,128 +1,161 @@
-//! Plugin requests to remove a mob's Vanilla goals (`clear_goals`, `remove_vanilla_goals`)
-//! and the keys Paper names Vanilla goals by.
+//! Vanilla goals of a mob that plugins remove and add back (`clear_goals`,
+//! `remove_vanilla_goal(s)`, `take_vanilla_goal`, `add_vanilla_goal`). A removed goal keeps its
+//! slot, marked [`Presence::Gone`]: the selector passes it over.
 
-use super::{Goal, NO_SLOT, Tick, Which, plugin, selector, selector_ref, stop_slot};
+use super::{GoalSelector, MobData, NO_SLOT, Presence, Which, class_of, selector_of};
 
-/// `GoalSelector.removeAllGoals` of the Vanilla goals a plugin cleared (`clear_goals`) or
-/// removed by key (`remove_vanilla_goals`): the running ones stop, the locks of the others
-/// move with them.
-pub(super) fn clear_vanilla(t: &mut Tick<'_, '_>, which: Which) {
-    let all = plugin::take_clear(t, which);
-    let keys = plugin::take_removals(t, which);
-    if !all && keys.is_empty() {
-        return;
-    }
-    let gone: Vec<bool> = selector_ref(t, which)
-        .slots
-        .iter()
-        .map(|s| all || keys.contains(&vanilla_key(&s.goal)))
-        .collect();
-    let n = gone.len();
-    for (i, _) in gone.iter().enumerate().filter(|(_, g)| **g) {
-        if !t.exists() {
-            return;
-        }
-        stop_slot(t, which, i);
-    }
-    if !t.exists() {
-        return;
-    }
-    let mut kept = 0;
-    let new_index: Vec<Option<usize>> = gone
-        .iter()
-        .map(|g| {
-            (!g).then(|| {
-                kept += 1;
-                kept - 1
-            })
-        })
-        .collect();
-    let s = selector(t, which);
-    let mut i = 0;
-    s.slots.retain(|_| {
-        i += 1;
-        !gone[i - 1]
-    });
-    for l in &mut s.locked {
-        if *l != NO_SLOT {
-            let i = usize::from(*l);
-            let to = if i < n {
-                new_index[i]
-            } else {
-                Some(i - (n - kept))
-            };
-            *l = to.and_then(|x| u8::try_from(x).ok()).unwrap_or(NO_SLOT);
-        }
+fn selector_mut(m: &mut MobData, which: Which) -> &mut GoalSelector {
+    match which {
+        Which::Goals => &mut m.goals,
+        Which::Targets => &mut m.targets,
     }
 }
 
-/// Vanilla's goal classes whose names differ from the variants of [`Goal`].
-const CLASS_NAMES: &[(&str, &str)] = &[
-    ("Panic", "Panic"),
-    ("Stroll", "WaterAvoidingRandomStroll"),
-    ("LookAtPlayer", "LookAtPlayer"),
-    ("RandomLook", "RandomLookAround"),
-    ("Melee", "MeleeAttack"),
-    ("Leap", "LeapAtTarget"),
-    ("Bow", "RangedBowAttack"),
-    ("NearestTarget", "NearestAttackableTarget"),
-    ("HurtBy", "HurtByTarget"),
-    ("EndermanFreeze", "EndermanFreezeWhenLookedAt"),
-    ("EndermanStare", "EndermanLookForPlayer"),
-    ("SitWhenOrdered", "SitWhenOrderedTo"),
-    ("OwnerHurtBy", "OwnerHurtByTarget"),
-    ("OwnerHurt", "OwnerHurtTarget"),
-    ("NearestAttackable", "NearestAttackableTarget"),
-    ("Avoid", "AvoidEntity"),
-    ("Ranged", "RangedAttack"),
-];
+/// `GoalSelector.removeAllGoals` of the Vanilla goals.
+pub(super) fn clear(m: &mut MobData, which: Which) {
+    for s in &mut selector_mut(m, which).slots {
+        s.presence = Presence::Gone;
+    }
+}
 
-/// The variants that only wrap the goal of a family or a shared module.
-const WRAPPERS: &[&str] = &[
-    "Fam",
-    "Common",
-    "Guardian",
-    "Wither",
-    "Undead",
-    "Illager",
-    "Brainy",
-    "Mount",
-    "Companion",
-    "Wildlife",
-    "Village",
-    "Move",
-];
-
-/// The key of a Vanilla goal as Paper names it (`GoalKey`): its class name in snake case
-/// without `Goal`, e.g. `minecraft:melee_attack`.
-pub fn vanilla_key(goal: &Goal) -> String {
-    let text = format!("{goal:?}");
-    let mut rest = text.as_str();
-    let name = loop {
-        let end = rest
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .unwrap_or(rest.len());
-        let (name, tail) = rest.split_at(end);
-        match tail.strip_prefix('(') {
-            Some(inner) if WRAPPERS.contains(&name) => rest = inner,
-            _ => break name,
-        }
-    };
-    let name = CLASS_NAMES
-        .iter()
-        .find(|(v, _)| *v == name)
-        .map_or(name, |(_, class)| class);
-    let name = name.strip_suffix("Goal").unwrap_or(name);
-    let mut key = String::from("minecraft:");
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                key.push('_');
+/// Removes the goals with `key`, or only the first of them. Returns whether there was one.
+pub(super) fn remove_key(m: &mut MobData, key: &str, only_first: bool) -> bool {
+    let mut any = false;
+    for which in [Which::Goals, Which::Targets] {
+        for i in 0..selector_of(m, which).slots.len() {
+            let s = &selector_of(m, which).slots[i];
+            if s.presence == Presence::Gone || !class_of(m, &s.goal).is_some_and(|c| c.is(key)) {
+                continue;
             }
-            key.push(c.to_ascii_lowercase());
-        } else {
-            key.push(c);
+            selector_mut(m, which).slots[i].presence = Presence::Gone;
+            any = true;
+            if only_first {
+                return true;
+            }
         }
     }
-    key
+    any
+}
+
+/// Removes the goal with a number. Returns whether the mob has it (removed before or not).
+pub(super) fn take(m: &mut MobData, which: Which, number: u16) -> bool {
+    let slots = &mut selector_mut(m, which).slots;
+    let slot = slots.iter_mut().find(|s| s.number == number);
+    slot.map(|s| s.presence = Presence::Gone).is_some()
+}
+
+/// `GoalSelector.addGoal` of a removed goal: it comes after the other Vanilla goals. One that is
+/// there keeps its place and priority, as in Vanilla's set. Returns whether the mob knows it.
+pub(super) fn add_back(m: &mut MobData, which: Which, number: u16, priority: i32) -> bool {
+    let selector = selector_mut(m, which);
+    let Some(i) = selector.slots.iter().position(|s| s.number == number) else {
+        return false;
+    };
+    if selector.slots[i].presence != Presence::Gone {
+        return true;
+    }
+    let mut slot = selector.slots.remove(i);
+    slot.priority = priority;
+    slot.presence = if slot.running {
+        Presence::Again
+    } else {
+        Presence::Here
+    };
+    let last = selector.slots.len();
+    selector.slots.push(slot);
+    for l in &mut selector.locked {
+        let at = usize::from(*l);
+        if *l == NO_SLOT || at < i || at > last {
+            continue;
+        }
+        *l = if at == i {
+            u8::try_from(last).unwrap_or(NO_SLOT)
+        } else {
+            *l - 1
+        };
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::level::tests::flat_level;
+    use crate::mob::brain::tests::with_tick;
+    use crate::mob::fam::SpawnReason;
+    use crate::mob::goals::{plugin, tick_selector};
+    use crate::mob::{Kind, spawn::add_mob};
+    use soulshale_base::Vec3;
+
+    #[test]
+    fn a_removal_takes_the_goals_with_the_key() {
+        let count = |key: &str, only_first| {
+            let mut zombie = MobData::new(Kind::Zombie, 0);
+            while remove_key(&mut zombie, &format!("minecraft:{key}"), only_first) && !only_first {}
+            let slots = &zombie.targets.slots;
+            slots
+                .iter()
+                .filter(|s| s.presence == Presence::Gone)
+                .count()
+        };
+        assert_eq!(count("nearest_attackable", true), 1);
+        assert_eq!(count("nearest_attackable", false), 4);
+        assert_eq!(count("hurt_by_target", true), 1);
+        assert_eq!(count("bee_pollinate", false), 0);
+    }
+
+    /// `MobGoals.removeGoal` and `addGoal` of a zombie's running look goal, twice.
+    #[test]
+    fn a_goal_added_back_stops_and_runs_again_with_its_new_priority() {
+        let mut level = flat_level();
+        let zombie = MobData::new(Kind::Zombie, 1);
+        let pos = Vec3::new(1.5, -60.0, 1.5);
+        let id = add_mob(&mut level, zombie, pos, 0.0, SpawnReason::Command);
+        let run = |level: &mut crate::level::Level, until: &dyn Fn(&MobData) -> bool| {
+            (0..2000).any(|time| {
+                with_tick(level, id, time, |t| tick_selector(t, Which::Goals));
+                level.entities.mob(id).is_some_and(until)
+            })
+        };
+        let look = |level: &crate::level::Level| {
+            let goals = plugin::list(&level.entities, id).expect("a mob");
+            goals
+                .into_iter()
+                .find(|g| g.key.ends_with("random_look_around"))
+        };
+        let number = look(&level).expect("a zombie looks around").number;
+        let running = |m: &MobData| {
+            let slots = &m.goals.slots;
+            slots
+                .iter()
+                .any(|s| u32::from(s.number) * 2 + 1 == number && s.running)
+        };
+        for priority in [300, -1] {
+            assert!(run(&mut level, &running), "it runs");
+            assert!(plugin::take_vanilla(&mut level.entities, id, number));
+            assert_eq!(look(&level), None);
+            if priority == 300 {
+                assert!(run(&mut level, &|m| !running(m)), "it stops");
+                for time in 0..500 {
+                    with_tick(&mut level, id, time, |t| tick_selector(t, Which::Goals));
+                    assert!(!running(level.entities.mob(id).expect("the zombie")));
+                }
+            }
+            assert!(plugin::add_vanilla(
+                &mut level.entities,
+                id,
+                number,
+                priority
+            ));
+            let back = look(&level).expect("it is back");
+            assert_eq!(
+                (back.priority, back.running, back.number),
+                (priority, false, number)
+            );
+            let m = level.entities.mob(id).expect("the zombie");
+            assert_eq!(m.goals.slots.last().map(|s| s.priority), Some(priority));
+        }
+        assert!(run(&mut level, &|m| !running(m)) && run(&mut level, &running));
+        assert!(!plugin::add_vanilla(&mut level.entities, id, 999, 1));
+    }
 }

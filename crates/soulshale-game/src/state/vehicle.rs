@@ -47,9 +47,8 @@ pub struct BoatData {
     pub tick_count: i32,
     /// The 27 slots of a chest boat or raft (empty for the others).
     pub items: crate::state::cut::Tracked<Vec<ItemStack>>,
-    /// `LootTable` and `LootTableSeed` of a chest boat until the loot is rolled
-    /// ([`crate::block::chest_loot::unpack_entity`]).
-    pub loot_table: crate::state::cut::Tracked<Option<(String, i64)>>,
+    /// The loot table that fills a chest boat ([`crate::block::chest_loot::unpack_entity`]).
+    pub loot: crate::state::cut::Tracked<Option<Box<crate::state::block::loot::Loot>>>,
     /// `paddlePositions`: the paddle angles for the paddle sounds.
     pub paddle_positions: [f32; 2],
     /// The boat's own random (`Entity.random`).
@@ -74,6 +73,8 @@ pub struct BoatData {
     pub fire_ticks: i32,
     /// `stuckSpeedMultiplier` of cobweb and powder snow for the next move the server makes.
     pub(crate) stuck: Vec3,
+    /// `mainSupportingBlockPos` after the last move (not saved).
+    pub supporting: crate::state::motion::SupportingBlock,
     /// `Entity.firstTick`: true until the end of the first `baseTick` of this entity object
     /// (also after a load).
     pub first_tick: bool,

@@ -86,6 +86,12 @@ impl Modifiers {
         drop(removed);
     }
 
+    /// Whether a plugin changes entries.
+    pub(crate) fn has_plugin(&self, local: u32) -> bool {
+        let list = self.list.lock().unwrap_or_else(PoisonError::into_inner);
+        list.iter().any(|m| m.local == local)
+    }
+
     fn wants(&self, registry: &str) -> bool {
         self.list
             .lock()
@@ -195,7 +201,28 @@ impl Inner {
                 "registry entries are changed in load",
             ));
         }
+        self.only_at_start(plugin, "change of the game's registries")?;
         self.registry_modifiers
             .add(plugin, spec, &self.settings.data_registries)
+    }
+
+    pub(crate) fn defer_data_pack(
+        &self,
+        plugin: &Arc<Plugin>,
+        name: &str,
+    ) -> crate::api::Result<()> {
+        if !self.may_register(plugin) {
+            return Err(crate::api::Error::new(
+                status::WRONG_PHASE,
+                "data packs are deferred in load",
+            ));
+        }
+        self.only_at_start(plugin, "choice of the first data packs")?;
+        if let Ok(mut packs) = self.deferred_packs.lock()
+            && !packs.iter().any(|p| p == name)
+        {
+            packs.push(name.to_owned());
+        }
+        Ok(())
     }
 }

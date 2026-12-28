@@ -3,6 +3,8 @@
 //! `ResourceOrIdArgument`, `SlotsArgument`, `ParticleArgument`, ...). Block and item arguments
 //! live in [`crate::block_arg`] and [`crate::item_arg`].
 
+use std::sync::LazyLock;
+
 use soulshale_data::names;
 use soulshale_data::registry::{MINECRAFT, qualify};
 use soulshale_nbt::Tag;
@@ -670,8 +672,14 @@ fn hex_color(text: &str) -> Option<i32> {
     Some(i32::from_ne_bytes((0xFF00_0000 | rgb).to_ne_bytes()))
 }
 
-/// `SlotRanges`: the slot ranges in Vanilla's order with their slot indices.
-pub fn slot_ranges() -> Vec<(String, Vec<i32>)> {
+/// `SlotRanges`: the slot ranges in Vanilla's order with their slot indices. Built once: plugins read
+/// a player's slots by name.
+pub fn slot_ranges() -> &'static [(String, Vec<i32>)] {
+    static RANGES: LazyLock<Vec<(String, Vec<i32>)>> = LazyLock::new(build_slot_ranges);
+    &RANGES
+}
+
+fn build_slot_ranges() -> Vec<(String, Vec<i32>)> {
     let mut out: Vec<(String, Vec<i32>)> = Vec::new();
     let range = |out: &mut Vec<(String, Vec<i32>)>, prefix: &str, offset: i32, size: i32| {
         let mut all = Vec::new();
@@ -712,9 +720,9 @@ pub fn slot_ranges() -> Vec<(String, Vec<i32>)> {
 /// `SlotRanges.nameToIds`.
 pub fn slot_range(name: &str) -> Option<Vec<i32>> {
     slot_ranges()
-        .into_iter()
+        .iter()
         .find(|(n, _)| n == name)
-        .map(|(_, s)| s)
+        .map(|(_, s)| s.clone())
 }
 
 /// `SlotRanges.read`.
@@ -783,20 +791,14 @@ pub(crate) fn suggestions(
             b.suggest_matching(TEAM_COLORS);
         }
         ArgumentType::ItemSlot => {
-            let names: Vec<String> = slot_ranges()
-                .into_iter()
-                .filter(|(_, s)| s.len() == 1)
-                .map(|(n, _)| n)
-                .collect();
-            b.suggest_matching(names.iter().map(String::as_str));
+            let single = slot_ranges().iter().filter(|(_, s)| s.len() == 1);
+            b.suggest_matching(single.map(|(n, _)| n.as_str()));
         }
         ArgumentType::ItemSlots => {
-            let names: Vec<String> = slot_ranges().into_iter().map(|(n, _)| n).collect();
-            b.suggest_matching(names.iter().map(String::as_str));
+            b.suggest_matching(slot_ranges().iter().map(|(n, _)| n.as_str()));
         }
         ArgumentType::SlotSource => {
-            let names: Vec<String> = slot_ranges().into_iter().map(|(n, _)| n).collect();
-            b.suggest_matching(names.iter().map(String::as_str));
+            b.suggest_matching(slot_ranges().iter().map(|(n, _)| n.as_str()));
             suggest_registry(&mut b, ctx, names::registry::SLOT_SOURCE, false, true);
         }
         ArgumentType::Dimension => {

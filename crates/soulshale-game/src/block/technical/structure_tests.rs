@@ -46,6 +46,7 @@ fn editor(sink: &NullSink) -> Editor<'_> {
         allowed: true,
         permission_level: 2,
         sink,
+        hooks: None,
     }
 }
 
@@ -126,6 +127,7 @@ fn structure_block_data_round_trips() {
         show_bounding_box: false,
         integrity: 0.25,
         seed: -7,
+        sandboxed: true,
     };
     let mut nbt = Compound::new();
     block.save(&mut nbt);

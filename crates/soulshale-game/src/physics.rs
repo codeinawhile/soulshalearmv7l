@@ -22,6 +22,9 @@ use crate::state::level::fluid_shapes::FluidShapes;
 use crate::state::level::border::WorldBorder;
 
 mod far;
+pub(crate) use far::is_far;
+pub use far::plugin_motion;
+mod standing;
 
 /// `Shapes.EPSILON`.
 const EPSILON: f64 = 1.0e-7;
@@ -303,6 +306,23 @@ pub fn block_boxes_for(
 /// its feet at `bottom`, with the lava and powder snow collisions of its context) meet `area`,
 /// the one whose centre is nearest to `at`, the greater position on a tie.
 pub fn supporting_block_in_context(
+    blocks: &dyn Blocks,
+    area: &Aabb,
+    at: Vec3,
+    bottom: f64,
+    lava_bottom: Option<f64>,
+    snow: SnowCollision,
+) -> Option<BlockPos> {
+    if lava_bottom.is_none()
+        && let Some(below) = standing::block_below(blocks, area, at)
+    {
+        return Some(below);
+    }
+    nearest_block(blocks, area, at, bottom, lava_bottom, snow)
+}
+
+/// The search of [`supporting_block_in_context`] through all blocks around `area`.
+fn nearest_block(
     blocks: &dyn Blocks,
     area: &Aabb,
     at: Vec3,
@@ -947,7 +967,7 @@ pub fn collide_with_entities(
     let lava_bottom = on_lava.then_some(aabb.min_y);
     let entity_bottom = entity.then_some(aabb.min_y);
     let length = movement.length_sqr();
-    if length > far::WHOLE_BOX_SQR {
+    if is_far(movement) {
         let context = far::Context {
             lava_bottom,
             snow,

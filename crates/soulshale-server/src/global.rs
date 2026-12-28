@@ -27,12 +27,20 @@ pub struct Global {
     pub edge: Edge,
     /// The program around the server ([`crate::ServerBuilder::host`]).
     pub(crate) host: crate::Host,
+    /// The memory the server holds, for the worlds' memory relief. Owner: the worlds' ticks.
+    pub(crate) held_memory: crate::budget::HeldSample,
     /// How many players wait in their world to leave it ([`crate::world::travel::Departure`]).
     /// Owner: the departures themselves, by their drop guard.
     pub(crate) departures: crate::world::travel::Departures,
     /// The entities on their way back from a portal without a landing. Owner: the entities'
     /// ways themselves, by their drop guard.
     pub(crate) returning: crate::world::travel::Returning,
+    /// The commands that wait for their turn in another world. Owner: command execution; a save
+    /// point empties it.
+    pub(crate) held_commands: crate::held_commands::HeldCommands,
+    /// The respawns whose menus in other worlds still show the player that died. Owner: the
+    /// server's common phase ([`crate::server`]), which empties it.
+    pub(crate) respawns: crate::world::travel::Respawns,
     /// The server tick running now ([`crate::server::Server::tick_count`]), for what is due
     /// in a later tick wherever it happens. Owner: the server loop.
     pub(crate) server_tick: std::sync::atomic::AtomicU64,
@@ -57,16 +65,26 @@ pub struct ServerDiagnostics {
 pub struct Motd {
     /// The current one as a JSON text component, for plugins to read without a lock.
     json: arc_swap::ArcSwap<String>,
+    /// The longest one as JSON, in UTF-16 units, that leaves room for the rest of the status
+    /// answer.
+    longest: usize,
     /// One a plugin set, for the server list to take over with the next tick.
     waiting: std::sync::Mutex<Option<soulshale_protocol::text::Component>>,
 }
 
 impl Motd {
-    /// The configured message.
-    pub(crate) fn new(configured: &str) -> Motd {
+    /// Kept free for the version, the player counts and the up to 12 names of the status answer.
+    const REST: usize = 2048;
+
+    /// The configured message; `icon`: the PNG the status answer carries as Base64.
+    pub(crate) fn new(configured: &str, icon: Option<&[u8]>) -> Motd {
+        let icon = icon.map_or(0, |png| png.len().div_ceil(3).saturating_mul(4));
         let text = soulshale_protocol::text::Component::text(configured);
         Motd {
             json: arc_swap::ArcSwap::from_pointee(text.to_json().to_string()),
+            longest: soulshale_net::MAX_STATUS
+                .saturating_sub(Self::REST)
+                .saturating_sub(icon),
             waiting: std::sync::Mutex::new(None),
         }
     }
@@ -76,16 +94,22 @@ impl Motd {
         self.json.load_full()
     }
 
-    /// Replaces the message; the lock keeps what plugins read and what the server list takes
+    /// Replaces the message; false, and nothing changes, when clients could not read a status
+    /// answer with it. The lock keeps what plugins read and what the server list takes
     /// over the same when two plugins set one at once.
-    pub(crate) fn set(&self, motd: soulshale_protocol::text::Component) {
-        let json = Arc::new(motd.to_json().to_string());
+    pub(crate) fn set(&self, motd: soulshale_protocol::text::Component) -> bool {
+        let json = motd.to_json().to_string();
+        if json.len() > self.longest && json.encode_utf16().count() > self.longest {
+            return false;
+        }
+        let json = Arc::new(json);
         let mut waiting = self
             .waiting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.json.store(json);
         *waiting = Some(motd);
+        true
     }
 
     /// The message set since the last call, for the server list.
@@ -117,6 +141,8 @@ pub struct Edge {
     pub(crate) server_icon: Option<Vec<u8>>,
     /// Vanilla's English translations, for texts of the console and RCON.
     pub(crate) language: Arc<soulshale_protocol::text::Language>,
+    /// The plugins, whose English translations those texts use too.
+    pub(crate) plugins: soulshale_plugin_host::PluginHost,
     /// `broadcast-console-to-ops`.
     pub(crate) broadcast_console_to_ops: bool,
     /// `broadcast-rcon-to-ops`.
@@ -124,15 +150,24 @@ pub struct Edge {
 }
 
 impl Edge {
+    /// The English template of a translation key: Vanilla's, else a plugin's (Paper's order on
+    /// the console).
+    fn template(&self, key: &str) -> Option<String> {
+        self.language
+            .get(key)
+            .map(str::to_owned)
+            .or_else(|| self.plugins.english_pattern(key))
+    }
+
     /// `Component.getString` in English, as the console and RCON show texts.
     pub(crate) fn english(&self, text: &soulshale_protocol::text::Component) -> String {
-        text.to_string_in(&|key| self.language.get(key).map(str::to_owned))
+        text.to_string_in(&|key| self.template(key))
     }
 
     /// [`Self::english`] with colours as `§` codes, for the server console (the logger shows
     /// them as terminal colours or strips them).
     pub(crate) fn console_text(&self, text: &soulshale_protocol::text::Component) -> String {
-        text.to_legacy_in(&|key| self.language.get(key).map(str::to_owned))
+        text.to_legacy_in(&|key| self.template(key))
     }
 }
 

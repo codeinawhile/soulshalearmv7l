@@ -24,7 +24,6 @@ use soulshale_data::registry::qualify;
 use soulshale_game::level::Level;
 use soulshale_nbt::Tag;
 use soulshale_protocol::text::{Arg, Component};
-use soulshale_world::entity::{EntityId, NewEntity};
 
 use super::Env;
 use super::data::{self, DataTarget};
@@ -32,6 +31,7 @@ use super::engine::Callback;
 use super::scores;
 use super::select::{self, Target};
 use super::source::CommandSource;
+use super::summon_load::{load_decor, load_plain, load_summoned, tags};
 use crate::WorldId;
 
 /// Where `execute store` writes the result.
@@ -59,6 +59,8 @@ pub struct Store {
     kind: StoreKind,
     /// `result` (else `success`).
     result: bool,
+    /// The world of the block or entity it writes; none for what all worlds share.
+    world: Option<WorldId>,
 }
 
 /// The callback of `execute store result|success score` for one holder by name.
@@ -69,6 +71,7 @@ pub fn score_store(holder: &str, objective: &str, result: bool) -> Callback {
             objective: objective.to_owned(),
         },
         result,
+        world: None,
     }))
 }
 
@@ -86,11 +89,18 @@ pub fn storage_store(args: &Args, ty: NumType, result: bool) -> Option<Callback>
             scale: args.double("scale").copied().unwrap_or(1.0),
         },
         result,
+        world: None,
     })))
 }
 
 /// `onResult` of a store callback.
-pub fn store(store: &Store, env: &mut Env<'_>, success: bool, result: i32) {
+pub fn store(store: &Arc<Store>, env: &mut Env<'_>, success: bool, result: i32) {
+    if let Some(world) = store.world.filter(|&w| w != env.world) {
+        let store = Arc::clone(store);
+        return super::handover::at_or_in(env, world, move |env| {
+            self::store(&store, env, success, result);
+        });
+    }
     let value = if store.result {
         result
     } else {
@@ -559,7 +569,16 @@ fn store_modifier(
             scale: args.double("scale").copied().unwrap_or(1.0),
         },
     };
-    let store = Callback::Store(Arc::new(Store { kind, result }));
+    let world = match &kind {
+        StoreKind::Data { target, .. } => target.world(env.world),
+        _ => None,
+    };
+    let store = Store {
+        kind,
+        result,
+        world,
+    };
+    let store = Callback::Store(Arc::new(store));
     Ok(vec![
         source.with_callback(Callback::chain(&source.callback, &store)),
     ])
@@ -606,6 +625,7 @@ pub fn summon(
     nbt: &soulshale_nbt::Compound,
     finalize: bool,
 ) -> Result<Target, CommandError> {
+    let nbt = &*super::data::marked(source, nbt);
     summon_for(
         env,
         source,
@@ -660,6 +680,9 @@ pub fn summon_for(
     Ok(target)
 }
 
+/// The error key of a plugin's spawn that a listener cancelled; never shown to a player.
+pub const SPAWN_CANCELLED: &str = "soulshale.spawn.cancelled";
+
 /// Spawn a single item or armor stand during a player action. The action lends only
 /// its level, so passengers and scoreboard membership cannot be applied here.
 pub fn summon_in_level(
@@ -667,12 +690,13 @@ pub fn summon_in_level(
     kind: EntityTypeId,
     pos: Vec3,
     nbt: &soulshale_nbt::Compound,
-) -> Option<u128> {
+) -> Result<u128, CommandError> {
+    let failed = || CommandError::new("commands.summon.failed", vec![]);
     if !super::exec::in_spawnable_bounds(pos)
         || nbt.get("Passengers").is_some()
         || nbt.get("Team").is_some()
     {
-        return None;
+        return Err(failed());
     }
     let given = nbt.get_uuid("UUID");
     let id = match kind {
@@ -680,19 +704,20 @@ pub fn summon_in_level(
             let (uuid, seed) = level.new_uuid_and_seed();
             let uuid = given.unwrap_or(uuid);
             if select::find_uuid(&level.entities, uuid).is_some() {
-                return None;
+                return Err(CommandError::new("commands.summon.failed.uuid", vec![]));
             }
-            load_plain(level, kind, uuid, pos, nbt, Some(seed)).ok()?
+            load_plain(level, kind, uuid, pos, nbt, Some(seed))?
         }
-        ids::ARMOR_STAND => load_decor(level, kind, given, pos, nbt).ok()?,
-        _ => return None,
+        ids::ARMOR_STAND => load_decor(level, kind, given, pos, nbt)?,
+        _ => return Err(failed()),
     };
     let reason = soulshale_abi::events::spawn_reason::PLUGIN;
     plugin_data(&mut level.entities, id, reason, nbt);
     if !level.spawned(id, reason, 0) {
-        return None;
+        return Err(CommandError::new(SPAWN_CANCELLED, vec![]));
     }
-    Some(level.entities.store.get(id)?.uuid())
+    let entity = level.entities.store.get(id).ok_or_else(failed)?;
+    Ok(entity.uuid())
 }
 
 /// Insert one finalized plugin mob with its additional spawn data.
@@ -822,15 +847,14 @@ fn summon_one(
         return spawned(env, id, reason, nbt);
     }
     if kind == ids::LIGHTNING_BOLT {
-        if !soulshale_game::lightning::may_strike(
-            env.level,
-            pos,
+        let bolt = soulshale_game::lightning::Bolt::of(
             false,
             soulshale_abi::events::lightning_cause::COMMAND,
-        ) {
-            return cancelled(made(env, kind, uuid), reason);
-        }
-        let id = soulshale_game::lightning::spawn(env.level, pos, false);
+        );
+        let id = match soulshale_game::lightning::strike_at(env.level, pos, bolt) {
+            Ok(id) => id,
+            Err(refused) => return cancelled(made(env, kind, refused), reason),
+        };
         return spawned(env, id, reason, nbt);
     }
     if kind == ids::LEASH_KNOT {
@@ -852,100 +876,6 @@ fn summon_one(
     }
     let id = load_plain(env.level, kind, uuid, pos, nbt, fresh_seed)?;
     spawned(env, id, reason, nbt)
-}
-
-/// `Entity.load` of the data given to `/summon` on a mob just made (with `finalizeSpawn`
-/// when `finalize`): its `UUID` (`uuid`) replaces the constructor's, the given tags go on top
-/// of what the mob has (like `data merge`).
-fn load_summoned(
-    seeds: &soulshale_game::seeds::Seeds,
-    game_data: Option<&soulshale_gamedata::GameData>,
-    entities: &mut soulshale_game::entities::Entities,
-    id: soulshale_world::entity::EntityId,
-    uuid: Option<u128>,
-    nbt: &soulshale_nbt::Compound,
-    finalize: bool,
-) -> Result<(), CommandError> {
-    if let Some(uuid) = uuid {
-        entities.store.set_uuid(id, uuid);
-    }
-    let mut loaded = data::entity_nbt(game_data, entities, id).unwrap_or_default();
-    // Without `Health` the mob has its full health.
-    if !finalize {
-        loaded.remove("Health");
-    }
-    // Only a given `Brain` makes a new brain (`readAdditionalSaveData`): the saved one would
-    // draw the sensor delays again.
-    loaded.remove("Brain");
-    // Only the given `attributes` become instances (`AttributeMap.load`): the saved list
-    // holds every attribute the kind writes, which would all count as given and go out
-    // with the mob's pairing.
-    loaded.remove("attributes");
-    // `Bat.readAdditionalSaveData` reads a missing `BatFlags` as 0: a summoned bat flies
-    // unless the given data says it rests, though its constructor made it rest.
-    loaded.remove("BatFlags");
-    super::data_cmd::merge_compound(&mut loaded, nbt);
-    loaded.remove("Pos");
-    data::apply_entity_nbt(seeds, game_data, entities, id, &loaded)
-}
-
-/// [`summon_one`] of an armor stand or mannequin; `uuid` is the given one, else the entity
-/// draws its own.
-fn load_decor(
-    level: &mut Level,
-    kind: EntityTypeId,
-    uuid: Option<u128>,
-    pos: Vec3,
-    nbt: &soulshale_nbt::Compound,
-) -> Result<EntityId, CommandError> {
-    let failed = || CommandError::new("commands.summon.failed", vec![]);
-    // Armor stands and mannequins are no `Mob`: loaded without `finalizeSpawn`.
-    let mut full = nbt.clone();
-    full.insert("id", kind.name());
-    full.insert(
-        "Pos",
-        soulshale_nbt::List(vec![
-            Tag::Double(pos.x),
-            Tag::Double(pos.y),
-            Tag::Double(pos.z),
-        ]),
-    );
-    // The constructor takes the entity's seed, then its UUID from it (`createInsecureUUID`);
-    // the load replaces a given one.
-    let seed = soulshale_game::seeds::new_entity_seed(&level.seeds);
-    let uuid = uuid.unwrap_or_else(|| level.seeds.uuid());
-    if select::find_uuid(&level.entities, uuid).is_some() {
-        return Err(CommandError::new("commands.summon.failed.uuid", vec![]));
-    }
-    full.insert("UUID", Tag::uuid(uuid));
-    let loaded = soulshale_game::mob::load_mob(&full, seed).ok_or_else(failed)?;
-    let network_ids = Arc::clone(level.network_ids_arc());
-    let id = soulshale_game::mob::spawn(
-        &mut level.entities,
-        &network_ids,
-        loaded.uuid,
-        loaded.pos,
-        loaded.rot,
-        loaded.data,
-    );
-    if let Some(mut e) = level.entities.store.get_mut(id) {
-        e.set_velocity(loaded.velocity);
-    }
-    level.entities.set_tags(id, tags(nbt));
-    soulshale_game::mob::load_base(&mut level.entities, id, &full, true);
-    Ok(id)
-}
-
-/// The command tags of an entity's NBT.
-fn tags(nbt: &soulshale_nbt::Compound) -> Vec<String> {
-    match nbt.get("Tags") {
-        Some(Tag::List(l)) => {
-            l.0.iter()
-                .filter_map(|t| t.as_str().map(str::to_owned))
-                .collect()
-        }
-        _ => Vec::new(),
-    }
 }
 
 /// [`summon_one`] of the other kinds with data of their own.
@@ -990,125 +920,6 @@ fn summon_with_data(
     spawned(env, id, reason, nbt)
 }
 
-/// [`summon_one`] of items, falling blocks, TNT and the kinds without data.
-fn load_plain(
-    level: &mut Level,
-    kind: EntityTypeId,
-    uuid: u128,
-    pos: Vec3,
-    nbt: &soulshale_nbt::Compound,
-    fresh_seed: Option<i64>,
-) -> Result<EntityId, CommandError> {
-    use soulshale_game::entities::{FallingBlockData, PrimedTntData};
-    let level_data = level.game_data_arc().cloned();
-    let seeds = level.seeds.clone();
-    let duplicate = || CommandError::new("commands.summon.failed.uuid", vec![]);
-    let short = |key: &str, default: i32| {
-        nbt.get(key)
-            .and_then(Tag::as_i64)
-            .and_then(|v| i16::try_from(v).ok())
-            .map_or(default, i32::from)
-    };
-    // `BlockState.CODEC`: a block id or `{id, properties}` (`{Name, Properties}` too).
-    let block_state = |key: &str, default: BlockState| {
-        nbt.get(key)
-            .and_then(soulshale_game::level::read_state_codec)
-            .unwrap_or(default)
-    };
-    // The level's allocator (the server's shared one).
-    let network_id = level.network_ids_arc().next();
-    let new = NewEntity::new(kind, network_id, uuid, pos);
-    let entities = &mut level.entities;
-    let id = if kind == ids::ITEM {
-        let stack = match nbt.get("Item") {
-            Some(Tag::Compound(c)) => soulshale_game::inventory::stack_from_nbt(c),
-            _ => soulshale_protocol::item::ItemStack::EMPTY,
-        };
-        // An item entity without an item discards itself while loading, and
-        // `tryAddFreshEntityWithPassengers` refuses removed entities.
-        if stack.is_empty() {
-            return Err(duplicate());
-        }
-        let short = |name: &str, default: i16| {
-            nbt.get(name)
-                .and_then(Tag::as_i64)
-                .map_or(default, |v| v as i16)
-        };
-        let mut data = soulshale_game::item_entity::ItemData::new(
-            stack,
-            short("PickupDelay", 0),
-            None,
-            soulshale_game::item_entity::loaded_random(
-                fresh_seed.unwrap_or_else(|| seeds.entity_seed()),
-            ),
-        );
-        data.age = short("Age", 0);
-        data.health = short("Health", 5);
-        data.fire_ticks = i32::from(short("Fire", 0)).max(0);
-        entities.spawn_item(network_id, uuid, pos, Vec3::new(0.0, 0.0, 0.0), 0.0, data)
-    } else if kind == ids::FALLING_BLOCK {
-        let mut data = FallingBlockData::new(
-            block_state(
-                "BlockState",
-                soulshale_data::block::ids::SAND.default_state(),
-            ),
-            nbt.get_bool_or("DropItem", true),
-            BlockPos::new(0, 0, 0),
-            // The seed the fresh UUID's entity took: one draw of the seed stream per entity.
-            fresh_seed.unwrap_or_else(|| seeds.entity_seed()),
-        );
-        data.time = nbt
-            .get("Time")
-            .and_then(Tag::as_i64)
-            .and_then(|v| i32::try_from(v).ok())
-            .unwrap_or(0);
-        data.hurt_entities = nbt.get_bool("HurtEntities").unwrap_or_else(|| {
-            soulshale_game::block::is_anvil(level_data.as_deref(), data.state.block())
-        });
-        if let Some(Tag::Float(v)) = nbt.get("FallHurtAmount") {
-            data.fall_hurt_amount = *v;
-        }
-        if let Some(v) = nbt.get("FallHurtMax").and_then(Tag::as_i64) {
-            data.fall_hurt_max = i32::try_from(v).unwrap_or(40);
-        }
-        data.cancel_drop = nbt.get_bool_or("CancelDrop", false);
-        if let Some(Tag::Compound(c)) = nbt.get("TileEntityData") {
-            *data.block_data = Some(Box::new(c.clone()));
-        }
-        entities.spawn_falling_block(new, data)
-    } else if kind == ids::TNT {
-        let power = match nbt.get("explosion_power") {
-            Some(Tag::Float(v)) => v.clamp(0.0, 128.0),
-            _ => 4.0,
-        };
-        let data = PrimedTntData {
-            fuse: short("fuse", 80),
-            state: block_state(
-                "block_state",
-                soulshale_data::block::ids::TNT.default_state(),
-            ),
-            owner: None,
-            explosion_power: power,
-            fluid_tracked: false,
-            fall_distance: match nbt.get("fall_distance") {
-                Some(Tag::Double(v)) => *v,
-                _ => 0.0,
-            },
-            stuck: soulshale_base::Vec3::ZERO,
-            used_portal: false,
-            tick_count: 0,
-        };
-        entities.spawn_primed_tnt(new, data)
-    } else {
-        entities.store.spawn(new, |_| 0)
-    };
-    // `snapTo(pos)` after loading: the position is the command's, the rest the NBT's.
-    let mut loaded = nbt.clone();
-    loaded.remove("Pos");
-    data::apply_entity_nbt(&seeds, level_data.as_deref(), entities, id, &loaded)?;
-    Ok(id)
-}
-
 fn plugin_data(
     entities: &mut soulshale_game::entities::Entities,
     id: soulshale_world::entity::EntityId,
@@ -1144,10 +955,10 @@ fn spawned(
 
 /// A summoned entity whose spawn a plugin cancelled: Paper's `tryAddFreshEntityWithPassengers`
 /// still counts it as added, so `/summon` reports the entity it made (no longer in the world);
-/// a plugin's own spawn fails.
+/// a plugin's own spawn fails with [`SPAWN_CANCELLED`].
 fn cancelled(made: Target, reason: u32) -> Result<Target, CommandError> {
     if reason != soulshale_abi::events::spawn_reason::COMMAND {
-        return Err(CommandError::new("commands.summon.failed", vec![]));
+        return Err(CommandError::new(SPAWN_CANCELLED, vec![]));
     }
     Ok(Target {
         entity: None,
@@ -1167,7 +978,7 @@ fn made(env: &Env<'_>, kind: EntityTypeId, uuid: u128) -> Target {
         game_mode: soulshale_config::GameMode::Survival,
         kind,
         custom: None,
-        type_key: None,
+        more: None,
     }
 }
 

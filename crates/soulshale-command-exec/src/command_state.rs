@@ -21,6 +21,9 @@ pub enum TimerCallback {
     FunctionTag(String),
 }
 
+/// Our key of [`TimerEvent::sandboxed`] in a saved event, only there when it is set.
+const SANDBOXED: &str = "soulshale:sandboxed";
+
 /// One scheduled event (`TimerQueue.Event`).
 #[derive(Clone, Debug)]
 pub struct TimerEvent {
@@ -29,6 +32,8 @@ pub struct TimerEvent {
     /// The function id, or `#` and the tag id.
     pub id: String,
     pub callback: TimerCallback,
+    /// A sandboxed plugin scheduled it ([`CommandSource::sandboxed`](crate::CommandSource)).
+    pub sandboxed: bool,
 }
 
 /// `TimerQueue`: events by trigger time, then scheduling order; an id has at most one event
@@ -44,10 +49,17 @@ pub struct TimerQueue {
 }
 
 impl TimerQueue {
-    /// `schedule`: ignored when the id already has an event at this time.
-    pub fn schedule(&mut self, id: &str, time: i64, callback: TimerCallback) {
+    /// `schedule`: ignored when the id already has an event at this time (it is no longer a
+    /// sandboxed plugin's once somebody else schedules it too).
+    pub fn schedule(&mut self, id: &str, time: i64, callback: TimerCallback, sandboxed: bool) {
         let row = self.events.entry(id.to_owned()).or_default();
-        if row.contains_key(&time) {
+        if let Some(sequence) = row.get(&time) {
+            if !sandboxed
+                && let Some(event) = self.queue.get_mut(&(time, *sequence))
+                && std::mem::take(&mut event.sandboxed)
+            {
+                self.dirty = true;
+            }
             return;
         }
         self.sequence = self.sequence.wrapping_add(1);
@@ -59,6 +71,7 @@ impl TimerQueue {
                 trigger_time: time,
                 id: id.to_owned(),
                 callback,
+                sandboxed,
             },
         );
     }
@@ -81,6 +94,12 @@ impl TimerQueue {
             .iter()
             .filter(|(_, row)| !row.is_empty())
             .map(|(id, _)| id.as_str())
+    }
+
+    /// Whether an event is due at `current`.
+    pub fn is_due(&self, current: i64) -> bool {
+        let next = self.queue.first_key_value();
+        next.is_some_and(|(_, event)| event.trigger_time <= current)
     }
 
     /// One step of `tick`: the next event due at `current`, taken out of the queue. Like
@@ -121,13 +140,14 @@ impl TimerQueue {
                     .with("type", kind)
                     .with("id", id.as_str())
                     .in_java_hash_order();
-                Tag::Compound(
-                    Compound::new()
-                        .with("trigger_time", e.trigger_time)
-                        .with("id", e.id.as_str())
-                        .with("callback", callback)
-                        .in_java_hash_order(),
-                )
+                let mut event = Compound::new()
+                    .with("trigger_time", e.trigger_time)
+                    .with("id", e.id.as_str())
+                    .with("callback", callback);
+                if e.sandboxed {
+                    event = event.with(SANDBOXED, true);
+                }
+                Tag::Compound(event.in_java_hash_order())
             })
             .collect();
         Compound::new().with("events", List(events))
@@ -168,7 +188,8 @@ impl TimerQueue {
                     continue;
                 }
             };
-            self.schedule(&id, time, callback);
+            let sandboxed = event.get(SANDBOXED).and_then(Tag::as_i64) == Some(1);
+            self.schedule(&id, time, callback, sandboxed);
         }
     }
 }
@@ -385,10 +406,10 @@ mod tests {
     #[test]
     fn timer_queue_orders_and_removes() {
         let mut q = TimerQueue::default();
-        q.schedule("a:f", 10, TimerCallback::Function("a:f".into()));
-        q.schedule("a:f", 10, TimerCallback::Function("a:f".into()));
-        q.schedule("#a:t", 5, TimerCallback::FunctionTag("a:t".into()));
-        q.schedule("a:f", 7, TimerCallback::Function("a:f".into()));
+        q.schedule("a:f", 10, TimerCallback::Function("a:f".into()), false);
+        q.schedule("a:f", 10, TimerCallback::Function("a:f".into()), false);
+        q.schedule("#a:t", 5, TimerCallback::FunctionTag("a:t".into()), false);
+        q.schedule("a:f", 7, TimerCallback::Function("a:f".into()), false);
         assert_eq!(q.ids().count(), 2);
         assert_eq!(q.next_due(4).map(|e| e.id), None);
         assert_eq!(q.next_due(7).map(|e| e.id), Some("#a:t".to_owned()));
@@ -397,7 +418,7 @@ mod tests {
         assert_eq!(q.remove("a:f"), 1);
         // The late tag event stays listed under its trigger time, as in Vanilla.
         assert_eq!(q.ids().collect::<Vec<_>>(), ["#a:t"]);
-        q.schedule("b:g", 3, TimerCallback::Function("b:g".into()));
+        q.schedule("b:g", 3, TimerCallback::Function("b:g".into()), false);
         let saved = q.to_nbt();
         let mut loaded = TimerQueue::from_nbt(&saved);
         assert_eq!(loaded.to_nbt(), saved);
@@ -405,6 +426,20 @@ mod tests {
             loaded.next_due(3).map(|e| e.callback),
             Some(TimerCallback::Function("b:g".into()))
         );
+    }
+
+    #[test]
+    fn a_scheduled_event_keeps_that_a_sandboxed_plugin_made_it() {
+        let f = || TimerCallback::Function("a:f".into());
+        let mut q = TimerQueue::default();
+        q.schedule("a:f", 5, f(), true);
+        q.schedule("a:f", 6, f(), true);
+        q.schedule("a:f", 6, f(), false);
+        q.schedule("a:f", 7, f(), false);
+        q.schedule("a:f", 7, f(), true);
+        let mut loaded = TimerQueue::from_nbt(&q.to_nbt());
+        let made = std::iter::from_fn(|| loaded.next_due(9)).map(|e| e.sandboxed);
+        assert_eq!(made.collect::<Vec<_>>(), [true, false, false]);
     }
 
     #[test]

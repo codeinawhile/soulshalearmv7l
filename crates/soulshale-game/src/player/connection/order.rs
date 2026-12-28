@@ -10,7 +10,7 @@ use soulshale_protocol::sets::ServerboundPlay;
 use soulshale_protocol::Inbound;
 
 use super::{ChatContext, Connection, EntityAction, Handled, PlayerState};
-use crate::player::movement::Kick;
+use crate::hooks::ItemUse;
 use crate::player::movement::MoveContext;
 use crate::player::play::PlayContext;
 
@@ -34,13 +34,24 @@ impl Connection {
         play: &mut PlayContext<'_>,
     ) -> Handled {
         self.drop_poses.clear();
-        if let Some(Kick(reason)) = self.kick_ahead.take() {
+        if let Some(kick) = self.kick_ahead.take() {
+            self.inbound.put_back(taken.drain(..));
             self.taken = taken;
-            return Handled::Kick(reason);
+            return Handled::Kick(kick);
         }
+        let mut kicked = None;
         let mut rest = None;
+        let mut writes_wait = false;
         let mut packets = taken.drain(..);
         while let Some(inbound) = packets.next() {
+            // A plugin closed the menu or changed the stacks in an earlier packet's events, and
+            // that applies after the packets: what would act on the old ones comes after it, in
+            // the next tick (on Paper the plugin's change was made at once).
+            if writes_wait && !disconnected && changes_inventory(&inbound.packet) {
+                self.inbound
+                    .put_back(std::iter::once(inbound).chain(packets.by_ref()));
+                break;
+            }
             if !disconnected
                 && (self.waits_for_actions(&inbound.packet)
                     || self.movement.needs_move_effects(
@@ -70,27 +81,47 @@ impl Connection {
             let dropped = play.drops.len();
             #[cfg(feature = "test-support")]
             let block_use = matches!(inbound.packet, ServerboundPlay::UseItemOn(_));
-            if let Err(Kick(reason)) = self.handle(inbound.packet, state, ctx, chat, play) {
-                return Handled::Kick(reason);
+            let uses = matches!(
+                inbound.packet,
+                ServerboundPlay::UseItem(_) | ServerboundPlay::UseItemOn(_)
+            );
+            if uses {
+                play.hooks.item_use(play.actor.uuid, ItemUse::Starts);
+            }
+            self.packet_at = inbound.seq;
+            let handled = self.handle(inbound.packet, state, ctx, chat, play);
+            if uses {
+                let ends = ItemUse::Ends(play.hook_world());
+                play.hooks.item_use(play.actor.uuid, ends);
+            }
+            if let Err(kick) = handled {
+                // The bad packet is dropped. Those after it wait for the next tick: plugins hear
+                // of the kick before it and may keep the player.
+                self.inbound.put_back(packets.by_ref());
+                kicked = Some(kick);
+                break;
             }
             let mode_changed = play.actor.game_mode != mode;
             if mode_changed && let Some(connection) = &play.connection {
                 state.flying = connection.flying;
             }
-            if !play.moved.is_empty() {
-                super::super::acting::apply_moves(
-                    std::mem::take(&mut play.moved),
-                    &mut self.movement,
-                    &mut state.body,
-                    self.sink.as_ref(),
-                );
-            }
+            self.follow_action(state, play);
             // The apply point after the packet: what plugins wrote in its events; writes to
             // this player wait, its data is out of the level while its packets are handled.
             let held = play.actor.uuid;
-            if let Some(level) = play.level.level_mut() {
-                level.plugin_safe_point_holding(Some(held));
+            // The events of those writes read this player.
+            if play
+                .level
+                .level()
+                .is_some_and(crate::level::Level::plugin_safe_point_due)
+            {
+                play.lend_level(|level| {
+                    if let Some(level) = level.level_mut() {
+                        level.plugin_safe_point_holding(Some(held));
+                    }
+                });
             }
+            writes_wait |= play.hooks.writes_wait(held);
             #[cfg(feature = "test-support")]
             if block_use {
                 self.play.direct_block_use = false;
@@ -122,6 +153,9 @@ impl Connection {
         }
         self.taken = taken;
         self.client_loaded_event(play);
+        if let Some(kick) = kicked {
+            return Handled::Kick(kick);
+        }
         if disconnected {
             return Handled::Disconnected;
         }
@@ -134,11 +168,38 @@ impl Connection {
         }
     }
 
+    /// Follows what the handlers of an action did to the player, whose entity is there already:
+    /// a command it stood in the level for, then the teleports.
+    pub fn follow_action(&mut self, state: &mut PlayerState, play: &mut PlayContext<'_>) {
+        if let Some(stood) = play.stood.take() {
+            self.adopt(stood.connection);
+            if let Some(body) = stood.body {
+                state.body = body;
+            }
+            if let Some(connection) = &play.connection {
+                state.flying = connection.flying;
+            }
+        }
+        if !play.moved.is_empty() {
+            super::super::acting::apply_moves(
+                std::mem::take(&mut play.moved),
+                &mut self.movement,
+                &mut state.body,
+                self.sink.as_ref(),
+            );
+        }
+    }
+
     /// Takes this tick's packets (at most `budget`) into `taken` unless they are taken already.
     pub(super) fn take_tick(&mut self, budget: usize) {
         if self.taken_ahead.is_none() {
             self.put_back_waiting();
             self.taken.clear();
+            let before = &mut self.movement.before_moves;
+            before.clear();
+            if before.capacity() > 2 * TAKEN_KEEP {
+                before.shrink_to(TAKEN_KEEP);
+            }
             let result = self.inbound.take_with_drops(budget, &mut self.taken);
             // A burst (a lag spike's backlog) left a large buffer: a quiet tick releases it,
             // so idle players do not keep a full tick budget each and a busy one keeps it.
@@ -245,6 +306,15 @@ impl Connection {
 }
 
 impl EntityAction {
+    /// When the packet of an attack arrived ([`crate::state::context::Env::packet_at`]).
+    pub fn attacked_at(&self) -> Option<u64> {
+        match self {
+            EntityAction::Attack { pose, .. } => Some(pose.at),
+            EntityAction::Stab { at } => Some(*at),
+            _ => None,
+        }
+    }
+
     /// Whether the action reads or changes the player's stacks when the world runs it: a later
     /// packet of the tick that changes them at once waits for it
     /// ([`Connection::resume_packets`]).
@@ -308,6 +378,52 @@ mod tests {
     use super::super::{ChatContext, Connection};
     use crate::player::ChatRequest;
     use crate::player::chat::ChatSettings;
+
+    /// The stacks a queued use sees are those of its packet, whatever hotbar slots were swapped
+    /// with the offhand since, and none is lost or doubled on the way back.
+    #[test]
+    fn a_queued_use_sees_the_hands_of_its_packet_after_any_swaps() {
+        use crate::inventory::PlayerInventory;
+        use crate::item::ItemStack;
+        use crate::player::{EntityAction, HeldAt};
+        let stack = |count| ItemStack {
+            item: 1,
+            count,
+            patch: None,
+        };
+        let mut inventory = PlayerInventory::default();
+        for (slot, count) in inventory.items.iter_mut().take(9).zip(1..) {
+            *slot = stack(count);
+        }
+        inventory.offhand = stack(10);
+        let at_packet = (inventory.items.clone(), inventory.offhand.clone());
+        let mut action = EntityAction::StartUsing(Hand::MainHand, HeldAt::new(0));
+        for slot in [0, 1, 0, 5, 5, 8, 1] {
+            inventory.selected = slot;
+            inventory.swap_hands();
+            action.hands_swapped(slot);
+        }
+        let now = (inventory.items.clone(), inventory.offhand.clone());
+        let held = action.held().expect("a use");
+        held.undo_swaps(&mut inventory);
+        assert_eq!(
+            (&inventory.items, &inventory.offhand),
+            (&at_packet.0, &at_packet.1)
+        );
+        // The use takes one item of the main hand.
+        inventory.items[0].count = 0;
+        held.redo_swaps(&mut inventory);
+        let mut expected = now;
+        for s in expected.0.iter_mut().chain([&mut expected.1]) {
+            if s.count == 1 {
+                s.count = 0;
+            }
+        }
+        assert_eq!(
+            (&inventory.items, &inventory.offhand),
+            (&expected.0, &expected.1)
+        );
+    }
 
     #[test]
     fn filtered_spectator_positions_resync_only_after_repeated_drops() {
@@ -425,5 +541,41 @@ mod tests {
             }]
         ));
         assert_eq!(conn.taken_ahead, Some(false));
+    }
+
+    /// Packets that came after the server decided the tick's joint input phase: the first that
+    /// needs the phase and all after it wait for the next tick in their order.
+    #[test]
+    fn held_packets_keep_their_order_for_the_next_tick() {
+        use crate::player::input_class::{ACT, MOVE};
+        use soulshale_protocol::packets::play::serverbound::{ClientTickEnd, ContainerClose};
+        let (tx, inbound) = inbound_queue(8);
+        let mut conn = Connection::new(
+            std::sync::Arc::new(crate::player::NoSink),
+            inbound,
+            soulshale_base::Vec3::ZERO,
+            true,
+            true,
+            &ChatSettings::default(),
+            std::sync::Arc::default(),
+        );
+        let close = ServerboundPlay::ContainerClose(ContainerClose { container_id: 1 });
+        let end = ServerboundPlay::ClientTickEnd(ClientTickEnd);
+        for (seq, packet) in (0u64..).zip([end.clone(), close, end]) {
+            assert!(tx.try_send(Inbound { seq, packet }));
+        }
+        let seqs = |conn: &Connection| conn.taken.iter().map(|i| i.seq).collect::<Vec<_>>();
+        conn.take_tick(8);
+        assert!(conn.hold_input(ACT));
+        assert_eq!(seqs(&conn), [0]);
+        assert!(tx.try_send(Inbound {
+            seq: 3,
+            packet: ServerboundPlay::ClientTickEnd(ClientTickEnd),
+        }));
+        conn.taken_ahead = None;
+        conn.take_tick(8);
+        assert_eq!(seqs(&conn), [1, 2, 3]);
+        assert!(conn.hold_input(MOVE));
+        assert_eq!(seqs(&conn), [1]);
     }
 }

@@ -91,8 +91,7 @@ impl FeatureType for EndGatewayFeature {
     fn parse(json: &Value, _parser: &mut FeatureParser<'_>) -> Result<Self, Error> {
         Ok(Self {
             exit: json.get("exit").map(parse_block_pos).transpose()?,
-            exact: field(json, "exact")?
-                .as_bool()
+            exact: soulshale_nbt::json::as_bool(field(json, "exact")?)
                 .ok_or_else(|| Error::new("exact is not a boolean"))?,
         })
     }

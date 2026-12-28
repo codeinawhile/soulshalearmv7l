@@ -16,6 +16,14 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use soulshale_data::registry::{HolderSetRef, qualify};
+use soulshale_nbt::json::as_bool;
+
+mod color;
+pub use color::{COLOR_ATTRIBUTES, Color, color_attribute, parse_color};
+mod keyframes;
+use keyframes::Keyframes;
+mod period;
+pub use period::timeline_period;
 
 /// A float attribute of `EnvironmentAttributes` (types `float` and `angle_degrees`, the ones
 /// `AttributeType.toFloat` converts; no attribute of type `integer` exists).
@@ -167,8 +175,9 @@ const CAN_SLEEP_WHEN_DARK: &str = r#"{"can_sleep":"when_dark","can_set_spawn":"a
 /// `BedRule.DESTROY_ON_LEAVE`.
 const DESTROY_ON_LEAVE: &str = r#"{"can_sleep":"when_dark","can_set_spawn":"never","destroy_on_leave":true,"error_message":{"translate":"block.minecraft.bed.no_sleep"}}"#;
 
-/// The discrete attributes in registry order.
-pub static DISCRETE_ATTRIBUTES: [DiscreteAttribute; 19] = {
+/// The discrete attributes in registry order; [`attr`] has fixed indices, so ones left out of
+/// it are at the end.
+pub static DISCRETE_ATTRIBUTES: [DiscreteAttribute; 20] = {
     use DiscreteKind::{Activity, BedRule, Bool, MoonPhase, TriState};
     [
         discrete(
@@ -240,6 +249,7 @@ pub static DISCRETE_ATTRIBUTES: [DiscreteAttribute; 19] = {
             "\"minecraft:idle\"",
             true,
         ),
+        discrete(attribute::VISUAL_HAS_SKY_OCCLUDER, Bool, "false", true),
     ]
 };
 
@@ -325,14 +335,13 @@ impl Discrete {
 
     fn parse_kind(kind: DiscreteKind, v: &Value) -> Option<Discrete> {
         Some(match kind {
-            DiscreteKind::Bool => Discrete::Bool(v.as_bool()?),
+            DiscreteKind::Bool => Discrete::Bool(as_bool(v)?),
             // `Codec.either(BOOL, enum)`.
             DiscreteKind::TriState => match v {
-                Value::Bool(b) => Discrete::Name(if *b { "true" } else { "false" }.into()),
                 Value::String(s) if matches!(s.as_str(), "true" | "false" | "default") => {
                     Discrete::Name(s.as_str().into())
                 }
-                _ => return None,
+                _ => Discrete::Name(if as_bool(v)? { "true" } else { "false" }.into()),
             },
             DiscreteKind::Activity => {
                 let s = v.as_str()?;
@@ -362,7 +371,7 @@ impl Discrete {
                 };
                 let flag = |k: &str| match o.get(k) {
                     None => Some(false),
-                    Some(v) => v.as_bool(),
+                    Some(v) => as_bool(v),
                 };
                 let mut rule_record = serde_json::Map::new();
                 rule_record.insert("can_sleep".into(), rule("can_sleep")?);
@@ -705,6 +714,13 @@ impl Easing {
         Some(Easing::CubicBezier(c.try_into().ok()?))
     }
 
+    /// `ease` of a timeline's track, linear without one.
+    fn of_track(track: &Value) -> Option<Easing> {
+        track
+            .get("ease")
+            .map_or(Some(Easing::Named(|x| x)), Easing::parse)
+    }
+
     fn apply(self, x: f32) -> f32 {
         match self {
             Easing::Named(f) => f(x),
@@ -903,22 +919,11 @@ fn named_easing(name: &str) -> Option<fn(f32) -> f32> {
     Some(f)
 }
 
-/// `KeyframeTrackSampler.Segment`.
-#[derive(Clone, Copy, Debug)]
-struct Segment {
-    easing: Easing,
-    from: (f32, f32),
-    from_ticks: i32,
-    to: (f32, f32),
-    to_ticks: i32,
-}
-
 /// A timeline's track of one attribute (`AttributeTrackSampler`).
 #[derive(Clone, Debug)]
 struct Track {
     op: Op,
-    segments: Box<[Segment]>,
-    period: Option<i32>,
+    keyframes: Keyframes<(f32, f32)>,
     /// Index of the timeline's clock.
     clock: usize,
 }
@@ -931,10 +936,6 @@ impl Track {
             Some(m) => Op::parse(m.as_str()?)?,
             None => Op::Override,
         };
-        let easing = match o.get("ease") {
-            Some(e) => Easing::parse(e)?,
-            None => Easing::Named(|x| x),
-        };
         let keyframes: Vec<(i32, (f32, f32))> = o
             .get("keyframes")?
             .as_array()?
@@ -944,67 +945,19 @@ impl Track {
                 Some((ticks, op.argument(k.get("value")?)?))
             })
             .collect::<Option<_>>()?;
-        let (&first, &last) = (keyframes.first()?, keyframes.last()?);
-        let segment =
-            |from: (i32, (f32, f32)), from_ticks, to: (i32, (f32, f32)), to_ticks| Segment {
-                easing,
-                from: from.1,
-                from_ticks,
-                to: to.1,
-                to_ticks,
-            };
-        let mut segments = Vec::new();
-        if keyframes.len() == 1 {
-            segments.push(Segment {
-                easing: Easing::Named(|_| 0.0),
-                from: first.1,
-                from_ticks: 0,
-                to: first.1,
-                to_ticks: 0,
-            });
-        } else {
-            if let Some(p) = period {
-                segments.push(segment(last, last.0 - p, first, first.0));
-            }
-            for pair in keyframes.windows(2) {
-                segments.push(segment(pair[0], pair[0].0, pair[1], pair[1].0));
-            }
-            if let Some(p) = period {
-                segments.push(segment(last, last.0, first, first.0 + p));
-            }
-        }
         Some(Track {
             op,
-            segments: segments.into(),
-            period,
+            keyframes: Keyframes::bake(Easing::of_track(v)?, &keyframes, period)?,
             clock,
         })
     }
 
-    /// `KeyframeTrackSampler.sample(ticks)`.
     fn sample(&self, ticks: i64) -> (f32, f32) {
-        let ticks = match self.period {
-            Some(p) => ticks.rem_euclid(i64::from(p)),
-            None => ticks,
-        };
-        let Some(last) = self.segments.last() else {
-            return (0.0, 1.0);
-        };
-        let s = self
-            .segments
-            .iter()
-            .find(|s| ticks < i64::from(s.to_ticks))
-            .unwrap_or(last);
-        if ticks <= i64::from(s.from_ticks) {
-            s.from
-        } else if ticks >= i64::from(s.to_ticks) {
-            s.to
-        } else {
-            let alpha =
-                (ticks - i64::from(s.from_ticks)) as f32 / (s.to_ticks - s.from_ticks) as f32;
-            let eased = s.easing.apply(alpha);
-            (lerp(eased, s.from.0, s.to.0), lerp(eased, s.from.1, s.to.1))
-        }
+        self.keyframes
+            .sample(ticks, |eased, from, to| {
+                (lerp(eased, from.0, to.0), lerp(eased, from.1, to.1))
+            })
+            .unwrap_or((0.0, 1.0))
     }
 }
 
@@ -1013,6 +966,7 @@ impl Track {
 struct DimensionLayers {
     constants: Box<[(u16, Modifier)]>,
     discrete: Box<[(u16, DiscreteModifier)]>,
+    colors: Box<[(u16, color::Entry)]>,
     /// Indices into [`EnvironmentAttributes::timelines`], in the dimension type's order.
     timelines: Box<[usize]>,
 }
@@ -1022,6 +976,7 @@ struct DimensionLayers {
 struct TimelineTracks {
     tracks: Box<[(u16, Track)]>,
     discrete: Box<[(u16, DiscreteTrack)]>,
+    colors: Box<[(u16, color::ColorTrack)]>,
 }
 
 /// The weather layers (`WeatherAttributes.RAIN`, `THUNDER`) of the float attributes.
@@ -1070,6 +1025,7 @@ pub struct EnvironmentAttributes {
     dimension_types: FxHashMap<String, DimensionLayers>,
     biomes: FxHashMap<String, Box<[(u16, Modifier)]>>,
     discrete_biomes: FxHashMap<String, Box<[(u16, DiscreteModifier)]>>,
+    color_biomes: FxHashMap<String, Box<[(u16, color::Entry)]>>,
     timelines: Vec<TimelineTracks>,
     /// The attributes some biome changes (`isAffectedByPosition`): discrete ones by index in
     /// the low 32 bits, float ones in the high 32 bits.
@@ -1090,10 +1046,9 @@ impl EnvironmentAttributes {
         let mut ids = HashMap::new();
         let mut compiled = Vec::new();
         for (id, json, clock) in timelines {
-            let period = json
-                .get("period_ticks")
-                .and_then(Value::as_i64)
-                .and_then(|p| i32::try_from(p).ok());
+            let Ok(period) = timeline_period(json) else {
+                continue;
+            };
             let mut tracks: Vec<(u16, Track)> = json
                 .get("tracks")
                 .and_then(Value::as_object)
@@ -1118,6 +1073,7 @@ impl EnvironmentAttributes {
             compiled.push(TimelineTracks {
                 tracks: tracks.into(),
                 discrete: discrete.into(),
+                colors: color::color_tracks(json, period, clock),
             });
         }
         let dimension_types = dimension_types
@@ -1140,18 +1096,24 @@ impl EnvironmentAttributes {
                 let layers = DimensionLayers {
                     constants: attribute_map(json.get("attributes")),
                     discrete: discrete_map(json.get("attributes")),
+                    colors: color::color_map(json.get("attributes")),
                     timelines: timelines.into(),
                 };
                 (id.to_owned(), layers)
             })
             .collect();
         let mut discrete_biomes = FxHashMap::default();
+        let mut color_biomes = FxHashMap::default();
         let biomes: FxHashMap<String, Box<[(u16, Modifier)]>> = biomes
             .into_iter()
             .map(|(id, json)| {
                 let discrete = discrete_map(json.get("attributes"));
                 if !discrete.is_empty() {
                     discrete_biomes.insert(id.to_owned(), discrete);
+                }
+                let colors = color::color_map(json.get("attributes"));
+                if !colors.is_empty() {
+                    color_biomes.insert(id.to_owned(), colors);
                 }
                 (id.to_owned(), attribute_map(json.get("attributes")))
             })
@@ -1188,6 +1150,7 @@ impl EnvironmentAttributes {
             dimension_types,
             biomes,
             discrete_biomes,
+            color_biomes,
             timelines: compiled,
             positional,
             time_based,

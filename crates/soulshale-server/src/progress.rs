@@ -24,7 +24,7 @@ use soulshale_game::item::ItemStack;
 use soulshale_game::level::Level;
 use soulshale_game::mob::StructureIndex;
 use soulshale_game::player::{PlayerData, display_name, with_recipe_events};
-use soulshale_game::stats::{Stat, StatType, StatsCounter};
+use soulshale_game::stats::StatsCounter;
 use soulshale_game::survival::{Rule, Survival};
 use soulshale_protocol::text::Component;
 use soulshale_world::entity::{EntityFlags, EntityId, EntityRef, Pose};
@@ -333,25 +333,33 @@ pub(crate) fn tick(
             }
         }
     }
+    let ctx = Checks {
+        global,
+        dimension,
+        tags: &tags,
+        biomes,
+        spectators: &spectators,
+    };
+    let listened = awards_listened(global);
+    if listened {
+        let structures = RefCell::new(caches.take());
+        let ids: Vec<EntityId> = level.entities.all_players().map(|(id, _)| id).collect();
+        one_by_one(level, &ids, |level, id, player| {
+            check_player(&ctx, level, &structures, id, player);
+        });
+        caches.put(structures.into_inner());
+    }
     let mut players = level.entities.lend_players();
-    {
+    if !listened {
         // Each player's checks read the level and change only that player, in parallel parts
         // (their reads keep `unknown` chunk tickets from any thread, #427).
-        let shared = &*level;
-        let ctx = Checks {
-            level: shared,
-            global,
-            dimension,
-            tags: &tags,
-            biomes,
-            spectators: &spectators,
-        };
+        let level = &*level;
         let mut rows: Vec<(EntityId, &mut PlayerData)> = players.iter_mut().collect();
         let check = |_: usize, part: &mut [(EntityId, &mut PlayerData)]| {
             // The structure lookups' cache, one per part.
             let structures = RefCell::new(caches.take());
             for (id, player) in part.iter_mut() {
-                check_player(&ctx, &structures, *id, player);
+                check_player(&ctx, level, &structures, *id, player);
             }
             caches.put(structures.into_inner());
         };
@@ -476,16 +484,29 @@ pub(crate) fn tick_location(
         .filter(|(_, p)| p.game_mode == GameMode::Spectator)
         .map(|(id, _)| id)
         .collect();
-    let mut players = level.entities.lend_players();
-    {
-        let ctx = Checks {
-            level: &*level,
-            global,
-            dimension,
-            tags: &tags,
-            biomes,
-            spectators: &spectators,
-        };
+    let ctx = Checks {
+        global,
+        dimension,
+        tags: &tags,
+        biomes,
+        spectators: &spectators,
+    };
+    let location = |player: &PlayerData| {
+        if location_due(player) {
+            vec![Event::Location]
+        } else {
+            Vec::new()
+        }
+    };
+    if awards_listened(global) {
+        let structures = RefCell::new(caches.take());
+        one_by_one(level, &due, |level, id, player| {
+            process_events(&ctx, level, &structures, id, player, location(player));
+        });
+        caches.put(structures.into_inner());
+    } else {
+        let mut players = level.entities.lend_players();
+        let shared = &*level;
         let mut rows: Vec<(EntityId, &mut PlayerData)> = players
             .iter_mut()
             .filter(|(_, p)| connection_due(p))
@@ -493,18 +514,14 @@ pub(crate) fn tick_location(
         let check = |_: usize, part: &mut [(EntityId, &mut PlayerData)]| {
             let structures = RefCell::new(caches.take());
             for (id, player) in part.iter_mut() {
-                let location = if location_due(player) {
-                    vec![Event::Location]
-                } else {
-                    Vec::new()
-                };
-                process_events(&ctx, &structures, *id, player, location);
+                let location = location(player);
+                process_events(&ctx, shared, &structures, *id, player, location);
             }
             caches.put(structures.into_inner());
         };
         compute.parts(&mut rows, PLAYERS_PER_PART, check);
+        level.entities.restore_players(players);
     }
-    level.entities.restore_players(players);
     drop(tags);
     let mut env = Env {
         frame: &**frame,
@@ -590,25 +607,20 @@ fn settle_players(global: &Global, env: &mut Env<'_>, dimension: &str, only: Opt
             .filter(|(_, p)| p.game_mode == GameMode::Spectator)
             .map(|(id, _)| id)
             .collect();
-        let mut players = env.level.entities.lend_players();
-        {
-            let ctx = Checks {
-                level: &*env.level,
-                global,
-                dimension,
-                tags: &tags,
-                biomes,
-                spectators: &spectators,
-            };
-            let structures = RefCell::new(StructureIndex::default());
-            for (id, player) in players.iter_mut() {
-                // Due rewards go first: `process` stops after the completion they follow.
-                if pending.contains(&id) && !player.advancements.has_completed() {
-                    process_events(&ctx, &structures, id, player, Vec::new());
-                }
+        let ctx = Checks {
+            global,
+            dimension,
+            tags: &tags,
+            biomes,
+            spectators: &spectators,
+        };
+        let structures = RefCell::new(StructureIndex::default());
+        one_by_one(env.level, &pending, |level, id, player| {
+            // Due rewards go first: `process` stops after the completion they follow.
+            if !player.advancements.has_completed() {
+                process_events(&ctx, level, &structures, id, player, Vec::new());
             }
-        }
-        env.level.entities.restore_players(players);
+        });
         drop(tags);
         for id in pending {
             let completed = env
@@ -623,6 +635,31 @@ fn settle_players(global: &Global, env: &mut Env<'_>, dimension: &str, only: Opt
     }
 }
 
+/// Whether a plugin listens to the events of the advancement checks. Its handlers read the
+/// other players and run one after the other.
+fn awards_listened(global: &Global) -> bool {
+    use soulshale_abi::events::event;
+    let kinds = [
+        event::PLAYER_ADVANCEMENT_CRITERION,
+        event::PLAYER_ADVANCEMENT_DONE,
+    ];
+    kinds.iter().any(|&k| global.plugin.plugins.wants(k))
+}
+
+/// Runs `check` on the data of each of the players `ids`, the others' data staying in the level.
+fn one_by_one(
+    level: &mut Level,
+    ids: &[EntityId],
+    mut check: impl FnMut(&Level, EntityId, &mut PlayerData),
+) {
+    for &id in ids {
+        if let Some(mut taken) = level.entities.take_player(id) {
+            check(level, id, &mut taken.data);
+            level.entities.return_player(taken);
+        }
+    }
+}
+
 /// Players per part of the parallel advancement checks at least.
 const PLAYERS_PER_PART: usize = 64;
 
@@ -630,7 +667,6 @@ const PLAYERS_PER_PART: usize = 64;
 /// inventory, the tick, block and location triggers. Reads the level, changes only `player`.
 /// What every player's checks read.
 struct Checks<'a> {
-    level: &'a Level,
     global: &'a Global,
     dimension: &'a str,
     tags: &'a RegistryTags,
@@ -640,20 +676,21 @@ struct Checks<'a> {
 
 fn check_player(
     ctx: &Checks<'_>,
+    level: &Level,
     structures: &RefCell<StructureIndex>,
     id: EntityId,
     player: &mut PlayerData,
 ) {
-    if ctx.level.entities.store.get(id).is_none() {
+    if level.entities.store.get(id).is_none() {
         return;
     }
-    inventory_checks(ctx.level.game_data(), player);
+    inventory_checks(level.game_data(), player);
     let a = &player.advancements;
     let mut extra = Vec::new();
     if a.listens(TriggerKind::TICK) {
         extra.push(Event::Tick);
     }
-    process_events(ctx, structures, id, player, extra);
+    process_events(ctx, level, structures, id, player, extra);
 }
 
 /// The first checks of [`check_player`]: the awards and crafts of the tick and the inventory.
@@ -690,6 +727,7 @@ fn inventory_checks_in(
     // `ResultSlot.checkTakeAchievements`.
     for crafted in crafts {
         let recipe = crafted.recipe.clone();
+        let recipe = recipe.filter(|_| crafted.unlocked.is_none());
         let recipes: Vec<&str> = recipe.as_deref().into_iter().collect();
         with_recipe_events(level, id, data, &recipes, |p, found| {
             crafted_checks(data, p, crafted, found);
@@ -698,7 +736,7 @@ fn inventory_checks_in(
     soulshale_game::player::check_inventory_in(level, id);
 }
 
-/// One craft of [`inventory_checks`]: its statistic, `recipe_crafted`, then the recipe unlocked
+/// One craft of [`inventory_checks`]: `recipe_crafted`, then the recipe unlocked
 /// (special ones stay out of the book), `found`: what its discover event decided.
 fn crafted_checks(
     data: Option<&soulshale_gamedata::GameData>,
@@ -706,28 +744,30 @@ fn crafted_checks(
     crafted: soulshale_game::inventory::Crafted,
     found: Option<&soulshale_game::player::Discoveries>,
 ) {
-    if !crafted.stack.is_empty() {
-        let stat = Stat::of(StatType::Crafted, crafted.stack.item);
-        player.stats.award(stat, crafted.stack.count);
-    }
     // `awardUsedRecipes`.
     if let Some(recipe) = crafted.recipe {
         let event = Event::RecipeCrafted(recipe.clone(), crafted.ingredients);
         player.advancements.trigger(event);
-        player.unlock_recipes(data, found, &[recipe.as_str()]);
+        let Some(unlocked) = crafted.unlocked else {
+            player.unlock_recipes(data, found, &[recipe.as_str()]);
+            return;
+        };
+        if unlocked.new {
+            player.advancements.trigger(Event::RecipeUnlocked(recipe));
+        }
     }
 }
 
 /// Fires the player's queued triggers and `extra`.
 fn process_events(
     ctx: &Checks<'_>,
+    level: &Level,
     structures: &RefCell<StructureIndex>,
     id: EntityId,
     player: &mut PlayerData,
     extra: Vec<Event>,
 ) {
     let Checks {
-        level,
         global,
         dimension,
         tags,
@@ -793,7 +833,7 @@ fn process_events(
             .as_ref()
             .map(|site| site as &dyn soulshale_game::advancements::AwardWorld);
         advancements.process(
-            ctx.level.game_data(),
+            level.game_data(),
             extra,
             &TriggerContext::new(&world, &view, inventory).with_events(events),
         );
@@ -853,7 +893,7 @@ fn give_loot(env: &mut Env<'_>, id: EntityId, tables: &[String]) {
         }
     }
     if changed {
-        crate::commands::items::sync_inventory(&mut env.level.entities, id);
+        crate::commands::items::sync_inventory(env.level, id);
     }
 }
 
@@ -989,10 +1029,13 @@ pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
                 // `withSuppressedOutput().withPermission(GAMEMASTER)`.
                 source.silent = true;
                 source.level = soulshale_command_exec::syntax::level::GAMEMASTERS;
+                source.sandboxed =
+                    rewards.sandboxed || soulshale_plugin_host::api::calling_sandboxed();
                 crate::commands::functions::run_function(f, &source, env);
             }
         }
         if let Some(message) = message {
+            log::info!("System chat: {}", global.edge.english(&message));
             global.roster.players.broadcast_system(message, false, None);
         }
     }
@@ -1189,7 +1232,7 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
                     if let Tag::Compound(c) = t {
                         for s in sources {
                             if let Tag::Compound(from) = s {
-                                merge_compound(c, from);
+                                c.merge(from);
                             }
                         }
                     }
@@ -1215,14 +1258,28 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
         )
     }
 
+    fn named_score(&self, holder: &str, objective: &str) -> Option<i32> {
+        crate::commands::loot_cmd::named_score(&self.world.global.parts(), holder, objective)
+    }
+
+    fn stored_number(
+        &self,
+        id: &str,
+        path: &soulshale_command::nbt_path::NbtPath,
+    ) -> Option<soulshale_nbt::Tag> {
+        crate::commands::loot_cmd::stored_number(&self.world.global.parts(), id, path)
+    }
+
     fn environment(
         &self,
-        attribute: u16,
         at: Option<soulshale_base::Vec3>,
-    ) -> Option<soulshale_gamedata::environment::Discrete> {
+        read: soulshale_game::loot::ReadEnvironment<'_>,
+    ) {
         let global = self.world.global;
         let level = self.world.level;
-        let world = global.world.dimensions.world(self.world.dimension)?;
+        let Some(world) = global.world.dimensions.world(self.world.dimension) else {
+            return;
+        };
         let dimension_type = global.world.dimensions.kind(world).unwrap_or_default();
         // `EnvironmentAttributeSystem` of the level, as `loot_cmd::with_context` reads it.
         let weather = global.world.dimensions.can_have_weather(world).then(|| {
@@ -1237,27 +1294,15 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
         });
         let clocks = level.values.clocks();
         let clock_ticks = |clock: usize| clocks.total_ticks(clock);
-        Some(global.world.game().environment.discrete_value(
-            attribute,
+        read(
+            &global.world.game().environment,
             &soulshale_gamedata::environment::Sample {
                 dimension_type,
                 biome: biome.as_deref(),
                 clock_ticks: &clock_ticks,
                 weather,
             },
-        ))
-    }
-}
-
-/// `CompoundTag.merge`: compounds merge, other values replace.
-fn merge_compound(into: &mut soulshale_nbt::Compound, from: &soulshale_nbt::Compound) {
-    for (k, v) in from.iter() {
-        match (into.get_mut(k), v) {
-            (Some(soulshale_nbt::Tag::Compound(a)), soulshale_nbt::Tag::Compound(b)) => {
-                merge_compound(a, b);
-            }
-            _ => into.insert(k, v.clone()),
-        }
+        );
     }
 }
 

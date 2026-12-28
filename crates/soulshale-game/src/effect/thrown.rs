@@ -17,6 +17,7 @@ use soulshale_data::names;
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Direction, Vec3};
 use soulshale_block::StateExt;
+use soulshale_data::block::BlockState;
 use soulshale_data::block::property::LIT;
 use soulshale_data::entity::{EntityTypeId, ids};
 use soulshale_nbt::{Compound, Tag};
@@ -78,6 +79,7 @@ pub fn spawn_shot(
     let mut potion = stack.clone();
     potion.count = 1;
     let id = ents.spawn_special(
+        level,
         new,
         SpecialData::ThrownPotion(Box::new(ThrownPotion {
             owner: None,
@@ -159,6 +161,7 @@ pub fn throw(
     potion.count = 1;
     let owner_uuid = ents.store.get(thrower).map(|e| e.uuid());
     let id = ents.spawn_special(
+        level,
         new,
         SpecialData::ThrownPotion(Box::new(ThrownPotion {
             owner: Some(thrower),
@@ -381,7 +384,19 @@ fn on_hit(
         Game::aim_deflect(t.ents, target, owner, owner);
     }
     Game::land_event(t.env.out, t.level, id, owner, block.map(|(b, _)| b), at);
+    let broken = super::cloud::PotionBreak {
+        potion: id,
+        owner,
+        stack: &stack,
+        aabb: potion_box,
+        margin,
+        entity: hit_entity,
+        block,
+    };
+    // Its event comes before the water does anything, also to the fire around.
+    let water = super::cloud::water_splash(t.level, t.ents, t.env.data, &broken);
     if let Some((pos, face)) = block
+        && water.is_some()
         && PotionContents::of_stack(&stack).is_in(
             t.level.game_data(),
             soulshale_data::tags::potion::DOUSES_FIRE.name(),
@@ -400,18 +415,7 @@ fn on_hit(
             douse_fire(t, at.relative(d), owner);
         }
     }
-    super::cloud::potion_hit(
-        t.level,
-        t.ents,
-        t.env,
-        t.cx,
-        Some(id),
-        owner,
-        &stack,
-        potion_box,
-        margin,
-        hit_entity,
-    );
+    super::cloud::potion_hit(t.level, t.ents, t.env, t.cx, &broken, water);
     t.cx.discard_hit(id);
 }
 
@@ -421,9 +425,18 @@ fn douse_fire(t: &mut SpecialTick<'_, '_>, pos: BlockPos, owner: Option<EntityId
     let state = t.level.block(pos);
     let blocks = &soulshale_block::tags().blocks;
     let lit = state.get(LIT) == Some(true);
+    let (level, id) = (t.level, t.id);
+    let allowed =
+        |ents: &Entities, state| crate::hook_events::change_block_of(level, ents, id, pos, state);
     if state.is(block_ids::FIRE) || state.is(block_ids::SOUL_FIRE) {
+        if !allowed(t.ents, BlockState::AIR) {
+            return;
+        }
         t.cx.actions.push(WorldAction::DestroyBlock(pos, false));
     } else if lit && (blocks.candles.contains(state) || blocks.candle_cakes.contains(state)) {
+        if !allowed(t.ents, state.set(LIT, false)) {
+            return;
+        }
         // `AbstractCandleBlock.extinguish`.
         if let Some(off) = state.with(LIT, false) {
             t.cx.actions
@@ -446,6 +459,9 @@ fn douse_fire(t: &mut SpecialTick<'_, '_>, pos: BlockPos, owner: Option<EntityId
             seed,
         );
     } else if lit && blocks.campfires.contains(state) {
+        if !allowed(t.ents, state.set(LIT, false)) {
+            return;
+        }
         // The extinguish level event, `CampfireBlock.douse` (`BLOCK_CHANGE` by the owner),
         // then unlit.
         t.cx.actions.push(WorldAction::LevelEvent(1009, pos, 0));
@@ -479,12 +495,11 @@ fn lerp_rotation(old: f32, new: f32) -> f32 {
     old + (new - old) * 0.2
 }
 
-/// The synched data of a thrown potion: the item (`DATA_ITEM_STACK`, 8).
-pub fn entity_data(out: &mut Vec<u8>, p: &ThrownPotion, all: bool) {
-    if all {
-        // `EntityDataSerializers.ITEM_STACK`.
-        crate::entity_data::item(out, 8, 7, |o| p.stack.encode(o));
-    }
+/// The synched data of a thrown potion: the item (`DATA_ITEM_STACK`, 8). Never the default:
+/// Vanilla compares stacks by identity, and clients draw a potion without it as water.
+pub fn entity_data(out: &mut Vec<u8>, p: &ThrownPotion) {
+    // `EntityDataSerializers.ITEM_STACK`.
+    crate::entity_data::item(out, 8, 7, |o| p.stack.encode(o));
 }
 
 /// The potion's NBT (`Projectile` and `ThrowableItemProjectile` fields).
@@ -556,3 +571,6 @@ pub(crate) fn enderman_potion_hurts(
     };
     Some(hurts)
 }
+
+#[cfg(test)]
+mod tests;

@@ -33,12 +33,17 @@ impl<T> Default for Tracker<T> {
 impl<T: Clone> Tracker<T> {
     /// `track(element, value)`.
     pub fn track(&mut self, element: &T, value: i32) {
+        self.track_with(|| element.clone(), value);
+    }
+
+    /// [`Self::track`] of an element that is only made while it can be the single one.
+    pub fn track_with(&mut self, element: impl Fn() -> T, value: i32) {
         self.total = self.total.wrapping_add(value);
         self.count = self.count.saturating_add(1);
-        self.only = (self.count == 1).then(|| element.clone());
+        self.only = (self.count == 1).then(&element);
         if value != 0 {
             self.non_zero = self.non_zero.saturating_add(1);
-            self.only_non_zero = (self.non_zero == 1).then(|| element.clone());
+            self.only_non_zero = (self.non_zero == 1).then(&element);
         }
     }
 

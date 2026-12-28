@@ -180,7 +180,8 @@ fn use_ammo(
 }
 
 /// `ProjectileWeaponItem.draw`: the projectiles one load takes from `projectile`; the first
-/// costs ammo (unless the holder has infinite materials), Multishot's extra ones are free.
+/// costs ammo (unless it is `infinite`: the holder has infinite materials or a plugin lets the
+/// load cost nothing), Multishot's extra ones are free.
 pub fn draw(
     data: Option<&soulshale_gamedata::GameData>,
     weapon: &ItemStack,
@@ -381,11 +382,156 @@ pub struct Target {
     pub height: f32,
 }
 
-/// `ProjectileWeaponItem.shoot` with `CrossbowItem.createProjectile` and `shootProjectile`:
-/// every loaded projectile flies off (Multishot spreads them by its angle), each with its
-/// shot sound, and costs the weapon durability through `hurt_weapon` (1, 3 for a rocket),
-/// which stops the volley on breakage or replacement. A cancelled shot (Bukkit's
-/// `EntityShootBowEvent`) ends it too, as on Paper: heard, without wear, the projectiles gone.
+/// How the projectiles of a volley spread (`ProjectileWeaponItem.shoot`).
+#[derive(Debug)]
+pub(crate) struct Volley {
+    step: f32,
+    offset: f32,
+    direction: f32,
+}
+
+impl Volley {
+    /// The volley of `n` projectiles from `weapon` (Multishot spreads them by its angle).
+    pub(crate) fn new(
+        data: Option<&soulshale_gamedata::GameData>,
+        weapon: &ItemStack,
+        n: usize,
+        random: &mut LegacyRandom,
+    ) -> Volley {
+        let max_angle = data.map_or(0.0, |d| {
+            d.enchants.projectile_spread(data, weapon, random, 0.0)
+        });
+        let step = if n == 1 {
+            0.0
+        } else {
+            2.0 * max_angle / (n as f32 - 1.0)
+        };
+        Volley {
+            step,
+            offset: ((n as i32 - 1) % 2) as f32 * step / 2.0,
+            direction: 1.0,
+        }
+    }
+
+    /// Makes `projectile`, the one at `i`, not added yet (`CrossbowItem.createProjectile` and
+    /// `shootProjectile`).
+    #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
+    pub(crate) fn make(
+        &mut self,
+        i: usize,
+        seeds: &crate::seeds::Seeds,
+        data: Option<&soulshale_gamedata::GameData>,
+        ents: &mut Entities,
+        network_ids: &NetworkIds,
+        random: &mut LegacyRandom,
+        shooter: Shooter,
+        weapon: &ItemStack,
+        projectile: &ItemStack,
+        (power, uncertainty): (f32, f32),
+        target: Option<Target>,
+    ) -> EntityId {
+        let angle = self.offset + self.direction * ((i as i32 + 1) / 2) as f32 * self.step;
+        self.direction = -self.direction;
+        let rocket = is_firework(projectile);
+        // The projectile starts at the eyes (`AbstractArrow(owner)`: 0.1 below, rockets 0.15).
+        let start_y = shooter.eye_y - f64::from(if rocket { 0.15_f32 } else { 0.1_f32 });
+        let dir = match target {
+            Some(t) => {
+                let xd = t.pos.x - shooter.pos.x;
+                let zd = t.pos.z - shooter.pos.z;
+                let dist = (xd * xd + zd * zd).sqrt();
+                let yd = t.pos.y + f64::from(t.height) * 0.333_333_333_333_333_3 - start_y
+                    + dist * f64::from(0.2_f32);
+                shot_vector_at(shooter.x_rot, shooter.y_rot, Vec3::new(xd, yd, zd), angle)
+            }
+            None => shot_vector_view(shooter.x_rot, shooter.y_rot, angle),
+        };
+        let start = Vec3::new(shooter.pos.x, start_y, shooter.pos.z);
+        if rocket {
+            // `new FireworkRocketEntity(level, projectile, shooter, x, eyeY - 0.15, z, true)`.
+            return Game::crossbow_rocket(
+                seeds,
+                ents,
+                network_ids,
+                shooter.id,
+                start,
+                projectile,
+                to_vec3(dir),
+                power,
+                uncertainty,
+            );
+        }
+        // `Arrow(owner)`: players' arrows can be picked up, free ones in creative only.
+        let pickup = if !shooter.player {
+            0
+        } else if is_intangible(projectile) {
+            2
+        } else {
+            1
+        };
+        let pierce = data.map_or(0, |d| {
+            d.enchants.piercing_count(data, weapon, projectile, random)
+        });
+        crate::mob::projectile::make_arrow(
+            seeds,
+            ents,
+            network_ids,
+            start,
+            to_vec3(dir),
+            (power, uncertainty, Vec3::ZERO),
+            Some(shooter.id),
+            Some(weapon),
+            projectile,
+            shooter.player,
+            pickup,
+            Some(u8::try_from(pierce.clamp(0, 127)).unwrap_or(0)),
+        )
+    }
+}
+
+/// The durability a shot of `projectile` costs its crossbow.
+pub(crate) fn shot_wear(projectile: &ItemStack) -> i32 {
+    if is_firework(projectile) { 3 } else { 1 }
+}
+
+/// What `weapon` does to the shot of `projectile` just added, and its sound.
+#[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
+pub(crate) fn after_shot(
+    i: usize,
+    seeds: &crate::seeds::Seeds,
+    data: Option<&soulshale_gamedata::GameData>,
+    ents: &mut Entities,
+    out: &mut Vec<Effect>,
+    random: &mut LegacyRandom,
+    shooter: Shooter,
+    weapon: &ItemStack,
+    projectile: &ItemStack,
+    shot: Shot,
+) {
+    if let Shot::Flies(id) = shot
+        && !is_firework(projectile)
+    {
+        crate::mob::projectile::arrow_added(data, ents, id, projectile, Some(weapon));
+    }
+    let pitch = shot_pitch(random, i);
+    let seed = crate::output::sound_seed(seeds);
+    crate::output::play_sound(
+        out,
+        None,
+        shooter.pos,
+        names::sound_event::ITEM_CROSSBOW_SHOOT,
+        shooter.source,
+        1.0,
+        pitch,
+        seed,
+    );
+}
+
+/// `ProjectileWeaponItem.shoot` with `CrossbowItem.createProjectile` and `shootProjectile` of a
+/// mob: every loaded projectile flies off, each with its shot sound, and costs the weapon
+/// durability through `hurt_weapon` ([`shot_wear`]), which stops the volley on breakage or
+/// replacement. A cancelled shot (Bukkit's `EntityShootBowEvent`) ends it too, as on Paper: heard,
+/// without wear, the projectiles gone. A player's volley: [`crate::player::using`].
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn shoot(
     seeds: &crate::seeds::Seeds,
@@ -403,98 +549,32 @@ pub fn shoot(
     target: Option<Target>,
     mut hurt_weapon: impl FnMut(&mut Entities, i32) -> bool,
 ) {
-    let max_angle = data.map_or(0.0, |d| {
-        d.enchants.projectile_spread(data, weapon, random, 0.0)
-    });
-    let (step, offset) = {
-        let n = projectiles.len();
-        let step = if n == 1 {
-            0.0
-        } else {
-            2.0 * max_angle / (n as f32 - 1.0)
-        };
-        (step, ((n as i32 - 1) % 2) as f32 * step / 2.0)
-    };
-    let mut direction = 1.0_f32;
+    let mut volley = Volley::new(data, weapon, projectiles.len(), random);
+    let how = (power, uncertainty);
     for (i, projectile) in projectiles.iter().enumerate() {
         if projectile.is_empty() {
             continue;
         }
-        let angle = offset + direction * ((i as i32 + 1) / 2) as f32 * step;
-        direction = -direction;
-        let rocket = is_firework(projectile);
-        // The projectile starts at the eyes (`AbstractArrow(owner)`: 0.1 below, rockets 0.15).
-        let start_y = shooter.eye_y - f64::from(if rocket { 0.15_f32 } else { 0.1_f32 });
-        let dir = match target {
-            Some(t) => {
-                let xd = t.pos.x - shooter.pos.x;
-                let zd = t.pos.z - shooter.pos.z;
-                let dist = (xd * xd + zd * zd).sqrt();
-                let yd = t.pos.y + f64::from(t.height) * 0.333_333_333_333_333_3 - start_y
-                    + dist * f64::from(0.2_f32);
-                shot_vector_at(shooter.x_rot, shooter.y_rot, Vec3::new(xd, yd, zd), angle)
-            }
-            None => shot_vector_view(shooter.x_rot, shooter.y_rot, angle),
-        };
-        let start = Vec3::new(shooter.pos.x, start_y, shooter.pos.z);
-        let shot = if rocket {
-            // `new FireworkRocketEntity(level, projectile, shooter, x, eyeY - 0.15, z, true)`.
-            Game::crossbow_rocket(
-                seeds,
-                ents,
-                level,
-                network_ids,
-                shooter.id,
-                start,
-                weapon,
-                projectile,
-                to_vec3(dir),
-                power,
-                uncertainty,
-            )
-        } else {
-            // `Arrow(owner)`: players' arrows can be picked up, free ones in creative only.
-            let pickup = if !shooter.player {
-                0
-            } else if is_intangible(projectile) {
-                2
-            } else {
-                1
-            };
-            let pierce = data.map_or(0, |d| {
-                d.enchants.piercing_count(data, weapon, projectile, random)
-            });
-            crate::mob::projectile::shoot_arrow(
-                seeds,
-                data,
-                ents,
-                level,
-                network_ids,
-                start,
-                to_vec3(dir),
-                (power, uncertainty, Vec3::ZERO),
-                Some(shooter.id),
-                Some((weapon, power)),
-                projectile,
-                shooter.player,
-                pickup,
-                Some(u8::try_from(pierce.clamp(0, 127)).unwrap_or(0)),
-            )
-        };
-        let pitch = shot_pitch(random, i);
-        let seed = crate::output::sound_seed(seeds);
-        crate::output::play_sound(
-            out,
-            None,
-            shooter.pos,
-            names::sound_event::ITEM_CROSSBOW_SHOOT,
-            shooter.source,
-            1.0,
-            pitch,
-            seed,
+        let id = volley.make(
+            i,
+            seeds,
+            data,
+            ents,
+            network_ids,
+            random,
+            shooter,
+            weapon,
+            projectile,
+            how,
+            target,
+        );
+        let (owner, bow) = (Some(shooter.id), Some((weapon, power)));
+        let shot = crate::mob::projectile::shoot_made(ents, level, id, owner, bow, projectile);
+        after_shot(
+            i, seeds, data, ents, out, random, shooter, weapon, projectile, shot,
         );
         if matches!(shot, Shot::Removed | Shot::Cancelled)
-            || hurt_weapon(ents, if rocket { 3 } else { 1 })
+            || hurt_weapon(ents, shot_wear(projectile))
         {
             break;
         }
@@ -558,7 +638,7 @@ pub fn mob_use_tick(t: &mut crate::mob::Tick<'_, '_>, flags: &mut UseFlags, used
     }
     if stage.full
         && !is_charged(&weapon)
-        && mob_load(t, slot, weapon)
+        && mob_load(t, slot, &weapon)
         && let Some(sound) = sounds.end.as_deref()
     {
         // `level.getRandom()`.
@@ -572,14 +652,28 @@ pub fn mob_use_tick(t: &mut crate::mob::Tick<'_, '_>, flags: &mut UseFlags, used
 }
 
 /// `tryLoadProjectiles` of a mob: `Monster.getProjectile` (a held arrow or rocket, else a new
-/// arrow) drawn into the crossbow.
+/// arrow) drawn into the crossbow. Plugins may cancel it or let it cost nothing, which is not
+/// heard either, as on Paper: whether the end sound plays.
 fn mob_load(
     t: &mut crate::mob::Tick<'_, '_>,
     slot: item::EquipmentSlot,
-    weapon: ItemStack,
+    weapon: &ItemStack,
 ) -> bool {
     use item::EquipmentSlot as S;
+    let off = slot == S::OffHand;
+    let level = Some(t.level);
+    let Some(consume) = crate::hook_events::load_crossbow(t.ents, level, t.id, weapon, off) else {
+        return false;
+    };
+    if !t.exists() {
+        return false;
+    }
     let m = t.mob_ref();
+    // The handlers may have changed what the mob holds.
+    let mut weapon = m.equipment.get(slot).clone();
+    if !is_crossbow(&weapon) {
+        return false;
+    }
     let (main, off) = (m.equipment.get(S::MainHand), m.equipment.get(S::OffHand));
     let from = if is_held_projectile(t.level.game_data(), off) {
         Some(S::OffHand)
@@ -589,12 +683,11 @@ fn mob_load(
         None
     };
     let mut projectile = mob_projectile(t.level.game_data(), main, off);
-    let mut weapon = weapon;
     let drawn = draw(
         t.level.game_data(),
         &weapon,
         &mut projectile,
-        false,
+        !consume,
         &mut *t.env.random,
     );
     if let Some(from) = from {
@@ -606,7 +699,7 @@ fn mob_load(
     set_charged(&mut weapon, &drawn);
     t.mob().equipment.set(slot, weapon);
     crate::mob::equipment::broadcast(t);
-    true
+    consume
 }
 
 /// `CrossbowAttackMob.performCrossbowAttack(body, power)`: a loaded crossbow fires at the
@@ -675,7 +768,7 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
                 crate::gameplay_events::ItemOwner::of(
                     ents,
                     h,
-                    crate::hooks::HookWorld::entities(ents),
+                    crate::hooks::HookWorld::split(t.level, ents),
                     id,
                 )
             });

@@ -51,6 +51,15 @@ pub fn wall_nanos() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
 }
 
+/// Nanoseconds on the monotonic clock since its first reading here: orders what happens on
+/// different threads.
+#[inline]
+pub fn monotonic_nanos() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let start = *START.get_or_init(now);
+    u64::try_from(now().saturating_duration_since(start).as_nanos()).unwrap_or(u64::MAX)
+}
+
 /// The system's time zone, read once (Java's `ZoneId.systemDefault()`, fixed at start).
 fn local_zone() -> &'static TimeZone {
     static ZONE: OnceLock<TimeZone> = OnceLock::new();

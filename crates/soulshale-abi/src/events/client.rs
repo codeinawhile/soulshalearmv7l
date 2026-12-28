@@ -133,6 +133,10 @@ decl! {
             pub name: Str,
             /// Its IP address.
             pub address: Str,
+            /// Since 1.98. Whether the player joined with this login (`PLAYER_JOIN`). Without it the
+            /// same player can still be online through another connection. Read it only when the
+            /// header's size covers it: before 1.98 the event came only for players who joined.
+            pub joined: Bool,
         }
         /// `PLAYER_SPAWN_LOCATION`. Since 1.3.
         pub struct SpawnLocationEvent {
@@ -147,6 +151,12 @@ decl! {
             /// Where the player appears: its saved place, else the world spawn (a new player
             /// then lands around it); changeable (a new player lands exactly there).
             pub location: Location,
+            /// Since 1.79. The dimension key of the world the player was last in, empty for a new
+            /// one; read it only when the header's size covers it.
+            pub saved_dimension: Str,
+            /// Since 1.79. Whether that world is not loaded: `location` is the main world's spawn
+            /// then; read it only when the header's size covers it.
+            pub not_loaded: Bool,
         }
         /// `SERVER_COMMAND`. Since 1.3.
         pub struct ServerCommandEvent {
@@ -155,18 +165,28 @@ decl! {
             /// Who runs it, one of [`command_sender`].
             pub sender: u32,
             /// The command line without `/`.
+            /// Later handlers read what earlier ones set.
             pub command: Str,
             /// Replaces the command line that runs (plain).
             pub command_out: *const TextOut,
             /// Since 1.15. The address of the RCON client (`host:port`), empty for the console;
             /// read it only when the header's size covers it.
             pub address: Str,
+            /// Since 1.51. Where the command's output goes, as
+            /// [`Sender::answer`](crate::commands::Sender::answer) (0 for the console); read it
+            /// only when the header's size covers it.
+            pub answer: u64,
+            /// Since 1.95. Whether the line was typed at the server console, one of
+            /// [`typed`](crate::commands::typed); read it only when the header's size covers it.
+            /// Once a handler set a line, the later handlers and the command get `NO`.
+            pub typed: u32,
         }
         /// `BLOCK_COMMAND`. Since 1.39.
         pub struct BlockCommandEvent {
             /// Header; cancellable: the command does not run.
             pub header: EventHeader,
             /// The command line without `/`.
+            /// Later handlers read what earlier ones set.
             pub command: Str,
             /// Replaces the command line that runs (plain).
             pub command_out: *const TextOut,
@@ -175,18 +195,35 @@ decl! {
             /// The command block minecart; nil for a command block.
             pub entity: Uuid,
         }
+        /// `COMMAND_MESSAGE`. Since 1.55.
+        pub struct CommandMessageEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The player the command runs as; nil for anything else.
+            pub player: Uuid,
+            /// The message with its selectors resolved, as a JSON text component.
+            /// Later handlers read what earlier ones set.
+            pub message: Str,
+            /// Replaces the message.
+            pub message_out: *const TextOut,
+        }
         /// `UNKNOWN_COMMAND`. Since 1.3.
         pub struct UnknownCommandEvent {
             /// Header (not cancellable).
             pub header: EventHeader,
-            /// The player who ran it; nil for the console.
+            /// The player who ran it; nil for the console and RCON.
             pub player: Uuid,
             /// The command line without `/`.
             pub command: Str,
             /// The error message as a JSON text component.
+            /// Later handlers read what earlier ones set.
             pub message: Str,
             /// Replaces the error message; an empty text sends none.
             pub message_out: *const TextOut,
+            /// Since 1.56. Where the command's output goes, as
+            /// [`Sender::answer`](crate::commands::Sender::answer) (0 for a player and the
+            /// console); read it only when the header's size covers it.
+            pub answer: u64,
         }
     }
 }

@@ -2,7 +2,7 @@
 
 use super::{
     ChargingSounds, Conditional, EnchantContext, Enchantment, Enchantments, EntityEffect,
-    FloatRandom, Party, Requirement, ValueEffect, WorldAnswers,
+    FloatRandom, Party, Requirement, ValueEffect, WorldAnswers, WorldTest,
 };
 use soulshale_item::item::{EquipmentSlot, ItemStack};
 
@@ -34,11 +34,14 @@ impl Enchantments {
     /// for [`Self::modify_armor_effectiveness`] once the entities are lent out.
     pub fn armor_effectiveness_answers<'a>(
         &'a self,
+        game_data: Option<&crate::GameData>,
         weapon: &ItemStack,
         cx: &EnchantContext<'_>,
+        random: &mut dyn FloatRandom,
     ) -> WorldAnswers<'a> {
-        let mut tests = Vec::new();
-        for (e, _) in self.of(weapon) {
+        let mut answers = WorldAnswers::default();
+        for (e, level) in self.of(weapon) {
+            let mut tests = Vec::new();
             for r in e
                 .armor_effectiveness
                 .iter()
@@ -46,12 +49,22 @@ impl Enchantments {
             {
                 r.world_tests(&mut tests);
             }
+            for test in tests {
+                match test {
+                    WorldTest::Entity(target, p) => {
+                        if let Some(id) = cx.entity_of(target) {
+                            let matches = cx.entity_matches(target, p);
+                            answers.entities.push((id, p, matches));
+                        }
+                    }
+                    WorldTest::Loot(l) => {
+                        let matches = l.test(game_data, cx, level, random);
+                        answers.loot.push((l.condition(), matches));
+                    }
+                }
+            }
         }
-        let answer = |(target, p)| {
-            let id = cx.entity_of(target)?;
-            Some((id, p, cx.entity_matches(target, p)))
-        };
-        WorldAnswers(tests.into_iter().filter_map(answer).collect())
+        answers
     }
 
     /// The enchantments of `stack` with their definitions.

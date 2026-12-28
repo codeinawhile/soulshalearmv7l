@@ -9,8 +9,12 @@
 //! Patterns are those of Minecraft's language files: `%s` takes the next argument, `%1$s` the
 //! first, `%%` is a percent sign; a pattern with any other `%` is shown as it is. A key's
 //! pattern for a locale is looked up per plugin, in load order: the locale (`de_at`), its
-//! language alone (`de`), the plugin's default locale, `en_us`; the first plugin that has one
-//! wins.
+//! language alone (`de`), the plugin's default locale, `en_us`; English locales ask `en_us`
+//! before the default. The first plugin that has one wins.
+//!
+//! Since 1.1 plugins also read what the server has for its own console: Minecraft's English
+//! texts ([`Translations::vanilla`]) and a whole text without its formatting
+//! ([`Translations::plain`]).
 
 use super::prelude::*;
 
@@ -23,14 +27,30 @@ decl! {
             MAX_JSON = 4_194_304,
             /// The most keys one plugin registers over all its locales.
             MAX_KEYS = 65_536,
+            /// Since 1.1. The longest text [`Translations::plain`] takes, in bytes.
+            MAX_TEXT = 262_144,
         }
     }
-    structs {}
+    structs {
+        /// Since 1.2. A pattern and where it is from ([`Translations::find`]). Its texts are
+        /// valid for the call.
+        pub struct FoundPattern {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The pattern, with its placeholders.
+            pub pattern: Str,
+            /// The locale it is registered for: the asked one, or the one the search fell back
+            /// to (`de` or `en_us` for `de_at`).
+            pub locale: Str,
+        }
+    }
 }
 
+output_by_pointer!(FoundPattern);
+
 interface! {
-    /// The plugins' own text keys, translated per player.
-    pub interface Translations = "soulshale.translations" (1, 0), export soulshale_translations {
+    /// The plugins' own text keys, translated per player, and Minecraft's texts in English.
+    pub interface Translations = "soulshale.translations" (1, 2), export soulshale_translations {
         /// Adds the plugin's patterns for `locale` (Minecraft's names: `en_us`, `ru_ru`, or a
         /// language alone: `ru`): `json` is a JSON object of keys and patterns, like a
         /// Minecraft language file. A key registered before for that locale gets the new
@@ -46,6 +66,19 @@ interface! {
         /// locale (over every plugin's patterns), for texts the server does not translate
         /// (items, the console). [`status::NOT_FOUND`] when no plugin has one.
         fn pattern(plugin: PluginId, key: Str, locale: Str) -> Str [host];
+        /// Since 1.1. Minecraft's own text of `key` as its language file has it, with its
+        /// placeholders (`%s`); English only, whatever language a player uses.
+        /// Any phase, from any thread: in `load` the call waits until the server has the file,
+        /// which it downloads at its first start. [`status::NOT_FOUND`] for a key Minecraft
+        /// does not have, and for every key of a server without Minecraft's data.
+        fn vanilla(plugin: PluginId, key: Str) -> Str [global];
+        /// Since 1.1. A text as the server's console shows it, without colours and formats:
+        /// translated keys in English (Minecraft's, else the plugins' patterns). Cut at 32 KiB;
+        /// [`status::LIMIT`] for a text of more than [`translation_limits::MAX_TEXT`].
+        fn plain(plugin: PluginId, text: Text) -> Str [global];
+        /// Since 1.2. [`Translations::pattern`] with the locale the pattern is from: one element,
+        /// none when no plugin has the key.
+        fn find(plugin: PluginId, key: Str, locale: Str) -> Each<FoundPattern> [host];
     }
 }
 unit!(Translations);

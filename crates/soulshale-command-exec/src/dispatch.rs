@@ -6,7 +6,7 @@ use soulshale_command::error::CommandError;
 use soulshale_command::selector::EntitySelector;
 use soulshale_command::values::Anchor;
 use soulshale_command::{GameProfileArg, Message, Parsed, Source as _};
-use soulshale_game::player::{ChatMessage, display_name};
+use soulshale_game::player::ChatMessage;
 use soulshale_protocol::packets::play::clientbound::{LookAtEntity, PlayerLookAt};
 use soulshale_protocol::text::Component;
 
@@ -58,6 +58,9 @@ pub fn profiles(
     profiles_of(env, source, arg)
 }
 
+/// The level of `/op`, `/ban` and `/whitelist`.
+const OPERATOR_LEVEL: u8 = 3;
+
 /// The profiles of a game profile argument ([`profiles`]).
 pub fn profiles_of(
     env: &Env<'_>,
@@ -96,10 +99,16 @@ pub fn profiles_of(
             // from then on), else the offline UUID.
             let looked_up = || {
                 if global.roster.online_mode {
-                    let (uuid, name) = soulshale_net::services::lookup_profile(
-                        name,
-                        std::time::Duration::from_secs(5),
-                    )?;
+                    // Vanilla's commands that take such names need operator rights; a plugin's
+                    // command may be open to everybody, who must not hold the server up.
+                    let (uuid, name) = if source.level >= OPERATOR_LEVEL {
+                        soulshale_net::services::lookup_profile(
+                            name,
+                            std::time::Duration::from_secs(5),
+                        )
+                    } else {
+                        global.roster.lookups.by_name(name)
+                    }?;
                     global.roster.access.remember_user(uuid, &name);
                     Some(Profile { uuid, name })
                 } else {
@@ -139,7 +148,7 @@ pub fn resolve_message(
     for part in &message.parts {
         let names = select::select(&part.selector, source, env)
             .into_iter()
-            .map(|t| display_name(&t.name, t.uuid))
+            .map(|t| t.display(env.global))
             .collect();
         if previous < part.start {
             out = out.append(Component::text(
@@ -165,7 +174,16 @@ pub fn chat_message(
     name: &str,
 ) -> Result<ChatMessage, CommandError> {
     let message = parsed.args.message(name).ok_or_else(|| missing(name))?;
-    let formatted = resolve_message(env, source, message)?;
+    let mut formatted = resolve_message(env, source, message)?;
+    if env
+        .frame
+        .wants_event(soulshale_abi::events::event::COMMAND_MESSAGE)
+        && let Some(new) =
+            env.frame
+                .command_message((&*env.level, env.world), source.uuid(), &formatted)
+    {
+        formatted = new;
+    }
     let mut out = match signed.get(name) {
         Some(m) => m.clone(),
         None => ChatMessage::system(message.text.clone()),
@@ -207,7 +225,7 @@ pub fn self_target(env: &Env<'_>, source: &CommandSource) -> Result<Target, Comm
                     game_mode: soulshale_config::GameMode::Survival,
                     kind: own.kind,
                     custom: None,
-                    type_key: None,
+                    more: None,
                 })
             }),
     };
@@ -319,7 +337,7 @@ pub fn execute(
                 Some(message) => resolve_message(env, source, message)?,
                 None => Component::translatable("multiplayer.disconnect.kicked", vec![]),
             };
-            Ok(exec::kick(source, global, &targets, &reason))
+            Ok(exec::kick(source, env, &targets, &reason))
         }
         CommandId::List => Ok(exec::list(source, global, false)),
         CommandId::ListUuids => Ok(exec::list(source, global, true)),
@@ -401,18 +419,20 @@ pub fn execute(
         CommandId::SaveOff => exec::save_switch(source, global, false),
         CommandId::SaveOn => exec::save_switch(source, global, true),
         CommandId::Stop => Ok(exec::stop(source, global, env.frame)),
-        CommandId::WhitelistOn => exec::whitelist_switch(source, global, true),
-        CommandId::WhitelistOff => exec::whitelist_switch(source, global, false),
+        CommandId::WhitelistOn | CommandId::WhitelistOff => {
+            let on = parsed.command == CommandId::WhitelistOn;
+            exec::whitelist_switch(source, env, on)
+        }
         CommandId::WhitelistList => Ok(exec::whitelist_list(source, global)),
         CommandId::WhitelistAdd => {
             let profiles = profiles(env, source, parsed)?;
-            exec::whitelist_change(source, global, &profiles, true)
+            exec::whitelist_change(source, env, &profiles, true)
         }
         CommandId::WhitelistRemove => {
             let profiles = profiles(env, source, parsed)?;
-            exec::whitelist_change(source, global, &profiles, false)
+            exec::whitelist_change(source, env, &profiles, false)
         }
-        CommandId::WhitelistReload => Ok(exec::whitelist_reload(source, global)),
+        CommandId::WhitelistReload => Ok(exec::whitelist_reload(source, env)),
         CommandId::Execute(ExecuteOp::Test { condition, unless }) => {
             super::execute::run_condition(condition, unless, &parsed.args, source, env)
         }
@@ -898,24 +918,29 @@ fn enum_index(names: &[&str], name: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// Runs a plugin's command with a read-only view of the world the execution owns (writes go
-/// through the plugin's tasks on that world).
+/// Runs a plugin's command with the world the execution owns lent whole, as a plugin's task on
+/// that world has it.
 fn plugin_command(
     env: &mut Env<'_>,
     source: &CommandSource,
     parsed: &Parsed<CommandId>,
-    command: u32,
+    command: u64,
 ) -> Result<i32, CommandError> {
+    if source.sandboxed && env.frame.manages_sandbox(command) {
+        return Err(CommandError::new(
+            "%s",
+            vec![soulshale_command::Arg::Component(Box::new(
+                crate::soulshale_help::t(
+                    "sandboxed",
+                    "A WebAssembly plugin cannot run this command.",
+                    vec![],
+                ),
+            ))],
+        ));
+    }
     let args = plugin_args(Some(env), source, &parsed.args, &parsed.input)?;
     env.frame
-        .plugin_command(
-            env.level,
-            env.world,
-            command,
-            &source.plugin_sender(),
-            &parsed.input,
-            &args,
-        )
+        .plugin_command(env, source, command, &parsed.input, &args)
         .ok_or_else(|| CommandError::new("command.failed", vec![]))
 }
 

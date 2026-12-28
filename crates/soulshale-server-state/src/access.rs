@@ -2,11 +2,14 @@
 //! `banned-players.json` (keyed by UUID, SEC-13) and `banned-ips.json`, and the `white-list`
 //! and `player-idle-timeout` settings of `server.properties`.
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub use soulshale_base::date::{parse_date, utc};
+
+use soulshale_storage::writer::FileWriter;
 
 use crate::player_list::Uuid;
 
@@ -72,12 +75,33 @@ impl Ban {
         }
     }
 
-    /// `hasExpired`.
-    fn expired(&self) -> bool {
+    /// `expires` for a ban that ends `millis` milliseconds after the Unix epoch, rounded up to
+    /// the whole seconds the file keeps; `None` before 1970 and after the year 9999 (UTC).
+    pub fn expiry(millis: i64) -> Option<String> {
+        const LAST: u64 = 253_402_300_799;
+        let secs = u64::try_from(millis).ok()?.div_ceil(1000);
+        // Not the first day: west of Greenwich its local date is before 1970.
+        (secs <= LAST).then(|| soulshale_base::date::format_date(secs.max(86_400)))
+    }
+
+    /// `BanListEntry.equals`: all but the date it was made.
+    fn same(&self, other: &Ban) -> bool {
+        (&self.source, &self.expires, &self.reason)
+            == (&other.source, &other.expires, &other.reason)
+    }
+
+    /// `hasExpired`: over from the second it names on.
+    pub fn expired(&self) -> bool {
         self.expires
             .as_deref()
             .and_then(parse_date)
-            .is_some_and(|t| t < unix_now())
+            .is_some_and(|t| t <= unix_now())
+    }
+
+    /// When it ends, in milliseconds since the Unix epoch; `None` for never.
+    pub fn expires_millis(&self) -> Option<i64> {
+        let secs = self.expires.as_deref().and_then(parse_date)?;
+        Some(i64::try_from(secs.saturating_mul(1000)).unwrap_or(i64::MAX))
     }
 
     /// The expiry in `PlayerList.BAN_DATE_FORMAT` (`yyyy-MM-dd 'at' HH:mm:ss z`, local time), if
@@ -187,26 +211,46 @@ struct Lists {
     /// Admins of the Soulshale proxy in front (its signed standing at their last login):
     /// operators of the highest level while they play, never written to `ops.json`.
     proxy_admins: soulshale_base::hash::FxHashSet<u128>,
+    /// Whose operator level changed since [`Access::take_operator_changes`].
+    operator_changes: BTreeSet<u128>,
+}
+
+impl Lists {
+    /// The operator level of a player, if it is an operator.
+    fn op_level(&self, uuid: u128) -> Option<u8> {
+        if self.proxy_admins.contains(&uuid) {
+            return Some(4);
+        }
+        self.ops.iter().find(|o| o.uuid.0 == uuid).map(|o| o.level)
+    }
 }
 
 /// Operators and whitelist. Cold data behind a mutex; every change is written at once like
-/// Vanilla.
+/// Vanilla, except the user cache: it changes with joins, inside a world's tick, so the
+/// storage writer writes it.
 #[derive(Debug)]
 pub struct Access {
     dir: PathBuf,
+    writer: FileWriter,
     lists: Mutex<Lists>,
+    /// Whether [`Lists::operator_changes`] holds any.
+    operators_changed: AtomicBool,
     /// `op-permission-level`: the level of new operators.
     pub op_permission_level: u8,
     /// `enforce-whitelist`: kick players who are not whitelisted when the list changes.
     enforce_whitelist: AtomicBool,
+    /// Held while `server.properties` is read, changed and written.
+    properties: Mutex<()>,
     /// `player-idle-timeout` in minutes (0 = off).
     idle_timeout: AtomicI32,
 }
 
 impl Access {
-    /// Loads both files from `dir` (missing files are empty lists).
+    /// Loads the files from `dir` (missing files are empty lists); `writer` writes the user
+    /// cache.
     pub fn load(
         dir: &Path,
+        writer: FileWriter,
         whitelist_enabled: bool,
         op_permission_level: i32,
         enforce_whitelist: bool,
@@ -224,6 +268,7 @@ impl Access {
             users,
             unreadable,
             proxy_admins: soulshale_base::hash::FxHashSet::default(),
+            operator_changes: BTreeSet::new(),
         };
         let idle_timeout =
             soulshale_platform::fs::read_to_string(dir.join(soulshale_config::PROPERTIES_FILE))
@@ -236,9 +281,12 @@ impl Access {
                 .unwrap_or(0);
         Access {
             dir: dir.to_owned(),
+            writer,
             lists: Mutex::new(lists),
+            operators_changed: AtomicBool::new(false),
             op_permission_level: u8::try_from(op_permission_level.clamp(1, 4)).unwrap_or(4),
             enforce_whitelist: AtomicBool::new(enforce_whitelist),
+            properties: Mutex::new(()),
             idle_timeout: AtomicI32::new(idle_timeout),
         }
     }
@@ -248,9 +296,12 @@ impl Access {
         self.enforce_whitelist.load(Ordering::Relaxed)
     }
 
-    /// Sets `enforce-whitelist` until the server stops.
-    pub fn set_enforce_whitelist(&self, on: bool) {
+    /// Sets `enforce-whitelist` until the server stops; `keep`: also in `server.properties`.
+    pub fn set_enforce_whitelist(&self, on: bool, keep: bool) {
         self.enforce_whitelist.store(on, Ordering::Relaxed);
+        if keep {
+            self.write_property("enforce-whitelist", &on.to_string());
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Lists> {
@@ -259,12 +310,29 @@ impl Access {
 
     /// The operator level of a player, if it is an operator.
     pub fn op_level(&self, uuid: u128) -> Option<u8> {
-        let lists = self.lock();
-        let op = lists.ops.iter().find(|o| o.uuid.0 == uuid).map(|o| o.level);
-        if lists.proxy_admins.contains(&uuid) {
-            return Some(4);
+        self.lock().op_level(uuid)
+    }
+
+    /// The players whose operator level changed since the last call, whichever way it did
+    /// (commands, plugins, `ops.json` read again, the proxy's admins); one atomic load while
+    /// there are none.
+    pub fn take_operator_changes(&self) -> BTreeSet<u128> {
+        if !self.operators_changed.load(Ordering::Acquire) {
+            return BTreeSet::new();
         }
-        op
+        let mut lists = self.lock();
+        self.operators_changed.store(false, Ordering::Release);
+        std::mem::take(&mut lists.operator_changes)
+    }
+
+    /// Notes the player for [`Self::take_operator_changes`] when its level is not `before`.
+    fn note_operator(&self, lists: &mut Lists, uuid: u128, before: Option<u8>) -> bool {
+        let changed = lists.op_level(uuid) != before;
+        if changed {
+            lists.operator_changes.insert(uuid);
+            self.operators_changed.store(true, Ordering::Release);
+        }
+        changed
     }
 
     /// `canBypassPlayerLimit`.
@@ -286,11 +354,13 @@ impl Access {
     /// level until a login without it, in memory only.
     pub fn set_proxy_admin(&self, uuid: u128, admin: bool) {
         let mut lists = self.lock();
+        let before = lists.op_level(uuid);
         if admin {
             lists.proxy_admins.insert(uuid);
         } else {
             lists.proxy_admins.remove(&uuid);
         }
+        self.note_operator(&mut lists, uuid, before);
     }
 
     /// All operators.
@@ -304,12 +374,14 @@ impl Access {
         if lists.ops.iter().any(|o| o.uuid.0 == uuid) {
             return false;
         }
+        let before = lists.op_level(uuid);
         lists.ops.push(OpEntry {
             uuid: Uuid(uuid),
             name: name.to_owned(),
             level: self.op_permission_level,
             bypasses_player_limit: false,
         });
+        self.note_operator(&mut lists, uuid, before);
         self.save_ops(&lists);
         true
     }
@@ -317,10 +389,11 @@ impl Access {
     /// Removes an operator. `false` if it was none.
     pub fn deop(&self, uuid: u128) -> bool {
         let mut lists = self.lock();
-        let before = lists.ops.len();
+        let (entries, before) = (lists.ops.len(), lists.op_level(uuid));
         lists.ops.retain(|o| o.uuid.0 != uuid);
-        let removed = lists.ops.len() != before;
+        let removed = lists.ops.len() != entries;
         if removed {
+            self.note_operator(&mut lists, uuid, before);
             self.save_ops(&lists);
         }
         removed
@@ -338,7 +411,12 @@ impl Access {
     }
 
     /// Writes one setting into `server.properties`.
-    fn write_property(&self, key: &str, value: &str) {
+    pub fn write_property(&self, key: &str, value: &str) {
+        // Commands and plugins of several worlds may write at once.
+        let _writing = self
+            .properties
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let path = self.dir.join(soulshale_config::PROPERTIES_FILE);
         let mut map = soulshale_platform::fs::read_to_string(&path)
             .map(|t| soulshale_config::properties::parse(&t))
@@ -388,15 +466,15 @@ impl Access {
         lists.ip_bans.iter().find(|b| b.ip == ip).cloned()
     }
 
-    /// `UserBanList.isBanned`.
+    /// `UserBanList.isBanned`, but a ban that is over does not count: Vanilla answers yes until
+    /// the next login drops it, and `/ban` would refuse to ban the player again.
     pub fn is_banned(&self, uuid: u128) -> bool {
-        self.lock().bans.iter().any(|b| b.uuid.0 == uuid)
+        self.ban_of(uuid).is_some()
     }
 
-    /// `IpBanList.isBanned`.
+    /// `IpBanList.isBanned`; bans that are over as in [`Access::is_banned`].
     pub fn is_ip_banned(&self, ip: &str) -> bool {
-        let ip = canonical_ip(ip);
-        self.lock().ip_bans.iter().any(|b| b.ip == ip)
+        self.ip_ban_of(ip).is_some()
     }
 
     /// A snapshot of the live ban list in its list file format.
@@ -419,50 +497,53 @@ impl Access {
         self.lock().ip_bans.clone()
     }
 
-    /// `UserBanList.add`: replaces an existing ban of the player.
-    pub fn ban(&self, entry: UserBan) {
+    /// `UserBanList.add`: replaces an existing ban of the player; one that says the same stays
+    /// with its date. Whether the list changed.
+    pub fn ban(&self, entry: UserBan) -> bool {
         let mut lists = self.lock();
         match lists.bans.iter_mut().find(|b| b.uuid == entry.uuid) {
+            Some(existing) if existing.name == entry.name && existing.ban.same(&entry.ban) => {
+                return false;
+            }
             Some(existing) => *existing = entry,
             None => lists.bans.push(entry),
         }
         self.save_bans(&lists);
+        true
     }
 
-    /// `UserBanList.remove`. `false` if the player was not banned.
-    pub fn pardon(&self, uuid: u128) -> bool {
+    /// `UserBanList.remove`: the ban it was; `None` if the player was not banned.
+    pub fn pardon(&self, uuid: u128) -> Option<UserBan> {
         let mut lists = self.lock();
-        let before = lists.bans.len();
+        let removed = lists.bans.iter().find(|b| b.uuid.0 == uuid).cloned()?;
+        // A file edited by hand may name it twice.
         lists.bans.retain(|b| b.uuid.0 != uuid);
-        let removed = lists.bans.len() != before;
-        if removed {
-            self.save_bans(&lists);
-        }
-        removed
+        self.save_bans(&lists);
+        Some(removed)
     }
 
-    /// `IpBanList.add`: replaces an existing ban of the address.
-    pub fn ban_ip(&self, mut entry: IpBan) {
+    /// `IpBanList.add`: replaces an existing ban of the address. Whether the list
+    /// changed.
+    pub fn ban_ip(&self, mut entry: IpBan) -> bool {
         entry.ip = canonical_ip(&entry.ip);
         let mut lists = self.lock();
         match lists.ip_bans.iter_mut().find(|b| b.ip == entry.ip) {
+            Some(existing) if existing.ban.same(&entry.ban) => return false,
             Some(existing) => *existing = entry,
             None => lists.ip_bans.push(entry),
         }
         self.save_ip_bans(&lists);
+        true
     }
 
-    /// `IpBanList.remove`. `false` if the address was not banned.
-    pub fn pardon_ip(&self, ip: &str) -> bool {
+    /// `IpBanList.remove`: the ban it was; `None` if the address was not banned.
+    pub fn pardon_ip(&self, ip: &str) -> Option<IpBan> {
         let ip = canonical_ip(ip);
         let mut lists = self.lock();
-        let before = lists.ip_bans.len();
+        let removed = lists.ip_bans.iter().find(|b| b.ip == ip).cloned()?;
         lists.ip_bans.retain(|b| b.ip != ip);
-        let removed = lists.ip_bans.len() != before;
-        if removed {
-            self.save_ip_bans(&lists);
-        }
-        removed
+        self.save_ip_bans(&lists);
+        Some(removed)
     }
 
     /// `PlayerList.isWhiteListed`: the whitelist is off, or the player is listed or an operator.
@@ -514,12 +595,14 @@ impl Access {
         removed
     }
 
-    /// `whitelist reload`: reads `whitelist.json` (and `ops.json`) again.
-    pub fn reload(&self) {
-        let mut lists = self.lock();
+    /// `PlayerList.reloadWhiteList`: reads `whitelist.json` again.
+    pub fn reload_whitelist(&self) {
+        self.read_whitelist(&mut self.lock());
+    }
+
+    fn read_whitelist(&self, lists: &mut Lists) {
         let mut unreadable = std::mem::take(&mut lists.unreadable);
-        unreadable.retain(|f| *f != OPS_FILE && *f != WHITELIST_FILE);
-        lists.ops = read_list(&self.dir, OPS_FILE, parse_op, &mut unreadable);
+        unreadable.retain(|f| *f != WHITELIST_FILE);
         lists.whitelist = read_list(
             &self.dir,
             WHITELIST_FILE,
@@ -527,6 +610,28 @@ impl Access {
             &mut unreadable,
         );
         lists.unreadable = unreadable;
+    }
+
+    /// `whitelist reload`: reads `whitelist.json` (and `ops.json`) again. The players whose
+    /// operator level changed with it.
+    pub fn reload(&self) -> Vec<u128> {
+        let mut lists = self.lock();
+        let mut known: HashMap<u128, Option<u8>> = HashMap::new();
+        for uuid in lists.ops.iter().map(|o| o.uuid.0) {
+            known.insert(uuid, lists.op_level(uuid));
+        }
+        let mut unreadable = std::mem::take(&mut lists.unreadable);
+        unreadable.retain(|f| *f != OPS_FILE);
+        lists.ops = read_list(&self.dir, OPS_FILE, parse_op, &mut unreadable);
+        lists.unreadable = unreadable;
+        self.read_whitelist(&mut lists);
+        for uuid in lists.ops.iter().map(|o| o.uuid.0) {
+            // Not listed before: an operator only if the proxy says so.
+            let before = lists.proxy_admins.contains(&uuid).then_some(4);
+            known.entry(uuid).or_insert(before);
+        }
+        known.retain(|uuid, before| self.note_operator(&mut lists, *uuid, *before));
+        known.into_keys().collect()
     }
 
     /// `CachedUserNameToIdResolver.add` at a login: the name is known from now on (written
@@ -578,10 +683,10 @@ impl Access {
     /// The names the user cache, operators, whitelist and bans know, by UUID (the cache's
     /// entries first), each with its last login as the user cache keeps it (`expiresOn` less
     /// the cache's month) in milliseconds since the Unix epoch, 0 for none.
-    pub fn known_users(&self) -> std::collections::HashMap<u128, (String, i64)> {
+    pub fn known_users(&self) -> HashMap<u128, (String, i64)> {
         let lists = self.lock();
         let now = unix_now();
-        let mut out = std::collections::HashMap::new();
+        let mut out = HashMap::new();
         let login = |expires: u64| {
             i64::try_from(expires.saturating_sub(USERCACHE_SECS))
                 .map_or(0, |s| s.saturating_mul(1000))
@@ -660,32 +765,46 @@ impl Access {
         self.write_list(lists, WHITELIST_FILE, &json);
     }
 
+    /// Queues the user cache as it is now on the storage writer: replacing a file can block for
+    /// seconds on a busy disk, which must not hold up the tick a player joins in.
     fn save_users(&self, lists: &Lists) {
-        let json: Vec<serde_json::Value> = lists
-            .users
-            .iter()
-            .map(|u| {
-                serde_json::json!({
-                    "name": u.name,
-                    "uuid": u.uuid.to_string(),
-                    "expiresOn": soulshale_base::date::format_date(u.expires),
+        let Some(path) = self.writable(lists, USERCACHE_FILE) else {
+            return;
+        };
+        let users = lists.users.clone();
+        self.writer.submit(move || {
+            let json: Vec<serde_json::Value> = users
+                .iter()
+                .map(|u| {
+                    serde_json::json!({
+                        "name": u.name,
+                        "uuid": u.uuid.to_string(),
+                        "expiresOn": soulshale_base::date::format_date(u.expires),
+                    })
                 })
-            })
-            .collect();
-        self.write_list(lists, USERCACHE_FILE, &json);
+                .collect();
+            write_list(&path, &json);
+        });
     }
 
-    /// Writes a list file, unless it could not be read (its entries would be lost).
     fn write_list(&self, lists: &Lists, file: &'static str, items: &[serde_json::Value]) {
+        if let Some(path) = self.writable(lists, file) {
+            write_list(&path, items);
+        }
+    }
+
+    /// The path of a list file to write, unless it could not be read (its entries would be
+    /// lost).
+    fn writable(&self, lists: &Lists, file: &'static str) -> Option<PathBuf> {
         let path = self.dir.join(file);
         if lists.unreadable.contains(&file) {
             log::error!(
                 "Not writing {}: it could not be read at startup; fix or remove it",
                 path.display()
             );
-            return;
+            return None;
         }
-        write_list(&path, items);
+        Some(path)
     }
 }
 
@@ -831,16 +950,21 @@ fn write_list(path: &Path, items: &[serde_json::Value]) {
 mod tests {
     use super::*;
 
+    fn load(dir: &Path, whitelist: bool) -> Access {
+        let writer = FileWriter::start().expect("writer thread");
+        Access::load(dir, writer, whitelist, 4, false)
+    }
+
     #[test]
     fn ops_and_whitelist_round_trip() {
         let dir = std::env::temp_dir().join(format!("vl-access-{}", std::process::id()));
         soulshale_platform::fs::create_dir_all(&dir).ok();
-        let access = Access::load(&dir, false, 4, false);
+        let access = load(&dir, false);
         let alice = 0x10920508_d5d8_3eed_93d2_92f193afe7d7;
         assert!(access.op(alice, "Alice"));
         assert!(!access.op(alice, "Alice"));
         assert!(access.whitelist_add(alice, "Alice"));
-        let reloaded = Access::load(&dir, true, 4, false);
+        let reloaded = load(&dir, true);
         assert_eq!(reloaded.op_level(alice), Some(4));
         assert_eq!(reloaded.whitelisted_names(), vec!["Alice".to_owned()]);
         assert!(reloaded.is_whitelisted(alice));
@@ -851,11 +975,49 @@ mod tests {
         soulshale_platform::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Every change of an operator level is noted once, whichever way it comes; what changes
+    /// no level is not.
+    #[test]
+    fn operator_changes_are_noted_once() {
+        let dir = std::env::temp_dir().join(format!("vl-opchange-{}", std::process::id()));
+        soulshale_platform::fs::create_dir_all(&dir).ok();
+        let access = load(&dir, false);
+        let taken = || Vec::from_iter(access.take_operator_changes());
+        assert!(access.op(1, "A") && access.op(2, "B"));
+        assert!(!access.op(1, "A"));
+        assert_eq!(taken(), [1, 2]);
+        assert!(!access.deop(3));
+        assert_eq!(access.reload(), [0u128; 0]);
+        assert_eq!(taken(), [0u128; 0]);
+
+        // Another level, one gone, one new.
+        let entry = |id: u128, level| {
+            let uuid = format!("00000000-0000-0000-0000-{id:012x}");
+            serde_json::json!({"uuid": uuid, "name": "N", "level": level})
+        };
+        let ops = serde_json::json!([entry(1, 2), entry(3, 4)]).to_string();
+        soulshale_platform::fs::write(dir.join(OPS_FILE), ops).unwrap();
+        let mut reloaded = access.reload();
+        reloaded.sort_unstable();
+        assert_eq!((reloaded, taken()), (vec![1, 2, 3], vec![1, 2, 3]));
+
+        // A proxy admin has the highest level with and without an entry.
+        access.set_proxy_admin(1, true);
+        access.set_proxy_admin(1, true);
+        access.set_proxy_admin(3, true);
+        assert_eq!(taken(), [1]);
+        assert!(access.deop(1));
+        assert_eq!(taken(), [0u128; 0]);
+        access.set_proxy_admin(1, false);
+        assert_eq!(taken(), [1]);
+        soulshale_platform::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn bans_round_trip() {
         let dir = std::env::temp_dir().join(format!("vl-bans-{}", std::process::id()));
         soulshale_platform::fs::create_dir_all(&dir).ok();
-        let access = Access::load(&dir, false, 4, false);
+        let access = load(&dir, false);
         access.ban(UserBan {
             uuid: Uuid(7),
             name: "Bob".into(),
@@ -865,16 +1027,41 @@ mod tests {
             ip: "10.0.0.1".into(),
             ban: Ban::now("Server", None),
         });
-        let reloaded = Access::load(&dir, false, 4, false);
+        let reloaded = load(&dir, false);
         assert_eq!(
             reloaded.ban_of(7).and_then(|b| b.ban.reason),
             Some("griefing".into())
         );
         assert!(reloaded.is_ip_banned("10.0.0.1"));
-        assert!(reloaded.pardon(7));
-        assert!(!reloaded.pardon(7));
-        assert!(reloaded.pardon_ip("10.0.0.1"));
+        assert!(reloaded.pardon(7).is_some());
+        assert!(reloaded.pardon(7).is_none());
+        assert!(reloaded.pardon_ip("10.0.0.1").is_some());
         soulshale_platform::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_ban_ends_at_the_second_the_file_keeps() {
+        let ends = |millis| Ban::expiry(millis).as_deref().and_then(parse_date);
+        assert_eq!(ends(1_800_000_000_000), Some(1_800_000_000));
+        assert_eq!(ends(1_800_000_000_001), Some(1_800_000_001));
+        assert_eq!(ends(1), Some(86_400));
+        assert_eq!(ends(253_402_300_799_000), Some(253_402_300_799));
+        assert_eq!(ends(-1), None);
+        assert_eq!(ends(253_402_400_000_000), None);
+        assert_eq!(ends(i64::MAX), None);
+    }
+
+    /// An end no plugin call accepts, but which the files of other servers can hold.
+    #[test]
+    fn a_ban_of_an_old_file_keeps_its_end() {
+        let read = |expires: &str| {
+            let ban = Ban::from_json(&serde_json::json!({ "expires": expires }));
+            assert_eq!(ban.expires.as_deref(), Some(expires));
+            ban.expired()
+        };
+        assert!(read("1969-12-31 12:00:00 +0000"));
+        assert!(!read("12000-01-01 00:00:00 +0100"));
+        assert!(!read("292278994-08-17 07:12:55 +0000"));
     }
 
     /// A hand-written ops entry never gets more than it says: no `level` is 0 like Vanilla.
@@ -903,7 +1090,7 @@ mod tests {
         assert_eq!(canonical_ip("[::1]"), "::1");
         let dir = std::env::temp_dir().join(format!("vl-ipban-{}", std::process::id()));
         soulshale_platform::fs::create_dir_all(&dir).ok();
-        let access = Access::load(&dir, false, 4, false);
+        let access = load(&dir, false);
         access.ban_ip(IpBan {
             ip: "2001:db8:0::1".into(),
             ban: Ban::now("Server", None),
@@ -919,7 +1106,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vl-broken-{}", std::process::id()));
         soulshale_platform::fs::create_dir_all(&dir).ok();
         soulshale_platform::fs::write(dir.join(OPS_FILE), "[{broken").ok();
-        let access = Access::load(&dir, false, 4, false);
+        let access = load(&dir, false);
         assert!(access.op(7, "Bob"));
         assert_eq!(
             soulshale_platform::fs::read_to_string(dir.join(OPS_FILE))
@@ -930,7 +1117,7 @@ mod tests {
         // The other lists are written through a temporary file.
         assert!(access.whitelist_add(7, "Bob"));
         assert!(!dir.join("whitelist.json.tmp").exists());
-        assert_eq!(Access::load(&dir, true, 4, false).whitelisted(), vec![7]);
+        assert_eq!(load(&dir, true).whitelisted(), vec![7]);
         soulshale_platform::fs::remove_dir_all(&dir).ok();
     }
 
@@ -938,16 +1125,25 @@ mod tests {
     fn names_resolve_exact_spelling_first() {
         let dir = std::env::temp_dir().join(format!("vl-names-{}", std::process::id()));
         soulshale_platform::fs::create_dir_all(&dir).ok();
-        let access = Access::load(&dir, false, 4, false);
+        let access = load(&dir, false);
         access.remember_user(1, "Notch");
         access.remember_user(2, "notch");
         assert_eq!(access.find_name("notch"), Some((2, "notch".to_owned())));
         assert_eq!(access.find_name("Notch"), Some((1, "Notch".to_owned())));
         // Two players spelt like it in other cases: nobody.
         assert_eq!(access.find_name("NOTCH"), None);
+        // A join does not wait for the disk: the writer is busy until the name is known.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        access.writer.submit(move || {
+            let _ = wait.recv();
+        });
         access.remember_user(3, "Alex");
+        assert_eq!(access.find_name("alex"), Some((3, "Alex".to_owned())));
+        assert_eq!(load(&dir, false).find_name("alex"), None);
+        drop(go);
+        access.writer.flush();
         assert_eq!(
-            Access::load(&dir, false, 4, false).find_name("alex"),
+            load(&dir, false).find_name("alex"),
             Some((3, "Alex".to_owned()))
         );
         soulshale_platform::fs::remove_dir_all(&dir).ok();

@@ -16,7 +16,7 @@ use crate::inventory::Drop;
 use crate::inventory_events;
 use crate::item::{self, ItemStack};
 use crate::mob::fam::village::{self as village, merchant};
-use crate::state::Level;
+use crate::state::{Entities, Level};
 use soulshale_gamedata::trading::MerchantOffers;
 
 pub use crate::state::menu::merchant::MerchantMenu;
@@ -31,11 +31,10 @@ fn offers_of<'a>(menu: &'a ContainerMenu, level: &'a mut Level) -> Option<&'a Me
 }
 
 /// The offers of a merchant menu, read-only (a mob's as they are).
-fn offers_ref<'a>(menu: &'a ContainerMenu, level: &'a Level) -> Option<&'a MerchantOffers> {
+fn offers_ref<'a>(menu: &'a ContainerMenu, ents: &'a Entities) -> Option<&'a MerchantOffers> {
     match (menu.storage, &menu.merchant.own) {
         (_, Some(own)) => Some(own),
-        (Storage::Merchant(id), None) => level
-            .entities
+        (Storage::Merchant(id), None) => ents
             .mob(id)
             .and_then(|m| village::state(m).merchant.offers.as_ref()),
         _ => None,
@@ -55,8 +54,8 @@ pub(crate) fn offers_replaced(menu: &mut ContainerMenu) {
 
 /// The offers the player's open merchant menu trades (a mob's as it holds them, a plugin's
 /// with their uses); `None` without a merchant menu or offers.
-pub fn open_offers(level: &Level, player: EntityId) -> Option<&MerchantOffers> {
-    offers_ref(super::container::open_container(level, player)?, level)
+pub fn open_offers(ents: &Entities, player: EntityId) -> Option<&MerchantOffers> {
+    offers_ref(super::container::open_container(ents, player)?, ents)
 }
 
 /// `MerchantMenu.removed` of the merchant: a mob stops trading.
@@ -209,7 +208,8 @@ impl ContainerView<'_> {
         let Some(active) = self.menu.merchant.active_offer else {
             return false;
         };
-        let Some(offer) = offers_ref(self.menu, self.level).and_then(|o| o.0.get(active)) else {
+        let Some(offer) = offers_ref(self.menu, &self.level.entities).and_then(|o| o.0.get(active))
+        else {
             return false;
         };
         let (a, b) = (self.m_local(PAYMENT_A), self.m_local(PAYMENT_B));
@@ -218,38 +218,46 @@ impl ContainerView<'_> {
             && (offer.satisfied_by(&a, &b) || offer.satisfied_by(&b, &a))
     }
 
-    /// Paper's `PlayerTradeEvent` (`PLAYER_TRADE`): the player is about to take the result of
-    /// the active offer `active` of the merchant `id`. Whether the merchant gets the trade
-    /// experience and the offer counts a use, `None` when cancelled.
-    fn player_trade(&self, id: EntityId, active: usize) -> Option<(bool, bool)> {
-        if self.menu.plugin {
-            return Some((true, true));
-        }
+    /// The UUID of the merchant mob `id`, 0 for a plugin's merchant.
+    fn merchant_uuid(&self, id: Option<EntityId>) -> u128 {
+        id.and_then(|id| self.level.entities.store.get(id))
+            .map_or(0, |e| e.uuid())
+    }
+
+    /// Paper's `PlayerTradeEvent`, or `PlayerPurchaseEvent` for a plugin's merchant (`id` is
+    /// `None`) (`PLAYER_TRADE`): the player is about to take the result of the active offer
+    /// `active`. Whether the trade gives experience (a plugin's merchant only when a handler
+    /// says so) and the offer counts a use, `None` when cancelled or when the handlers, which
+    /// may change the menu, the inventory and the world, left no such trade.
+    fn player_trade(&mut self, id: Option<EntityId>, active: usize) -> Option<(bool, bool)> {
+        let unasked = Some((id.is_some(), true));
         let Some(hooks) = self.level.hooks_for(EventKind::PlayerTrade) else {
-            return Some((true, true));
+            return unasked;
         };
-        let ents = &self.level.entities;
-        let Some(offer) = ents
-            .mob(id)
-            .and_then(|m| village::state(m).merchant.offers.as_ref())
-            .and_then(|o| o.0.get(active))
+        let Some(offer) = offers_ref(self.menu, &self.level.entities).and_then(|o| o.0.get(active))
         else {
-            return Some((true, true));
+            return unasked;
         };
         let before = offer.clone();
         let offer = soulshale_gamedata::trading::nbt::offer_snbt(offer);
-        let merchant = ents.store.get(id).map_or(0, |e| e.uuid());
+        let merchant = self.merchant_uuid(id);
         let index = i32::try_from(active).unwrap_or(i32::MAX);
-        let world = crate::hooks::HookWorld::of(self.level);
         let player = self.menu.player;
         let flags = inventory_events::player_trade(
-            &*hooks, world, player, merchant, index, &offer, true, true,
+            |ev| hooks.event_lent(crate::hooks::HookWorld::NONE, ev, player, self),
+            player,
+            merchant,
+            index,
+            &offer,
+            id.is_some(),
         )?;
-        let current = offers_ref(self.menu, self.level)?.0.get(active)?;
+        let current = offers_ref(self.menu, &self.level.entities)?.0.get(active)?;
         (current == &before
             && !current.is_out_of_stock()
-            && (merchant::still_trading(self.level, id, self.menu.opener)
-                || super::remote::trading(self.level, id, self.menu.player, self.menu.session)))
+            && id.is_none_or(|id| {
+                merchant::still_trading(self.level, id, self.menu.opener)
+                    || super::remote::trading(self.level, id, self.menu.player, self.menu.session)
+            }))
         .then_some(flags)
     }
 
@@ -271,21 +279,16 @@ impl ContainerView<'_> {
             return;
         };
         let id = self.merchant_id();
-        // A plugin's merchant fires no `PLAYER_TRADE` (only merchant mobs do).
-        let (reward_exp, increase_uses) = match id {
-            Some(id) => {
-                let Some(flags) = decided.or_else(|| self.player_trade(id, active)) else {
-                    *taken = ItemStack::EMPTY;
-                    return;
-                };
-                flags
-            }
-            None => (true, true),
+        let Some((reward_exp, increase_uses)) = decided.or_else(|| self.player_trade(id, active))
+        else {
+            *taken = ItemStack::EMPTY;
+            return;
         };
         let mut a = self.m_local(PAYMENT_A);
         let mut b = self.m_local(PAYMENT_B);
         let (paid, result) = {
-            let Some(offer) = offers_ref(self.menu, self.level).and_then(|o| o.0.get(active))
+            let Some(offer) =
+                offers_ref(self.menu, &self.level.entities).and_then(|o| o.0.get(active))
             else {
                 *taken = ItemStack::EMPTY;
                 return;
@@ -311,7 +314,9 @@ impl ContainerView<'_> {
                 ));
         }
         if paid && id.is_none() {
-            // Paper's custom merchant: `notifyTrade` counts the use.
+            // Paper's custom merchant: `processTrade` counts the use, and its orb appears at
+            // the player.
+            let mut xp = 0;
             if let Some(o) = self
                 .menu
                 .merchant
@@ -319,7 +324,14 @@ impl ContainerView<'_> {
                 .as_mut()
                 .and_then(|o| o.0.get_mut(active))
             {
-                o.increase_uses();
+                if increase_uses {
+                    o.increase_uses();
+                }
+                xp = o.xp;
+            }
+            if reward_exp {
+                let (at, player) = (self.player_pos, self.menu.player);
+                self.lend_level(|level| merchant::pop_own_orb(level, at, xp, player));
             }
             self.menu.merchant.send_offers = true;
             self.inv
@@ -333,7 +345,9 @@ impl ContainerView<'_> {
         } else if paid && let Some(id) = id {
             let pos = self.player_pos;
             let flags = (reward_exp, increase_uses);
-            if merchant::notify_trade_in_level(self.level, id, active, pos, flags) {
+            if self
+                .lend_level(|level| merchant::notify_trade_in_level(level, id, active, pos, flags))
+            {
                 self.menu.merchant.send_offers = true;
             }
             let merchant = crate::advancements::view::snapshot(game_data, &self.level.entities, id);
@@ -350,6 +364,26 @@ impl ContainerView<'_> {
         }
     }
 
+    /// Whether the whole `result` fits into the inventory.
+    fn merchant_result_fits(&self, result: &ItemStack) -> bool {
+        let max = item::max_stack_size(result).min(super::CONTAINER_MAX);
+        let room = self
+            .inv
+            .items
+            .iter()
+            .map(|s| {
+                if s.is_empty() {
+                    max
+                } else if s.same_item_same_components(result) {
+                    (max - s.count).max(0)
+                } else {
+                    0
+                }
+            })
+            .sum::<i32>();
+        room >= result.count
+    }
+
     /// `MerchantMenu.quickMoveStack`.
     pub(super) fn merchant_quick_move(
         &mut self,
@@ -364,30 +398,21 @@ impl ContainerView<'_> {
         }
         let mut stack = original.clone();
         let moved = if index == RESULT {
-            let max = item::max_stack_size(&original).min(super::CONTAINER_MAX);
-            let room = self
-                .inv
-                .items
-                .iter()
-                .map(|s| {
-                    if s.is_empty() {
-                        max
-                    } else if s.same_item_same_components(&original) {
-                        (max - s.count).max(0)
-                    } else {
-                        0
-                    }
-                })
-                .sum::<i32>();
-            if room < original.count || !self.merchant_may_pickup_result() {
+            if !self.merchant_result_fits(&original) || !self.merchant_may_pickup_result() {
                 return ItemStack::EMPTY;
             }
             // `PLAYER_TRADE` before the result moves: cancelled, it stays.
-            if let (Some(id), Some(active)) = (self.merchant_id(), self.menu.merchant.active_offer)
-            {
-                let Some(flags) = self.player_trade(id, active) else {
+            if let Some(active) = self.menu.merchant.active_offer {
+                let Some(flags) = self.player_trade(self.merchant_id(), active) else {
                     return ItemStack::EMPTY;
                 };
+                // The handlers may have changed the slots.
+                if *self.item(index) != original
+                    || !self.merchant_result_fits(&original)
+                    || !self.merchant_may_pickup_result()
+                {
+                    return ItemStack::EMPTY;
+                }
                 self.menu.merchant.trade = Some(flags);
             }
             let moved = super::move_to(game_data, self, &mut stack, 3, 39, true);
@@ -419,26 +444,19 @@ impl ContainerView<'_> {
         out
     }
 
-    /// Bukkit's `TradeSelectEvent` (`TRADE_SELECT`) for the offer `index` of the merchant `id`:
-    /// `false` when cancelled.
-    fn trade_select(&mut self, id: EntityId, index: i32) -> bool {
-        if self.menu.plugin {
-            return true;
-        }
+    /// Bukkit's `TradeSelectEvent` (`TRADE_SELECT`) for the offer `index` of the merchant `id`
+    /// (`None`: a plugin's merchant): `false` when cancelled.
+    fn trade_select(&mut self, id: Option<EntityId>, index: i32) -> bool {
         let Some(hooks) = self.level.hooks_for(EventKind::TradeSelect) else {
             return true;
         };
-        let ents = &self.level.entities;
-        let offers = ents
-            .mob(id)
-            .and_then(|m| village::state(m).merchant.offers.as_ref())
-            .map_or(0, |o| o.0.len());
+        let offers = offers_ref(self.menu, &self.level.entities).map_or(0, |o| o.0.len());
         // Only an offer the merchant has: plugins look it up by its index.
         if !usize::try_from(index).is_ok_and(|i| i < offers) {
             return true;
         }
-        let merchant = ents.store.get(id).map_or(0, |e| e.uuid());
-        if inventory_events::trade_select(&*hooks, self.menu.player, merchant, index) {
+        let merchant = self.merchant_uuid(id);
+        if inventory_events::trade_select(&*hooks, (self.menu.player, self), merchant, index) {
             return true;
         }
         // The client already moved the payment: it gets the whole menu again.
@@ -451,9 +469,7 @@ impl ContainerView<'_> {
         if self.merchant_id().is_none() && self.menu.merchant.own.is_none() {
             return;
         }
-        if let Some(id) = self.merchant_id()
-            && !self.trade_select(id, index)
-        {
+        if !self.trade_select(self.merchant_id(), index) {
             return;
         }
         self.menu.merchant.selection_hint = index;

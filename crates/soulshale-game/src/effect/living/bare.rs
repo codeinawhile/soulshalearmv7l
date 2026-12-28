@@ -17,7 +17,7 @@ use crate::state::Entities;
 /// sound is queued for the player's next sync.
 pub(super) struct BareHost<'a> {
     pub(super) player: Holder<'a, crate::survival::Survival>,
-    pub(super) gate: Option<Gate>,
+    pub(super) gate: Option<Gate<'a>>,
 }
 
 /// Where a bare host finds its entity's data: the data itself while no plugin listens, else
@@ -52,7 +52,7 @@ impl Lookup for crate::survival::Survival {
         match ents.player(id) {
             Some(p) => Some(&p.survival),
             None => (ents.acting.as_deref())
-                .filter(|a| a.entity == id)
+                .and_then(|a| a.find(|a| a.entity == id))
                 .map(|a| &a.survival),
         }
     }
@@ -61,7 +61,7 @@ impl Lookup for crate::survival::Survival {
             return ents.player_mut(id).map(|p| &mut p.survival);
         }
         (ents.acting.as_deref_mut())
-            .filter(|a| a.entity == id)
+            .and_then(|a| a.find_mut(|a| a.entity == id))
             .map(|a| &mut a.survival)
     }
     fn effects(&mut self) -> &mut ActiveEffects {
@@ -84,7 +84,11 @@ impl Lookup for crate::state::MobData {
 impl<'a, T: Lookup> Holder<'a, T> {
     /// The entity `id` of `ents`: its data itself while `gate` is `None` (no plugin listens),
     /// else looked up for every access. `None` when it is gone.
-    pub(super) fn of(ents: &'a mut Entities, id: EntityId, gate: Option<&Gate>) -> Option<Self> {
+    pub(super) fn of(
+        ents: &'a mut Entities,
+        id: EntityId,
+        gate: Option<&Gate<'_>>,
+    ) -> Option<Self> {
         if gate.is_none() {
             return T::get_mut(ents, id).map(Holder::Data);
         }
@@ -126,7 +130,8 @@ impl<'a, T: Lookup> Holder<'a, T> {
     }
 
     /// Fires the effect's event of `gate` with the entities (`None` for the data itself).
-    fn fire(&mut self, gate: Option<&Gate>, change: EffectChange<'_>) -> EffectVerdict {
+    fn fire(&mut self, gate: Option<&Gate<'_>>, change: EffectChange<'_>) -> EffectVerdict {
+        let level = gate.and_then(|g| g.level);
         let world = match self {
             Holder::Level { level, .. } => {
                 let Some(gate) = gate else {
@@ -143,8 +148,8 @@ impl<'a, T: Lookup> Holder<'a, T> {
                 );
             }
             Holder::Data(_) => crate::hooks::HookWorld::NONE,
-            Holder::Lent(_, ents) => crate::hooks::HookWorld::entities(ents),
-            Holder::Entities { ents, .. } => crate::hooks::HookWorld::entities(ents),
+            Holder::Lent(_, ents) => crate::hooks::HookWorld::split(level, ents),
+            Holder::Entities { ents, .. } => crate::hooks::HookWorld::split(level, ents),
         };
         gate.map_or(EffectVerdict::Go { replace: true }, |g| {
             g.fire(world, change)
@@ -153,8 +158,10 @@ impl<'a, T: Lookup> Holder<'a, T> {
 }
 
 /// The plugin hooks of a bare host's entity, while a plugin listens to
-/// `ENTITY_POTION_EFFECT`: the handlers read the entities (no level).
-pub(super) struct Gate {
+/// `ENTITY_POTION_EFFECT`.
+pub(super) struct Gate<'l> {
+    /// The level the handlers read, whose entities are lent out to the host.
+    pub(super) level: Option<&'l crate::state::Level>,
     pub(super) hooks: std::sync::Arc<dyn crate::hooks::GameHooks + Send>,
     pub(super) uuid: u128,
     pub(super) kind: &'static str,
@@ -162,17 +169,19 @@ pub(super) struct Gate {
     pub(super) source: u128,
 }
 
-impl Gate {
+impl<'l> Gate<'l> {
     /// The gate of the entity `id` of `ents` with the `source` that applies the effect;
     /// `None` while no plugin listens.
     pub(super) fn of(
+        level: Option<&'l crate::state::Level>,
         ents: &crate::state::Entities,
         id: soulshale_world::entity::EntityId,
         source: Option<soulshale_world::entity::EntityId>,
-    ) -> Option<Gate> {
+    ) -> Option<Self> {
         let hooks = ents.hooks_for(crate::hooks::EventKind::EntityPotionEffect)?;
         let e = ents.store.get(id)?;
         Some(Gate {
+            level,
             hooks,
             uuid: e.uuid(),
             kind: e.kind().name(),
@@ -248,7 +257,7 @@ impl EffectHost for BareHost<'_> {
 pub(super) struct BareMobHost<'a> {
     pub(super) m: Holder<'a, crate::state::MobData>,
     pub(super) kind: EntityTypeId,
-    pub(super) gate: Option<Gate>,
+    pub(super) gate: Option<Gate<'a>>,
 }
 
 impl BareMobHost<'_> {

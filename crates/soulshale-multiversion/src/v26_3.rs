@@ -781,7 +781,8 @@ fn spawn_info(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
 /// `commands`: 26.4 names the Brigadier parsers like its own (`minecraft:integer`, one string
 /// parser per kind), gives `time` both bounds, `vec2`/`vec3` the centring flag and the loot
 /// parsers their context key set, and sends custom suggestions as registry ids. 26.3 sends
-/// suggestion providers by name.
+/// suggestion providers by name, and has parsers of their own (`resource_key`,
+/// `resource_or_tag_key`) for registries the client does not know.
 fn commands(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
     const TYPE_MASK: u8 = 3;
     const ARGUMENT: u8 = 2;
@@ -792,6 +793,7 @@ fn commands(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
     io::write_len(out, n);
     for _ in 0..n {
         let flags = r.u8()?;
+        let flags_at = out.len();
         out.push(flags);
         let children = io::len(r, 1 << 20, 1)?;
         io::write_len(out, children);
@@ -805,9 +807,11 @@ fn commands(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
             LITERAL => io::string(r, out)?,
             ARGUMENT => {
                 io::string(r, out)?;
-                argument(r, out)?;
+                let ask = argument(r, out)?;
                 if flags & CUSTOM_SUGGESTIONS != 0 {
                     suggestions(r, out)?;
+                } else if ask {
+                    common::ask_server(out, flags_at);
                 }
             }
             _ => {}
@@ -817,8 +821,9 @@ fn commands(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-/// One argument parser: its 26.3 id and properties.
-fn argument(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
+/// One argument parser: its 26.3 id and properties. Returns whether the client has to be told
+/// to ask the server for the suggestions.
+fn argument(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<bool> {
     let id = r.varint()?;
     let name = usize::try_from(id)
         .ok()
@@ -830,10 +835,6 @@ fn argument(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
         out.push(f);
         let n = usize::from(f & 1).saturating_add(usize::from((f >> 1) & 1));
         io::bytes(r, out, size.saturating_mul(n))
-    };
-    let string = |out: &mut Vec<u8>, kind: i32| {
-        write_varint(out, g::OLD_STRING_PARSER);
-        write_varint(out, kind);
     };
     let mut props = Vec::new();
     let old = match name {
@@ -855,15 +856,12 @@ fn argument(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
             g::OLD_COMMAND_ARGUMENT_TYPE_BRIGADIER_LONG
         }
         "minecraft:word" | "minecraft:quoted_string" | "minecraft:greedy_string" => {
-            string(
-                out,
-                match name {
-                    "minecraft:word" => 0,
-                    "minecraft:quoted_string" => 1,
-                    _ => 2,
-                },
-            );
-            return Ok(());
+            props.push(match name {
+                "minecraft:word" => 0,
+                "minecraft:quoted_string" => 1,
+                _ => 2,
+            });
+            g::OLD_COMMAND_ARGUMENT_TYPE_BRIGADIER_STRING
         }
         _ => {
             let known = match name {
@@ -890,8 +888,7 @@ fn argument(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
                 | "minecraft:resource_selector" => {
                     let registry = r.string(io::MAX_STRING)?;
                     write_str(&mut props, registry);
-                    g::TABLES.static_registries.contains(&registry)
-                        || g::TABLES.synchronized.iter().any(|(n, _)| *n == registry)
+                    common::knows_registry(&g::TABLES, registry)
                 }
                 "minecraft:loot_table"
                 | "minecraft:loot_predicate"
@@ -907,19 +904,14 @@ fn argument(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
                 _ => true,
             };
             let Some(old) = g::COMMAND_ARGUMENT_TYPE.older(id).filter(|_| known) else {
-                string(out, 2);
-                return Ok(());
+                return Ok(common::stand_in_parser(&g::TABLES, name, &props, out));
             };
             old
         }
     };
-    if old < 0 {
-        string(out, 2);
-        return Ok(());
-    }
     write_varint(out, old);
     out.extend_from_slice(&props);
-    Ok(())
+    Ok(false)
 }
 
 /// Custom suggestions: a `command_suggestion_type` id (26.4, fixed strings for `literal`) as

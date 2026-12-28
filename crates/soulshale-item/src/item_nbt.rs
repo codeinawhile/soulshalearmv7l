@@ -159,7 +159,7 @@ pub fn stack_to_nbt(stack: &ItemStack) -> Compound {
             ItemStack {
                 item: stack.item,
                 count: stack.count,
-                patch: Some(Box::new(rest)),
+                patch: Some(rest.into()),
             }
             .encode_untrusted(&mut bytes);
             // Drop the count and item id: only the patch is stored.
@@ -196,7 +196,7 @@ pub fn stack_from_nbt(c: &Compound) -> ItemStack {
     if let Some(Tag::Compound(components)) = c.get("components") {
         let patch = patch_from_nbt(components);
         if !patch.is_empty() {
-            stack.patch = Some(Box::new(patch));
+            stack.patch = Some(patch.into());
         }
     }
     if let Some(Tag::ByteArray(legacy)) = c.get(LEGACY_KEY).or_else(|| c.get(OLD_LEGACY_KEY)) {
@@ -208,6 +208,7 @@ pub fn stack_from_nbt(c: &Compound) -> ItemStack {
         if let Ok(old) = ItemStack::decode_stored(&mut r, &InstalledRegistries)
             && let Some(old) = old.patch
         {
+            let old = std::sync::Arc::unwrap_or_clone(old);
             let patch = stack.patch_mut();
             for (type_id, value) in old.added {
                 patch.set(type_id, value);

@@ -39,12 +39,12 @@ pub(super) fn memory_impl(
     let mut hover = vec![format!("Peak: {}", bytes_or_unknown(process.peak))];
     if let Some(huge) = huge_pages.filter(|&h| h > 0) {
         hover.push(format!(
-            "In transparent huge pages: {}\n(performance.memory.huge-pages)",
+            "In transparent huge pages: {}\nSetting: performance.memory.huge-pages",
             diagnostics::bytes(huge)
         ));
     }
     let mut lines = vec![
-        style::header(t("memory", "Soulshale memory", vec![])),
+        style::title(t("memory", "Memory", vec![])),
         lines_hover(
             style::text(t(
                 "memory.process",
@@ -57,11 +57,8 @@ pub(super) fn memory_impl(
             &hover,
         ),
     ];
-    // Heap parts the server counts itself.
-    let mut counted = 0u64;
     for (key, label, about, per) in world_parts(worlds) {
         let bytes: u64 = per.iter().map(|(_, b)| b).sum();
-        counted += bytes;
         let mut hover: Vec<String> = Vec::new();
         if !about.is_empty() {
             hover.push(about.to_owned());
@@ -74,7 +71,6 @@ pub(super) fn memory_impl(
         lines.push(part(key, label, bytes, &hover));
     }
     let generation = generation_part(worlds);
-    counted += generation.0;
     lines.push(part(
         "memory.generation",
         "Chunk generation",
@@ -82,33 +78,19 @@ pub(super) fn memory_impl(
         &generation.1,
     ));
     if let Some(net) = facts.net {
-        let buffers = net.buffers as u64;
-        counted += buffers;
         lines.push(part(
             "memory.network",
             "Network buffers",
-            buffers,
+            net.buffers as u64,
             &net_hover(net),
         ));
     }
-    // The program's code and constant tables: resident memory the process does not own.
-    let program = process
-        .rss
-        .zip(process.owned)
-        .map(|(rss, owned)| rss.saturating_sub(owned));
-    let reserve = facts.allocator.reserve;
-    // What the process owns beyond the allocator's pages: thread stacks, the allocator's own
-    // tables, memory other libraries map themselves.
-    let outside = facts
-        .allocator
-        .active
-        .zip(process.owned)
-        .map(|(active, owned)| owned.saturating_sub(active + reserve.unwrap_or(0)));
+    let rest = rest(facts, worlds, process);
     let system_parts = [
         (
             "memory.program",
             "Program",
-            program,
+            rest.program,
             "Code and constant tables, read from the program file:\n\
              the system drops them when memory runs short\n\
              and reads them again when they are used",
@@ -116,41 +98,85 @@ pub(super) fn memory_impl(
         (
             "memory.reserve",
             "Allocator reserve",
-            reserve,
+            facts.allocator.reserve,
             "Freed memory the allocator keeps for reuse:\n\
              it goes back to the system about a second after it was freed",
         ),
         (
             "memory.outside_heap",
             "Outside the heap",
-            outside,
+            rest.outside_heap,
             "Memory outside the allocator's pages: the threads' stacks,\n\
              the allocator's own tables and what libraries map themselves\n\
              (such as the Open Bukkit Layer's JVM)",
         ),
     ];
-    let mut known = counted;
     for (key, label, bytes, about) in system_parts {
         if let Some(bytes) = bytes {
-            known += bytes;
             lines.push(part(key, label, bytes, &[about.to_owned()]));
         }
     }
-    // With the allocator's pages known, "Other" is what of them the counted parts leave;
-    // else what of the resident memory they leave.
-    let other = match (facts.allocator.active, outside) {
-        (Some(active), Some(_)) => Some(active.saturating_sub(counted)),
-        _ => process.rss.map(|rss| rss.saturating_sub(known)),
-    };
     lines.push(lines_hover(
-        style::item(field(
+        field(
             "memory.other",
             "Other",
-            style::value(bytes_or_unknown(other)),
-        )),
-        &other_hover(facts, worlds, outside.is_none()),
+            style::value(bytes_or_unknown(rest.other)),
+        ),
+        &other_hover(facts, worlds, rest.outside_heap.is_none()),
     ));
     lines
+}
+
+/// The memory of the tick history.
+pub(crate) fn tick_history_bytes() -> u64 {
+    (crate::tick_rate::HISTORY * 8) as u64
+}
+
+/// The memory outside the parts the server counts itself, as far as the system and the allocator
+/// tell it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Rest {
+    /// The program's code and constant tables: resident memory the process does not own.
+    pub(crate) program: Option<u64>,
+    /// What the process owns beyond the allocator's pages: thread stacks, the allocator's own
+    /// tables, memory other libraries map themselves.
+    pub(crate) outside_heap: Option<u64>,
+    /// With the allocator's pages known, what of them the counted parts leave; else what of the
+    /// resident memory they leave.
+    pub(crate) other: Option<u64>,
+}
+
+/// See [`Rest`].
+pub(crate) fn rest(
+    facts: &ServerFacts,
+    worlds: &[WorldSnapshot],
+    process: soulshale_platform::limits::ProcessStats,
+) -> Rest {
+    let counted = diagnostics::WorldMemory::total(worlds).bytes()
+        + tick_history_bytes()
+        + facts.net.map_or(0, |net| net.buffers as u64);
+    let program = process
+        .rss
+        .zip(process.owned)
+        .map(|(rss, owned)| rss.saturating_sub(owned));
+    let reserve = facts.allocator.reserve.unwrap_or(0);
+    let outside_heap = facts
+        .allocator
+        .active
+        .zip(process.owned)
+        .map(|(active, owned)| owned.saturating_sub(active + reserve));
+    let other = match facts.allocator.active {
+        Some(active) if outside_heap.is_some() => Some(active.saturating_sub(counted)),
+        _ => {
+            let known = counted + program.unwrap_or(0) + reserve;
+            process.rss.map(|rss| rss.saturating_sub(known))
+        }
+    };
+    Rest {
+        program,
+        outside_heap,
+        other,
+    }
 }
 
 /// What chunk generation holds: the state chunks being generated keep between their steps,
@@ -200,7 +226,7 @@ fn net_hover(net: soulshale_net::NetMemory) -> Vec<String> {
 
 /// A part of the memory as a line with its hover lines.
 fn part(key: &str, label: &str, bytes: u64, hover: &[String]) -> Component {
-    let line = style::item(field(key, label, style::value(diagnostics::bytes(bytes))));
+    let line = field(key, label, style::value(diagnostics::bytes(bytes)));
     if hover.is_empty() {
         line
     } else {
@@ -249,7 +275,7 @@ fn world_parts(worlds: &[WorldSnapshot]) -> [WorldPart; 5] {
             "memory.tick_history",
             "Tick history",
             "",
-            vec![(String::new(), (crate::tick_rate::HISTORY * 8) as u64)],
+            vec![(String::new(), tick_history_bytes())],
         ),
     ]
 }

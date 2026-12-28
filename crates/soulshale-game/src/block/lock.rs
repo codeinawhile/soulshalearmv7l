@@ -142,30 +142,6 @@ fn count_matches(bounds: &Tag, count: i32) -> bool {
     }
 }
 
-/// A lock's predicate in NBT as the JSON its codec reads (bytes 0 and 1 as booleans).
-fn nbt_to_json(tag: &Tag) -> serde_json::Value {
-    use serde_json::Value;
-    match tag {
-        Tag::Byte(b @ (0 | 1)) => Value::Bool(*b == 1),
-        Tag::Byte(b) => Value::from(*b),
-        Tag::Short(v) => Value::from(*v),
-        Tag::Int(v) => Value::from(*v),
-        Tag::Long(v) => Value::from(*v),
-        Tag::Float(v) => Value::from(f64::from(*v)),
-        Tag::Double(v) => Value::from(*v),
-        Tag::String(s) => Value::String(s.clone()),
-        Tag::List(l) => Value::Array(l.0.iter().map(nbt_to_json).collect()),
-        Tag::Compound(c) => Value::Object(
-            c.iter()
-                .map(|(k, v)| (k.to_string(), nbt_to_json(v)))
-                .collect(),
-        ),
-        Tag::ByteArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
-        Tag::IntArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
-        Tag::LongArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
-    }
-}
-
 /// `DataComponentPredicates` (`predicates`): every sub-predicate the advancement item
 /// predicates know (`custom_data`, `enchantments`, `damage`, `potion_contents`, …).
 fn sub_predicates_match(
@@ -173,9 +149,11 @@ fn sub_predicates_match(
     stack: &ItemStack,
     predicates: &soulshale_nbt::Compound,
 ) -> bool {
-    let json = serde_json::json!({ "predicates": nbt_to_json(&Tag::Compound(predicates.clone())) });
-    soulshale_gamedata::advancements::predicate::ItemPredicate::parse(&json)
-        .is_ok_and(|p| p.is_supported() && p.test(data, stack, &LockWorld(data)))
+    let json = serde_json::json!({ "predicates": soulshale_nbt::json::inline(&Tag::Compound(predicates.clone())) });
+    soulshale_nbt::json::reading_nbt(|| {
+        soulshale_gamedata::advancements::predicate::ItemPredicate::parse(&json)
+    })
+    .is_ok_and(|p| p.is_supported() && p.test(data, stack, &LockWorld(data)))
 }
 
 /// `DataComponentExactPredicate`: the stack's value of `key` (its default included) equals

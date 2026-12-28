@@ -11,7 +11,7 @@ pub(super) fn level_setup(
     plugins: &soulshale_plugin_host::PluginHost,
 ) -> crate::level::LevelSetup {
     let config = env.config;
-    // The layer alone changes nothing: only Java plugins expect values per world.
+    // The layer alone changes nothing: the Java plugins it hosts expect values per world.
     let java_plugins = plugins
         .plugins()
         .iter()
@@ -21,6 +21,7 @@ pub(super) fn level_setup(
         separate: config.server.worlds.separate_values.get(),
         separate_time: config.server.worlds.separate_time.get().unwrap_or(true),
         java_plugins,
+        wanted: plugins.wants_separate_values(),
         dimensions: dimensions
             .names()
             .filter(|d| *d != soulshale_data::names::dimension::OVERWORLD)

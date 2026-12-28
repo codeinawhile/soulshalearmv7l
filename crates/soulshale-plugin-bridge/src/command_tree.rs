@@ -2,24 +2,30 @@
 //! Brigadier tree.
 
 use soulshale_abi::commands::arg;
-use soulshale_command::{ArgumentType, Builder, Dispatcher, StringKind, argument, literal};
+use soulshale_command::{
+    ArgumentType, Builder, Dispatcher, Programs, StringKind, argument, literal,
+};
 use soulshale_plugin_host::{CommandNode, CommandTree};
 
+/// The namespaces a built-in command whose name a plugin takes may move to, in this order.
+const NAMESPACES: [&str; 3] = [soulshale_data::registry::MINECRAFT, "bukkit", "soulshale"];
+
 /// Adds the plugins' trees to `dispatcher`; `key` maps a plugin command key to the
-/// dispatcher's. A plugin's top-level name replaces a built-in command of that name (renamed to
-/// `minecraft:<name>`), not an earlier plugin's.
+/// dispatcher's. The host decided the names ([`CommandTree::root`]): a plugin's top-level name
+/// replaces a built-in command of that name, never one of a plugin that runs inside another one.
+/// The built-in one stays as `minecraft:<name>`; where that is a different command (Bukkit's
+/// `version` beside Vanilla's) as `bukkit:<name>`.
 pub fn register<C: Copy>(
     dispatcher: &mut Dispatcher<C>,
     trees: &[CommandTree],
-    key: impl Fn(u32) -> C,
+    key: impl Fn(u64) -> C,
 ) {
     for tree in trees {
-        let name = &tree.root.name;
+        let name = tree.root.name.as_str();
         if dispatcher.child(Dispatcher::<C>::ROOT, name).is_some() {
             // Like Paper's command map: a plugin's command takes the label of a Vanilla one,
-            // which stays reachable as `minecraft:<label>`; an earlier plugin's command is kept.
-            let namespaced = format!("{}:{name}", soulshale_data::registry::MINECRAFT);
-            if !tree.first_of_name || !dispatcher.rename_command(name, &namespaced) {
+            // which stays reachable as `minecraft:<label>`.
+            if tree.hosted || !dispatcher.free_name(name, &NAMESPACES) {
                 log::debug!(
                     "[{}] The command /{name} already exists; the plugin's one is skipped",
                     tree.plugin
@@ -36,7 +42,12 @@ pub fn register<C: Copy>(
             );
             continue;
         }
-        dispatcher.register(build(&tree.root, &key));
+        let programs = if tree.programs {
+            Programs::Granted(leak(&format!("soulshale.program.{name}")))
+        } else {
+            Programs::Closed
+        };
+        dispatcher.register(build(&tree.root, &key).programs(programs));
     }
 }
 
@@ -79,7 +90,7 @@ fn leak(s: &str) -> &'static str {
     Box::leak(s.to_owned().into_boxed_str())
 }
 
-fn build<C: Copy>(node: &CommandNode, key: &impl Fn(u32) -> C) -> Builder<C> {
+fn build<C: Copy>(node: &CommandNode, key: &impl Fn(u64) -> C) -> Builder<C> {
     let mut b = match node.argument {
         None => literal(&node.name),
         Some(kind) => argument(&node.name, argument_type(node, kind)),
@@ -200,7 +211,7 @@ mod tests {
         }
     }
 
-    fn tree(name: &str, number: u32, first_of_name: bool) -> CommandTree {
+    fn tree(name: &str, number: u64) -> CommandTree {
         let node = |name: &str, argument, executes| CommandNode {
             name: name.into(),
             argument,
@@ -218,15 +229,16 @@ mod tests {
             .push(node("word", Some(arg::WORD), Some(number << 16 | 1)));
         CommandTree {
             plugin: "test".into(),
-            first_of_name,
+            hosted: false,
             root,
+            programs: false,
         }
     }
 
     #[test]
     fn late_trees_keep_the_nodes_of_the_old_tree() {
-        let mut dispatcher = Dispatcher::<u32>::new();
-        register(&mut dispatcher, &[tree("early", 0, true)], |n| n);
+        let mut dispatcher = Dispatcher::<u64>::new();
+        register(&mut dispatcher, &[tree("early", 0)], |n| n);
         let early = dispatcher.find(&["early"]);
         assert!(early.is_some());
         // A compiled function keeps the parse of the old tree (node ids into it).
@@ -234,7 +246,7 @@ mod tests {
         let mut next = dispatcher.clone();
         register(
             &mut next,
-            &[tree("/set", 1, true), tree("worldedit:/set", 2, true)],
+            &[tree("/set", 1), tree("worldedit:/set", 2)],
             |n| n,
         );
         assert_eq!(
@@ -260,25 +272,13 @@ mod tests {
     }
 
     #[test]
-    fn a_later_tree_of_a_taken_name_is_skipped() {
-        let mut dispatcher = Dispatcher::<u32>::new();
-        register(&mut dispatcher, &[tree("dup", 0, true)], |n| n);
-        let mut next = dispatcher.clone();
-        register(&mut next, &[tree("dup", 1, false)], |n| n);
-        assert_eq!(
-            next.parse_command("dup x", &Op).map(|p| p.command).ok(),
-            Some(1)
-        );
-    }
-
-    #[test]
     fn a_plugin_command_takes_the_label_of_a_vanilla_one() {
-        let mut dispatcher = Dispatcher::<u32>::new();
+        let mut dispatcher = Dispatcher::<u64>::new();
         dispatcher.register(
             literal("tp")
                 .then(argument("word", ArgumentType::String(StringKind::SingleWord)).executes(99)),
         );
-        register(&mut dispatcher, &[tree("tp", 0, true)], |n| n);
+        register(&mut dispatcher, &[tree("tp", 0)], |n| n);
         assert_eq!(
             dispatcher
                 .parse_command("tp x", &Op)
@@ -293,5 +293,103 @@ mod tests {
                 .ok(),
             Some(99)
         );
+    }
+
+    #[test]
+    fn a_plugin_takes_the_names_of_the_servers_commands() {
+        use soulshale_command_exec::syntax::CommandId;
+
+        for bukkit in [true, false] {
+            let mut config = soulshale_config::Config::from_parts(
+                soulshale_config::ServerProperties::default(),
+                soulshale_config::toml::Table::new(),
+                &soulshale_config::EnvOverrides::default(),
+            )
+            .expect("the default configuration");
+            config.server.commands.bukkit_commands = bukkit;
+            let limits = soulshale_command::limits::Limits::default;
+            let server = soulshale_command_exec::build_dispatcher(limits(), &config, &[]);
+            let mut dispatcher = server.clone();
+            let trees = [
+                tree("tp", 0),
+                tree("teleport", 1),
+                tree("time", 2),
+                tree("version", 3),
+                tree("stop", 4),
+                tree("op", 5),
+            ];
+            register(&mut dispatcher, &trees, CommandId::Plugin);
+            let run = |line: &str| dispatcher.parse_command(line, &Op).map(|p| p.command).ok();
+            let plugin = |number: u64| Some(CommandId::Plugin(number << 16 | 1));
+            for (number, name) in (0..).zip(["tp", "teleport", "time", "version", "stop", "op"]) {
+                assert_eq!(run(&format!("{name} x")), plugin(number), "{name}");
+            }
+            for line in ["tp 1 2 3", "teleport 1 2 3", "time set day", "stop", "op x"] {
+                let vanilla = server.parse_command(line, &Op).expect("parses");
+                let moved = run(&format!("minecraft:{line}"));
+                assert_eq!(moved, Some(vanilla.command), "{line}");
+                // A data pack means the server's command, also behind `execute`.
+                for line in [line.to_owned(), format!("execute as @s run {line}")] {
+                    let parsed = dispatcher.parse_function_line(&line, &Op);
+                    let parsed = parsed.expect("parses in a function");
+                    assert_eq!(parsed.command, vanilla.command, "{line}");
+                    let before = server.parse_function_line(&line, &Op).expect("parses");
+                    assert_eq!(parsed.args, before.args);
+                    assert_eq!(parsed.stages, before.stages);
+                }
+            }
+            assert_eq!(
+                run("bukkit:version"),
+                bukkit.then_some(CommandId::BukkitVersion)
+            );
+            assert!(run("minecraft:version").is_some());
+
+            // The client gets the arguments of the commands that moved.
+            let names = dispatcher.command_names();
+            assert_eq!(names.iter().filter(|n| *n == "minecraft:tp").count(), 1);
+            let sent = dispatcher.to_tree(&Op);
+            for name in ["minecraft:tp", "minecraft:teleport", "minecraft:time"] {
+                let node = sent.nodes.iter().find(|n| {
+                    matches!(&n.kind, soulshale_protocol::commands::NodeKind::Literal(l) if l == name)
+                });
+                let node = node.expect("the client has the command");
+                assert!(
+                    node.redirect.is_some() || !node.children.is_empty(),
+                    "{name}"
+                );
+            }
+
+            // An entry of `commands.blocked` is meant for both.
+            soulshale_command_exec::block(&mut dispatcher, &["time".to_owned(), "stop".to_owned()]);
+            for line in [
+                "time x",
+                "minecraft:time set day",
+                "stop x",
+                "minecraft:stop",
+            ] {
+                assert!(dispatcher.parse_command(line, &Op).is_err(), "{line} runs");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hosted_plugin_takes_no_name_of_a_built_in_command() {
+        let mut dispatcher = Dispatcher::<u64>::new();
+        dispatcher.register(
+            literal("tp")
+                .then(argument("word", ArgumentType::String(StringKind::SingleWord)).executes(99)),
+        );
+        let hosted = |name, number| CommandTree {
+            hosted: true,
+            ..tree(name, number)
+        };
+        let trees = [hosted("tp", 0), hosted("shop:tp", 1)];
+        register(&mut dispatcher, &trees, |n| n);
+        let command = |line: &str| {
+            let parsed = dispatcher.parse_command(line, &Op);
+            parsed.map(|parsed| parsed.command).ok()
+        };
+        assert_eq!(command("tp x"), Some(99));
+        assert_eq!(command("shop:tp x"), Some(1 << 16 | 1));
     }
 }

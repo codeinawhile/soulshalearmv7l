@@ -1,0 +1,1473 @@
+{
+ "description": "Births (Animal.spawnChildFromBreeding, getBreedOffspring): every kind's child takes its variant, colour, genes, strength and attributes from the randoms of the parent, the partner, the child and the level in the order of the code; turtles and frogs carry an egg, sniffers lay one; one experience orb each. The goats are finalized (no long jump in time) and the sniffer egg is removed before it rests: its rest ticks follow the entity id, which comes after the orb's here.",
+ "tier": "fast",
+ "time": 6000,
+ "rules": {
+  "spawn_monsters": "false",
+  "mob_griefing": "false"
+ },
+ "region": [
+  [
+   0,
+   -61,
+   0
+  ],
+  [
+   48,
+   -53,
+   32
+  ]
+ ],
+ "ticks": 130,
+ "setup": [
+  {
+   "op": "fill",
+   "from": [
+    0,
+    -60,
+    0
+   ],
+   "to": [
+    7,
+    -58,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    1
+   ],
+   "to": [
+    6,
+    -58,
+    6
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    8,
+    -60,
+    0
+   ],
+   "to": [
+    15,
+    -58,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    9,
+    -60,
+    1
+   ],
+   "to": [
+    14,
+    -58,
+    6
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    16,
+    -60,
+    0
+   ],
+   "to": [
+    23,
+    -58,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    1
+   ],
+   "to": [
+    22,
+    -58,
+    6
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    24,
+    -60,
+    0
+   ],
+   "to": [
+    31,
+    -58,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    25,
+    -60,
+    1
+   ],
+   "to": [
+    30,
+    -58,
+    6
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    32,
+    -60,
+    0
+   ],
+   "to": [
+    39,
+    -58,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    1
+   ],
+   "to": [
+    38,
+    -58,
+    6
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    40,
+    -60,
+    0
+   ],
+   "to": [
+    47,
+    -58,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    41,
+    -60,
+    1
+   ],
+   "to": [
+    46,
+    -58,
+    6
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    0,
+    -60,
+    8
+   ],
+   "to": [
+    7,
+    -58,
+    15
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    9
+   ],
+   "to": [
+    6,
+    -58,
+    14
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    8,
+    -60,
+    8
+   ],
+   "to": [
+    15,
+    -58,
+    15
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    9,
+    -60,
+    9
+   ],
+   "to": [
+    14,
+    -58,
+    14
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    16,
+    -60,
+    8
+   ],
+   "to": [
+    23,
+    -58,
+    15
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    9
+   ],
+   "to": [
+    22,
+    -58,
+    14
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    24,
+    -60,
+    8
+   ],
+   "to": [
+    31,
+    -58,
+    15
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    25,
+    -60,
+    9
+   ],
+   "to": [
+    30,
+    -58,
+    14
+   ],
+   "block": "minecraft:water"
+  },
+  {
+   "op": "fill",
+   "from": [
+    32,
+    -60,
+    8
+   ],
+   "to": [
+    39,
+    -58,
+    15
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    9
+   ],
+   "to": [
+    38,
+    -58,
+    14
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    40,
+    -60,
+    8
+   ],
+   "to": [
+    47,
+    -58,
+    15
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    41,
+    -60,
+    9
+   ],
+   "to": [
+    46,
+    -58,
+    14
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    0,
+    -60,
+    16
+   ],
+   "to": [
+    7,
+    -58,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    17
+   ],
+   "to": [
+    6,
+    -58,
+    22
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    8,
+    -60,
+    16
+   ],
+   "to": [
+    15,
+    -58,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    9,
+    -60,
+    17
+   ],
+   "to": [
+    14,
+    -58,
+    22
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    16,
+    -60,
+    16
+   ],
+   "to": [
+    23,
+    -58,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    17
+   ],
+   "to": [
+    22,
+    -58,
+    22
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    24,
+    -60,
+    16
+   ],
+   "to": [
+    31,
+    -58,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    25,
+    -60,
+    17
+   ],
+   "to": [
+    30,
+    -58,
+    22
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    32,
+    -60,
+    16
+   ],
+   "to": [
+    39,
+    -58,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    17
+   ],
+   "to": [
+    38,
+    -58,
+    22
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    40,
+    -60,
+    16
+   ],
+   "to": [
+    47,
+    -58,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    41,
+    -60,
+    17
+   ],
+   "to": [
+    46,
+    -58,
+    22
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    0,
+    -60,
+    24
+   ],
+   "to": [
+    7,
+    -58,
+    31
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    25
+   ],
+   "to": [
+    6,
+    -58,
+    30
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    8,
+    -60,
+    24
+   ],
+   "to": [
+    15,
+    -58,
+    31
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    9,
+    -60,
+    25
+   ],
+   "to": [
+    14,
+    -58,
+    30
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    16,
+    -60,
+    24
+   ],
+   "to": [
+    23,
+    -58,
+    31
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    25
+   ],
+   "to": [
+    22,
+    -58,
+    30
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    24,
+    -60,
+    24
+   ],
+   "to": [
+    31,
+    -58,
+    31
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    25,
+    -60,
+    25
+   ],
+   "to": [
+    30,
+    -58,
+    30
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    32,
+    -60,
+    24
+   ],
+   "to": [
+    39,
+    -58,
+    31
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    25
+   ],
+   "to": [
+    38,
+    -58,
+    30
+   ],
+   "block": "minecraft:air"
+  },
+  {
+   "op": "fill",
+   "from": [
+    40,
+    -60,
+    24
+   ],
+   "to": [
+    47,
+    -58,
+    31
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    41,
+    -60,
+    25
+   ],
+   "to": [
+    46,
+    -58,
+    30
+   ],
+   "block": "minecraft:air"
+  }
+ ],
+ "entities": [
+  {
+   "name": "cow0a",
+   "type": "minecraft:cow",
+   "pos": [
+    2.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 100,
+   "finalize": false
+  },
+  {
+   "name": "cow0b",
+   "type": "minecraft:cow",
+   "pos": [
+    4.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 101,
+   "finalize": false
+  },
+  {
+   "name": "mooshroom1a",
+   "type": "minecraft:mooshroom",
+   "pos": [
+    10.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 102,
+   "finalize": false
+  },
+  {
+   "name": "mooshroom1b",
+   "type": "minecraft:mooshroom",
+   "pos": [
+    12.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 103,
+   "finalize": false
+  },
+  {
+   "name": "pig2a",
+   "type": "minecraft:pig",
+   "pos": [
+    18.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 104,
+   "finalize": false
+  },
+  {
+   "name": "pig2b",
+   "type": "minecraft:pig",
+   "pos": [
+    20.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 105,
+   "finalize": false
+  },
+  {
+   "name": "chicken3a",
+   "type": "minecraft:chicken",
+   "pos": [
+    26.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 106,
+   "finalize": false
+  },
+  {
+   "name": "chicken3b",
+   "type": "minecraft:chicken",
+   "pos": [
+    28.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 107,
+   "finalize": false
+  },
+  {
+   "name": "sheep4a",
+   "type": "minecraft:sheep",
+   "pos": [
+    34.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 108,
+   "finalize": false
+  },
+  {
+   "name": "sheep4b",
+   "type": "minecraft:sheep",
+   "pos": [
+    36.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 109,
+   "finalize": false
+  },
+  {
+   "name": "sheep5a",
+   "type": "minecraft:sheep",
+   "pos": [
+    42.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 110,
+   "finalize": false
+  },
+  {
+   "name": "sheep5b",
+   "type": "minecraft:sheep",
+   "pos": [
+    44.5,
+    -60.0,
+    3.5
+   ],
+   "seed": 111,
+   "finalize": false
+  },
+  {
+   "name": "rabbit6a",
+   "type": "minecraft:rabbit",
+   "pos": [
+    2.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 112,
+   "finalize": false
+  },
+  {
+   "name": "rabbit6b",
+   "type": "minecraft:rabbit",
+   "pos": [
+    4.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 113,
+   "finalize": false
+  },
+  {
+   "name": "fox7a",
+   "type": "minecraft:fox",
+   "pos": [
+    10.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 114,
+   "finalize": false
+  },
+  {
+   "name": "fox7b",
+   "type": "minecraft:fox",
+   "pos": [
+    12.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 115,
+   "finalize": false
+  },
+  {
+   "name": "goat8a",
+   "type": "minecraft:goat",
+   "pos": [
+    18.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 116,
+   "finalize": true
+  },
+  {
+   "name": "goat8b",
+   "type": "minecraft:goat",
+   "pos": [
+    20.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 117,
+   "finalize": true
+  },
+  {
+   "name": "axolotl9a",
+   "type": "minecraft:axolotl",
+   "pos": [
+    26.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 118,
+   "finalize": false
+  },
+  {
+   "name": "axolotl9b",
+   "type": "minecraft:axolotl",
+   "pos": [
+    28.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 119,
+   "finalize": false
+  },
+  {
+   "name": "llama10a",
+   "type": "minecraft:llama",
+   "pos": [
+    34.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 120,
+   "finalize": false
+  },
+  {
+   "name": "llama10b",
+   "type": "minecraft:llama",
+   "pos": [
+    36.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 121,
+   "finalize": false
+  },
+  {
+   "name": "horse11a",
+   "type": "minecraft:horse",
+   "pos": [
+    42.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 122,
+   "finalize": false
+  },
+  {
+   "name": "horse11b",
+   "type": "minecraft:horse",
+   "pos": [
+    44.5,
+    -60.0,
+    11.5
+   ],
+   "seed": 123,
+   "finalize": false
+  },
+  {
+   "name": "wolf12a",
+   "type": "minecraft:wolf",
+   "pos": [
+    2.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 124,
+   "finalize": false
+  },
+  {
+   "name": "wolf12b",
+   "type": "minecraft:wolf",
+   "pos": [
+    4.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 125,
+   "finalize": false
+  },
+  {
+   "name": "cat13a",
+   "type": "minecraft:cat",
+   "pos": [
+    10.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 126,
+   "finalize": false
+  },
+  {
+   "name": "cat13b",
+   "type": "minecraft:cat",
+   "pos": [
+    12.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 127,
+   "finalize": false
+  },
+  {
+   "name": "turtle14a",
+   "type": "minecraft:turtle",
+   "pos": [
+    18.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 128,
+   "finalize": false
+  },
+  {
+   "name": "turtle14b",
+   "type": "minecraft:turtle",
+   "pos": [
+    20.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 129,
+   "finalize": false
+  },
+  {
+   "name": "frog15a",
+   "type": "minecraft:frog",
+   "pos": [
+    26.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 130,
+   "finalize": false
+  },
+  {
+   "name": "frog15b",
+   "type": "minecraft:frog",
+   "pos": [
+    28.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 131,
+   "finalize": false
+  },
+  {
+   "name": "sniffer16a",
+   "type": "minecraft:sniffer",
+   "pos": [
+    34.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 132,
+   "finalize": false
+  },
+  {
+   "name": "sniffer16b",
+   "type": "minecraft:sniffer",
+   "pos": [
+    36.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 133,
+   "finalize": false
+  },
+  {
+   "name": "bee17a",
+   "type": "minecraft:bee",
+   "pos": [
+    42.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 134,
+   "finalize": false
+  },
+  {
+   "name": "bee17b",
+   "type": "minecraft:bee",
+   "pos": [
+    44.5,
+    -60.0,
+    19.5
+   ],
+   "seed": 135,
+   "finalize": false
+  },
+  {
+   "name": "hoglin18a",
+   "type": "minecraft:hoglin",
+   "pos": [
+    2.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 136,
+   "finalize": false
+  },
+  {
+   "name": "hoglin18b",
+   "type": "minecraft:hoglin",
+   "pos": [
+    4.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 137,
+   "finalize": false
+  },
+  {
+   "name": "camel19a",
+   "type": "minecraft:camel",
+   "pos": [
+    10.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 138,
+   "finalize": false
+  },
+  {
+   "name": "camel19b",
+   "type": "minecraft:camel",
+   "pos": [
+    12.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 139,
+   "finalize": false
+  },
+  {
+   "name": "donkey20a",
+   "type": "minecraft:donkey",
+   "pos": [
+    18.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 140,
+   "finalize": false
+  },
+  {
+   "name": "donkey20b",
+   "type": "minecraft:donkey",
+   "pos": [
+    20.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 141,
+   "finalize": false
+  },
+  {
+   "name": "armadillo21a",
+   "type": "minecraft:armadillo",
+   "pos": [
+    26.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 142,
+   "finalize": false
+  },
+  {
+   "name": "armadillo21b",
+   "type": "minecraft:armadillo",
+   "pos": [
+    28.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 143,
+   "finalize": false
+  },
+  {
+   "name": "ocelot22a",
+   "type": "minecraft:ocelot",
+   "pos": [
+    34.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 144,
+   "finalize": false
+  },
+  {
+   "name": "ocelot22b",
+   "type": "minecraft:ocelot",
+   "pos": [
+    36.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 145,
+   "finalize": false
+  },
+  {
+   "name": "strider23a",
+   "type": "minecraft:strider",
+   "pos": [
+    42.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 146,
+   "finalize": false
+  },
+  {
+   "name": "strider23b",
+   "type": "minecraft:strider",
+   "pos": [
+    44.5,
+    -60.0,
+    27.5
+   ],
+   "seed": 147,
+   "finalize": false
+  }
+ ],
+ "actions": [
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:cow,x=2.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:cow,x=4.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:mooshroom,x=10.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {Type:\"red\",InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:mooshroom,x=12.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {Type:\"brown\",InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:pig,x=18.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:pig,x=20.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:chicken,x=26.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:chicken,x=28.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:sheep,x=34.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {Color:1b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:sheep,x=36.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {Color:3b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:sheep,x=42.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {Color:0b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:sheep,x=44.5,y=-60,z=3.5,distance=..0.9,limit=1,sort=nearest] {Color:14b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:rabbit,x=2.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {RabbitType:0,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:rabbit,x=4.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {RabbitType:4,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:fox,x=10.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Type:\"red\",InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:fox,x=12.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Type:\"snow\",InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:goat,x=18.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {IsScreamingGoat:1b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:goat,x=20.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:axolotl,x=26.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Variant:0,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:axolotl,x=28.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Variant:2,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:llama,x=34.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Tame:1b,Strength:4,Variant:1,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:llama,x=36.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Tame:1b,Strength:2,Variant:3,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:horse,x=42.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Tame:1b,Variant:1,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:horse,x=44.5,y=-60,z=11.5,distance=..0.9,limit=1,sort=nearest] {Tame:1b,Variant:770,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:wolf,x=2.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {CollarColor:1b,Owner:[I;1,2,3,4],InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:wolf,x=4.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {CollarColor:3b,Owner:[I;1,2,3,4],InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:cat,x=10.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {CollarColor:5b,variant:\"minecraft:red\",Owner:[I;1,2,3,4],InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:cat,x=12.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {CollarColor:6b,variant:\"minecraft:black\",Owner:[I;1,2,3,4],InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:turtle,x=18.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:turtle,x=20.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:frog,x=26.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:frog,x=28.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:sniffer,x=34.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:sniffer,x=36.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:bee,x=42.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:bee,x=44.5,y=-60,z=19.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:hoglin,x=2.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {IsImmuneToZombification:1b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:hoglin,x=4.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {IsImmuneToZombification:1b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:camel,x=10.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:camel,x=12.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:donkey,x=18.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {Tame:1b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:donkey,x=20.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {Tame:1b,InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:armadillo,x=26.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:armadillo,x=28.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:ocelot,x=34.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:ocelot,x=36.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:strider,x=42.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "data merge entity @e[type=minecraft:strider,x=44.5,y=-60,z=27.5,distance=..0.9,limit=1,sort=nearest] {InLove:600,PersistenceRequired:1b}"
+  },
+  {
+   "tick": 85,
+   "op": "command",
+   "command": "kill @e[type=minecraft:item]"
+  }
+ ]
+}

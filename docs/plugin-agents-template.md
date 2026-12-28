@@ -11,10 +11,10 @@ with examples.
 
 ## This plugin
 
-- Kind: native (Rust | C) | WebAssembly (Rust | C | Go | C# | Java)
+- Kind: Rust, native and WebAssembly | native (Rust | C) | WebAssembly (C | Go | C# | Java)
 - Oldest Soulshale release supported: `<tag>` (the SDK is pinned to it in `Cargo.toml`)
-- Build: `cargo build --release` | `cargo build --release --target wasm32-wasip2` and
-  `soulshale-wasm pack <file>.wasm --manifest wasm-plugin.toml`
+- Build: `soulshale-wasm build` (`dist/<id>.soul` and `dist/<id>.wasm`) | `cargo build --release` |
+  the SDK's build script and `soulshale-wasm pack <file>.wasm --manifest wasm-plugin.toml`
 - Test: `cargo test` for the logic; on a local server with
   [soulshale-bots](https://github.com/hthoene/soulshale-bots)
 
@@ -24,7 +24,7 @@ with examples.
   assume a Paper API exists.
 - **No main thread.** Callbacks run on the owner of their subject with a context valid only
   during the call. Never block in a callback; files, databases and HTTP go to
-  `scheduler::run_async`, and back to the game with `scheduler::run_on`.
+  `scheduler::run_concurrent`, and back to the game with `scheduler::run_on`.
 - **Release your own locks before calling into the server.** A call may wait for another
   world's thread.
 - **No panics on input.** Return `Result`; no `unwrap` or `expect` on anything from players,
@@ -39,6 +39,20 @@ with examples.
   own keys per player. Item names and lore stay untranslated (as on Paper): render those with
   `translations::pattern`.
 - **Least rights.** Permission nodes with safe defaults; WASM `permissions` only what is used.
+- **Functions for other plugins** (`load.offer`): every function is `.open(..)` or `.restricted(..)`.
+  Open only for what gives the caller no power (ask for a price); restricted for everything else (give
+  money), and when in doubt. After `Unclear` never call again. See
+  [Functions other plugins call](https://github.com/hthoene/soulshale/blob/dev/docs/plugins-calls.md).
+- **Commands for programs.** Set `.programs()` on commands that make sense without a player, take the
+  player or place as an argument and answer with text, not only a menu. Check the program's own rights
+  there, it is not the console (native plugins). See
+  [Commands for programs](https://github.com/hthoene/soulshale/blob/dev/docs/plugins-agents.md#commands-for-programs).
+- **Tools for AI agents.** Offer what an owner may want to use or change with `load.offer_tools()` (Rust
+  SDK 2.2.0), or as an API `<plugin id>:tools` with an open function `describe`: few clear tools, reading
+  open, changes restricted, players' text marked `foreign`, and `heeds` for each limit of a call the
+  tool looks at. Never secrets, free console lines, SQL or file paths. The plugin also works when nobody
+  reads them. See
+  [Tools for AI agents](https://github.com/hthoene/soulshale/blob/dev/docs/plugins-agents.md#tools-for-ai-agents).
 - **Clean and extensible.** One job per module, config in a typed struct with defaults and a
   `config-version`, pure logic without SDK calls (unit-tested), extension points as plugin events
   and services (standard contracts first).

@@ -3,8 +3,8 @@
 //! item stacks from command arguments (`ItemInput`).
 //!
 //! Players in other worlds than the command's are changed on their world between ticks where
-//! the outcome does not depend on their state (`give`); commands that count what they change
-//! (`clear`, `item`, `enchant`) see the entities of the command's world only.
+//! the outcome does not depend on their state (`give`, `item`); commands that count what they
+//! change (`clear`, `enchant`) see the entities of the command's world and those at hand.
 
 use soulshale_base::random::RandomSource as _;
 use soulshale_command::error::CommandError;
@@ -13,7 +13,6 @@ use soulshale_data::names;
 use soulshale_command::{Arg as ErrArg, Args, GameValue, ItemArg};
 use soulshale_data::entity::ids as entity_ids;
 use soulshale_data::registry::{DATA_COMPONENT_TYPE, ITEM, qualify};
-use soulshale_game::entities::Entities;
 use soulshale_game::item::{self, ItemStack};
 use soulshale_game::level::Level;
 use soulshale_nbt::{Compound, Tag};
@@ -28,6 +27,7 @@ use super::Env;
 use super::select;
 use super::source::CommandSource;
 use super::tracker::Tracker;
+use crate::WorldId;
 use select::Target;
 
 mod filter;
@@ -88,23 +88,66 @@ pub fn on_player(
     target: &Target,
     f: impl FnOnce(&mut Level, EntityId) + Send + 'static,
 ) -> bool {
-    if let Some((mut level, id)) = env.target_level(target) {
-        f(&mut level, id);
-        return true;
-    }
-    let uuid = target.uuid;
-    env.frame.run_in_world(target.world, move |world| {
-        let level = world.level_mut();
-        if let Some(id) = select::find_uuid(&level.entities, uuid) {
+    let mut f = Some(f);
+    let now = env.in_target(target, |level, id| {
+        if let Some(f) = f.take() {
             f(level, id);
         }
     });
+    let (None, Some(f)) = (now, f) else {
+        return true;
+    };
+    change_player(env.frame, target.world, target.uuid, Box::new(f));
     false
 }
 
+type PlayerChange = Box<dyn FnOnce(&mut Level, EntityId) + Send>;
+
+/// Runs `f` on the player `uuid` in `world`, or where it went when it changed worlds first.
+fn change_player(frame: &dyn crate::CommandFrame, world: WorldId, uuid: u128, f: PlayerChange) {
+    frame.change_in_world(world, uuid, move |w| {
+        let (level, frame) = w.level_and_frame();
+        if let Some(id) = select::find_uuid(&level.entities, uuid) {
+            f(level, id);
+            if let Some(player) = level.entities.player(id) {
+                let presence = &player.connection.presence;
+                presence.set_level(player.survival.xp.level);
+            }
+        } else if let Some(now) = moved_on(&frame.parts(), world, uuid) {
+            change_player(frame, now, uuid, f);
+        }
+    });
+}
+
+/// The world a player that is not in `world` any more went to.
+pub fn moved_on(global: &crate::Parts<'_>, world: WorldId, uuid: u128) -> Option<WorldId> {
+    let now = global
+        .roster
+        .players
+        .world_of(crate::player_list::Uuid(uuid));
+    now.filter(|&now| now != world)
+}
+
 /// `containerMenu.broadcastChanges` of a player.
-pub fn sync_inventory(entities: &mut Entities, id: EntityId) {
-    soulshale_game::player::sync_inventory(entities, id);
+pub fn sync_inventory(level: &mut Level, id: EntityId) {
+    level.with_lent_entities(|level, entities| {
+        soulshale_game::player::sync_inventory(Some(level), entities, id);
+    });
+}
+
+/// `broadcastChanges` fires `inventory_changed` at once: the awards of the players of `targets`
+/// come before the command's feedback.
+fn settle_awards(env: &mut Env<'_>, targets: &[Target]) {
+    let mut worlds: Vec<_> = targets.iter().map(|t| t.world).collect();
+    worlds.sort_unstable();
+    worlds.dedup();
+    for world in worlds {
+        env.at(world, |env| {
+            let global = env.global;
+            let dimension = super::entities_cmd::dimension_of(global, env.world);
+            env.frame.settle_advancements(env, dimension);
+        });
+    }
 }
 
 // --- Item stacks ------------------------------------------------------------------------------
@@ -358,6 +401,9 @@ impl ItemInput {
                 nbt.insert(format!("!{component}"), Compound::new());
             }
         }
+        if soulshale_plugin_host::api::runs_sandboxed() {
+            soulshale_game::command_marks::mark_item(&mut stack);
+        }
         Ok(ItemInput {
             stack,
             components: (!nbt.is_empty()).then_some(nbt),
@@ -401,9 +447,14 @@ pub fn drop_for(level: &mut Level, id: EntityId, stack: ItemStack) {
     let Some(uuid) = level.entities.store.get(id).map(|e| e.uuid()) else {
         return;
     };
-    if let Some(item) = spawn_drop(level, id, stack)
+    let drop = soulshale_game::inventory::Drop {
+        stack,
+        thrown: false,
+    };
+    if let Some(item) = soulshale_game::player::drop_in_level(level, id, drop)
         && let Some(data) = level.entities.item_mut(item)
     {
+        data.pickup_delay = 0;
         data.target = Some(uuid);
     }
 }
@@ -434,7 +485,7 @@ pub fn give_to(level: &mut Level, id: EntityId, prototype: &ItemStack, count: i3
             return;
         };
         let infinite = player.game_mode == soulshale_config::GameMode::Creative;
-        let added = player.inventory.add(None, &mut stack, infinite);
+        let added = player.inventory.give(&mut stack, infinite);
         if !(added && stack.is_empty()) {
             drop_for(level, id, stack);
             continue;
@@ -463,7 +514,7 @@ pub fn give_to(level: &mut Level, id: EntityId, prototype: &ItemStack, count: i3
             level.play_sound(None, pos.x, pos.y, pos.z, sound, 7, 0.2, pitch);
         }
     }
-    sync_inventory(&mut level.entities, id);
+    sync_inventory(level, id);
 }
 
 /// `/give <targets> <item> [<count>]`.
@@ -487,12 +538,9 @@ pub fn give(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i3
         on_player(env, player, move |level, id| {
             give_to(level, id, &stack, count, max);
         });
-        tracker.track(&player.display(env.global), 1);
+        tracker.track_with(|| player.display(env.global), 1);
     }
-    // `broadcastChanges` fires `inventory_changed` at once: its awards come before the feedback.
-    let global = env.global;
-    env.frame
-        .settle_advancements(env, super::entities_cmd::dimension_of(global, env.world));
+    settle_awards(env, &players);
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(player) => Component::translatable_args(
             "commands.give.success.single",

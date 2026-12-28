@@ -14,6 +14,7 @@ use soulshale_nbt::Compound;
 use soulshale_world::entity::{Dimensions, EntityId};
 
 use super::{Goal, State, goal, sound, state, state_mut};
+use crate::effect::attribute::Attribute;
 use crate::entity_data::DataWriter;
 use crate::item::{EquipmentSlot, ItemStack};
 use crate::mob::common::CommonGoal;
@@ -61,6 +62,7 @@ impl Default for CubeState {
             pickup_timer: 0,
             fuse: -1,
             max_fuse: -1,
+            lighter: [0; 16],
             push_sound_cooldown: 0,
             invulnerable: false,
             last_body: ItemStack::EMPTY,
@@ -109,22 +111,36 @@ pub fn set_size(m: &mut MobData, size: i32, update_health: bool) {
     let cube = cs_mut(m);
     cube.size = size;
     cube.size_initialized = true;
-    let sulfur = m.kind == Kind::SulfurCube;
-    m.attrs.max_health = if sulfur {
+    let (kind, sulfur) = (m.kind, m.kind == Kind::SulfurCube);
+    // With modifiers active (an effect, equipment) the unmodified values wait in `base_attrs`.
+    let modified = m.base_attrs.is_some();
+    let attrs = m.base_attrs.as_deref_mut().unwrap_or(&mut m.attrs);
+    attrs.max_health = if sulfur {
         f64::from(4 * size)
     } else {
         f64::from(size * size)
     };
-    {
-        m.attrs.movement_speed = f64::from(0.2_f32 + 0.1_f32 * size as f32);
-    }
-    match m.kind {
-        Kind::Slime => m.attrs.attack_damage = f64::from(size),
+    attrs.movement_speed = f64::from(0.2_f32 + 0.1_f32 * size as f32);
+    match kind {
+        Kind::Slime => attrs.attack_damage = f64::from(size),
         Kind::MagmaCube => {
-            m.attrs.attack_damage = f64::from(size);
-            m.attrs.armor = f64::from(size * 3);
+            attrs.attack_damage = f64::from(size);
+            attrs.armor = f64::from(size * 3);
         }
         _ => {}
+    }
+    if modified {
+        let health = m.health;
+        crate::effect::living::apply_mob_modifiers(
+            m,
+            &[
+                Attribute::MAX_HEALTH,
+                Attribute::MOVEMENT_SPEED,
+                Attribute::ATTACK_DAMAGE,
+                Attribute::ARMOR,
+            ],
+        );
+        m.health = health;
     }
     if update_health {
         m.health = m.max_health();
@@ -400,11 +416,7 @@ pub(crate) fn pushed_by_golem(t: &mut Tick<'_, '_>, cube: EntityId) {
 
 /// `dealDamage`: within melee range and in sight.
 fn deal_damage(t: &mut Tick<'_, '_>, target: EntityId) {
-    let Some(o) = t.other(target) else {
-        return;
-    };
-    let reach = f64::from(2.04_f32).sqrt() - f64::from(0.6_f32);
-    if !t.aabb().inflate(reach, 0.0, reach).intersects(&o.aabb) {
+    if !crate::mob::goals::within_melee_range(t, target) {
         return;
     }
     if !crate::mob::living::direct_sight(t, target) {
@@ -449,6 +461,7 @@ fn split(t: &mut Tick<'_, '_>) {
     // Bukkit's `SlimeSplitEvent`: cancelled, no cubes.
     let count = if count > 0 {
         match crate::gameplay_actions::fire(
+            t.level,
             t.ents,
             crate::gameplay_actions::action::SLIME_SPLIT,
             t.id,
@@ -463,6 +476,7 @@ fn split(t: &mut Tick<'_, '_>) {
     };
     if count > 0
         && !t.ents.transforming(
+            Some(t.level),
             t.id,
             kind.type_id(),
             0,
@@ -500,6 +514,7 @@ fn split(t: &mut Tick<'_, '_>) {
         let at = Vec3::new(pos.x + f64::from(xd), pos.y + 0.5, pos.z + f64::from(zd));
         let uuid = crate::seeds::new_uuid(&t.level.seeds);
         let id = crate::mob::spawn(
+            Some(t.level),
             t.ents,
             t.level.network_ids(),
             uuid,
@@ -863,7 +878,7 @@ fn wanders(t: &Tick<'_, '_>) -> bool {
 /// `action` (towards `other`).
 fn cube_allowed(t: &Tick<'_, '_>, action: u32, other: Option<EntityId>) -> bool {
     let ents: &crate::state::Entities = t.ents;
-    crate::gameplay_actions::allowed_split(t.level, ents, action, t.id, |a| a.other_of(ents, other))
+    crate::gameplay_actions::allowed(t.level, ents, action, t.id, |a| a.other_of(ents, other))
 }
 
 pub fn goal_can_use(t: &mut Tick<'_, '_>, g: &mut Goal) -> bool {
@@ -1014,7 +1029,7 @@ pub fn goal_tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                 // direction for this tick (the new one applies from the next).
                 let ents: &crate::state::Entities = t.ents;
                 let degrees = f64::from(*chosen);
-                if let Some(f) = crate::gameplay_actions::fire_split(
+                if let Some(f) = crate::gameplay_actions::fire(
                     t.level,
                     ents,
                     crate::gameplay_actions::action::SLIME_CHANGE_DIRECTION,

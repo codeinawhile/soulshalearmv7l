@@ -121,7 +121,8 @@ decl! {
             /// radius, `flags` 1 with fire (both changeable). Cancellable: no explosion.
             EXPLOSION_PRIME = 0,
             /// `EntityTeleportEvent`: `entity` is about to teleport from `from` to `to`
-            /// (changeable). Cancellable.
+            /// (changeable). Cancellable. Also through a portal, with what rides it asked one by
+            /// one after it: `to` is then where it comes out, and may be changed to another world.
             ENTITY_TELEPORT = 1,
             /// `CreeperPowerEvent`: the creeper `entity` is about to be charged; `cause` one of
             /// [`power_cause`], `other` the lightning. Cancellable.
@@ -144,6 +145,7 @@ decl! {
             UNLEASH_ENTITY = 7,
             /// `ExpBottleEvent`: the bottle `entity` breaks and drops `value` experience
             /// (changeable); `flags` 1 shows the effect (changeable); `other` the entity hit.
+            /// Since 1.59 `flags` 2 when it hit the block `pos` at face `cause` (`Direction` index).
             EXP_BOTTLE = 8,
             /// `FireworkExplodeEvent`: the firework `entity` is about to explode. Cancellable.
             FIREWORK_EXPLODE = 9,
@@ -161,7 +163,10 @@ decl! {
             /// position as a vector (changeable) for `cause` ([`knockback_cause`]) by `other`
             /// (nil for none); `amount` the strength. Cancellable. Since 1.20: `amount` is the
             /// strength after the knockback resistance and `from`'s position the velocity the
-            /// push starts from.
+            /// push starts from. Since 1.75 also everything an explosion pushes (`EXPLOSION`:
+            /// `other` the exploding entity, `holder` who caused it, both nil for none; living
+            /// entities also when the push is zero) and what the smash of a mace pushes around its
+            /// target (`PUSH`).
             KNOCKBACK = 13,
             /// `EntityAirChangeEvent`: the air of `entity` is about to become `value`
             /// (changeable). Cancellable.
@@ -185,7 +190,8 @@ decl! {
             /// Paper's `EntityAddToWorldEvent`: `entity` was added to the world.
             ADD_TO_WORLD = 20,
             /// Paper's `EntityRemoveFromWorldEvent` and `EntityRemoveEvent`: `entity` was
-            /// removed from the world for `cause` ([`remove_cause`]).
+            /// removed from the world for `cause` ([`remove_cause`]). Since 1.72 `flags` 1: it
+            /// moves to another world (`cause` is `UNLOAD`).
             REMOVE_FROM_WORLD = 21,
             /// `EnderDragonChangePhaseEvent`: the dragon `entity` is about to change from phase
             /// `extra` to `value` (changeable), both `dragon_phase` numbers. Cancellable.
@@ -200,7 +206,8 @@ decl! {
             /// for `cause` ([`escape_reason`]). Cancellable.
             ENDERMAN_ESCAPE = 25,
             /// Paper's `CreeperIgniteEvent`: the creeper `entity` is about to be ignited
-            /// (`flags` 1) or not. Cancellable.
+            /// (`flags` 1) or not. Cancellable. Since 1.75 `other` is the player who lights it
+            /// (nil for none).
             CREEPER_IGNITE = 26,
             /// Paper's `ThrownEggHatchEvent`: the egg `entity` hatches `value` chicks of type
             /// `key` (`flags` 1 when it hatches); `value` and `flags` changeable.
@@ -212,17 +219,22 @@ decl! {
             /// about to place the hanging entity `entity` (an item frame, a painting, a leash
             /// knot; not in the world yet) on the block `pos` at face `cause` (`Direction`
             /// index; 6 for none, a knot) with `item` from hand `value` (`players::hand`).
-            /// Cancellable: nothing is placed and the item stays.
+            /// Cancellable: nothing is placed and the item stays. Since 1.75 searches
+            /// (`entities_in` and others) leave the new entity out; its UUID finds it.
             HANGING_PLACE = 29,
             /// Since 1.10. Bukkit's `HangingBreakEvent` (`HangingBreakByEntityEvent` when
             /// `other` is set): the hanging entity `entity` is about to break for `cause`
             /// ([`hanging_cause`]), removed by `other` (nil for none). Cancellable: it stays.
+            /// Since 1.75 also a cushion, for one that lightning strikes with the bolt as `other`
+            /// and `DEFAULT`; `holder` is then the entity that hit it itself (the arrow, the
+            /// lit TNT), where `other` is the one behind it (nil for none).
             HANGING_BREAK = 30,
             /// Since 1.10. Bukkit's `EntityPlaceEvent`: the player `other` is about to place
-            /// `entity` (an armour stand, an end crystal, a boat, a minecart; not in the world
-            /// yet) against the block `pos` at face `cause` (`Direction` index) with `item`
-            /// from hand `value` (`players::hand`). Cancellable: nothing is placed and the
-            /// item stays.
+            /// `entity` (an armour stand, an end crystal, a boat, a minecart, since 1.75 a cushion;
+            /// not in the world yet) against the block `pos` at face `cause` (`Direction` index)
+            /// with `item` from hand `value` (`players::hand`). Cancellable: nothing is placed and
+            /// the item stays. Since 1.75 searches (`entities_in` and others) leave the new
+            /// entity out; its UUID finds it.
             ENTITY_PLACE = 31,
             /// Since 1.10. Bukkit's `PlayerArmorStandManipulateEvent`: the player `entity` is
             /// about to swap its `item` (hand `value`, `players::hand`) with the armour stand
@@ -240,7 +252,9 @@ decl! {
             OPEN_SIGN = 34,
             /// Since 1.10. Bukkit's `LingeringPotionSplashEvent`: the lingering potion `entity`
             /// broke and made the area effect cloud `other` (`holder`: the entity it hit).
-            /// Cancellable: the cloud goes again.
+            /// Cancellable: the cloud goes again. Since 1.59 also of a potion without effects, with
+            /// the cloud not in the world yet: `flags` 1 when it hit the block `pos` at face `cause`
+            /// (`Direction` index), 2 keeps a cloud without effects (changeable, not set at first).
             LINGERING_SPLASH = 35,
             /// Since 1.11. Paper's `PlayerAttackEntityCooldownResetEvent`: the player `entity`
             /// attacks `other` and its attack cooldown is about to start again; `amount` the
@@ -276,7 +290,8 @@ decl! {
             /// poison damage, ...). Cancellable: this tick does nothing, the effect stays.
             EFFECT_TICK = 44,
             /// Since 1.16. Paper's `EntityJumpEvent` (`ENTITY_JUMP`): the mob `entity` is about
-            /// to jump from the ground. Cancellable: it does not jump.
+            /// to jump from the ground. Cancellable: it does not jump. Since 1.55 also for a player
+            /// a plugin lets jump (`JUMPING` of `soulshale.entities` 1.27), not for its own jumps.
             ENTITY_JUMP = 45,
             /// Since 1.16. Paper's `EntityPathfindEvent` (`ENTITY_PATHFIND`): the mob `entity`
             /// is about to search a path to the block `pos` (`other`: the entity it follows,
@@ -338,6 +353,13 @@ decl! {
             /// (changeable, not negative): one fell out, or an arrow hit it. Cancellable: the
             /// count stays (a falling-out starts its countdown again).
             ARROW_BODY_COUNT = 58,
+            /// Since 1.79. The player `entity` is about to jab with `item` in its main hand, a
+            /// spear or another `piercing_weapon`. Comes once, before the targets are looked for;
+            /// each target then has its own `PLAYER_ATTACK_ENTITY`. Cancellable: no hit, no Lunge,
+            /// no sound or swing for others, no durability or exhaustion, and the server's attack
+            /// strength stays (the player's client shows its own swing, sound and cooldown).
+            /// Not for a spear's charge.
+            PIERCING_ATTACK = 59,
         }
         /// Since 1.10. Why a hanging entity breaks ([`gameplay_action::HANGING_BREAK`]),
         /// Bukkit's `HangingBreakEvent.RemoveCause`.

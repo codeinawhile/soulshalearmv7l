@@ -151,7 +151,7 @@ pub(crate) fn run_entity_effect_at(
         EntityEffect::Ignite(seconds) => {
             // `igniteForSeconds`: `Mth.floor(seconds * 20)` ticks.
             let ticks = (seconds.calculate(ench_level) * 20.0).floor() as i32;
-            super::super::living::ignite_by(env.data, ents, target, ticks, owner);
+            super::super::living::ignite_by(level, ents, target, ticks, owner);
         }
         EntityEffect::ApplyMobEffect {
             effects,

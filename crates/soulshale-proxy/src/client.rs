@@ -127,8 +127,8 @@ pub(crate) async fn handle_virtual(
 
 async fn run(
     shared: Arc<Shared>,
-    mut rx: Rx,
-    mut tx: Tx,
+    mut rx: Box<Rx>,
+    mut tx: Box<Tx>,
     addr: SocketAddr,
     mut guard: ConnectionGuard,
     vouched: Option<GameProfile>,
@@ -291,6 +291,7 @@ async fn pre_play(
             Online {
                 name: profile.name.clone(),
                 server: None,
+                playing: false,
                 address: addr,
                 control,
                 transfer_to,

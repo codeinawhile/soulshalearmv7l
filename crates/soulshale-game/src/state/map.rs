@@ -97,8 +97,32 @@ pub struct MapData {
     pub plugin_drawn: bool,
 }
 
-/// Loads the stored `data` compound of a saved data id.
-pub type Loader = Box<dyn Fn(&str) -> Option<Compound> + Send + Sync>;
+/// The stored maps of the world.
+pub trait MapFiles: Send + Sync {
+    /// The stored `data` compound of a saved data id.
+    fn load(&self, id: &str) -> Option<Compound>;
+
+    /// Whether map `id` is stored, readable or not.
+    fn is_stored(&self, id: i32) -> bool;
+
+    /// The ids of all stored maps, in any order.
+    fn stored_ids(&self) -> Vec<i32>;
+}
+
+/// No stored maps.
+impl MapFiles for () {
+    fn load(&self, _: &str) -> Option<Compound> {
+        None
+    }
+
+    fn is_stored(&self, _: i32) -> bool {
+        false
+    }
+
+    fn stored_ids(&self) -> Vec<i32> {
+        Vec::new()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Inner {
@@ -111,6 +135,6 @@ pub(crate) struct Inner {
 
 /// The maps of the server.
 pub struct Maps {
-    pub(crate) loader: Loader,
+    pub(crate) files: Box<dyn MapFiles>,
     pub(crate) inner: Mutex<Inner>,
 }

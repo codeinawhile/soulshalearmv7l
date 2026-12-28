@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use crate::Current;
 
+mod brief;
 mod event;
 mod inbox;
 pub mod mailbox;
+pub use brief::{lock_briefly, lock_within};
 pub use event::{Event, Listener};
 pub use inbox::Inbox;
 
@@ -49,6 +51,8 @@ pub trait Threads {
     /// When the system does not allow it (a sandbox or seccomp filter, or a lower nice value
     /// without the right to).
     fn set_class(class: ThreadClass) -> io::Result<()>;
+    /// See [`leave_idle`].
+    fn leave_idle(thread: &std::thread::JoinHandle<()>);
     /// The calling thread's nice value (0 where it cannot be read).
     fn nice() -> i32;
     /// The CPUs the process can run threads on at once, where the system tells.
@@ -76,7 +80,19 @@ pub fn named(name: String) -> std::thread::Builder {
 /// When the system does not allow it (a sandbox or seccomp filter, or a lower nice value
 /// without the right to).
 pub fn set_class(class: ThreadClass) -> io::Result<()> {
-    <Current as Threads>::set_class(class)
+    <Current as Threads>::set_class(class)?;
+    brief::note_lowered(match class {
+        ThreadClass::Nice(nice) => nice > 0,
+        ThreadClass::Idle => true,
+    });
+    Ok(())
+}
+
+/// Gives `thread` the normal scheduling class again after [`ThreadClass::Idle`], where the
+/// system allows it (Linux: with the right to raise priorities). A thread of the idle class
+/// needs a core even to end, and the process stays until it got one.
+pub fn leave_idle(thread: &std::thread::JoinHandle<()>) {
+    <Current as Threads>::leave_idle(thread);
 }
 
 /// The calling thread's nice value (0 where it cannot be read).

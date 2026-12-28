@@ -78,6 +78,14 @@ pub fn trail(target: Vec3, color: i32, duration: i32) -> Particle {
     }
 }
 
+/// `PowerParticleOption.create(ParticleTypes.DRAGON_BREATH, power)`.
+pub fn dragon_breath(power: f32) -> Particle {
+    Particle {
+        kind: kind(names::particle_type::DRAGON_BREATH),
+        options: power.to_be_bytes().to_vec(),
+    }
+}
+
 /// `VibrationParticleOption(BlockPositionSource(destination), arrivalInTicks)`: a vibration
 /// travelling to the listener block at `destination`.
 pub fn vibration_to_block(

@@ -13,27 +13,40 @@
 //! default) and the background recompression (`performance.chunks.packet-recompression`) use
 //! it; the compressed bytes of every level go to stderr once.
 //!
+//! `area/16x16`: 16 × 16 chunks apart from the world, from the structure starts to the features on
+//! one thread, as a plugin generates them (`soulshale.worldgen`, `area_generate`); the most heap
+//! bytes its chunks held and those of the finished area go to stderr once.
+//!
+//! `plan/<feature>`: a feature planned on a finished area and discarded (`area_feature`): the 3 × 3
+//! chunks are copied by section, the feature runs, and what it changed is compared.
+//!
+//! `structure/<structure>/start` and `.../place`: a structure laid out in one chunk
+//! (`structure_start`), and placed on a finished area and discarded (`area_structure`).
+//!
 //! Needs the Vanilla data pack (`$SOULSHALE_CACHE`, default `<workspace>/target/vanilla-cache`,
 //! extracted from the pinned server jar on first use).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use microbench::{BatchSize, Bench, bench_group, bench_main};
 use serde_json::json;
-use soulshale_base::ChunkPos;
+use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::facts;
-use soulshale_chunk::slots::{DensitySource, PluginDensity};
+use soulshale_chunk::slots::{Apart, ChunkGenerator, DensitySource, PluginDensity, WorldInfo};
 use soulshale_data::block::{BlockState, STATE_COUNT};
 use soulshale_datapack::LoadedPacks;
+use soulshale_world::area::ChunkArea;
 use soulshale_worldgen::density::{DensityCompiler, DensityParser, FnId, Program, SamplerContext};
+use soulshale_worldgen::parts::SharedParts;
 use soulshale_worldgen::settings::NoiseGeneratorSettings;
+use soulshale_worldgen::slot::{FeaturePlanner, FeatureRequest, LaidStructure, prepare_plans};
 use soulshale_worldgen::template::StructureTemplateManager;
 use soulshale_worldgen::volume::DensityVolume;
 use soulshale_worldgen::{
     DimensionSpec, NeighbourBiomes, ProtoChunk, ReferencedStarts, TerrainGenerator, TerrainJob,
-    TerrainSteps,
+    TerrainSteps, VanillaChunkGenerator,
 };
 
 fn packs() -> LoadedPacks {
@@ -105,7 +118,7 @@ fn overworld_with(packs: &LoadedPacks, densities: &[PluginDensity]) -> TerrainGe
         },
         settings,
         1,
-        Arc::new(StructureTemplateManager::new(packs)),
+        &SharedParts::new(Arc::new(StructureTemplateManager::new(packs))),
     )
     .unwrap()
 }
@@ -310,5 +323,128 @@ fn packet_levels(c: &mut Bench) {
     group.finish();
 }
 
-bench_group!(benches, worldgen, packet_levels);
+/// An area of 16 × 16 chunks from chunk (`x`, 0) on, with the most heap bytes its chunks held.
+fn generate_area(live: &VanillaChunkGenerator, x: i32) -> (ChunkArea, usize) {
+    let apart = Apart {
+        seed: None,
+        structures: true,
+        plugin: "bench",
+        own: None,
+    };
+    let detached = live.detached(&apart).unwrap();
+    let mut area = ChunkArea::new(detached, ChunkPos::new(x, 0), (16, 16));
+    let mut most = 0;
+    while !area.finished() {
+        area.advance().unwrap();
+        if area.progress().0.is_multiple_of(64) {
+            most = most.max(area.heap_bytes());
+        }
+    }
+    (area, most)
+}
+
+/// The generator of a world with everything its first chunks would build.
+fn live(packs: &LoadedPacks) -> VanillaChunkGenerator {
+    let terrain = overworld(packs);
+    let biomes = terrain.biomes();
+    let info = WorldInfo {
+        dimension: "minecraft:overworld".to_owned(),
+        dir: std::env::temp_dir(),
+        min_y: -64,
+        height: 384,
+        seed: 1,
+        has_sky_light: true,
+        default_biome: biomes.id_of("minecraft:plains").unwrap(),
+        biomes: biomes.all().iter().map(|b| b.name.clone()).collect(),
+        air: 0,
+    };
+    let live = VanillaChunkGenerator::new(terrain, info);
+    live.prepare();
+    live.shared().finish_search();
+    live
+}
+
+fn areas(c: &mut Bench) {
+    let mut group = c.benchmark_group("area");
+    let live = live(&packs());
+    let (area, most) = generate_area(&live, 0);
+    let finished = area.heap_bytes();
+    eprintln!("area/16x16: at most {most} bytes, finished {finished} bytes");
+    drop(area);
+    // Areas 100 chunks apart share nothing; every iteration takes the next one.
+    let mut x = 0;
+    group.bench_function("16x16", |b| {
+        b.iter(|| {
+            x += 100;
+            generate_area(&live, x).1
+        });
+    });
+    group.finish();
+}
+
+fn plans(c: &mut Bench) {
+    let mut group = c.benchmark_group("plan");
+    let packs = Arc::new(packs());
+    let live = live(&packs);
+    let (mut area, _) = generate_area(&live, 0);
+    let planner = FeaturePlanner::for_generator(packs, live.shared());
+    for i in 0..9 {
+        let chunk = ChunkPos::new(7 + i % 3, 7 + i / 3);
+        prepare_plans(area.chunk_mut(chunk).unwrap());
+    }
+    let ground = soulshale_data::block::ids::GRASS_BLOCK.default_state();
+    let middle = area.chunk_mut(ChunkPos::new(8, 8)).unwrap();
+    middle.chunk.set_block(0, 199, 0, ground.0);
+    for (feature, placed, y) in [
+        ("minecraft:oak", false, 200),
+        ("minecraft:amethyst_geode", false, 0),
+        ("minecraft:ore_iron_upper", true, -64),
+        ("minecraft:ore_tuff", true, -64),
+    ] {
+        let mut seed = 0;
+        group.bench_function(feature.trim_start_matches("minecraft:"), |b| {
+            b.iter(|| {
+                seed += 1;
+                let request = FeatureRequest {
+                    feature,
+                    placed,
+                    any_biome: true,
+                    origin: BlockPos::new(128, y, 128),
+                    seed,
+                };
+                planner.plan(&request, &|pos| area.chunk(pos)).unwrap()
+            });
+        });
+    }
+    group.finish();
+}
+
+fn structures(c: &mut Bench) {
+    let mut group = c.benchmark_group("structure");
+    // Built by the first benchmark the filter lets through.
+    let world = LazyLock::new(|| {
+        let live = live(&packs());
+        let (area, _) = generate_area(&live, 0);
+        (live, area)
+    });
+    let middle = ChunkPos::new(8, 8);
+    for structure in ["village_plains", "trial_chambers", "mansion"] {
+        let lay_out = || world.0.lay_out(structure, middle, "").unwrap();
+        group.bench_function(format!("{structure}/start"), |b| {
+            LazyLock::force(&world);
+            b.iter(lay_out);
+        });
+        group.bench_function(format!("{structure}/place"), |b| {
+            let area = &world.1;
+            b.iter_batched_ref(
+                || lay_out().start.downcast::<LaidStructure>().ok(),
+                |laid| laid.take().unwrap().place(1, 0, &|pos| area.chunk(pos)),
+                BatchSize::SmallInput,
+            );
+        });
+    }
+    group.finish();
+}
+
+bench_group!(benches, worldgen, areas, plans, structures, packet_levels);
 bench_main!(benches);

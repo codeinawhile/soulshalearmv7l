@@ -22,10 +22,15 @@ pub struct Digging {
     /// The world rule `anticheat.digging.fast-break-check`: stops are checked against the real
     /// time spent digging instead of Vanilla's start tick, too-fast breaks are rejected.
     pub fast_break_check: bool,
+    /// The world rule `anticheat.digging.delayed-break-check`: a delayed destroy breaks the
+    /// block only where the player could still start to dig it.
+    pub delayed_break_check: bool,
     /// Highest block change sequence to acknowledge this tick (`ackBlockChangesUpTo`).
     pub ack_up_to: i32,
     /// `dropSpamThrottler` for creative drops.
     pub(crate) drop_spam: i32,
+    /// The warnings the player's packets cause here (Vanilla logs every one).
+    pub(crate) warnings: soulshale_base::log_limit::LogLimit,
     /// Whether the last `use_item_on` reached the item's own use on entities (spawn eggs,
     /// leads, minecarts): no block reacted and the item has no block use of its own.
     pub entity_item_use: bool,
@@ -47,4 +52,22 @@ pub struct Digging {
     /// A plugin cancelled the use or the placement the client already predicted: the
     /// inventory is sent again so the client shows the stack the use left untouched.
     pub(crate) plugin_denied: bool,
+    /// The last click on a block, if a plugin refused only its item.
+    pub(crate) refused_item: Option<RefusedItem>,
+    /// The container that opens once its loot is searched.
+    pub(crate) waiting_menu: Option<Box<crate::state::menu::container::WaitingMenu>>,
+    /// The sign whose editor the client was last told to open, until it answers with the text:
+    /// its chunk does not go out whole meanwhile ([`PlayerChunks::hold_for_editor`]).
+    ///
+    /// [`PlayerChunks::hold_for_editor`]: crate::player::PlayerChunks::hold_for_editor
+    pub sign_editor: Option<BlockPos>,
+}
+
+/// The click on a block whose item a plugin refused: the client sends the item's use in the air
+/// next.
+#[derive(Clone, Debug)]
+pub(crate) struct RefusedItem {
+    pub(crate) pos: BlockPos,
+    pub(crate) hand: Hand,
+    pub(crate) stack: crate::item::ItemStack,
 }

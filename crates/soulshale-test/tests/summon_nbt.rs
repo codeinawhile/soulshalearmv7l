@@ -426,8 +426,20 @@ fn data_merge_reaches_the_kind_data_of_objects() {
         ),
         (
             ids::AREA_EFFECT_CLOUD,
-            "{Radius:2.0f,Duration:300}",
-            &[("Radius", Tag::Float(2.0)), ("Duration", Tag::Int(300))],
+            "{Radius:2.0f,Duration:300,custom_particle:{type:'dust',color:255,scale:2.0f}}",
+            &[
+                ("Radius", Tag::Float(2.0)),
+                ("Duration", Tag::Int(300)),
+                (
+                    "custom_particle",
+                    Tag::Compound(
+                        soulshale_nbt::Compound::new()
+                            .with("type", "minecraft:dust")
+                            .with("color", 255)
+                            .with("scale", 2.0f32),
+                    ),
+                ),
+            ],
         ),
         (
             ids::FALLING_BLOCK,

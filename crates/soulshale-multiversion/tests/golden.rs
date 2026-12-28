@@ -713,9 +713,9 @@ fn commands_tree() {
         write_str(&mut b, name);
         b
     };
-    // uuid moved; feature is new and becomes a greedy string; integer bounds are kept; a
-    // resource of a registry the older client lacks becomes a greedy string too (the client
-    // would fail the whole tree looking it up), one of a registry it has is kept.
+    // uuid moved; feature is new and becomes the key of a configured feature; integer bounds are
+    // kept; a resource of a registry the older client lacks becomes a key too (the client would
+    // fail the whole tree looking it up), one of a registry it has is kept.
     let new = tree(
         ids.new_packet("play", "clientbound", "commands"),
         &[
@@ -733,9 +733,15 @@ fn commands_tree() {
         ids.old_packet("play", "clientbound", "commands"),
         &[
             arg(t("uuid", true), &[]),
-            arg(t("brigadier:string", true), &[2]),
+            arg(
+                t("resource_key", true),
+                &registry("minecraft:worldgen/configured_feature"),
+            ),
             arg(t("brigadier:integer", true), &[1, 0, 0, 0, 5]),
-            arg(t("brigadier:string", true), &[2]),
+            arg(
+                t("resource_key", true),
+                &registry("minecraft:no_such_registry"),
+            ),
             arg(t("resource", true), &registry("minecraft:item")),
         ],
     );

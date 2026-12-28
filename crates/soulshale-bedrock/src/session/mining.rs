@@ -346,6 +346,18 @@ impl Session {
         Some(progress)
     }
 
+    /// Whether the own player's feet or eyes are in water.
+    pub(super) fn in_water(&mut self) -> bool {
+        let Some(feet) = self
+            .world
+            .as_ref()
+            .map(|w| w.pos.map(crate::num::floor_i32))
+        else {
+            return false;
+        };
+        self.blocks.get(feet).is_some_and(water) || self.eyes_in_water()
+    }
+
     /// `isEyeInFluid(WATER)`: the eyes (less a ninth) under the water surface of their block.
     fn eyes_in_water(&mut self) -> bool {
         let Some(w) = &self.world else {
@@ -606,14 +618,14 @@ impl Session {
         );
     }
 
-    /// `forget_level_chunk`.
-    pub(super) fn java_forget_chunk(&mut self, pos: i64) {
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::as_conversions,
-            reason = "`ChunkPos.asLong` packs x and z in 32 bits each"
-        )]
-        let (x, z) = (pos as i32, pos.wrapping_shr(32) as i32);
-        self.blocks.forget(x, z);
+    /// A chunk is gone: the cracks in it end (their digger may be out of sight by now).
+    pub(super) fn forget_cracks(&mut self, chunk: (i32, i32)) {
+        let others = &mut self.mining.others;
+        let gone: Vec<_> = others
+            .extract_if(|_, c| super::leftovers::inside(c.pos, chunk))
+            .collect();
+        for (_, crack) in gone {
+            self.stop_crack(crack.pos);
+        }
     }
 }

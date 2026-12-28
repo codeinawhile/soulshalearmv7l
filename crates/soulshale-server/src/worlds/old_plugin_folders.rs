@@ -54,6 +54,19 @@ pub(crate) fn adopt_old_plugin_world(
     })
 }
 
+/// Whether [`adopt_old_plugin_world`] has a folder to move, or a move to finish.
+pub(super) fn has_old_plugin_world(
+    server_dir: &Path,
+    level_dir: &Path,
+    key: &str,
+) -> io::Result<bool> {
+    let Some(places) = Places::of(server_dir, level_dir, key) else {
+        return Ok(false);
+    };
+    Ok(!has_entries(&places.target)?
+        && (places.moved.is_dir() || places.is_old_world(&places.old)?))
+}
+
 /// The folders of one move.
 struct Places {
     server_dir: PathBuf,

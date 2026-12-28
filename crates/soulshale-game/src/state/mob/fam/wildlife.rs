@@ -6,8 +6,6 @@ use soulshale_world::entity::EntityId;
 /// kind uses its own fields.
 #[derive(Clone, Debug, soulshale_macros::CutTracked)]
 pub struct State {
-    /// The air supply before `baseTick` (`WaterAnimal.handleAirSupply`).
-    pub pre_air: i32,
     /// Was a baby last tick (turtles drop a scute when they grow up).
     pub was_baby: bool,
     // Fish.
@@ -107,7 +105,11 @@ pub enum Goal {
     /// `BreathAirGoal`.
     BreathAir,
     /// `DolphinSwimToTreasureGoal`.
-    DolphinSwimToTreasure { stuck: bool },
+    DolphinSwimToTreasure {
+        stuck: bool,
+        /// Where the dolphin was when the search that still runs started.
+        searching: Option<soulshale_base::BlockPos>,
+    },
     /// `DolphinSwimWithPlayerGoal`.
     DolphinSwimWithPlayer {
         speed: f64,

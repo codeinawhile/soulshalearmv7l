@@ -212,7 +212,9 @@ impl<'a> TntPrimeEvent<'a> {
         self.raw.cause
     }
 
-    ///  The entity that primed it (`Uuid::NIL` for none).
+    ///  The entity that primed it (`Uuid::NIL` for none): the player, the shooter of the
+    ///  projectile or the one behind the explosion. Since 1.75 the same as `direct` when
+    ///  nobody is behind that.
     pub fn entity(&self) -> abi::Uuid {
         self.raw.entity
     }
@@ -222,9 +224,33 @@ impl<'a> TntPrimeEvent<'a> {
         self.raw.has_source != 0
     }
 
-    ///  The block that primed it: the fire, the redstone source or the dispenser.
+    ///  The block that primed it: the fire, the redstone source or the dispenser. Since
+    ///  1.75 also the block at the centre of an explosion without an entity.
     pub fn source(&self) -> abi::BlockPos {
         self.raw.source
+    }
+
+    ///  Since 1.75. The entity that set it off itself: the exploding entity or the
+    ///  projectile (`Uuid::NIL` for none).
+    pub fn direct(&self) -> abi::Uuid {
+        self.raw.direct
+    }
+
+    ///  Since 1.75. The sulfur cube whose swallowed TNT is about to be lit, at `pos`
+    ///  (`Uuid::NIL` for a TNT block). Cancelled, its fuse is not lit.
+    pub fn cube(&self) -> abi::Uuid {
+        self.raw.cube
+    }
+
+    ///  Since 1.75. For a sulfur cube the ticks until it explodes, changeable (0 or more);
+    ///  0 for a TNT block.
+    pub fn fuse(&self) -> i32 {
+        self.raw.fuse
+    }
+
+    /// Changes `fuse`.
+    pub fn set_fuse(&mut self, value: i32) {
+        self.raw.fuse = value;
     }
 }
 
@@ -335,7 +361,8 @@ impl<'a> CauldronEvent<'a> {
         self.raw.new_state = value;
     }
 
-    ///  The entity behind it (`Uuid::NIL` for none).
+    ///  The entity behind it (`Uuid::NIL` for none). Since 1.75 also the one whose fire
+    ///  goes out (`EXTINGUISH`).
     pub fn entity(&self) -> abi::Uuid {
         self.raw.entity
     }

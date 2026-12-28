@@ -11,29 +11,9 @@
 //! light of the changes propagates, from the data above as it was (see `crate::update`): the
 //! data above may change, the copy does not follow it.
 
-use soulshale_chunk::Chunk;
-use soulshale_chunk::light::{ChunkLight, LightNibbles};
+pub(crate) use soulshale_chunk::light::kept_layers;
+use soulshale_chunk::light::{ChunkLight, LightNibbles, MASK_BITS};
 use soulshale_chunk::packet::SectionMask;
-
-/// Layers a [`SectionMask`] holds.
-const MASK_BITS: usize = 256;
-
-/// The light layers kept around the sections with blocks of `chunks` (a chunk and its
-/// neighbours): layer `i + 1` is section `i`.
-pub(crate) fn kept_layers<'c>(chunks: impl IntoIterator<Item = &'c Chunk>) -> SectionMask {
-    let mut kept = SectionMask::default();
-    for chunk in chunks {
-        let layers = (chunk.section_count() + 2).min(MASK_BITS);
-        for section in 0..chunk.section_count() {
-            if !chunk.section_blocks(section).is_empty() {
-                for layer in section..(section + 3).min(layers) {
-                    kept.set(layer);
-                }
-            }
-        }
-    }
-    kept
-}
 
 /// Whether layer `index` is kept.
 fn keeps(kept: &SectionMask, index: usize) -> bool {

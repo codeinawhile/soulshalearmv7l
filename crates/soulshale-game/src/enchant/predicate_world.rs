@@ -20,7 +20,9 @@ impl LocationWorld for Level {
     }
 }
 
-struct PredicateWorld<'a>(&'a Level);
+/// A level as predicates see it.
+#[derive(Debug)]
+pub struct PredicateWorld<'a>(pub &'a Level);
 
 impl World for PredicateWorld<'_> {
     fn dimension(&self) -> &str {

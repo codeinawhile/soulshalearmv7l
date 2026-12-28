@@ -5,8 +5,8 @@ use super::super::{merchant, state, state_mut};
 use super::{
     FamilyHooks, Hooks, Hurt, Interact, MALUS, NoGoal, ReputationEvent, SpawnContext, SpawnReason,
     entity_event, is_sleeping, is_villager_bed, lobotomized, maybe_decay_gossip, pick_up, plains,
-    profession, rebuild_brain, refresh_brain, release_all_pois, reputation_event, set_profession,
-    stop_sleeping, type_id, vs, vs_mut, wants_to_pick_up, work_while_trapped,
+    pos_in_bed, profession, rebuild_brain, refresh_brain, release_all_pois, reputation_event,
+    set_profession, stop_sleeping, type_id, vs, vs_mut, wants_to_pick_up, work_while_trapped,
 };
 use crate::entity_data::DataWriter;
 use crate::entity_data::serializer;
@@ -121,15 +121,19 @@ impl FamilyHooks for Hooks {
     }
 
     fn before_tick(t: &mut Tick<'_, '_>) {
-        // `LivingEntity.tick`: out of a bed that is gone.
+        // `LivingEntity.tick`: out of a bed that is gone; `baseTick`: the first tick after a
+        // load lays the sleeper into its bed.
         if let Some(bed) = vs(t.mob_ref()).sleeping_pos {
-            let kicked = std::mem::take(&mut vs_mut(t.mob()).kicked_out);
+            let v = vs_mut(t.mob());
+            let kicked = std::mem::take(&mut v.kicked_out);
+            let loaded = std::mem::take(&mut v.loaded_asleep);
             let state = t.level.block(bed);
-            if kicked
-                || !is_villager_bed(t.level.game_data(), state)
-                || crate::block::bed::sleep_height(t.level, state, bed).is_none()
-            {
-                stop_sleeping(t);
+            let height = crate::block::bed::sleep_height(t.level, state, bed)
+                .filter(|_| !kicked && is_villager_bed(t.level.game_data(), state));
+            match height {
+                Some(h) if loaded => t.core_mut().set_pos(pos_in_bed(bed, h)),
+                Some(_) => {}
+                None => stop_sleeping(t),
             }
         }
     }
@@ -200,8 +204,9 @@ impl FamilyHooks for Hooks {
     }
 
     fn thunder_hit(h: &mut Hurt<'_, '_>) -> bool {
+        let bolt = h.source.event_direct();
         let mut t = crate::mob::fam::brainy::hurt_tick(h);
-        super::super::conversions::struck_by_lightning(&mut t)
+        super::super::conversions::struck_by_lightning(&mut t, bolt)
     }
 
     fn after_hurt(h: &mut Hurt<'_, '_>, _amount: f32) {
@@ -221,7 +226,7 @@ impl FamilyHooks for Hooks {
         }
     }
 
-    fn on_die(h: &mut Hurt<'_, '_>) {
+    fn on_dying(h: &mut Hurt<'_, '_>) {
         let source: DamageSource = h.source;
         let mut t = crate::mob::fam::brainy::hurt_tick(h);
         // `tellWitnessesThatIWasMurdered`.
@@ -237,6 +242,11 @@ impl FamilyHooks for Hooks {
             }
         }
         release_all_pois(&mut t);
+    }
+
+    fn on_die(h: &mut Hurt<'_, '_>) {
+        let source: DamageSource = h.source;
+        let mut t = crate::mob::fam::brainy::hurt_tick(h);
         stop_sleeping(&mut t);
         merchant::stop_trading(&mut t);
         if let Some(killer) = source.cause {
@@ -368,6 +378,7 @@ impl FamilyHooks for Hooks {
             && p.len() == 3
         {
             v.sleeping_pos = Some(BlockPos::new(p[0], p[1], p[2]));
+            v.loaded_asleep = true;
         }
         let merchant = &mut state_mut(m).merchant;
         merchant.villager_xp = int("Xp").unwrap_or(0);

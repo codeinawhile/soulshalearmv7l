@@ -1,6 +1,25 @@
 use soulshale_base::Vec3;
 use std::sync::{Arc, Mutex};
 
+/// A player's command tags as the commands of the other worlds see them.
+#[derive(Debug, Default)]
+pub(crate) struct SeenTags {
+    /// The tags it has in its world.
+    pub(crate) tags: Vec<String>,
+    /// The `/tag` commands of other worlds on their way to it, in their order: their number,
+    /// whether they add, and the tag.
+    pub(crate) sent: Vec<(u64, bool, String)>,
+    pub(crate) next: u64,
+}
+
+/// A `/tag` command on its way to a player of another world ([`Presence::send_tag`]): it counts
+/// for the other worlds until this is dropped.
+#[derive(Debug)]
+pub struct SentTag {
+    pub(crate) presence: Arc<Presence>,
+    pub(crate) number: u64,
+}
+
 /// An online player as another world sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RemotePlayer {
@@ -27,6 +46,8 @@ pub struct RemotePlayer {
     pub network_id: i32,
     /// [`Presence::lives`]: a respawn is a new player.
     pub lives: u32,
+    /// `getLuck()`.
+    pub luck: f32,
 }
 
 /// How many property values [`PlayerValues`] holds.
@@ -50,6 +71,16 @@ pub struct PlayerValues {
     pub props: [f64; PLAYER_PROPS],
 }
 
+/// What plugins told a player about one entity.
+#[derive(Debug)]
+pub struct Told {
+    /// What the votes come to: not to see it while one of them says so.
+    pub(crate) visible: bool,
+    /// The number of each plugin that said something (`None`: the server itself), and whether
+    /// it shows the entity.
+    pub(crate) votes: Vec<(Option<u32>, bool)>,
+}
+
 /// What a player's world last published of it ([`Presence::publish`]).
 #[derive(Debug, Default)]
 pub struct Presence {
@@ -57,11 +88,21 @@ pub struct Presence {
     /// Published at the end of the world's tick while plugins are loaded.
     pub(crate) values: Mutex<Slots<PlayerValues>>,
     pub(crate) hidden: std::sync::atomic::AtomicBool,
+    /// The entities and players (by UUID) plugins told this player not to see, or to see
+    /// although they are hidden by default. The only place that keeps it: every world and the
+    /// player list read it here.
+    pub(crate) told: std::sync::RwLock<soulshale_base::hash::FxHashMap<u128, Told>>,
+    /// Whether `told` holds anything: what everybody asks first.
+    pub(crate) has_told: std::sync::atomic::AtomicBool,
     pub(crate) item_use: std::sync::atomic::AtomicU8,
     /// The respawns of this login (`PlayerList.respawn` makes a new `ServerPlayer`).
     pub(crate) lives: std::sync::atomic::AtomicU32,
     /// The player travels between worlds: no world has it until it lands.
     pub(crate) transit: std::sync::atomic::AtomicBool,
+    /// Written when they change, not every tick.
+    pub(crate) tags: Mutex<SeenTags>,
+    /// `experienceLevel` at the end of its world's last tick.
+    pub(crate) level: std::sync::atomic::AtomicI32,
 }
 
 #[derive(Debug)]
@@ -97,6 +138,20 @@ impl<T: Copy> Slots<T> {
     /// until then, also within this tick.
     pub(crate) fn set_now(&mut self, value: T) {
         self.now = Some(value);
+    }
+
+    /// `value` in place of all published ones, for the readers of every tick; nothing before the
+    /// first one is published.
+    pub(crate) fn rewrite(&mut self, value: impl FnOnce() -> Option<T>) {
+        if self.now.is_none() {
+            return;
+        }
+        if let Some(value) = value() {
+            self.now = Some(value);
+            if self.before.is_some() {
+                self.before = Some(value);
+            }
+        }
     }
 
     /// The value as published before server tick `tick`.

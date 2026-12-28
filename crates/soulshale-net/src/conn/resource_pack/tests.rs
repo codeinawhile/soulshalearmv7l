@@ -219,3 +219,125 @@ fn plugins_offer_packs_before_the_player_joins() {
     assert!(asked.first().expect("asked").answer.is_closed());
     net.0.shutdown();
 }
+
+/// Takes over the kicks while it is on.
+#[derive(Debug, Default)]
+struct Game {
+    takes: std::sync::atomic::AtomicBool,
+    asked: Mutex<Vec<crate::KickCause>>,
+}
+
+impl crate::KickHook for Game {
+    fn ask(
+        &self,
+        _: Uuid,
+        _: &Arc<crate::ClientDetails>,
+        _: &Component,
+        cause: crate::KickCause,
+    ) -> bool {
+        self.asked.lock().expect("asked").push(cause);
+        self.takes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// In play the game decides about a client that does not answer the keepalive, answers one
+/// nobody sent, declines a required pack or sends a broken mod list; one that is silent is gone,
+/// whatever the game says.
+#[test]
+fn the_game_decides_about_kicks_in_play() {
+    use soulshale_protocol::packets::play::serverbound as psb;
+    use std::sync::atomic::Ordering;
+    let game = Arc::new(Game::default());
+    let interval = Duration::from_millis(400);
+    let config = NetConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        online_mode: false,
+        keepalive_interval: interval,
+        resource_pack: Some(pack(1, "https://example.com/own.zip", true)),
+        kick_hook: Some(Arc::<Game>::clone(&game)),
+        ..NetConfig::default()
+    };
+    let tags = UpdateTags {
+        registries: Vec::new(),
+    };
+    let configuration = ConfigurationData::new(Vec::new(), Vec::new(), &[], &[], &tags);
+    let (network, arrivals) =
+        Network::start(config, &crate::StatusInfo::default(), configuration, None).expect("start");
+    let play = || {
+        let stream = TcpStream::connect(network.local_addr()).expect("connect");
+        let mut client = TestClient::new(stream);
+        client
+            .handshake("localhost", 25565, Intent::Login)
+            .expect("handshake");
+        std::thread::scope(|scope| {
+            let login = scope.spawn(|| client.login("Alice", None));
+            arrivals.logins.recv().expect("login").admit(false);
+            login.join().expect("thread").expect("login");
+        });
+        client.configure().expect("configured");
+        let joined = arrivals.joins.recv().expect("joined");
+        // The keepalives start with the game's first packet.
+        joined
+            .outbound
+            .send(&soulshale_protocol::packets::play::clientbound::PongResponse { time: 1 });
+        (client, joined)
+    };
+    let decline = psb::ResourcePack {
+        id: Uuid(1),
+        action: Action::Declined,
+    };
+    let unasked = psb::KeepAlive { id: 7 };
+    let bad_mods = psb::CustomPayload {
+        channel: soulshale_protocol::types::Identifier::vanilla("mod_list"),
+        data: soulshale_protocol::types::RawBytes(vec![0xff]),
+    };
+    let ticks = |client: &mut TestClient<TcpStream>, time: Duration| {
+        let start = std::time::Instant::now();
+        while start.elapsed() < time && client.send(&psb::ClientTickEnd).is_ok() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let ends = |outbound: &crate::Outbound| {
+        let start = std::time::Instant::now();
+        while !outbound.is_closed() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        outbound.is_closed()
+    };
+    let asked = || std::mem::take(&mut *game.asked.lock().expect("asked"));
+
+    game.takes.store(true, Ordering::Relaxed);
+    let (mut client, joined) = play();
+    client.send(&decline).expect("send");
+    client.send(&unasked).expect("send");
+    client.send(&bad_mods).expect("send");
+    ticks(&mut client, interval * 3);
+    assert_eq!(
+        asked(),
+        [
+            crate::KickCause::ResourcePack,
+            crate::KickCause::Timeout,
+            crate::KickCause::InvalidPayload,
+            crate::KickCause::Timeout
+        ]
+    );
+    assert!(!joined.outbound.is_closed(), "the game keeps the player");
+    // Now it is silent.
+    assert!(ends(&joined.outbound));
+
+    // Nobody listens: the connection kicks by itself.
+    game.takes.store(false, Ordering::Relaxed);
+    let (mut client, joined) = play();
+    client.send(&decline).expect("send");
+    assert!(ends(&joined.outbound));
+    let (mut client, joined) = play();
+    client.send(&unasked).expect("send");
+    assert!(ends(&joined.outbound));
+    let (mut client, joined) = play();
+    client.send(&bad_mods).expect("send");
+    assert!(ends(&joined.outbound));
+    let (mut client, joined) = play();
+    ticks(&mut client, interval * 4);
+    assert!(joined.outbound.is_closed());
+    network.shutdown();
+}

@@ -523,7 +523,7 @@ fn layout_switch(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
 fn format_switch(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
     let srv = dir.join("server");
     copy_base(ctx, &srv)?;
-    for (format, ext) in [("anvil", ".mca"), ("soulshale", ".vwr")] {
+    for (format, ext) in [("anvil", ".mca"), ("soulshale", ".swr")] {
         let label = format!("world-format {format} with convert-world");
         let opts = env(&[
             ("SOULSHALE_STORAGE__WORLD_FORMAT", format),

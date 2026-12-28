@@ -23,6 +23,10 @@ impl BlockNbt for Game {
         crate::level::block_entity::apply_components(level, pos, stack);
     }
     #[inline(always)]
+    fn block_entity_data_contains(stack: &ItemStack, key: &str) -> bool {
+        crate::level::block_entity::block_entity_data_contains(stack, key)
+    }
+    #[inline(always)]
     fn collect_component(entity: &BlockEntity, id: u16) -> Option<Box<[u8]>> {
         crate::level::block_entity::collect_component(entity, id)
     }
@@ -76,5 +80,16 @@ impl LevelActions for Game {
         f: impl FnOnce(&Level, &mut Entities, &mut Env<'_>, &mut MobContext) -> R,
     ) -> R {
         crate::level::mob_env::with_mob_env(level, f)
+    }
+    fn provided_state(
+        level: &mut Level,
+        provider: &soulshale_gamedata::enchant::world::StateProvider,
+        pos: BlockPos,
+    ) -> Option<BlockState> {
+        use crate::enchant::world::StateProviderExt as _;
+        let mut random = level.random_ref().clone();
+        let state = provider.get_optional_state(level, &mut random, pos);
+        *level.random() = random;
+        state
     }
 }

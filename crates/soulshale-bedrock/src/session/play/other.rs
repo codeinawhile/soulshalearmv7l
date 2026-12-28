@@ -414,16 +414,33 @@ impl Session {
         );
     }
 
-    /// Sends the own player's teleport after a respawn or dimension change.
+    /// Sends the client to `target` (feet).
     pub(crate) fn send_own_position(&mut self, target: [f64; 3]) {
+        let (width, _) = self.own_size();
+        let on_ground = self.blocks.carries(target, width);
         let Some(w) = &self.world else {
             return;
         };
         let (yaw, pitch, rid) = (w.yaw, w.pitch, rid(w.entity_id));
-        let eye = [target[0], target[1] + EYE, target[2]];
+        let y = target[1] + EYE;
+        let mut eye = f3([target[0], y, target[2]]);
+        if on_ground && f64::from(eye[1]) < y {
+            // Rounded up: not into the ground.
+            eye[1] = eye[1].next_up();
+        }
+        let tick = self.combat.client_tick;
         self.send(
             id::MOVE_PLAYER,
-            &bp::move_player(rid, f3(eye), pitch, yaw, yaw, move_mode::TELEPORT, false, 0),
+            &bp::move_player(
+                rid,
+                eye,
+                pitch,
+                yaw,
+                yaw,
+                move_mode::TELEPORT,
+                on_ground,
+                tick,
+            ),
         );
     }
 }

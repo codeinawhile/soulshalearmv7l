@@ -55,6 +55,7 @@ pub fn tick(
         // Ticked with the whole level (`trial_spawner::tick_item_spawner`).
         SpecialData::OminousItemSpawner(_) => return,
     };
+    let fire_from = crate::mob::missile_fire::before_tick(ents, id);
     let mut t = SpecialTick {
         level,
         ents,
@@ -63,6 +64,17 @@ pub fn tick(
         id,
     };
     f(&mut t);
+    // `checkBelowWorld` of the flying ones, after their move.
+    let below = ents.store.get(id).is_some_and(|e| {
+        e.kind() != ids::END_CRYSTAL && level.below_world(e.pos().y) && !cx.discarded.contains(&id)
+    });
+    if below {
+        cx.discard_for(id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
+        return;
+    }
+    if let Some(from) = fire_from {
+        crate::mob::missile_fire::tick(level, ents, env, cx, id, from);
+    }
 }
 
 /// The fluid contact and the random's state of a special entity that flies.
@@ -99,9 +111,11 @@ pub fn update_fluids(t: &mut SpecialTick<'_, '_>) {
 }
 
 /// The owner a special entity's spawn packet names (`Projectile.getAddEntityPacket`).
-pub fn spawn_owner(data: &SpecialData) -> Option<EntityId> {
+pub fn spawn_owner(data: &SpecialData) -> Option<(Option<EntityId>, Option<u128>)> {
     match data {
-        SpecialData::ThrownPotion(p) => p.owner,
+        SpecialData::ThrownPotion(p) => Some((p.owner, p.owner_uuid)),
+        SpecialData::WitherSkull(s) => Some((s.owner, s.owner_uuid)),
+        SpecialData::DragonFireball(f) => Some((f.owner, f.owner_uuid)),
         _ => None,
     }
 }
@@ -113,7 +127,7 @@ pub fn entity_data(out: &mut Vec<u8>, data: &SpecialData, all: bool) {
             dragon::crystal::entity_data(out, data, all);
         }
         SpecialData::WitherSkull(s) => wither::skull_entity_data(out, s, all),
-        SpecialData::ThrownPotion(p) => crate::effect::thrown::entity_data(out, p, all),
+        SpecialData::ThrownPotion(p) => crate::effect::thrown::entity_data(out, p),
         SpecialData::OminousItemSpawner(s) => {
             crate::block::trial_spawner::item_spawner_entity_data(out, s, all);
         }

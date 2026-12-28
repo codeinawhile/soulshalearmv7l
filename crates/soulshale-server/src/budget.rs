@@ -674,7 +674,7 @@ impl Budget {
 /// the process's own resident memory without file pages. Linux reports the process's counters
 /// per CPU and approximately (on hosts with many CPUs tens of MiB too high), the cgroup's
 /// exactly.
-pub(crate) fn held_memory() -> Option<HeldMemory> {
+fn held_memory() -> Option<HeldMemory> {
     platform::limits::limited_memory().or_else(|| {
         let own = soulshale_platform::embed::allocated_memory().or_else(|| {
             let process = soulshale_platform::limits::process();
@@ -682,6 +682,21 @@ pub(crate) fn held_memory() -> Option<HeldMemory> {
         })?;
         Some(HeldMemory { own, mapped: 0 })
     })
+}
+
+/// [`held_memory`] once per tick for all worlds, which look at it in the same tick.
+#[derive(Debug, Default)]
+pub(crate) struct HeldSample(std::sync::Mutex<Option<(u64, Option<HeldMemory>)>>);
+
+impl HeldSample {
+    /// The memory held as the first world of server tick `tick` read it.
+    pub(crate) fn at(&self, tick: u64) -> Option<HeldMemory> {
+        let mut sample = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match *sample {
+            Some((of, held)) if of == tick => held,
+            _ => sample.insert((tick, held_memory())).1,
+        }
+    }
 }
 
 /// Lowers the calling thread's scheduling priority (raising the nice value needs no rights).

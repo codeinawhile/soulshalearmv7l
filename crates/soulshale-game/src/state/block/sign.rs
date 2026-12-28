@@ -26,4 +26,6 @@ pub struct Sign {
     pub editor: Option<u128>,
     /// `allow_op_features`: the click commands run (signs of old worlds, set by the data fixers).
     pub allow_op_features: bool,
+    /// A sandboxed plugin wrote the text: its click commands run with that plugin's limits.
+    pub sandboxed: bool,
 }

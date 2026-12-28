@@ -52,12 +52,15 @@ impl<'a> PhysicsEvent<'a> {
         self.raw.state
     }
 
-    ///  The block that changed next to it.
+    ///  The block that changed next to it; before 1.62 always `pos`. Since 1.62 it is `pos`
+    ///  for the update of a single block and for the event about the block itself: it
+    ///  changed (`source_state` is then `state`; cancelled, its neighbours keep their
+    ///  shapes) or it is a plant that cannot stay (cancelled, it stays).
     pub fn source(&self) -> abi::BlockPos {
         self.raw.source
     }
 
-    ///  That block's state.
+    ///  The default state of that block's type before the change.
     pub fn source_state(&self) -> abi::BlockState {
         self.raw.source_state
     }
@@ -246,7 +249,8 @@ impl<'a> DispenseEntityEvent<'a> {
         self.raw.state
     }
 
-    ///  The armor or the shears.
+    ///  The armor or the shears. Since 1.67 the armor is changeable: the entity wears the
+    ///  other item instead and the dispenser keeps its own.
     pub fn item(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.item)
     }
@@ -257,6 +261,7 @@ impl<'a> DispenseEntityEvent<'a> {
     }
 
     ///  What shearing drops.
+    ///  Later handlers read what earlier ones set.
     pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
         self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
     }
@@ -324,6 +329,7 @@ impl<'a> LootEvent<'a> {
     }
 
     ///  The loot.
+    ///  Later handlers read what earlier ones set.
     pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
         self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
     }
@@ -499,6 +505,11 @@ impl<'a> SculkBloomEvent<'a> {
     /// Changes `charge`.
     pub fn set_charge(&mut self, value: i32) {
         self.raw.charge = value;
+    }
+
+    ///  Since 1.73. Where the charge starts: the block the mob died in.
+    pub fn start(&self) -> abi::BlockPos {
+        self.raw.start
     }
 }
 
@@ -737,6 +748,7 @@ impl<'a> BlockBreakBlockEvent<'a> {
     }
 
     ///  The drops.
+    ///  Later handlers read what earlier ones set.
     pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
         self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
     }
@@ -916,6 +928,7 @@ impl<'a> ShearBlockEvent<'a> {
     }
 
     ///  The drops.
+    ///  Later handlers read what earlier ones set.
     pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
         self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
     }
@@ -1098,7 +1111,7 @@ impl<'a> CompostEvent<'a> {
         self.raw.pos
     }
 
-    ///  The villager (`Uuid::NIL` for a hopper).
+    ///  The villager or player (`Uuid::NIL` for a hopper).
     pub fn entity(&self) -> abi::Uuid {
         self.raw.entity
     }
@@ -1108,7 +1121,7 @@ impl<'a> CompostEvent<'a> {
         crate::event::ItemRef::new(self.raw.item)
     }
 
-    ///  Whether the level rises; changeable.
+    ///  Whether the level rises; changeable. Before 1.52 it was set for every item.
     pub fn raise(&self) -> bool {
         self.raw.raise != 0
     }
@@ -1117,12 +1130,23 @@ impl<'a> CompostEvent<'a> {
     pub fn set_raise(&mut self, value: bool) {
         self.raw.raise = abi::Bool::from(value);
     }
+
+    ///  Since 1.52. By how many levels it rises, 0 for none; changeable.
+    pub fn levels(&self) -> i32 {
+        self.raw.levels
+    }
+
+    /// Changes `levels`.
+    pub fn set_levels(&mut self, value: i32) {
+        self.raw.levels = value;
+    }
 }
 
 ///  `BLOCK_PHYSICS_BATCH`. Since 1.29. The `BLOCK_PHYSICS` events of one block change's
 ///  neighbours, in the order the single events would fire, for a handler with
 ///  `subscribe_flag::BATCH`. Each entry is one
-///  event; the world does not change between them.
+///  event; the world does not change between them, unless the handler changes it
+///  (`subscribe_flag::BATCH_STOPS`).
 ///
 /// The record of [`BlockPhysicsBatch`](super::super::BlockPhysicsBatch).
 #[derive(Debug)]
@@ -1158,7 +1182,8 @@ impl<'a> PhysicsBatchEvent<'a> {
         self.raw.world
     }
 
-    ///  The state of the block that changed (the `source_state` of every entry).
+    ///  The state of the block that changed (the `source_state` of every entry, but of the
+    ///  event about that block itself).
     pub fn source_state(&self) -> abi::BlockState {
         self.raw.source_state
     }
@@ -1166,5 +1191,260 @@ impl<'a> PhysicsBatchEvent<'a> {
     ///  The events (at least 2); valid only during the call.
     pub fn entries(&mut self) -> &mut [abi::events::PhysicsEntry] {
         self.lent.items_mut(self.raw.entries)
+    }
+
+    ///  Since 1.60. Not 0 once a call of the handler changed the world; valid only
+    ///  during the call.
+    pub fn changed(&self) -> u32 {
+        self.lent.number(self.raw.changed)
+    }
+
+    ///  Since 1.60. Out: how many entries were delivered (from the first on), with
+    ///  `subscribe_flag::BATCH_STOPS`; 0 for
+    ///  all.
+    pub fn fired(&self) -> u32 {
+        self.raw.fired
+    }
+
+    ///  0.
+    pub fn reserved(&self) -> u32 {
+        self.raw.reserved
+    }
+
+    ///  Since 1.69. Null unless the last entry is the event about the changed block itself
+    ///  (`subscribe_flag::BATCH_OWN`): the
+    ///  handler writes 1 there before it delivers that entry; valid only during the call.
+    pub fn set_own(&mut self, value: u32) {
+        self.lent.set_number(self.raw.own, value);
+    }
+}
+
+///  `GROWTH_BLOCKS`. Since 1.71.
+///
+/// The record of [`GrowthBlocks`](super::super::GrowthBlocks).
+#[derive(Debug)]
+pub struct GrowthBlocksEvent<'a> {
+    raw: &'a mut abi::events::GrowthBlocksEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for GrowthBlocksEvent<'a> {
+    type Raw = abi::events::GrowthBlocksEvent;
+
+    fn wrap(raw: &'a mut abi::events::GrowthBlocksEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> GrowthBlocksEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::GrowthBlocksEvent {
+        self.raw
+    }
+
+    ///  The world.
+    pub fn world(&self) -> abi::WorldHandle {
+        self.raw.world
+    }
+
+    ///  The sapling, mushroom or fungus, or the block bone meal was used on; for a
+    ///  dispenser the block or water in front of it.
+    pub fn pos(&self) -> abi::BlockPos {
+        self.raw.pos
+    }
+
+    ///  Its state.
+    pub fn state(&self) -> abi::BlockState {
+        self.raw.state
+    }
+
+    ///  The player that used bone meal (`Uuid::NIL` for none).
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  One of `grow_cause`.
+    pub fn cause(&self) -> u32 {
+        self.raw.cause
+    }
+
+    ///  The tree, huge mushroom or huge fungus that grows, e.g. `minecraft:fancy_oak`;
+    ///  empty for everything else (also for a sapling that only gets older).
+    pub fn feature(&self) -> &'a str {
+        self.lent.str(self.raw.feature)
+    }
+
+    ///  The blocks the growth sets, each once, in the order they are first set: the plants,
+    ///  the saplings and the ground they change. One may get the state it has: a tree
+    ///  without room is only its saplings, which stay.
+    pub fn blocks(&self) -> &'a [abi::BlockPos] {
+        self.lent.items(self.raw.blocks)
+    }
+
+    ///  The state each of `blocks` gets; changeable. A state that does not exist is
+    ///  ignored. Neighbour updates may still adapt it, as after any change of a block.
+    pub fn states(&mut self) -> &mut [abi::BlockState] {
+        self.lent.items_mut(self.raw.states)
+    }
+
+    ///  Per block: 1 changes it; a handler sets 0 to leave it as it is. Every block
+    ///  stands alone: the other half of a double plant or the vine below is an entry of
+    ///  its own, and what cannot stand without a block left out breaks by the normal
+    ///  rules.
+    pub fn keep(&mut self) -> &mut [abi::Bool] {
+        self.lent.items_mut(self.raw.keep)
+    }
+}
+
+///  `BLOCKS_EDITED`. Since 1.88.
+///
+/// The record of [`BlocksEdited`](super::super::BlocksEdited).
+#[derive(Debug)]
+pub struct BlocksEditedEvent<'a> {
+    raw: &'a mut abi::events::BlocksEditedEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for BlocksEditedEvent<'a> {
+    type Raw = abi::events::BlocksEditedEvent;
+
+    fn wrap(raw: &'a mut abi::events::BlocksEditedEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> BlocksEditedEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::BlocksEditedEvent {
+        self.raw
+    }
+
+    ///  The world.
+    pub fn world(&self) -> abi::WorldHandle {
+        self.raw.world
+    }
+
+    ///  Counts the events of this kind in the world, from 1 when it loads. After a jump
+    ///  the handler missed events: its plugin could not be called, or its own edit fired
+    ///  one and it is not subscribed with `NESTED`. Nothing is counted while no handler
+    ///  is armed.
+    pub fn number(&self) -> u64 {
+        self.raw.number
+    }
+
+    ///  The id of the plugin that made the call, set by the server. The fields from
+    ///  `cause` to `label` are what that plugin says, unchecked.
+    pub fn plugin(&self) -> &'a str {
+        self.lent.str(self.raw.plugin)
+    }
+
+    ///  One of `edit_cause`.
+    pub fn cause(&self) -> u32 {
+        self.raw.cause
+    }
+
+    ///  The edit (`EditSource::id`); `Uuid::NIL` for a call that named none.
+    pub fn edit(&self) -> abi::Uuid {
+        self.raw.edit
+    }
+
+    ///  The player the plugin says it is made for (`EditSource::player`);
+    ///  `Uuid::NIL` for none. The server does not check it.
+    pub fn claimed_player(&self) -> abi::Uuid {
+        self.raw.claimed_player
+    }
+
+    ///  The edit an undo, redo or rollback is about; `Uuid::NIL` for none.
+    pub fn of(&self) -> abi::Uuid {
+        self.raw.of
+    }
+
+    ///  What the plugin calls the edit; may be empty.
+    pub fn label(&self) -> &'a str {
+        self.lent.str(self.raw.label)
+    }
+
+    ///  The chunks in which the call changed something, at most
+    ///  `edit_limits::MAX_CHUNKS`.
+    pub fn chunks(&self) -> &'a [abi::events::EditedChunk] {
+        self.lent.items(self.raw.chunks)
+    }
+}
+
+///  `BLOCK_SHAPE`. Since 1.94.
+///
+/// The record of [`BlockShape`](super::super::BlockShape).
+#[derive(Debug)]
+pub struct BlockShapeEvent<'a> {
+    raw: &'a mut abi::events::BlockShapeEvent,
+}
+
+impl<'a> Event<'a> for BlockShapeEvent<'a> {
+    type Raw = abi::events::BlockShapeEvent;
+
+    fn wrap(raw: &'a mut abi::events::BlockShapeEvent, _lent: crate::event::Lent) -> Self {
+        Self { raw }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> BlockShapeEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::BlockShapeEvent {
+        self.raw
+    }
+
+    ///  The world.
+    pub fn world(&self) -> abi::WorldHandle {
+        self.raw.world
+    }
+
+    ///  The block that follows its neighbour.
+    pub fn pos(&self) -> abi::BlockPos {
+        self.raw.pos
+    }
+
+    ///  Its state now.
+    pub fn state(&self) -> abi::BlockState {
+        self.raw.state
+    }
+
+    ///  The state it gets; air when it breaks.
+    pub fn new_state(&self) -> abi::BlockState {
+        self.raw.new_state
+    }
+
+    ///  The block it follows. It is `pos` when `chunks.update_blocks` fits the block to
+    ///  all its neighbours at once.
+    pub fn source(&self) -> abi::BlockPos {
+        self.raw.source
+    }
+
+    ///  The state of the block at `source`; `state` when that is `pos`.
+    pub fn source_state(&self) -> abi::BlockState {
+        self.raw.source_state
     }
 }

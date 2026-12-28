@@ -9,6 +9,8 @@ use soulshale_protocol::text::style;
 
 /// The steps of one start, each with the time since the step before.
 pub(crate) struct StartupPhases {
+    /// When the start began: the server's uptime counts from here.
+    pub(crate) started: Instant,
     last: Instant,
     laps: Vec<(&'static str, Duration)>,
     /// Told each finished step ([`crate::ServerEvent::Starting`]).
@@ -20,8 +22,10 @@ const STEPS: usize = 36;
 
 impl StartupPhases {
     pub(crate) fn new(events: crate::events::Events) -> StartupPhases {
+        let started = soulshale_platform::time::now();
         StartupPhases {
-            last: soulshale_platform::time::now(),
+            started,
+            last: started,
             laps: Vec::with_capacity(32),
             events,
         }

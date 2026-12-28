@@ -13,9 +13,10 @@ use serde_json::{Map, Value};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::entity::EntityTypeId;
 use soulshale_data::names;
-use soulshale_data::registry::{HolderSetRef, is_identifier};
+use soulshale_data::registry::{HolderSetRef, qualify_entry};
 
 use soulshale_item::damage::{DamageKind, DamageTypes, tag};
+use soulshale_nbt::json::as_bool;
 
 /// A set of entity types: a tag (resolved against the loaded tags) or a list of types.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +57,11 @@ impl TypeSet {
 pub trait EntityTags {
     /// Whether an entity type is in a tag (`ns:path` without `#`).
     fn entity_in_tag(&self, kind: EntityTypeId, tag: &str) -> bool;
+
+    /// The damage types of a holder set entry (`ns:id` or `#ns:tag`), see [`DamageSet`].
+    fn damage_types(&self, _entry: &str) -> Vec<DamageKind> {
+        Vec::new()
+    }
 }
 
 fn type_id(name: &str) -> Option<u16> {
@@ -176,7 +182,7 @@ pub struct EntityPredicate {
 
 /// The `flags` of an entity predicate.
 fn parse_flags(p: &mut EntityPredicate, v: &Value) {
-    let flag = |name: &str| v.get(name).and_then(Value::as_bool);
+    let flag = |name: &str| v.get(name).and_then(as_bool);
     p.on_fire = flag("is_on_fire");
     p.baby = flag("is_baby");
     p.sneaking = flag("is_sneaking");
@@ -197,9 +203,10 @@ fn parse_flags(p: &mut EntityPredicate, v: &Value) {
         "is_fall_flying",
         "is_in_water",
     ];
-    p.unsupported |= v
-        .as_object()
-        .is_some_and(|f| f.keys().any(|k| !known.contains(&k.as_str())));
+    p.unsupported |= v.as_object().is_some_and(|f| {
+        f.iter()
+            .any(|(k, b)| !known.contains(&k.as_str()) || as_bool(b).is_none())
+    });
 }
 
 /// The `components` of an entity predicate: the variants of sheep, mooshrooms and farm animals.
@@ -286,10 +293,10 @@ impl EntityPredicate {
                     p.unsupported |= !only || p.cube_size.is_none();
                 }
                 "type_specific/raider" => {
-                    let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+                    let flag = |k: &str| v.get(k).and_then(as_bool).unwrap_or(false);
                     let known = v.as_object().is_some_and(|o| {
                         o.iter().all(|(k, f)| {
-                            matches!(k.as_str(), "has_raid" | "is_captain") && f.is_boolean()
+                            matches!(k.as_str(), "has_raid" | "is_captain") && as_bool(f).is_some()
                         })
                     });
                     p.raider = Some((flag("has_raid"), flag("is_captain")));
@@ -314,10 +321,13 @@ impl EntityPredicate {
                     p.unsupported |= p.distance.is_none();
                 }
                 "type_specific/fishing_hook" => {
-                    p.fishing_hook = Some(v.get("in_open_water").and_then(Value::as_bool));
+                    let open_water = v.get("in_open_water");
+                    p.fishing_hook = Some(open_water.and_then(as_bool));
+                    p.unsupported |= open_water.is_some_and(|b| as_bool(b).is_none());
                 }
                 "type_specific/sheep" => {
-                    p.sheared = v.get("sheared").and_then(Value::as_bool);
+                    p.sheared = v.get("sheared").and_then(as_bool);
+                    p.unsupported |= v.get("sheared").is_some() && p.sheared.is_none();
                 }
                 "predicates" => {
                     // Only the villager type of the villager trades.
@@ -664,11 +674,58 @@ pub struct SourceFacts {
     pub cause: Option<EntityFacts>,
 }
 
+/// The `id` of a damage type `TagPredicate` (`RegistryCodecs.holderSet`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DamageSet {
+    /// A tag the game checks itself ([`tag`]).
+    Bit(u64),
+    /// Other tags and single types by their entries (`ns:id`, `#ns:tag`), resolved when tested.
+    Entries(Box<[Box<str>]>),
+    /// The types of such entries, resolved when the data packs load.
+    Kinds(Box<[DamageKind]>),
+}
+
+impl DamageSet {
+    fn parse(v: &Value) -> Option<DamageSet> {
+        let entries: Vec<&str> = match v {
+            Value::String(s) => vec![s],
+            v => v
+                .as_array()?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<_>>()?,
+        };
+        if let [one] = entries.as_slice()
+            && let HolderSetRef::Tag(name) = HolderSetRef::parse(one)
+            && let Some(&(_, bit)) = tag::NAMES.iter().find(|(n, _)| **n == *name)
+        {
+            return Some(DamageSet::Bit(bit));
+        }
+        Some(DamageSet::Entries(
+            entries
+                .iter()
+                .map(|e| qualify_entry(e).as_ref().into())
+                .collect(),
+        ))
+    }
+
+    /// Whether the set has `kind` (`HolderSet.contains`).
+    fn contains(&self, kind: DamageKind, types: &DamageTypes, tags: &dyn EntityTags) -> bool {
+        match self {
+            DamageSet::Bit(bit) => types.is(kind, *bit),
+            DamageSet::Kinds(kinds) => kinds.contains(&kind),
+            DamageSet::Entries(entries) => entries
+                .iter()
+                .any(|e| types.get(kind).id == **e || tags.damage_types(e).contains(&kind)),
+        }
+    }
+}
+
 /// `DamageSourcePredicate`: `tags`, `is_direct`, `direct_entity`, `source_entity`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DamageSourcePredicate {
-    /// Tag bits with their expected value.
-    pub tags: Vec<(u64, bool)>,
+    /// Damage types with whether the damage must be one of them.
+    pub tags: Vec<(DamageSet, bool)>,
     pub is_direct: Option<bool>,
     pub direct_entity: Option<EntityPredicate>,
     pub source_entity: Option<EntityPredicate>,
@@ -687,25 +744,33 @@ impl DamageSourcePredicate {
             match k.as_str() {
                 "tags" => {
                     for t in v.as_array().into_iter().flatten() {
-                        let id = t
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .trim_start_matches('#');
-                        let expected = t.get("expected").and_then(Value::as_bool).unwrap_or(true);
-                        match tag::NAMES.iter().find(|(n, _)| is_identifier(n, id)) {
-                            Some(&(_, bit)) => p.tags.push((bit, expected)),
+                        let expected = t.get("expected").and_then(as_bool).unwrap_or(true);
+                        match t.get("id").and_then(DamageSet::parse) {
+                            Some(set) => p.tags.push((set, expected)),
                             None => p.unsupported = true,
                         }
                     }
                 }
-                "is_direct" => p.is_direct = v.as_bool(),
+                "is_direct" => {
+                    p.is_direct = as_bool(v);
+                    p.unsupported |= p.is_direct.is_none();
+                }
                 "direct_entity" => p.direct_entity = Some(EntityPredicate::parse(v)),
                 "source_entity" => p.source_entity = Some(EntityPredicate::parse(v)),
                 _ => p.unsupported = true,
             }
         }
         p
+    }
+
+    /// Looks the types of the sets up now, with the types of an entry (`damage_types`) of the
+    /// data packs the predicate is from, so that a test compares numbers only.
+    pub fn resolve(&mut self, damage_types: &dyn Fn(&str) -> Vec<DamageKind>) {
+        for (set, _) in &mut self.tags {
+            if let DamageSet::Entries(entries) = set {
+                *set = DamageSet::Kinds(entries.iter().flat_map(|e| damage_types(e)).collect());
+            }
+        }
     }
 
     pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityPredicate> {
@@ -735,7 +800,7 @@ impl DamageSourcePredicate {
         }
         self.tags
             .iter()
-            .all(|&(bit, expected)| types.is(source.kind, bit) == expected)
+            .all(|(set, expected)| set.contains(source.kind, types, tags) == *expected)
             && self.is_direct.is_none_or(|d| d == source.is_direct)
             && self
                 .direct_entity

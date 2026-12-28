@@ -15,7 +15,8 @@ use crate::mob::animal::Interaction;
 use crate::mob::common::{self, CommonGoal};
 use crate::mob::equipment::{self, PickupRules};
 use crate::mob::fam::{Hurt, Interact, SpawnContext, SpawnReason};
-use crate::mob::goals::{self, MeleeKind};
+use crate::mob::goals::number::{SKELETON_BOW, SKELETON_MELEE};
+use crate::mob::goals::{self, MeleeKind, Presence};
 use crate::mob::{Environment, Kind, MobData, Tick, kinds};
 use crate::rules::Difficulty;
 use crate::state::Level;
@@ -142,14 +143,7 @@ pub fn register_goals(m: &mut MobData) {
         3,
         goals::Goal::Common(CommonGoal::nearest(10, true, common::baby_turtle_on_land)),
     );
-    g.add(
-        4,
-        goal(Goal::SkeletonMelee(Melee::new(
-            MeleeKind::Plain,
-            1.2,
-            false,
-        ))),
-    );
+    g.add_as(SKELETON_MELEE, 4, melee_goal());
     m.nav.can_float = false;
 }
 
@@ -174,32 +168,45 @@ fn attack_interval(kind: Kind, difficulty: Difficulty) -> i32 {
 }
 
 /// `reassessWeaponGoal`: the bow goal with a bow in hand, else the melee goal; the weapon
-/// slot is replaced in place (a running goal stops first).
+/// slot is replaced in place (a running goal stops first). A weapon goal a plugin removed comes
+/// back when it is the one to have.
 pub fn reassess_weapon_goal(m: &mut MobData, difficulty: Difficulty) {
     let bow = soulshale_data::item::ids::BOW.0;
     let holds_bow = m.equipment.holds(bow) || {
         let off = m.equipment.get(EquipmentSlot::OffHand);
         !off.is_empty() && off.item == bow
     };
-    let new = if holds_bow {
-        goals::Goal::bow(1.0, attack_interval(m.kind, difficulty), 15.0)
+    let (number, new) = if holds_bow {
+        let bow = goals::Goal::bow(1.0, attack_interval(m.kind, difficulty), 15.0);
+        (SKELETON_BOW, bow)
     } else {
-        goal(Goal::SkeletonMelee(Melee::new(
-            MeleeKind::Plain,
-            1.2,
-            false,
-        )))
+        (SKELETON_MELEE, melee_goal())
     };
-    let slot = m.goals.slots.iter_mut().find(|s| {
-        matches!(
-            s.goal,
-            goals::Goal::Bow { .. }
-                | goals::Goal::Fam(crate::mob::fam::FamGoal::Undead(Goal::SkeletonMelee(_)))
-        )
-    });
-    if let Some(s) = slot {
-        s.goal = new;
-        s.running = false;
+    let slots = &mut m.goals.slots;
+    let other = |s: &goals::Slot| {
+        matches!(s.number, SKELETON_BOW | SKELETON_MELEE)
+            && s.number != number
+            && s.presence != Presence::Gone
+    };
+    let at = if let Some(own) = slots.iter().position(|s| s.number == number) {
+        for s in slots.iter_mut().filter(|s| other(s)) {
+            s.presence = Presence::Gone;
+            s.running = false;
+        }
+        Some(own)
+    } else {
+        slots.iter().position(other)
+    };
+    if let Some(s) = at.and_then(|i| slots.get_mut(i)) {
+        *s = goals::Slot {
+            priority: 4,
+            number,
+            running: false,
+            presence: Presence::Here,
+            goal: new,
+        };
+    } else {
+        m.goals.add_as(number, 4, new);
     }
     m.aggressive = false;
     m.using_item = -1;
@@ -390,6 +397,7 @@ pub fn do_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> Option<bool> {
         let me = t.id;
         super::add_effect(
             t.level.game_data(),
+            Some(t.level),
             t.ents,
             target,
             EffectInstance::new(effects::MobEffect::WITHER, 200, 0),

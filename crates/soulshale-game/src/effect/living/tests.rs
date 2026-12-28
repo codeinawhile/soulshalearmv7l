@@ -40,3 +40,54 @@ fn infested_silverfish_play_their_hurt_sound() {
     assert!(spawned >= 1);
     assert_eq!(spawned, sounds);
 }
+
+/// Notes the effects that end; `cancel` cancels each end.
+struct Ends {
+    seen: std::sync::Mutex<Vec<(u32, bool)>>,
+    cancel: bool,
+}
+
+impl crate::hooks::GameHooks for Ends {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::EntityPotionEffect
+    }
+
+    fn event(&self, world: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
+        let entities = world.entities.expect("the entities");
+        let mob = entities.store.by_uuid(event.entity).expect("the mob");
+        let active = entities.mob(mob).is_some_and(|m| !m.effects.is_empty());
+        assert_eq!((event.flags >> 12) & 0xF, active::effect_action::CLEARED);
+        self.seen.lock().unwrap().push((event.cause, active));
+        event.cancelled = self.cancel;
+    }
+}
+
+/// `remove(DISCARDED)` → `triggerOnDeathMobEffects`: Paper clears the effects of a removed mob
+/// one event each, and a cancelled one keeps nothing.
+#[test]
+fn a_removed_mob_ends_its_effects_with_an_event_each() {
+    for cancel in [false, true] {
+        let mut level = crate::level::tests::flat_level();
+        let data = soulshale_nbt::snbt::parse_compound(
+            "{id:\"minecraft:pig\",Pos:[4.5d,-60d,4.5d],active_effects:[\
+             {id:\"minecraft:speed\",duration:600},{id:\"minecraft:strength\",duration:600}]}",
+        )
+        .unwrap()
+        .with("UUID", soulshale_nbt::Tag::uuid(7));
+        assert!(level.load_entity(data));
+        let id = level.entities.store.by_uuid(7).unwrap();
+        let hooks = std::sync::Arc::new(Ends {
+            seen: std::sync::Mutex::default(),
+            cancel,
+        });
+        level.set_hooks(hooks.clone());
+        // Held, its data stays readable after the removal, as in an event about it.
+        level.entities.hold(id);
+        assert!(level.remove_by_plugin(id));
+        let death = (active::effect_cause::DEATH, true);
+        assert_eq!(*hooks.seen.lock().unwrap(), [death, death]);
+        assert!(level.entities.mob(id).unwrap().effects.is_empty());
+        assert!(level.entities.release_held(id));
+        assert!(!level.entities.store.contains(id));
+    }
+}

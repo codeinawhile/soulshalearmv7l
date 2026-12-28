@@ -2,6 +2,8 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use crate::state::player::movement::Body;
+use soulshale_world::entity::Rotation;
 
 /// `ServerPlayer.die`; `killer` is the UUID of the source's causing entity (the kill credit)
 /// for the plugins' death event, when the caller resolved it.
@@ -23,65 +25,190 @@ pub(super) fn combat_packets(env: &mut Env<'_>, player: EntityId, change: combat
     }
 }
 
-/// `ServerPlayer.die` up to the plugins' death event (see [`PlayerHurt`]).
-#[derive(Debug)]
-pub(super) struct DeathStart {
-    /// A sculk catalyst took the experience.
-    pub(super) consumed: bool,
-    pub(super) death: crate::hooks::Death,
+/// Where the attack packet `env.packet_at` found the player: here the attacks run after all of
+/// the tick's packets, so the moves that arrived after it have already moved the player.
+pub(super) fn body_at_hit(entity: &EntityMut<'_>, player: &PlayerData, env: &Env<'_>) -> HitBody {
+    let e = entity.as_ref();
+    let now = HitBody {
+        pos: e.pos(),
+        y_rot: e.rot().y_rot,
+        on_ground: e.flags().contains(EntityFlags::ON_GROUND),
+    };
+    let movement = &player.connection.movement;
+    let Some(found) = movement.body_found_by(env.packet_at) else {
+        return now;
+    };
+    if movement.passenger {
+        // Its vehicle places it: its moves only turn it.
+        return HitBody {
+            y_rot: found.y_rot,
+            ..now
+        };
+    }
+    HitBody {
+        pos: found.pos,
+        y_rot: found.y_rot,
+        on_ground: found.on_ground,
+    }
 }
 
-/// `ServerPlayer.die` up to the plugins' death event.
-pub(super) fn die_start(
+/// What the direction of a hit depends on ([`body_at_hit`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HitBody {
+    pub pos: Vec3,
+    pub y_rot: f32,
+    pub on_ground: bool,
+}
+
+/// Takes back the moves of the tick that arrived after the killing packet `at`: Vanilla
+/// handles that packet first and ignores the moves of the dead (`isImmobile`), while here the
+/// attacks run after the tick's packets. Returns the body those moves had led to.
+pub(super) fn take_back_moves(
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,
-    env: &mut Env<'_>,
-) -> DeathStart {
+    at: u64,
+) -> Option<Body> {
+    let found = *player.connection.movement.body_found_by(Some(at))?;
+    let e = entity.as_ref();
+    let rot = e.rot();
+    let later = Body {
+        pos: e.pos(),
+        y_rot: rot.y_rot,
+        x_rot: rot.x_rot,
+        on_ground: e.flags().contains(EntityFlags::ON_GROUND),
+        ..found
+    };
+    place(entity, player, &found);
+    Some(later)
+}
+
+/// Puts the player where `body` is, looking the same way; a passenger only turns, as its
+/// vehicle places it.
+pub(super) fn place(entity: &mut EntityMut<'_>, player: &mut PlayerData, body: &Body) {
+    if !player.connection.movement.passenger {
+        entity.set_pos(body.pos);
+        entity.set_flags(EntityFlags::ON_GROUND, body.on_ground);
+        player.connection.movement.reset_position(body.pos);
+    }
+    let y_head_rot = entity.as_ref().rot().y_head_rot;
+    entity.set_rot(Rotation {
+        y_rot: body.y_rot,
+        x_rot: body.x_rot,
+        y_head_rot,
+    });
+}
+
+/// `ServerPlayer.die` up to the plugins' death event: nothing of the death has happened yet
+/// ([`die_drops`] does it, [`revive`] when a plugin cancels the event). `loud`: the death sound
+/// plays.
+pub(super) fn die_start(
+    entity: &EntityMut<'_>,
+    player: &PlayerData,
+    env: &Env<'_>,
+    loud: bool,
+) -> crate::hooks::Death {
     let uuid = entity.as_ref().uuid();
-    let id = entity.as_ref().id();
+    let asked = env.hooks.wants(crate::hooks::EventKind::PlayerDeath);
+    let shown = env.rules.bool(Rule::SHOW_DEATH_MESSAGES);
+    let message = (shown || asked).then(|| {
+        let name = (env.display_name)(&player.profile.name, uuid);
+        // `getKillCredit`: the player that hurt it last, else the last attacker.
+        let credit = super::kill_credit_name(&player.survival);
+        player
+            .survival
+            .combat
+            .death_message(env.types, name, credit)
+    });
+    let (message, hidden_message) = if shown {
+        (message, None)
+    } else {
+        (None, message)
+    };
+    let keep = env.rules.bool(Rule::KEEP_INVENTORY) || player.game_mode == GameMode::Spectator;
+    let drops = if asked {
+        kept::listed_drops(env.data, &player.inventory)
+    } else {
+        Vec::new()
+    };
+    crate::hooks::Death {
+        cancelled: false,
+        message,
+        hidden_message,
+        screen_message: None,
+        keep_inventory: keep,
+        levels: crate::hooks::LevelFate::default(),
+        drops,
+        drops_out: None,
+        experience: if keep || player.survival.experience_consumed {
+            0
+        } else {
+            base_experience(player)
+        },
+        experience_out: None,
+        sound: crate::hooks::DeathSound {
+            name: names::sound_event::ENTITY_PLAYER_DEATH.to_owned(),
+            source: SoundSource::Players,
+            volume: 1.0,
+            pitch: 1.0,
+            plays: loud && !(asked && player.survival.silent),
+        },
+        revive_health: f64::from(player.survival.max_health()),
+    }
+}
+
+/// `Player.getBaseExperienceReward` of a player that does not keep its experience.
+fn base_experience(player: &PlayerData) -> i32 {
+    player.survival.xp.level.saturating_mul(7).min(100)
+}
+
+/// A plugin cancelled the death: a player it did not heal itself gets the event's health.
+pub(super) fn revive(player: &mut PlayerData, health: f64) {
+    let s = &mut player.survival;
+    if s.health > 0.0 {
+        return;
+    }
+    let max = s.max_health();
+    #[allow(clippy::cast_possible_truncation, reason = "Java's primitive cast")]
+    let health = health as f32;
+    s.health = if health > 0.0 { health.min(max) } else { max };
+}
+
+/// The sound of the death, `gameEvent(ENTITY_DIE)` and the ender pearls. Returns whether a sculk
+/// catalyst took the experience.
+fn announce(
+    entity: &EntityMut<'_>,
+    player: &mut PlayerData,
+    env: &mut Env<'_>,
+    sound: &crate::hooks::DeathSound,
+) -> bool {
+    let e = entity.as_ref();
+    let (id, uuid, pos) = (e.id(), e.uuid(), e.pos());
+    if sound.audible() {
+        crate::gameplay_events::death_sound(env, Some(id), pos, sound);
+    }
     crate::output::game_event(
         env.out,
         crate::game_events::events().entity_die,
-        entity.as_ref().pos(),
+        pos,
         Some(id),
     );
     // `CatalystListener.handleGameEvent(ENTITY_DIE)`: the nearest sculk catalyst takes the
     // experience reward as charge (`skipDropExperience`: no orbs) and blooms.
     let consumed_before = player.survival.experience_consumed;
-    let consumed = consumed_before
-        || crate::block::sculk_catalyst::catalyst_block_near(env.blocks, entity.as_ref().pos());
+    let consumed =
+        consumed_before || crate::block::sculk_catalyst::catalyst_block_near(env.blocks, pos);
     if consumed && !consumed_before {
-        // `Player.getBaseExperienceReward`.
-        let reward =
-            if env.rules.bool(Rule::KEEP_INVENTORY) || player.game_mode == GameMode::Spectator {
-                0
-            } else {
-                player.survival.xp.level.saturating_mul(7).min(100)
-            };
+        let keeps = env.rules.bool(Rule::KEEP_INVENTORY) || player.game_mode == GameMode::Spectator;
+        let experience = if keeps { 0 } else { base_experience(player) };
         player
             .survival
             .world_actions
             .push(crate::state::mob::world_action::WorldAction::Level(
-                crate::state::mob::boss::warden::LevelAction::SculkDeath {
-                    pos: entity.as_ref().pos(),
-                    experience: reward,
-                },
+                crate::state::mob::boss::warden::LevelAction::SculkDeath { pos, experience },
             ));
     }
     env.out.push(Effect::PearlsVanish(uuid));
-    let death = crate::hooks::Death {
-        message: env.rules.bool(Rule::SHOW_DEATH_MESSAGES).then(|| {
-            let name = (env.display_name)(&player.profile.name, uuid);
-            // `getKillCredit`: the player that hurt it last, else the last attacker.
-            let credit = super::kill_credit_name(&player.survival);
-            player
-                .survival
-                .combat
-                .death_message(env.types, name, credit)
-        }),
-        keep_inventory: env.rules.bool(Rule::KEEP_INVENTORY),
-    };
-    DeathStart { consumed, death }
+    consumed
 }
 
 /// `ServerPlayer.die` from the plugins' death event to their drops event (see
@@ -106,21 +233,27 @@ pub(super) fn die_drops(
     player: &mut PlayerData,
     env: &mut Env<'_>,
     source: DamageSource,
-    start: DeathStart,
+    death: crate::hooks::Death,
 ) -> Option<Box<DeathDrops>> {
-    let DeathStart { consumed, death } = start;
+    use crate::hooks::LevelFate;
+    let consumed = announce(entity, player, env, &death.sound);
     let network_id = entity.as_ref().network_id().0;
     let uuid = entity.as_ref().uuid();
     player.connection.sink.send(&PlayerCombatKill {
         player_id: network_id,
-        message: death.message.clone().unwrap_or_else(Component::empty),
+        message: death
+            .screen_message
+            .clone()
+            .or_else(|| death.message.clone())
+            .unwrap_or_else(Component::empty),
     });
     let broadcast = death.message;
+    let keep = death.keep_inventory;
+    player.survival.death_levels = death.levels;
     // With rules per world the respawn may be in a world with another value: the world of the
     // death decides, once, so nothing is lost or kept twice.
-    if env.rules.of_one_world() || death.keep_inventory != env.rules.bool(Rule::KEEP_INVENTORY) {
-        player.survival.keep_inventory_override = Some(death.keep_inventory);
-    }
+    let differs = env.rules.of_one_world() || keep != env.rules.bool(Rule::KEEP_INVENTORY);
+    player.survival.keep_inventory_override = differs.then_some(keep);
     crate::survival::shoulder::remove_entities(entity, player, env);
     let mut rest = DeathDrops {
         consumed,
@@ -128,50 +261,65 @@ pub(super) fn die_drops(
         loot: None,
         event: None,
     };
+    // `getBaseExperienceReward`, unless a plugin set another experience or the levels' fate.
+    let amount = match (death.levels, death.experience_out) {
+        (LevelFate::WithInventory, _) if keep => 0,
+        (LevelFate::WithInventory, None) => base_experience(player),
+        (_, out) => out.unwrap_or(death.experience).max(0),
+    };
     // `dropAllDeathLoot` → `dropEquipment` and `dropExperience`.
-    if !death.keep_inventory && player.game_mode != GameMode::Spectator {
-        // A player that dies after its travel in `aiStep` drops where the travel took it.
-        let pos = entity.as_ref().pos()
-            + if player.survival.at_server_step {
-                player.survival.server_step
-            } else {
-                Vec3::ZERO
-            };
-        // `getEyeY()` with the pose's float eye height.
-        let eye = match entity.as_ref().pose() {
-            Pose::Crouching => 1.27f32,
-            Pose::Swimming | Pose::FallFlying | Pose::SpinAttack => 0.4,
-            Pose::Sleeping | Pose::Dying => 0.2,
-            _ => 1.62,
-        };
-        let eye_y = pos.y + f64::from(eye);
-        let drops = kept::take_drops(env.data, &mut player.inventory);
-        // `getBaseExperienceReward`.
-        let amount = player.survival.xp.level.saturating_mul(7).min(100);
-        let from = Vec3::new(pos.x, eye_y - f64::from(0.3_f32), pos.z);
+    let own = (!keep).then(|| kept::take_drops(env.data, &mut player.inventory));
+    if death.levels != LevelFate::WithInventory {
+        // Paper goes on with the same player: what reaches its inventory from here on stays.
+        player.survival.keep_inventory_override = Some(true);
+    }
+    let drops = death.drops_out.or(own);
+    if !keep || amount > 0 || drops.as_ref().is_some_and(|d| !d.is_empty()) {
+        let drops = drops.unwrap_or_default();
+        let (pos, from) = drop_place(entity, player);
         if env.hooks.wants(crate::hooks::EventKind::EntityDrops) {
             rest.event = Some(crate::hooks::Event {
                 entity: uuid,
                 entity_type: soulshale_data::entity::ids::PLAYER.name().to_owned(),
                 key: env.types.get(source.kind).id.clone(),
-                item: crate::hooks::items_snbt(&drops),
+                item: crate::hooks::event_items(&drops),
                 value: i64::from(amount),
                 to: crate::hooks::Place::at(pos),
                 ..crate::hooks::Event::new(crate::hooks::EventKind::EntityDrops)
             });
-            rest.loot = Some((drops, amount, from));
-            return Some(Box::new(rest));
         }
         rest.loot = Some((drops, amount, from));
-    } else if let Some((ev, from)) =
-        kept::drops_event(entity, player, env, &source, death.keep_inventory)
-    {
+        if rest.event.is_some() {
+            return Some(Box::new(rest));
+        }
+    } else if let Some((ev, from)) = kept::drops_event(entity, player, env, &source, keep) {
         rest.event = Some(ev);
         rest.loot = Some((Vec::new(), 0, from));
         return Some(Box::new(rest));
     }
     die_end(entity, player, env, source, rest);
     None
+}
+
+/// Where a dying player is and where its items drop from: a player that dies after its travel in
+/// `aiStep` drops where the travel took it.
+fn drop_place(entity: &EntityMut<'_>, player: &PlayerData) -> (Vec3, Vec3) {
+    let pos = entity.as_ref().pos()
+        + if player.survival.at_server_step {
+            player.survival.server_step
+        } else {
+            Vec3::ZERO
+        };
+    // `getEyeY()` with the pose's float eye height.
+    let eye = match entity.as_ref().pose() {
+        Pose::Crouching => 1.27f32,
+        Pose::Swimming | Pose::FallFlying | Pose::SpinAttack => 0.4,
+        Pose::Sleeping | Pose::Dying => 0.2,
+        _ => 1.62,
+    };
+    let eye_y = pos.y + f64::from(eye);
+    let from = Vec3::new(pos.x, eye_y - f64::from(0.3_f32), pos.z);
+    (pos, from)
 }
 
 /// The end of `ServerPlayer.die`, after the plugins' drops event.

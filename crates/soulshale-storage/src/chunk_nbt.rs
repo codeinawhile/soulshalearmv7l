@@ -39,11 +39,14 @@ use soulshale_data::version::DATA_VERSION;
 use soulshale_nbt::read::Cursor;
 use soulshale_nbt::{Budget, Compound, List, Tag, TagType};
 
+use crate::old_chunks::OldChunks;
+
 mod read_parts;
+pub(crate) mod retrogen;
 use read_parts::{SectionTags, extra_bytes, read_heightmaps, unpack_post_processing};
 
-/// Oldest data version read: 1.20. Chunks of older versions than this server's are upgraded by
-/// [`crate::datafix`] when they load; older worlds are opened once in current Vanilla first.
+/// The data version of 1.20: chunks from then on are upgraded by [`crate::datafix`] when they
+/// load, older ones only if [`OldChunks`] says so.
 pub const OLDEST_DATA_VERSION: i32 = crate::datafix::OLDEST_DATA_VERSION;
 
 /// Tags this module decodes; everything else goes to `extra`.
@@ -123,6 +126,8 @@ enum ReadError {
     Io(io::Error),
     /// The chunk is of an older data version: it needs the data fixers.
     Old,
+    /// The chunk is from before 1.20: it needs [`OldChunks`] too.
+    BeforeV1_20,
 }
 
 impl From<soulshale_nbt::Error> for ReadError {
@@ -179,7 +184,7 @@ fn block_entity(raw: &[u8]) -> soulshale_nbt::Result<Option<BlockEntityData>> {
     let (Some(x), Some(y), Some(z)) = (x, y, z) else {
         return Ok(None);
     };
-    let mut nbt = Vec::with_capacity(raw.len() + 1);
+    let mut nbt = Vec::with_capacity(raw.len().saturating_add(1));
     nbt.push(TagType::Compound.id());
     nbt.extend_from_slice(raw);
     Ok(Some(BlockEntityData {
@@ -197,9 +202,9 @@ pub(crate) fn in_chunk(chunk: ChunkPos, pos: BlockPos) -> BlockPos {
     }
     log::warn!("Block entity at {pos:?} found in the wrong chunk {chunk:?}, moved into it");
     BlockPos::new(
-        chunk.x * 16 + (pos.x & 15),
+        chunk.x.wrapping_mul(16) | (pos.x & 15),
         pos.y,
-        chunk.z * 16 + (pos.z & 15),
+        chunk.z.wrapping_mul(16) | (pos.z & 15),
     )
 }
 
@@ -220,6 +225,7 @@ fn nbt_err(e: soulshale_nbt::Error) -> io::Error {
 pub struct Codec {
     info: WorldInfo,
     biome_ids: FxHashMap<String, u16>,
+    old_chunks: OldChunks,
 }
 
 impl Codec {
@@ -234,7 +240,15 @@ impl Codec {
         Codec {
             info: info.clone(),
             biome_ids,
+            old_chunks: OldChunks::default(),
         }
+    }
+
+    /// What the codec does with chunks from before 1.20 (refused by default).
+    #[must_use]
+    pub fn with_old_chunks(mut self, old_chunks: OldChunks) -> Self {
+        self.old_chunks = old_chunks;
+        self
     }
 
     /// The world the codec belongs to.
@@ -262,11 +276,15 @@ impl Codec {
         let mut cursor = Cursor::new(nbt, &mut budget);
         let error = match self.stream(pos, &mut cursor, true) {
             Ok(chunk) => return Ok(Decoded::current(chunk)),
-            Err(ReadError::Old) => {
+            Err(old @ (ReadError::Old | ReadError::BeforeV1_20)) => {
                 let mut root =
                     soulshale_nbt::read::read_named(&mut &nbt[..], &mut Budget::record(nbt.len()))
                         .map_err(|e| invalid(format!("chunk {pos:?}: NBT: {e:?}")))?;
-                crate::datafix::upgrade_chunk(&mut root, &self.info.dimension);
+                let dimension = &self.info.dimension;
+                match old {
+                    ReadError::BeforeV1_20 => self.old_chunks.upgrade(pos, &mut root, dimension)?,
+                    _ => crate::datafix::upgrade_chunk(&mut root, dimension),
+                }
                 let mut upgraded = Vec::with_capacity(nbt.len());
                 soulshale_nbt::write::write_named("", &root, &mut upgraded).map_err(nbt_err)?;
                 let mut budget = Budget::record(upgraded.len());
@@ -286,7 +304,9 @@ impl Codec {
         Err(match error {
             ReadError::Nbt(e) => invalid(format!("chunk {pos:?}: NBT: {e:?}")),
             ReadError::Io(e) => e,
-            ReadError::Old => invalid(format!("chunk {pos:?}: upgrade failed")),
+            ReadError::Old | ReadError::BeforeV1_20 => {
+                invalid(format!("chunk {pos:?}: upgrade failed"))
+            }
         })
     }
 
@@ -312,6 +332,7 @@ impl Codec {
         let mut post_processing_tag = None;
         let mut retrogen = None;
         let mut blending = None;
+        let mut upgrade_pending = false;
         let mut noise_biomes: Vec<Option<PalettedContainer<Biomes>>> = vec![None; count];
         // A section that does not decode as the current format may be of an older version,
         // which is only known once `DataVersion` is read.
@@ -339,7 +360,12 @@ impl Codec {
                 (b"blending_data", TagType::Compound) => {
                     blending = old_generation(&c.read(ty)?).map(Arc::new);
                     // Written back as stored.
-                    extra.extend_from_slice(&at[..at.len() - c.rest().len()]);
+                    extra.extend_from_slice(&at[..at.len().saturating_sub(c.rest().len())]);
+                }
+                (b"UpgradeData", TagType::Compound) => {
+                    c.skip(ty)?;
+                    upgrade_pending = true;
+                    extra.extend_from_slice(&at[..at.len().saturating_sub(c.rest().len())]);
                 }
                 (b"isLightOn", _) => light_on = c.int(ty)? == Some(1),
                 (b"InhabitedTime", _) => inhabited_time = c.int(ty)?.unwrap_or(0),
@@ -377,7 +403,7 @@ impl Codec {
                     c.skip(ty)?;
                     // Decoded tags of an unexpected type are dropped, like Vanilla ignores them.
                     if !DECODED.iter().any(|d| d.as_bytes() == name) && !is_starlight(name) {
-                        extra.extend_from_slice(&at[..at.len() - c.rest().len()]);
+                        extra.extend_from_slice(&at[..at.len().saturating_sub(c.rest().len())]);
                     }
                 }
             }
@@ -391,13 +417,7 @@ impl Codec {
             .into());
         }
         if version < i64::from(OLDEST_DATA_VERSION) {
-            return Err(soulshale_chunk::store::TooOldRecord {
-                pos,
-                data_version: version,
-                oldest: OLDEST_DATA_VERSION,
-            }
-            .into_error()
-            .into());
+            return Err(ReadError::BeforeV1_20);
         }
         if upgrade && crate::datafix::is_old(version) {
             return Err(ReadError::Old);
@@ -412,20 +432,14 @@ impl Codec {
         if stored != (Some(i64::from(pos.x)), Some(i64::from(pos.z))) {
             return Err(invalid(format!("chunk {pos:?} is stored at {stored:?}")).into());
         }
-        let status = match status.as_deref() {
-            // Before 26.1, terrain was three statuses; their result is regenerated.
-            Some(
-                names::worldgen::chunk_generator::NOISE
-                | names::worldgen::noise::SURFACE
-                | "minecraft:carvers",
-            ) => ChunkStatus::Biomes,
-            Some(name) => ChunkStatus::by_name(name)
-                .ok_or_else(|| invalid(format!("chunk {pos:?}: unknown status {name}")))?,
-            None => ChunkStatus::Empty,
-        };
+        let status = status_of(status.as_deref(), pos)?;
         // `ChunkType.PROTOCHUNK`: its block entities are loaded pending.
         let block_entities_pending = status < ChunkStatus::Full;
-        let (status, biome_retrogen) = retrogen_status(status, retrogen, pos, &mut extra)?;
+        let retrogen::Loaded {
+            status,
+            biome_retrogen,
+            retrogen,
+        } = retrogen::read(status, retrogen, pos, &mut extra)?;
         let noise_biomes = stored_noise_biomes(noise_biomes, info);
         let stored = heightmaps.map(|raw| {
             raw.and_then(|raw| Heightmap::from_raw(info.height, raw.as_chunks::<8>().0))
@@ -454,8 +468,10 @@ impl Codec {
             retrogen_noise_biomes: None,
             plugin_writes: soulshale_chunk::slots::PluginWrites::default(),
             biome_retrogen,
+            retrogen: retrogen.map(Arc::new),
             block_entities_pending,
             blending,
+            upgrade_pending,
         };
         provisional_biomes(&mut chunk, info);
         Ok(chunk)
@@ -492,9 +508,10 @@ impl Codec {
                 section => section?,
             };
             let Some(y) = section.y else { continue };
-            let Some(light_index) = usize::try_from(y - i64::from(min_section) + 1)
-                .ok()
-                .filter(|&i| i <= count + 1)
+            let Some(light_index) =
+                usize::try_from(y.saturating_sub(i64::from(min_section)).saturating_add(1))
+                    .ok()
+                    .filter(|&i| i <= count + 1)
             else {
                 continue;
             };
@@ -512,7 +529,7 @@ impl Codec {
                 section_tags.bytes.push(y.to_le_bytes()[0]);
                 section_tags.bytes.extend_from_slice(&section.unknown);
                 section_tags.bytes.push(0);
-                section_tags.count += 1;
+                section_tags.count = section_tags.count.saturating_add(1);
             }
             let Some(index) = light_index.checked_sub(1).filter(|&i| i < count) else {
                 continue;
@@ -574,7 +591,7 @@ impl Codec {
                     {
                         parts
                             .unknown
-                            .extend_from_slice(&at[..at.len() - c.rest().len()]);
+                            .extend_from_slice(&at[..at.len().saturating_sub(c.rest().len())]);
                     }
                 }
             }
@@ -768,7 +785,7 @@ impl Codec {
         root.insert("xPos", chunk.pos.x);
         root.insert("yPos", min_section);
         root.insert("zPos", chunk.pos.z);
-        write_status(&mut root, chunk);
+        retrogen::write_status(&mut root, chunk);
         root.insert("InhabitedTime", chunk.inhabited_time);
         root.insert("LastUpdate", chunk.last_update);
         // Vanilla writes the flag only when set.
@@ -794,7 +811,9 @@ impl Codec {
         let mut sections = Vec::with_capacity(light.len());
         for light_index in 0..light.len() {
             let mut section = Compound::new();
-            let y = min_section + jcast::len(light_index) - 1;
+            let y = min_section
+                .wrapping_add(jcast::len(light_index))
+                .wrapping_sub(1);
             section.insert("Y", jcast::i2b(y));
             if let Some(blocks) = light_index
                 .checked_sub(1)
@@ -874,7 +893,7 @@ impl Codec {
         {
             let mut lists = vec![Vec::new(); (info.height / 16) as usize];
             for pos in &chunk.post_processing {
-                if let Some(list) = usize::try_from((pos.y >> 4) - min_section)
+                if let Some(list) = usize::try_from((pos.y >> 4).wrapping_sub(min_section))
                     .ok()
                     .and_then(|index| lists.get_mut(index))
                 {
@@ -1029,6 +1048,29 @@ pub(crate) fn old_generation_in_extra(extra: &[u8]) -> Option<OldGeneration> {
     old_generation(tag.as_compound()?.get("blending_data")?)
 }
 
+/// The status a chunk stored as `status` goes on from.
+fn status_of(status: Option<&str>, pos: ChunkPos) -> io::Result<ChunkStatus> {
+    Ok(match status {
+        // Before 26.1, terrain was three statuses; their result is regenerated.
+        Some(
+            names::worldgen::chunk_generator::NOISE
+            | names::worldgen::noise::SURFACE
+            | "minecraft:carvers",
+        ) => ChunkStatus::Biomes,
+        Some(name) => ChunkStatus::by_name(name)
+            .ok_or_else(|| invalid(format!("chunk {pos:?}: unknown status {name}")))?,
+        None => ChunkStatus::Empty,
+    })
+}
+
+/// Whether the stored tags `extra` of a chunk hold `UpgradeData`
+/// ([`ProtoChunk::upgrade_pending`]).
+pub(crate) fn upgrade_data_in_extra(extra: &[u8]) -> bool {
+    // A root entry: compound type, name length 11, name.
+    const ENTRY: &[u8] = b"\x0a\x00\x0bUpgradeData";
+    extra.windows(ENTRY.len()).any(|w| w == ENTRY)
+}
+
 /// Appends a compound as an entry of the `extra` compound's entry bytes.
 fn push_entry(extra: &mut Vec<u8>, name: &str, tag: &Tag) -> Result<(), ReadError> {
     if let Tag::Compound(compound) = tag {
@@ -1037,31 +1079,9 @@ fn push_entry(extra: &mut Vec<u8>, name: &str, tag: &Tag) -> Result<(), ReadErro
     Ok(())
 }
 
-/// The status of a chunk being written. A chunk still waiting for its biomes per block is
-/// stored like Vanilla's `MoveNoiseBiomesFix` leaves it: at `noise_biomes`, with the `biomes`
-/// step to run again.
-fn write_status(root: &mut Compound, chunk: &ProtoChunk) {
-    if chunk.biome_retrogen && chunk.status > ChunkStatus::Biomes {
-        root.insert("status", ChunkStatus::Biomes.name());
-        let mut retrogen = match root.remove("retrogen") {
-            Some(Tag::Compound(retrogen)) => retrogen,
-            _ => Compound::new().with("target_status", chunk.status.name()),
-        };
-        let mut rerun = match retrogen.remove("statuses_to_rerun") {
-            Some(Tag::List(List(list))) => list,
-            _ => Vec::new(),
-        };
-        rerun.insert(0, Tag::from(names::chunk_status::BIOMES));
-        retrogen.insert("statuses_to_rerun", List(rerun));
-        root.insert("retrogen", retrogen);
-    } else {
-        root.insert("status", chunk.status.name());
-    }
-}
-
 /// The status of a chunk ([`soulshale_chunk::store::ChunkCodec::stored_status`]) from its NBT
 /// where the status tag alone tells it, without decoding the chunk: in a chunk of the current
-/// version (but not at `noise_biomes` with a `retrogen`, see [`biome_retrogen`]), and in a full
+/// version (but not at `noise_biomes` with a `retrogen`, see [`retrogen`]), and in a full
 /// one of an older version without a retrogen, which stays full when it is upgraded. `None`: the
 /// chunk must be decoded.
 pub(crate) fn stored_status(nbt: &[u8]) -> Option<ChunkStatus> {
@@ -1099,20 +1119,6 @@ pub(crate) fn stored_status(nbt: &[u8]) -> Option<ChunkStatus> {
     status.filter(|_| plain && !retrogen)
 }
 
-/// [`biome_retrogen`], with the rest of `retrogen` kept in `extra`.
-fn retrogen_status(
-    status: ChunkStatus,
-    retrogen: Option<Tag>,
-    pos: ChunkPos,
-    extra: &mut Vec<u8>,
-) -> Result<(ChunkStatus, bool), ReadError> {
-    let (status, biome_retrogen, retrogen) = biome_retrogen(status, retrogen, pos)?;
-    if let Some(Tag::Compound(retrogen)) = retrogen {
-        push_entry(extra, "retrogen", &Tag::Compound(retrogen))?;
-    }
-    Ok((status, biome_retrogen))
-}
-
 /// The noise biomes of a chunk being generated, if any section stores them.
 fn stored_noise_biomes(
     noise_biomes: Vec<Option<PalettedContainer<Biomes>>>,
@@ -1133,41 +1139,6 @@ fn provisional_biomes(chunk: &mut ProtoChunk, info: &WorldInfo) {
         let seed = soulshale_chunk::biome_zoom::obfuscate_seed(info.seed);
         soulshale_chunk::biome_zoom::provisional(chunk, seed);
     }
-}
-
-/// The status of a chunk with Vanilla's `retrogen` (26.4's `MoveNoiseBiomesFix`): a chunk
-/// stored at `noise_biomes` that runs the `biomes` step again is at its `target_status`, with
-/// its biomes per block still to be zoomed (the `bool`, [`ProtoChunk::biome_retrogen`]). The
-/// rest of `retrogen` (other statuses to run again, below-zero retrogen) is kept as it is.
-fn biome_retrogen(
-    status: ChunkStatus,
-    retrogen: Option<Tag>,
-    pos: ChunkPos,
-) -> io::Result<(ChunkStatus, bool, Option<Tag>)> {
-    let Some(Tag::Compound(mut tag)) = retrogen else {
-        return Ok((status, false, retrogen));
-    };
-    let mut rerun = match tag.remove("statuses_to_rerun") {
-        Some(Tag::List(List(list))) => list,
-        _ => Vec::new(),
-    };
-    let before = rerun.len();
-    rerun.retain(|t| t.as_str().and_then(ChunkStatus::by_name) != Some(ChunkStatus::Biomes));
-    let target = tag.get("target_status").and_then(Tag::as_str);
-    if status != ChunkStatus::Biomes || rerun.len() == before {
-        tag.insert("statuses_to_rerun", List(rerun));
-        return Ok((status, false, Some(Tag::Compound(tag))));
-    }
-    let target = target
-        .and_then(ChunkStatus::by_name)
-        .ok_or_else(|| invalid(format!("chunk {pos:?}: retrogen without a target status")))?;
-    let below_zero =
-        tag.get_bool_or("has_below_zero_retrogen", false) || tag.get("missing_bedrock").is_some();
-    let kept = (!rerun.is_empty() || below_zero).then(|| {
-        tag.insert("statuses_to_rerun", List(rerun));
-        Tag::Compound(tag)
-    });
-    Ok((target, target > ChunkStatus::Biomes, kept))
 }
 
 fn palette_compound(palette: Vec<Tag>, data: Option<Vec<i64>>) -> Compound {
@@ -1198,7 +1169,7 @@ pub(crate) fn marked_for_saving(nbt: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     mark_for_saving(&mut tag);
-    let mut out = Vec::with_capacity(nbt.len() + 16);
+    let mut out = Vec::with_capacity(nbt.len().saturating_add(16));
     soulshale_nbt::write::write_stored_compound(tag.as_compound()?, &mut out).ok()?;
     Some(out)
 }
@@ -1243,8 +1214,39 @@ fn blocks_section(
                 .map_err(|e| invalid(format!("{e:?}")));
         }
     }
-    let blocks = from_anvil::<BlockStates>(palette, data, 4)?;
+    let blocks = from_anvil::<BlockStates>(palette, data, 4).or_else(|error| {
+        without_padding(palette, data)
+            .and_then(|palette| from_anvil::<BlockStates>(palette, data, 4).ok())
+            .ok_or(error)
+    })?;
     Ok(Section::from_containers(blocks, biomes))
+}
+
+/// The palette of an 11-bit section without the air it was padded with.
+///
+/// The upgrade of whole worlds from before 1.18 ([`crate::old_world`]) in 0.1.0-beta.31 to beta.40
+/// filled the palettes of sections with 1,025 to 2,048 states with air up to 2,049 entries, but
+/// left the data at 11 bits a block (`optimized_container` in `soulshale-datafix`). 11 and 12 bits
+/// both take 820 longs, so only the indices tell. This is asked only after the 12 bits the format
+/// asks for led outside the palette: a section that reads by the format is never read otherwise.
+#[cold]
+fn without_padding<'a>(palette: &'a [u16], data: Option<&[u8]>) -> Option<&'a [u16]> {
+    const PADDED: usize = 2049;
+    let words = data?.as_chunks::<8>().0.len();
+    if palette.len() != PADDED || words != bits::words_for(BlockStates::ENTRIES, 11) {
+        return None;
+    }
+    let air = BlockState::AIR.0;
+    let blocks = palette.iter().rposition(|&state| state != air)?;
+    let mut states = blocks.saturating_add(1);
+    if !palette.iter().take(states).any(|&state| state == air) {
+        // The first air at the end may be a state of the section itself.
+        states = states.saturating_add(1);
+    }
+    // With all 2,049 entries the last one is the padding: 11 bits cannot name it.
+    let states = states.min(PADDED - 1);
+    (facts::ceil_log2(u32::try_from(states).ok()?) == 11 && palette.last() == Some(&air))
+        .then(|| palette.get(..states))?
 }
 
 /// A container from an Anvil palette and its packed indices (`bits = max(min_bits,
@@ -1333,7 +1335,7 @@ fn to_anvil<S: Strategy>(
                 .map(|&value| {
                     *index.entry(value).or_insert_with(|| {
                         palette.push(value);
-                        (palette.len() - 1) as u32
+                        palette.len().saturating_sub(1) as u32
                     })
                 })
                 .collect();
@@ -1363,7 +1365,11 @@ pub fn read_entities(pos: ChunkPos, root: &Compound) -> io::Result<Decoded<Vec<A
     let fixed;
     let root = if old {
         let mut copy = root.clone();
-        crate::datafix::upgrade_entity_chunk(&mut copy);
+        if version < i64::from(OLDEST_DATA_VERSION) {
+            crate::old_chunks::upgrade_entities(pos, &mut copy)?;
+        } else {
+            crate::datafix::upgrade_entity_chunk(&mut copy);
+        }
         fixed = copy;
         &fixed
     } else {
@@ -1412,12 +1418,15 @@ pub fn write_entities(pos: ChunkPos, entities: &[Arc<[u8]>]) -> io::Result<Compo
 /// `DataVersion` as binary network NBT, unknown tags kept. A record of an older data version
 /// is marked [`Decoded::upgraded`] (Vanilla's `SectionStorage` marks it changed).
 pub fn read_poi(pos: ChunkPos, mut root: Compound) -> io::Result<Decoded<Arc<[u8]>>> {
-    let version = root.get("DataVersion").and_then(Tag::as_i64).unwrap_or(0);
+    let version = crate::old_chunks::poi_version(&root);
     if version > i64::from(DATA_VERSION) {
         return Err(invalid(format!(
             "POI of chunk {pos:?} have data version {version}, newer than this server \
              ({DATA_VERSION})"
         )));
+    }
+    if version < i64::from(OLDEST_DATA_VERSION) {
+        crate::old_chunks::upgrade_poi(pos, &mut root)?;
     }
     root.remove("DataVersion");
     let mut nbt = Vec::new();

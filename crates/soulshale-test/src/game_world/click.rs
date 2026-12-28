@@ -88,6 +88,7 @@ impl GameWorld {
                 advancements: Some(&mut player.advancements),
                 connection: None,
                 moved: Vec::new(),
+                stood: None,
             };
             let at = click.pos;
             if click.air {
@@ -184,6 +185,7 @@ impl GameWorld {
             ranges: {
                 let ranges = soulshale_game::player::interaction_ranges(
                     self.level.game_data(),
+                    &player.survival.effects.modifiers,
                     &player.inventory,
                     player.game_mode,
                 );
@@ -196,6 +198,9 @@ impl GameWorld {
                 }
             },
             own_mining: soulshale_game::player::own_mining(&player.survival.effects.modifiers),
+            mining_limits: soulshale_game::player::mining_limits(
+                &player.survival.effects.modifiers,
+            ),
             luck: player
                 .survival
                 .effects
@@ -251,14 +256,7 @@ impl GameWorld {
         if let Some(fence) = bind_fence {
             let network_ids = Arc::clone(&self.network_ids);
             self.with_env(|level, ents, env, _| {
-                soulshale_game::mob::bind_player_mobs(
-                    ents,
-                    Some(level),
-                    env,
-                    &network_ids,
-                    id,
-                    fence,
-                );
+                soulshale_game::mob::bind_player_mobs(ents, level, env, &network_ids, id, fence);
             });
         }
     }

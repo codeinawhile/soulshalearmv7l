@@ -10,7 +10,7 @@
 //!   and the spawn packets right away (the state at entry, like Vanilla's). They go out the
 //!   moment something is sent about the entity to its trackers before the tracker paired it
 //!   ([`Entities::pair_now`]), or when it leaves before that: the world then sends its spawn
-//!   and removal with its next delivery ([`Entities::send_ghosts`]). The tracker takes over
+//!   and removal with its next delivery ([`Level::send_ghosts`]). The tracker takes over
 //!   what was sent ([`Entities::take_pending`]); what was not sent it pairs itself from the
 //!   entity's state then.
 
@@ -18,12 +18,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use soulshale_protocol::SharedPacket;
-use soulshale_world::entity::{EntityId, EntityStore};
+use soulshale_world::entity::{EntityFlags, EntityId, EntityStore};
 use soulshale_world::tracking::SeenBy;
 
 use super::{Entities, KindData};
 use crate::level::game_event::Listener;
-use crate::state::PlayerData;
+use crate::state::{Level, PlayerData};
 
 pub(crate) use crate::state::entities::membership::Membership;
 use crate::state::entities::membership::Pending;
@@ -38,6 +38,29 @@ impl std::fmt::Debug for Membership {
             .field("paused", &self.paused)
             .field("listeners", &self.listeners.len())
             .finish()
+    }
+}
+
+impl Level {
+    /// Sends the ghosts' spawns (where not sent yet) and removals and forgets them: they
+    /// entered and left between two pairings of the tracker. The world calls it after it
+    /// delivered what was sent about them ([`Entities::pair_now`]), and before the tracker
+    /// pairs.
+    pub fn send_ghosts(&mut self) {
+        if !self.entities.has_ghosts() {
+            return;
+        }
+        let ghosts = std::mem::take(&mut self.entities.membership.ghosts);
+        let entities = &self.entities;
+        for (id, ghost) in &ghosts {
+            let pairing = &ghost.pairing;
+            // Players that left meanwhile get neither.
+            if !ghost.sent.swap(true, Ordering::Relaxed) {
+                entities.send_spawn_packets(Some(self), *id, pairing);
+            }
+            entities.untrack_ghost(self, *id, pairing);
+            entities.send_to(&pairing.viewers, std::slice::from_ref(&pairing.remove));
+        }
     }
 }
 
@@ -97,20 +120,23 @@ impl Entities {
     }
 
     /// `addFreshEntity` of `id`, built and kept by the spawn event with `reason`: Paper's
-    /// spawn record, and the pairing at once (`ChunkMap.addEntity`) with its state now, sent
-    /// unless a player it pairs with is out of reach (in its own tick).
-    pub(crate) fn added_fresh(&mut self, id: EntityId, reason: u32) {
+    /// spawn record, and the pairing at once (`ChunkMap.addEntity`) with its state now. Whether it
+    /// paired: [`Self::pair_now`] then sends it, unless a player it pairs with is out of reach (in
+    /// its own tick).
+    #[must_use]
+    pub(crate) fn added_fresh(&mut self, id: EntityId, reason: u32) -> bool {
         self.record_spawn(id, reason);
-        self.pair_added(id);
+        self.pair_added(id)
     }
 
     /// The pairing at once of `id`, just added ([`Self::added_fresh`]).
-    pub(crate) fn pair_added(&mut self, id: EntityId) {
+    #[must_use]
+    pub(crate) fn pair_added(&mut self, id: EntityId) -> bool {
         let Some(callbacks) = self.membership.callbacks.clone() else {
-            return;
+            return false;
         };
         if self.membership.paused {
-            return;
+            return false;
         }
         if self
             .membership
@@ -118,27 +144,25 @@ impl Entities {
             .get(&id)
             .is_some_and(|p| p.sent.load(Ordering::Relaxed))
         {
-            return;
+            return false;
         }
-        match callbacks.entered(self, id) {
-            Some(pairing) => {
-                self.membership.pending.insert(
-                    id,
-                    Pending {
-                        pairing,
-                        sent: AtomicBool::new(false),
-                    },
-                );
-                self.pair_now(id);
-            }
-            None => {
-                self.membership.pending.remove(&id);
-            }
+        if let Some(pairing) = callbacks.entered(self, id) {
+            self.membership.pending.insert(
+                id,
+                Pending {
+                    pairing,
+                    sent: AtomicBool::new(false),
+                },
+            );
+            true
+        } else {
+            self.membership.pending.remove(&id);
+            false
         }
     }
 
     /// `onTrackingEnd` of the entity `id` about to leave: paired at entry but not taken over
-    /// by the tracker, it becomes a ghost ([`Entities::send_ghosts`]). `sent_ever` is false for a spawn a plugin
+    /// by the tracker, it becomes a ghost ([`Level::send_ghosts`]). `sent_ever` is false for a spawn a plugin
     /// cancelled: nobody ever gets it.
     pub(super) fn leaving(&mut self, id: EntityId, sent_ever: bool) {
         if self.membership.pending.is_empty() {
@@ -155,8 +179,9 @@ impl Entities {
     /// The players paired at entry with `id`, an entity the tracker has not taken over yet,
     /// after sending them its spawn packets if they do not have them: a packet to its
     /// trackers goes to them (`sendToTrackingPlayers` right after `addEntity`). `None` for
-    /// other entities.
-    pub fn pair_now(&self, id: EntityId) -> Option<&[EntityId]> {
+    /// other entities. `level`: the level these entities are of, which the handlers of the
+    /// players' `PlayerTrackEntityEvent` read.
+    pub fn pair_now(&self, level: Option<&Level>, id: EntityId) -> Option<&[EntityId]> {
         if self.membership.pending.is_empty() && self.membership.ghosts.is_empty() {
             return None;
         }
@@ -168,7 +193,7 @@ impl Entities {
                 .map(|(_, p)| p)
         };
         let pending = self.membership.pending.get(&id).or_else(ghost)?;
-        self.send_spawn(id, pending)
+        self.send_spawn(level, id, pending)
             .then_some(pending.pairing.viewers.as_slice())
     }
 
@@ -190,6 +215,34 @@ impl Entities {
             .map_or(&[], |p| p.pairing.viewers.as_slice())
     }
 
+    /// Whether the player `viewer` may see `entity`, both in this world (`Player.canSee`;
+    /// [`soulshale_world::tracking::may_see`]). Two flag checks while no plugin hides anything.
+    pub fn may_see(&self, viewer: EntityId, entity: EntityId) -> bool {
+        let Some(e) = self.store.get(entity) else {
+            return true;
+        };
+        let told = (self.player(viewer)).and_then(|p| p.connection.presence.told(e.uuid()));
+        viewer == entity
+            || soulshale_world::tracking::may_see(
+                told,
+                e.flags().contains(EntityFlags::HIDDEN_BY_DEFAULT),
+            )
+    }
+
+    /// Takes `viewer` off the players paired at entry with `id`; its network id when that
+    /// player already has the spawn, for the removal the caller sends.
+    pub fn unpair_at_entry(
+        &mut self,
+        id: EntityId,
+        viewer: EntityId,
+    ) -> Option<soulshale_world::entity::NetworkId> {
+        let pending = self.membership.pending.get_mut(&id)?;
+        let at = pending.pairing.viewers.iter().position(|&v| v == viewer)?;
+        pending.pairing.viewers.remove(at);
+        let sent = pending.sent.load(Ordering::Relaxed);
+        self.store.get(id).filter(|_| sent).map(|e| e.network_id())
+    }
+
     /// The players each tracked entity is shown to (`seenBy` of the tracker's last update).
     #[inline]
     pub fn seen_by(&self) -> &SeenBy {
@@ -209,7 +262,7 @@ impl Entities {
     /// Sends the spawn packets of `pending` to its viewers unless they have them; whether
     /// they have them. Nothing goes out while one of them is out of reach (its data lent to
     /// its own tick): all of them get it, or the tracker pairs it later.
-    fn send_spawn(&self, id: EntityId, pending: &Pending) -> bool {
+    fn send_spawn(&self, level: Option<&Level>, id: EntityId, pending: &Pending) -> bool {
         if pending.sent.load(Ordering::Relaxed) {
             return true;
         }
@@ -218,7 +271,7 @@ impl Entities {
             return false;
         }
         if !pending.sent.swap(true, Ordering::Relaxed) {
-            self.send_spawn_packets(id, &pending.pairing);
+            self.send_spawn_packets(level, id, &pending.pairing);
         }
         true
     }
@@ -226,7 +279,7 @@ impl Entities {
     /// Sends the spawn packets of `pairing` to its viewers but to those whose
     /// `PlayerTrackEntityEvent` a plugin cancelled; the tracker still counts them as viewers,
     /// as Paper keeps them in `seenBy`.
-    fn send_spawn_packets(&self, id: EntityId, pairing: &Pairing) {
+    fn send_spawn_packets(&self, level: Option<&Level>, id: EntityId, pairing: &Pairing) {
         let hooks = self.hooks_for(crate::hooks::EventKind::PlayerTrackEntity);
         let entity = hooks
             .as_ref()
@@ -235,10 +288,7 @@ impl Entities {
             self.send_to(&pairing.viewers, &pairing.packets);
             return;
         };
-        let world = crate::hooks::HookWorld {
-            entities: Some(self),
-            ..crate::hooks::HookWorld::default()
-        };
+        let world = crate::hooks::HookWorld::split(level, self);
         for &viewer in &pairing.viewers {
             let shown = self
                 .store
@@ -253,7 +303,7 @@ impl Entities {
     /// Paper's `PlayerUntrackEntityEvent` of the viewers of a ghost `id` (an entity paired at
     /// entry that left before the tracker took it over), with its last place from the store's
     /// change log.
-    fn untrack_ghost(&self, id: EntityId, pairing: &Pairing) {
+    fn untrack_ghost(&self, level: &Level, id: EntityId, pairing: &Pairing) {
         let Some(hooks) = self.hooks_for(crate::hooks::EventKind::PlayerUntrackEntity) else {
             return;
         };
@@ -265,10 +315,7 @@ impl Entities {
             entity.pos = r.pos;
             entity.rot = (r.rot.y_rot, r.rot.x_rot);
         }
-        let world = crate::hooks::HookWorld {
-            entities: Some(self),
-            ..crate::hooks::HookWorld::default()
-        };
+        let world = crate::hooks::HookWorld::split(level, self);
         for &viewer in &pairing.viewers {
             if let Some(player) = self.store.get(viewer) {
                 crate::hook_events::untrack_entity(&*hooks, world, player.uuid(), entity, true);
@@ -307,29 +354,9 @@ impl Entities {
         !self.membership.ghosts.is_empty()
     }
 
-    /// Whether `id` left as a ghost that has not gone out yet ([`Entities::send_ghosts`]).
+    /// Whether `id` left as a ghost that has not gone out yet ([`Level::send_ghosts`]).
     pub fn is_ghost(&self, id: EntityId) -> bool {
         self.membership.ghosts.iter().any(|(ghost, _)| *ghost == id)
-    }
-
-    /// Sends the ghosts' spawns (where not sent yet) and removals and forgets them: they
-    /// entered and left between two pairings of the tracker. The world calls it after it
-    /// delivered what was sent about them ([`Entities::pair_now`]), and before the tracker
-    /// pairs.
-    pub fn send_ghosts(&mut self) {
-        if self.membership.ghosts.is_empty() {
-            return;
-        }
-        let ghosts = std::mem::take(&mut self.membership.ghosts);
-        for (id, ghost) in &ghosts {
-            // Players that left meanwhile get neither.
-            if !ghost.sent.swap(true, Ordering::Relaxed) {
-                self.send_spawn_packets(*id, &ghost.pairing);
-            }
-            let pairing = &ghost.pairing;
-            self.untrack_ghost(*id, pairing);
-            self.send_to(&pairing.viewers, std::slice::from_ref(&pairing.remove));
-        }
     }
 
     /// The entities paired at entry that the tracker takes over now, with whether their

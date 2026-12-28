@@ -20,6 +20,7 @@ use soulshale_data::block::{BlockId, BlockState, ids};
 
 use super::{falling, fluid};
 use crate::state::Level;
+use crate::update;
 
 /// `MAX_SEARCH_LENGTH_WHEN_CHECKING_DRIP_TYPE` and `..._BETWEEN_STALACTITE_TIP_AND_CAULDRON`.
 const SEARCH: i32 = 11;
@@ -266,6 +267,9 @@ fn maybe_transfer_fluid(level: &mut Level, state: BlockState, pos: BlockPos, val
     };
     if source_state.is(ids::MUD) && drip == Drip::Water {
         let clay = ids::CLAY.default_state();
+        if !super::hook_events::allows(level, crate::hooks::EventKind::BlockForm, source, clay) {
+            return;
+        }
         super::contact::push_entities_up_states(level, source, source_state, clay);
         level.set_block_and_update(source, clay);
         level.game_event_block(
@@ -369,27 +373,27 @@ fn grow(level: &mut Level, block: BlockId, from: BlockPos, dir: Direction) {
         create(
             level,
             block,
-            stalactite,
+            (target, stalactite),
             Direction::Down,
             DripstoneThickness::TipMerge,
         );
         create(
             level,
             block,
-            stalagmite,
+            (target, stalagmite),
             Direction::Up,
             DripstoneThickness::TipMerge,
         );
     } else if existing.is_air() || existing.is(ids::WATER) {
-        create(level, block, target, dir, DripstoneThickness::Tip);
+        create(level, block, (from, target), dir, DripstoneThickness::Tip);
     }
 }
 
-/// `createSpeleothem`.
+/// `createSpeleothem` at `pos`, spreading from `source`.
 fn create(
     level: &mut Level,
     block: BlockId,
-    pos: BlockPos,
+    (source, pos): (BlockPos, BlockPos),
     dir: Direction,
     thickness: DripstoneThickness,
 ) {
@@ -399,7 +403,7 @@ fn create(
         .set(VERTICAL_DIRECTION, dir)
         .set(THICKNESS, thickness)
         .set(WATERLOGGED, waterlogged);
-    level.set_block_and_update(pos, state);
+    super::hook_events::spread(level, source, pos, state, update::ALL);
 }
 
 /// `isValidSpeleothemPlacement`.

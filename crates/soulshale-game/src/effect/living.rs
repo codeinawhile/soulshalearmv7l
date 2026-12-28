@@ -37,6 +37,9 @@ use crate::survival::player::{self, Env};
 use crate::survival::{Effect, play_sound};
 mod add;
 mod equipment;
+mod limited;
+mod state_modifiers;
+
 pub use add::add_detached;
 pub use add::add_detached_by;
 pub use add::add_in_level;
@@ -47,8 +50,12 @@ pub use add::add_queued_from;
 pub use add::add_to_entity;
 pub use add::add_to_entity_by;
 pub use add::add_to_player;
-pub use add::remove_queued;
+pub(crate) use add::clear_removed;
+pub use add::{remove_detached_by, remove_queued};
 pub use equipment::{player_equipment_modifiers, player_equipment_update};
+pub(crate) use limited::enter_world;
+pub use state_modifiers::player_range_update;
+pub(super) use state_modifiers::state_modifier;
 
 /// The damage source of an effect's damage.
 fn source_of(env: &Env<'_>, kind: HurtKind) -> DamageSource {
@@ -160,7 +167,9 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
                         .map(|(_, u, _)| *u)
                 })
             };
-            (uuid_of(source.cause), uuid_of(source.direct))
+            let direct = uuid_of(source.event_direct());
+            let kind = soulshale_data::entity::ids::PLAYER;
+            (uuid_of(source.cause), direct.map(|uuid| (uuid, kind)))
         } else {
             (None, None)
         };
@@ -416,6 +425,7 @@ impl EffectHost for MobHost<'_, '_, '_> {
 
 /// `tickEffects` of a player, with the client sync.
 pub fn tick_player(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'_>) {
+    player.survival.effects.modifiers.debug_assert_limits();
     let env_data = env.data;
     if player.survival.effects.is_empty() {
         sync_player(entity, player, env);
@@ -435,6 +445,7 @@ pub fn tick_player(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
 
 /// `tickEffects` of the ticking mob, with the sync of its data.
 pub fn tick_mob(t: &mut Tick<'_, '_>) {
+    t.mob_ref().effects.modifiers.debug_assert_limits();
     if !t.mob_ref().effects.is_empty() {
         active::tick(t.level.game_data(), &mut MobHost { t });
     }
@@ -712,59 +723,15 @@ fn player_attributes(
     for m in player.survival.equipment_modifiers.iter() {
         all.set(m.attribute, &m.id, m.amount, m.operation);
     }
-    if player.survival.creative_ranges == Some(true) {
-        for (attribute, id, amount) in CREATIVE_RANGES {
-            all.set(attribute, id, amount, super::Operation::AddValue);
+    for &(attribute, _) in &synced {
+        if let Some((id, amount, operation)) = state_modifier(&player.survival, attribute) {
+            all.set(attribute, id, amount, operation);
         }
-    }
-    if player.survival.sprint_modifier.0 {
-        all.set(
-            Attribute::MOVEMENT_SPEED,
-            SPRINTING,
-            f64::from(0.3_f32),
-            super::Operation::AddMultipliedTotal,
-        );
     }
     Some(UpdateAttributes {
         body: attribute::encode_update(network_id, &synced, &all),
     })
 }
-
-/// The interaction range modifiers of creative mode (`ServerPlayer.updatePlayerAttributes`).
-const CREATIVE_RANGES: [(Attribute, &str, f64); 2] = [
-    (
-        Attribute::BLOCK_INTERACTION_RANGE,
-        "minecraft:creative_mode_block_range",
-        0.5,
-    ),
-    (
-        Attribute::ENTITY_INTERACTION_RANGE,
-        "minecraft:creative_mode_entity_range",
-        2.0,
-    ),
-];
-
-/// `ServerPlayer.updatePlayerAttributes` in the player's tick: its first tick creates the
-/// interaction range instances, which carry the creative mode modifiers while it is in
-/// creative mode; a new instance or a changed modifier goes to the client.
-pub fn player_range_update(network_id: i32, player: &mut PlayerData) -> Option<UpdateAttributes> {
-    let creative = player.game_mode == soulshale_config::GameMode::Creative;
-    if player.survival.creative_ranges == Some(creative) {
-        return None;
-    }
-    player.survival.creative_ranges = Some(creative);
-    player_attributes(
-        network_id,
-        player,
-        &[
-            Attribute::BLOCK_INTERACTION_RANGE,
-            Attribute::ENTITY_INTERACTION_RANGE,
-        ],
-    )
-}
-
-/// `LivingEntity.SPEED_MODIFIER_SPRINTING` (0.3 of the total).
-const SPRINTING: &str = "minecraft:sprinting";
 
 /// `setSprinting` of a player since the last call (its flag, or the client's toggles
 /// counted by `sprint_changes`): the movement speed with or without the sprinting modifier.
@@ -837,8 +804,11 @@ pub fn update_dirty_flags(ents: &mut Entities) {
         }
         // `ArmorStand.updateInvisibilityStatus` keeps its own `Invisible`; the `Glowing` tag
         // stays (`isCurrentlyGlowing`: the effect or the tag).
+        let stand = m.kind == crate::mob_kind::Kind::ArmorStand;
         if let Some(s) = Game::stand_state(m) {
-            entity.set_flags(EntityFlags::INVISIBLE, s.invisible);
+            if stand {
+                entity.set_flags(EntityFlags::INVISIBLE, s.invisible);
+            }
             if s.glowing {
                 entity.set_flags(EntityFlags::GLOWING, true);
             }
@@ -1000,13 +970,17 @@ pub fn apply_mob_modifiers(m: &mut crate::state::MobData, dirty: &[Attribute]) -
         };
         *field = m.effects.attribute(a, b);
     }
-    let max = m.attrs.max_health as f32;
-    m.health = m.health.min(max);
     if m.effects.modifiers.is_empty()
         && let Some(b) = m.base_attrs.take()
     {
-        m.attrs = *b;
+        m.attrs = limited::clamped(&b, &m.effects.modifiers);
+        // A base beyond the attribute's range stays as it was set.
+        if m.attrs != *b {
+            m.base_attrs = Some(b);
+        }
     }
+    let max = m.attrs.max_health as f32;
+    m.health = m.health.min(max);
     if dirty
         .iter()
         .any(|&a| a == Attribute::FOLLOW_RANGE || a == Attribute::TEMPT_RANGE)
@@ -1219,12 +1193,12 @@ pub fn with_host_from<R>(
 
 /// `LivingEntity.remove(KILLED)` → `triggerOnDeathMobEffects`: Oozing spawns slimes, Weaving
 /// spreads cobwebs, Wind Charged bursts (`WindChargedMobEffect.onMobRemoved`), then the
-/// effects are gone.
+/// effects are gone (Bukkit's `EntityPotionEffectEvent` with the cause `DEATH` per effect).
 pub fn on_mob_killed(t: &mut Tick<'_, '_>) {
     if t.mob_ref().effects.is_empty() {
         return;
     }
-    let effects = t.mob().effects.take_all();
+    let effects: Vec<_> = t.mob_ref().effects.iter().cloned().collect();
     let pos = t.pos();
     for e in &effects {
         match e.effect {
@@ -1262,7 +1236,7 @@ pub fn on_mob_killed(t: &mut Tick<'_, '_>) {
                     let seed_yaw = Game::constructor_y_rot(seed);
                     slime.y_body_rot = seed_yaw;
                     let y_rot = t.env.random.next_float() * 360.0;
-                    let id = Game::spawn_mob(
+                    let id = Game::make_mob(
                         t.ents,
                         &network_ids,
                         crate::seeds::new_uuid(&t.level.seeds),
@@ -1274,6 +1248,7 @@ pub fn on_mob_killed(t: &mut Tick<'_, '_>) {
                         },
                         slime,
                     );
+                    crate::gameplay_actions::added_to_world(t.level, t.ents, id);
                     t.spawned(id, crate::hooks::codes::spawn_reason::TRIGGERED, 0);
                 }
             }
@@ -1295,6 +1270,9 @@ pub fn on_mob_killed(t: &mut Tick<'_, '_>) {
             _ => {}
         }
     }
+    active::clear_by(&mut MobHost { t: &mut *t }, active::effect_cause::DEATH);
+    // Cancelled events keep nothing: the map is emptied after them.
+    t.mob().effects.take_all();
 }
 
 /// The knockback multiplier of a Wind Charged burst (`AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR`).
@@ -1341,6 +1319,9 @@ fn spread_cobwebs(t: &mut Tick<'_, '_>, pos: Vec3) {
     }
     let cobweb = soulshale_data::block::ids::COBWEB.default_state();
     for p in chosen {
+        if !t.may_change_block(p, cobweb) {
+            continue;
+        }
         t.cx.actions.push(WorldAction::SetBlock(p, cobweb, 3));
         t.cx.actions.push(WorldAction::LevelEvent(3018, p, 0));
     }

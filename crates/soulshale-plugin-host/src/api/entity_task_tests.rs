@@ -82,8 +82,8 @@ impl GlobalWorlds for Worlds {
         &mut self,
         _creator: &crate::WorldCreator<'_>,
         _create: bool,
-    ) -> std::result::Result<u32, abi::Status> {
-        Err(status::UNSUPPORTED)
+    ) -> crate::api::Result<u32> {
+        Err(crate::api::Error::unsupported())
     }
 
     fn entity_world(&mut self, entity: u128) -> Option<u32> {
@@ -98,13 +98,16 @@ impl GlobalWorlds for Worlds {
 struct Game {
     host: PluginHost,
     plugin: Arc<Plugin>,
+    server: Arc<Server>,
     worlds: Worlds,
     tick: u64,
+    /// What the next tasks run.
+    task: abi::scheduler::TaskFn,
 }
 
 impl Game {
     fn new() -> Game {
-        let (host, plugin, _) = host_with(Server {
+        let (host, plugin, server) = host_with(Server {
             two_worlds: true,
             ..Server::default()
         });
@@ -112,8 +115,10 @@ impl Game {
         Game {
             host,
             plugin,
+            server,
             worlds: Worlds { places, lends: 0 },
             tick: 0,
+            task: run,
         }
     }
 
@@ -140,7 +145,7 @@ impl Game {
             },
             delay_ticks,
             period_ticks,
-            run,
+            run: self.task,
             drop: Some(dropped),
             user: std::ptr::null_mut(),
             retired: Some(retired),
@@ -164,7 +169,8 @@ impl Game {
     fn step(&mut self) -> Vec<Did> {
         self.tick += 1;
         self.host.run_global_tasks(self.tick, &mut self.worlds);
-        for world in [WORLD, OTHER] {
+        let gone = self.server.unloaded.load(Ordering::Relaxed);
+        for world in [WORLD, OTHER].into_iter().skip(usize::from(gone)) {
             let mut at = At(world, Rc::clone(&self.worlds.places));
             self.host.run_world_tasks(&mut at, self.tick);
         }
@@ -261,4 +267,119 @@ fn an_entity_task_ends_once_when_its_entity_is_gone() {
     game.schedule(9, 0, 0);
     assert_eq!(game.step(), [("retired", None), ("drop", None)]);
     assert_eq!(game.step(), []);
+}
+
+/// Unloads [`WORLD`], or not when its queue refuses it.
+fn unload(game: &Game) -> bool {
+    let Ok(_closed) = game.host.close_world_queue(WORLD.index) else {
+        return false;
+    };
+    game.server.unloaded.store(true, Ordering::Relaxed);
+    game.host.release_world(WORLD.index);
+    true
+}
+
+#[test]
+fn entity_tasks_do_not_keep_a_world_from_unloading() {
+    // Where the entity is when its task is due, and what the task does then.
+    let ran = [("run", THERE), ("drop", None)];
+    let ended = [("retired", None), ("drop", None)];
+    for (at, does) in [(Some(OTHER), ran), (None, ended)] {
+        let mut game = Game::new();
+        game.put(MOB, Some(WORLD));
+        game.schedule_in(WORLD, MOB, 3, 0);
+        let cancelled = game.schedule_in(WORLD, MOB, 3, 0);
+        // On its way to the other world while its own goes.
+        game.put(MOB, None);
+        assert_eq!(game.step(), []);
+        assert!(unload(&game));
+        let inner = &game.host.inner;
+        inner.tasks.cancel(inner, game.plugin.local, cancelled);
+        assert_eq!(did(), [("drop", None)]);
+        match at {
+            Some(world) => game.put(MOB, Some(world)),
+            None => game.worlds.places.borrow_mut().clear(),
+        }
+        assert_eq!(game.step(), []);
+        assert_eq!(game.step(), does, "on time, in the tick it is due");
+        assert_eq!(game.step(), []);
+    }
+    // Still on its way when the task is due: it waits.
+    let mut game = Game::new();
+    game.put(MOB, Some(WORLD));
+    game.schedule_in(WORLD, MOB, 0, 1);
+    game.put(MOB, None);
+    assert!(unload(&game));
+    assert_eq!(game.step(), []);
+    game.put(MOB, Some(OTHER));
+    assert_eq!(game.step(), [("run", THERE)]);
+    assert_eq!(game.step(), [("run", THERE)], "a periodic task goes on");
+    // The plugin goes with its task on the way.
+    let mut game = Game::new();
+    game.put(MOB, Some(WORLD));
+    game.schedule_in(WORLD, MOB, 5, 0);
+    assert!(unload(&game));
+    let inner = &game.host.inner;
+    inner.tasks.drop_plugin(inner, game.plugin.local);
+    assert_eq!(did(), [("drop", None)]);
+    for _ in 0..6 {
+        assert_eq!(game.step(), []);
+    }
+}
+
+#[test]
+fn a_refused_unload_leaves_the_tasks_and_a_world_keeps_its_own() {
+    let mut game = Game::new();
+    game.put(MOB, Some(WORLD));
+    game.schedule_in(WORLD, MOB, 0, 0);
+    drop(game.host.close_world_queue(WORLD.index).expect("closed"));
+    assert_eq!(game.step(), [("run", HERE), ("drop", None)]);
+    assert_eq!(game.worlds.lends, 0, "it never left the world's queue");
+    let spec = |delay_ticks| TaskSpec {
+        size: abi::size_of::<TaskSpec>(),
+        owner: abi::Owner {
+            kind: abi::owner::WORLD,
+            world: WORLD,
+            pos: BlockPos { x: 0, y: 0, z: 0 },
+            entity: abi::Uuid::from_u128(0),
+        },
+        delay_ticks,
+        period_ticks: 0,
+        run,
+        drop: Some(dropped),
+        user: std::ptr::null_mut(),
+        retired: None,
+        flags: 0,
+    };
+    let inner = &game.host.inner;
+    let request = Request::new(inner, &spec(2), 0).expect("a task of the world");
+    let id = inner.tasks.schedule(inner, &game.plugin, &request);
+    id.expect("scheduled");
+    assert!(!unload(&game), "a task of the world itself refuses it");
+}
+
+#[test]
+fn a_task_cancelled_in_the_tick_it_is_due_does_not_run() {
+    extern "C" fn cancels(_: *mut c_void, _: abi::Ctx) -> abi::Status {
+        let (inner, plugin, id) = CANCELS.take().expect("one task");
+        inner.tasks.cancel(&inner, plugin, id);
+        note("cancels");
+        status::OK
+    }
+    thread_local! {
+        static CANCELS: RefCell<Option<(Arc<crate::Inner>, u32, u64)>> = const { RefCell::new(None) };
+    }
+    let mut game = Game::new();
+    game.put(MOB, Some(WORLD));
+    game.task = cancels;
+    game.schedule_in(WORLD, MOB, 0, 0);
+    game.task = run;
+    let second = game.schedule_in(WORLD, MOB, 0, 0);
+    CANCELS.set(Some((
+        Arc::clone(&game.host.inner),
+        game.plugin.local,
+        second,
+    )));
+    let did = game.step();
+    assert_eq!(did, [("cancels", HERE), ("drop", None), ("drop", None)]);
 }

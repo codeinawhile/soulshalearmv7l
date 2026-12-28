@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use soulshale_chunk::slots::WorldInfo;
 use soulshale_storage::Compression;
+use soulshale_storage::OldChunks;
 use soulshale_storage::format::ConvertSettings;
 use soulshale_storage::upgrade::Upgrades;
 
@@ -18,7 +19,11 @@ pub(super) fn is_own_format(world_dir: &Path) -> bool {
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
-            .any(|e| e.path().extension().is_some_and(|x| x == "vwr"))
+            .any(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|x| x == "swr" || x == "vwr")
+            })
     })
 }
 
@@ -33,6 +38,7 @@ pub(super) fn to_anvil(info: &WorldInfo, own: &Path, target: &Path, upgrades: &A
         level: 3,
         backup: None,
         light: None,
+        old_chunks: OldChunks::default(),
     };
     match soulshale_storage::format::copy_to_anvil(info, own, upgrades, &settings)
         .and_then(|stats| soulshale_platform::fs::rename(own, target).map(|()| stats))
@@ -69,6 +75,16 @@ pub(super) fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The bytes of the files right in `dir`, 0 without it.
+pub(super) fn dir_size(dir: &Path) -> u64 {
+    soulshale_platform::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.metadata().ok())
+        .map(|m| if m.is_file() { m.len() } else { 0 })
+        .sum()
 }
 
 /// Copies `from` recursively to `to`, omitting links and temporary files that may be

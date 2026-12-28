@@ -102,8 +102,8 @@ pub fn edit(
     let Some(ev) = crate::gameplay_events::player_event(hooks, world, kind, player, |e| {
         e.player = player;
         e.value = i64::try_from(slot).unwrap_or(0);
-        e.other_item = crate::hooks::item_snbt(stack);
-        e.item = crate::hooks::item_snbt(&edited);
+        e.other_item = crate::hooks::event_item(stack);
+        e.item = crate::hooks::event_item(&edited);
         e.flags = u32::from(title.is_some());
     }) else {
         return Some(edited);
@@ -113,10 +113,7 @@ pub fn edit(
     }
     let signing = title.is_some() && ev.flags & 1 != 0;
     let replaced = ev
-        .item_out
-        .as_deref()
-        .and_then(crate::hooks::parse_items)
-        .and_then(|mut list| list.pop())
+        .new_item()
         .filter(|b| {
             let kind = if signing {
                 items::WRITTEN_BOOK.0

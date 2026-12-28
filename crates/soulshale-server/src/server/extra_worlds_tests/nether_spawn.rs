@@ -28,16 +28,21 @@ impl soulshale_chunk::slots::ChunkGeneratorProvider for Roofed {
 #[test]
 fn a_new_nether_searches_its_spawn_below_the_roof() {
     let (dir, mut server) = start("nether-spawn", "");
-    server.factory.generator = Box::new(Roofed);
+    server.factory.generator = crate::world_setup::GeneratorSlot::Other(Box::new(Roofed));
     let spec = crate::worlds::WorldSpec {
         name: "Netherw".to_owned(),
         environment: Environment::Nether,
         generator: "normal".to_owned(),
+        generator_settings: String::new(),
         seed: Some(7),
         generate_structures: true,
+        bonus_chest: false,
         dimension_type: None,
         spawn: None,
         base: String::new(),
+        replaces: None,
+        only_new: false,
+        held: None,
     };
     let nether = server.open_world_in_background(&spec, true).unwrap();
     server.step_until_loaded(nether);

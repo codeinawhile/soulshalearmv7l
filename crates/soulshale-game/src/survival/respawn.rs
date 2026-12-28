@@ -36,12 +36,16 @@ fn look_at_yaw(position: Vec3, block: BlockPos) -> f32 {
     soulshale_base::math::wrap_degrees_f((Game::atan2_deg(look.z, look.x) - 90.0) as f32)
 }
 
+/// The chunks within `radius` blocks of `pos`, up to the edge of the block coordinates.
+fn chunks_around(pos: BlockPos, radius: i32) -> impl Iterator<Item = ChunkPos> {
+    let around = move |at: i32| at.saturating_sub(radius) >> 4..=at.saturating_add(radius) >> 4;
+    around(pos.x).flat_map(move |cx| around(pos.z).map(move |cz| ChunkPos::new(cx, cz)))
+}
+
 /// Loads the chunks within `radius` blocks of `pos` (Vanilla reads them, which loads them).
 fn load_around(level: &mut Level, pos: BlockPos, radius: i32) {
-    for cx in (pos.x - radius) >> 4..=(pos.x + radius) >> 4 {
-        for cz in (pos.z - radius) >> 4..=(pos.z + radius) >> 4 {
-            level.load_chunk(ChunkPos::new(cx, cz));
-        }
+    for chunk in chunks_around(pos, radius) {
+        level.load_chunk(chunk);
     }
 }
 
@@ -84,10 +88,7 @@ const RESPAWN_RADIUS: i32 = 2;
 /// Whether the chunks [`find_respawn`] reads around `pos` are loaded: then it reads them as
 /// [`find_respawn_and_use_spawn_block`] does without loading any.
 pub fn respawn_chunks_loaded(level: &Level, pos: BlockPos) -> bool {
-    ((pos.x - RESPAWN_RADIUS) >> 4..=(pos.x + RESPAWN_RADIUS) >> 4).all(|cx| {
-        ((pos.z - RESPAWN_RADIUS) >> 4..=(pos.z + RESPAWN_RADIUS) >> 4)
-            .all(|cz| level.chunks.is_accessible(ChunkPos::new(cx, cz)))
-    })
+    chunks_around(pos, RESPAWN_RADIUS).all(|chunk| level.chunks.is_accessible(chunk))
 }
 
 /// [`find_respawn_and_use_spawn_block`] without using a charge, on the loaded chunks.

@@ -3,7 +3,9 @@
 use std::ffi::c_void;
 
 use soulshale_abi::ai::{GoalAction, GoalMob, GoalSpec};
-use soulshale_abi::entities::{AttributeModifier, AttributeValue, DamageSpec, EffectSpec};
+use soulshale_abi::entities::{
+    ActiveEffect, AttributeModifier, AttributeValue, DamageSpec, EffectSpec,
+};
 use soulshale_abi::{self as abi, Location, Uuid, Vec3};
 
 use crate::ctx::Ctx;
@@ -58,10 +60,18 @@ impl<'c> EntityMut<'c> {
         raw::entities::kind(self.ctx, self.uuid).map(Key::from_raw)
     }
 
-    /// Teleports it (within its owner's worlds; across them with
-    /// [`Player::move_to`](crate::Player::move_to)).
+    /// Teleports it (within its owner's worlds; across them with [`move_to_world`](Self::move_to_world)
+    /// and [`Player::move_to`](crate::Player::move_to)).
     pub fn teleport(&self, to: &Location) -> Result<()> {
         raw::entities::teleport(self.ctx, self.uuid, to)
+    }
+
+    /// Sends it (not a player) and what rides it, players too, to another loaded world. The move
+    /// is queued: all stay until the chunks there are loaded, then all move in one step or
+    /// nobody. `flags`: the motion it keeps ([`abi::entities::teleport_flag`]). The rules are at
+    /// `soulshale.entities` `move_to`.
+    pub fn move_to_world(&self, to: &Location, flags: u32) -> Result<()> {
+        raw::entities::move_to(self.ctx, self.uuid, to, flags)
     }
 
     /// Sets its velocity in blocks per tick.
@@ -76,12 +86,26 @@ impl<'c> EntityMut<'c> {
 
     /// A property ([`abi::entities::prop`]).
     pub fn get(&self, prop: u32) -> Result<Value> {
-        raw::entities::get(self.ctx, self.uuid, prop).map(|v| Value::from_raw(&v))
+        // SAFETY: the host has just written the value.
+        raw::entities::get(self.ctx, self.uuid, prop).map(|v| unsafe { Value::from_raw(&v) })
+    }
+
+    /// Several properties in one call: a value per entry of `props`, [`Value::None`] for one the
+    /// entity does not have.
+    pub fn get_many(&self, props: &[u32]) -> Result<Vec<Value>> {
+        let mut values = vec![Value::None.to_raw(); props.len()];
+        raw::entities::get_many(self.ctx, self.uuid, props, &mut values)?;
+        // SAFETY: the host has just written the values.
+        Ok(values
+            .iter()
+            .map(|v| unsafe { Value::from_raw(v) })
+            .collect())
     }
 
     /// Sets a property ([`abi::entities::prop`]).
     pub fn set(&self, prop: u32, value: &Value) -> Result<()> {
-        raw::entities::set(self.ctx, self.uuid, prop, &value.to_raw())
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::entities::set(self.ctx, self.uuid, prop, &value.to_raw()) }
     }
 
     /// Its custom name as JSON text; [`ErrorCode::NotFound`] without one.
@@ -125,7 +149,8 @@ impl<'c> EntityMut<'c> {
         raw::entities::set_attribute_base(self.ctx, self.uuid, attribute.raw(), base)
     }
 
-    /// Adds a modifier to an attribute (`operation` from [`abi::entities::attribute_op`]).
+    /// Adds a modifier to an attribute (`operation` from [`abi::entities::attribute_op`]). It is
+    /// saved with the entity; see [`add_transient_modifier`](Self::add_transient_modifier).
     pub fn add_modifier(
         &self,
         attribute: Key,
@@ -133,12 +158,44 @@ impl<'c> EntityMut<'c> {
         amount: f64,
         operation: u32,
     ) -> Result<()> {
+        self.add_modifier_as(attribute, id, amount, operation, true)
+    }
+
+    /// [`add_modifier`](Self::add_modifier) for one that is never saved: it is gone when the player
+    /// joins again or the mob's chunk is loaded again. For what a plugin gives anew each time, for
+    /// example at every join.
+    pub fn add_transient_modifier(
+        &self,
+        attribute: Key,
+        id: &str,
+        amount: f64,
+        operation: u32,
+    ) -> Result<()> {
+        self.add_modifier_as(attribute, id, amount, operation, false)
+    }
+
+    fn add_modifier_as(
+        &self,
+        attribute: Key,
+        id: &str,
+        amount: f64,
+        operation: u32,
+        saved: bool,
+    ) -> Result<()> {
         let modifier = AttributeModifier {
             id: abi::Str::new(id),
             amount,
             operation,
         };
-        raw::entities::add_modifier(self.ctx, self.uuid, attribute.raw(), &modifier)
+        let (ctx, key) = (self.ctx, attribute.raw());
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe {
+            if saved {
+                raw::entities::add_modifier(ctx, self.uuid, key, &modifier)
+            } else {
+                raw::entities::add_transient_modifier(ctx, self.uuid, key, &modifier)
+            }
+        }
     }
 
     /// Removes a modifier of an attribute.
@@ -169,12 +226,21 @@ impl<'c> EntityMut<'c> {
         raw::entities::remove_effect(self.ctx, self.uuid, effect.raw())
     }
 
+    /// The effects of a living entity, each followed by the weaker ones hidden behind it
+    /// ([`ActiveEffect::hidden`]). [`Key::from_raw`] turns their `effect` into a [`Key`]. Kept and
+    /// given back with [`add_effect`](Self::add_effect) from the last to the first, they are the
+    /// same as before. An entity that is not living is refused with
+    /// [`ErrorCode::InvalidArgument`].
+    pub fn effects(&self) -> Result<Vec<ActiveEffect>> {
+        raw::values(|out| raw::entities::effects(self.ctx, self.uuid, out))
+    }
+
     /// Its data as SNBT, for export.
     pub fn nbt(&self) -> Result<String> {
         raw::entities::nbt(self.ctx, self.uuid)
     }
 
-    /// Merges SNBT into its data.
+    /// Merges SNBT into its data. For players only `Tags`, `HasVisualFire` and `respawn`.
     pub fn merge_nbt(&self, snbt: &str) -> Result<()> {
         raw::entities::merge_nbt(self.ctx, self.uuid, snbt)
     }
@@ -200,7 +266,8 @@ impl<'c> EntityMut<'c> {
             kind,
             bytes: abi::Bytes::new(bytes),
         };
-        raw::entities::set_data(self.ctx, self.uuid, key, &value)
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::entities::set_data(self.ctx, self.uuid, key, &value) }
     }
 
     /// Sets an `int` of its persistent data.
@@ -220,8 +287,17 @@ impl<'c> EntityMut<'c> {
     }
 
     /// Puts a copy of a stack into a slot.
+    ///
+    /// What a dead player gets into its inventory is lost at the respawn, as with
+    /// [`PlayerMut::give`](crate::PlayerMut::give).
     pub fn set_slot(&self, slot: &str, stack: &ItemStack) -> Result<()> {
         raw::inventories::set_slot(self.ctx, self.uuid, slot, stack.handle())
+    }
+
+    /// [`Self::set_slot`] with the stack that lies there, only changed: an item use that runs goes
+    /// on with it (hosts with inventories 1.15).
+    pub fn change_slot(&self, slot: &str, stack: &ItemStack) -> Result<()> {
+        raw::inventories::change_slot(self.ctx, self.uuid, slot, stack.handle())
     }
 
     /// A mob's attack target; `None` without one, [`ErrorCode::NotFound`] when the mob is gone.
@@ -271,12 +347,16 @@ impl<'c> EntityMut<'c> {
 
     /// Does an action ([`Action`]); what it writes, as its documentation says.
     pub fn act(&self, action: &Action) -> Result<Value> {
-        raw::entities::act(self.ctx, self.uuid, &action.to_raw()).map(|v| Value::from_raw(&v))
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::entities::act(self.ctx, self.uuid, &action.to_raw()) }
+            // SAFETY: the host has just written the value.
+            .map(|v| unsafe { Value::from_raw(&v) })
     }
 
     /// Does an action that writes a text (those marked "for `act_text`").
     pub fn act_text(&self, action: &Action) -> Result<String> {
-        raw::entities::act_text(self.ctx, self.uuid, &action.to_raw())
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::entities::act_text(self.ctx, self.uuid, &action.to_raw()) }
     }
 
     /// Hurts it as any damage does (armour, effects, invulnerability, the hurt events;
@@ -433,7 +513,8 @@ impl Goal {
             drop: Some(drop_box::<GoalFns>),
             user: user.user(),
         };
-        user.settle(raw::ai::add_goal(ctx, mob, &spec))
+        // SAFETY: the functions match `user`, which stays valid until the host drops it.
+        user.settle(unsafe { raw::ai::add_goal(ctx, mob, &spec) })
     }
 }
 

@@ -9,12 +9,32 @@ use super::{
 };
 
 /// The longest move (squared, in blocks) that reads the whole box around it.
-pub(super) const WHOLE_BOX_SQR: f64 = 32.0 * 32.0;
+const WHOLE_BOX_SQR: f64 = 32.0 * 32.0;
 /// The blocks of a way read at once.
 const STRETCH: f64 = 16.0;
 /// The longest way along one axis: farther than any client sees. A longer horizontal move stops
 /// there, a longer vertical one is out of the world and goes on.
 const MAX_WAY: f64 = 1024.0;
+
+/// Whether `movement` is too long to read the whole box around it.
+pub(crate) fn is_far(movement: Vec3) -> bool {
+    movement.length_sqr() > WHOLE_BOX_SQR
+}
+
+/// The motion an entity gets when a plugin asks for `motion`: at most [`MAX_WAY`] blocks per
+/// tick on each axis, 0 for what is no number. Vanilla and Paper take any value, but a
+/// projectile's ray and a fall go block by block: 1e9 blocks would stop the tick for minutes.
+/// No move gets farther than this in one tick, so a plugin sees no difference below it.
+pub fn plugin_motion(motion: Vec3) -> Vec3 {
+    let bounded = |v: f64| {
+        if v.is_nan() {
+            0.0
+        } else {
+            v.clamp(-MAX_WAY, MAX_WAY)
+        }
+    };
+    Vec3::new(bounded(motion.x), bounded(motion.y), bounded(motion.z))
+}
 
 /// The collision context of the moving entity ([`colliders_for`]).
 pub(super) struct Context {

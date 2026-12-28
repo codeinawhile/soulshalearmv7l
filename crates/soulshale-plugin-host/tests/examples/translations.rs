@@ -105,15 +105,14 @@ fn hello_example_answers_in_each_players_language() {
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
     let folder = super::root().join("examples/hello");
-    let library = super::target()
-        .join("debug")
-        .join(loader::library_file(&super::library_name(&folder)));
+    let library = super::built().join(loader::library_file(&super::library_name(&folder)));
     let id = super::install(&plugins, &folder, &library);
     let host = PluginHost::load(
         &plugins,
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             packet_protocol: Some(Protocol(Arc::new(ChatProtocol))),
             ..Settings::default()

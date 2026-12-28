@@ -6,6 +6,7 @@ pub(crate) mod entity;
 pub(crate) mod extra;
 pub(crate) mod more;
 
-pub use entity::{CartMods, default_max_air};
+pub use crate::mob_kind::default_max_air;
+pub use entity::CartMods;
 pub use extra::{default_air_drag, default_gravity, living_air_drag};
 pub use more::{OrbCause, PiglinItems};

@@ -78,9 +78,10 @@ pub(super) fn register_time(d: &mut Dispatcher<CommandId>) {
     );
 }
 
-/// The order `GameRules.visitGameRuleTypes` visits the rules in (the rules of disabled
-/// features, `max_minecart_speed`, are left out).
-const GAME_RULE_ORDER: [&str; 58] = [
+/// An order `GameRules.visitGameRuleTypes` visits the rules in: a hash map by identity, so Vanilla
+/// has another one after each start. The rules of disabled features are left out
+/// ([`Rule::enabled`](soulshale_game::survival::Rule::enabled)).
+const GAME_RULE_ORDER: [&str; 59] = [
     "mob_griefing",
     "tnt_explosion_drop_decay",
     "fire_damage",
@@ -113,6 +114,7 @@ const GAME_RULE_ORDER: [&str; 58] = [
     "show_death_messages",
     "raids",
     "max_entity_cramming",
+    "max_minecart_speed",
     "ender_pearls_vanish_on_death",
     "water_source_conversion",
     "command_block_output",
@@ -142,12 +144,12 @@ const GAME_RULE_ORDER: [&str; 58] = [
 ];
 
 /// `GameRuleCommand`: every rule by its plain and its qualified name, queried without and set
-/// with a value.
-pub(super) fn register_game_rule(d: &mut Dispatcher<CommandId>) {
+/// with a value. `max_minecart_speed` only with the `minecart_improvements` experiment.
+pub(super) fn register_game_rule(d: &mut Dispatcher<CommandId>, minecart_improvements: bool) {
     use soulshale_game::survival::{RULES, Rule, RuleType};
     let mut base = literal("gamerule").requires(level::GAMEMASTERS);
     for name in GAME_RULE_ORDER {
-        let Some(rule) = Rule::by_name(name) else {
+        let Some(rule) = Rule::by_name(name).filter(|r| r.enabled(minecart_improvements)) else {
             continue;
         };
         let Some(info) = RULES.get(rule.0) else {

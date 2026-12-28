@@ -9,7 +9,7 @@ use soulshale_data::names;
 use soulshale_game::level::update;
 use soulshale_game::survival::RespawnConfig;
 
-const UUID: u128 = 0x2053;
+pub(super) const UUID: u128 = 0x2053;
 
 /// Answers every respawn with the place in `to.txt` (world index, generation, x, y, z; none
 /// keeps it) and notes what it was asked in `asked.txt`.
@@ -102,7 +102,11 @@ pub(super) fn install(dir: &Path, code: &str) -> bool {
 
 /// The player dies in the world `from` and a plugin asks for its respawn: where it is alive
 /// again, and what the plugin was asked.
-fn die(server: &mut Server, dir: &Path, from: WorldId) -> (WorldId, soulshale_base::Vec3, String) {
+pub(super) fn die(
+    server: &mut Server,
+    dir: &Path,
+    from: WorldId,
+) -> (WorldId, soulshale_base::Vec3, String) {
     let asked = dir.join("asked.txt");
     let _ = fs::remove_file(&asked);
     on(server, from, |w| {
@@ -256,4 +260,46 @@ fn a_plugin_decides_where_a_player_respawns() {
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// An explosion outside the entity tick, as of a respawn anchor a player clicked: a mob
+/// beside it dies and the ground breaks with the next tick, in every world.
+#[test]
+fn an_explosion_between_ticks_hurts_and_breaks() {
+    let (dir, mut server) = start("explosion", "");
+    let _inbound = server.join_unread("Clicks", UUID, None, 2);
+    let deadline = Instant::now() + WAIT;
+    while !on(&mut server, WorldId(0), |w| w.holds_player(UUID)) && Instant::now() < deadline {
+        server.step_once();
+    }
+    server.run_console_command("execute at Clicks run summon minecraft:chicken ~ ~ ~ {NoAI:1b}");
+    server.step_once();
+    let ground = on(&mut server, WorldId(0), |w| {
+        let entities = w.entities();
+        let id = entities.player_by_uuid(UUID).unwrap();
+        let pos = entities.store.get(id).unwrap().pos();
+        let anchor = BlockPos::containing(pos.x + 1.0, pos.y, pos.z);
+        let ground = anchor.offset(0, -1, 0);
+        let level = w.level_mut();
+        level.set_block(ground, ids::STONE.default_state(), update::ALL);
+        let center = soulshale_base::Vec3::new(pos.x + 1.0, pos.y + 0.5, pos.z);
+        let breaks = soulshale_gamedata::explosion::BlockInteraction::Destroy;
+        level.explode(None, None, center, 5.0, breaks);
+        assert!(level.explosion_waits());
+        ground
+    });
+    server.step_once();
+    on(&mut server, WorldId(0), |w| {
+        assert!(!w.level_mut().explosion_waits());
+        assert!(w.level_mut().block(ground).block() != ids::STONE);
+        let entities = w.entities();
+        let store = &entities.store;
+        let mut chickens = store
+            .ids()
+            .filter(|&id| store.get(id).unwrap().kind() == soulshale_data::entity::ids::CHICKEN);
+        let id = chickens.next().expect("it dies for a second");
+        assert!(!entities.mob(id).unwrap().is_alive());
+    });
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
 }

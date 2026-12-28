@@ -193,13 +193,43 @@ pub(crate) fn mace_hurt_enemy(
             continue;
         }
         let k = direction.normalize() * power;
+        let push = Vec3::new(k.x, f64::from(0.7_f32), k.z);
+        let Some(push) = smash_knockback(ents, env, attacker, nearby, power, push) else {
+            continue;
+        };
         if let Some(mut e) = ents.store.get_mut(nearby) {
             let v = e.as_ref().velocity();
-            e.set_velocity(v + Vec3::new(k.x, f64::from(0.7_f32), k.z));
+            e.set_velocity(v + push);
             e.set_flags(EntityFlags::HAS_IMPULSE, true);
             if ents_is_player(&e) {
                 e.set_flags(EntityFlags::HURT_MARKED, true);
             }
         }
     }
+}
+
+/// The plugins' `KNOCKBACK` of `nearby`, about to be pushed by the smash of `attacker` (Paper's
+/// `EntityPushedByEntityAttackEvent`): the push it gets, `None` when cancelled.
+fn smash_knockback(
+    ents: &Entities,
+    env: &Env<'_>,
+    attacker: EntityId,
+    nearby: EntityId,
+    power: f64,
+    push: Vec3,
+) -> Option<Vec3> {
+    use crate::gameplay_actions::{Action, action, kind_of, knockback_cause};
+    let Some(hooks) = ents.hooks_for(kind_of(action::KNOCKBACK)) else {
+        return Some(push);
+    };
+    let velocity = ents.store.get(nearby).map(|e| e.velocity())?;
+    let world = crate::hooks::HookWorld::split(env.hook_world.level, ents);
+    let fired = Action::of(ents, action::KNOCKBACK, nearby)?
+        .other_of(ents, Some(attacker))
+        .cause(knockback_cause::PUSH)
+        .amount(power)
+        .from(velocity, 0.0, 0.0)
+        .to(push, 0.0, 0.0)
+        .fire(&*hooks, world);
+    (!fired.cancelled).then_some(fired.to)
 }

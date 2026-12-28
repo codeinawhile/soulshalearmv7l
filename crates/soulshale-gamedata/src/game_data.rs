@@ -30,6 +30,8 @@ pub struct GameData {
     pub trial_spawner_configs: crate::trial_spawner::TrialConfigs,
     /// The `minecraft:block_transformer` registry.
     pub block_transformers: crate::transformer::BlockTransformers,
+    /// The `minecraft:dispense_behavior` registry.
+    pub dispense_behaviors: crate::dispense::DispenseBehaviors,
     /// The `minecraft:banner_pattern` registry.
     pub banner_patterns: crate::banner::BannerPatterns,
     /// The tags of the registries: registry → tag id (without `#`) → entry ids in tag order.
@@ -68,6 +70,14 @@ impl crate::predicate::EntityTags for GameData {
     #[inline]
     fn entity_in_tag(&self, kind: soulshale_data::entity::EntityTypeId, tag: &str) -> bool {
         self.tags.entity_named(kind, tag)
+    }
+
+    fn damage_types(&self, entry: &str) -> Vec<soulshale_item::damage::DamageKind> {
+        self.holder_set(names::registry::DAMAGE_TYPE, entry)
+            .into_iter()
+            .filter_map(|id| u16::try_from(id).ok())
+            .map(soulshale_item::damage::DamageKind)
+            .collect()
     }
 }
 

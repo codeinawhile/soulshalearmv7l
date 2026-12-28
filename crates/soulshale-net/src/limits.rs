@@ -120,7 +120,21 @@ struct Pending {
     since: Instant,
     /// The pending counts were given back (joined, dropped or evicted); set under the lock.
     released: AtomicBool,
+    via: Via,
+    /// Of a trusted address: many clients share it, so it counts as one client by itself.
+    shared: bool,
     evict: tokio::sync::Notify,
+}
+
+/// How a connection's address is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Via {
+    /// The address is the socket's peer.
+    #[default]
+    Socket,
+    /// The relay of the tunnel named the address: it counts for the limits, but never as
+    /// loopback or as a trusted proxy.
+    Tunnel,
 }
 
 #[derive(Debug)]
@@ -147,6 +161,7 @@ struct LimiterState {
 #[derive(Debug)]
 struct Waiter {
     ip: IpAddr,
+    via: Via,
     grant: tokio::sync::oneshot::Sender<ConnectionGuard>,
 }
 
@@ -163,8 +178,10 @@ pub enum Admission {
 }
 
 impl LimiterState {
-    fn is_trusted(&self, ip: IpAddr) -> bool {
-        self.trusted.contains(&ip_key(ip)) || self.configured.iter().any(|n| n.contains(ip))
+    fn is_trusted(&self, ip: IpAddr, via: Via) -> bool {
+        via == Via::Socket
+            && (self.trusted.contains(&ip_key(ip))
+                || self.configured.iter().any(|n| n.contains(ip)))
     }
 
     /// Whether the per-address limits leave room for one more pending connection of `ip`
@@ -183,15 +200,16 @@ impl LimiterState {
     }
 
     /// Whether the throttle lets one more new connection of `ip` in; `count` counts it.
+    /// `exempt`: a trusted or a loopback address.
     fn throttle(
         &mut self,
         limits: &ConnectionLimits,
         ip: IpAddr,
-        trusted: bool,
+        exempt: bool,
         now: Instant,
         count: bool,
     ) -> bool {
-        if limits.max_new_per_ip == 0 || trusted || ip.is_loopback() || is_mapped_loopback(ip) {
+        if limits.max_new_per_ip == 0 || exempt {
             return true;
         }
         let window = limits.throttle_window;
@@ -236,22 +254,52 @@ impl LimiterState {
     /// pending connection of the group that holds the most, if that group holds more than
     /// `key`'s and the connection is older than [`MIN_EVICT_AGE`]. Address groups that stall
     /// many connections lose them to clients that hold few.
-    fn evict_for(&mut self, key: IpAddr, now: Instant) -> bool {
-        let own = self.per_ip.get(&key).copied().unwrap_or(0);
-        let mut victim: Option<(u32, Arc<Pending>)> = None;
+    ///
+    /// The connections of trusted addresses (`shared`) are clients of their own, not one group.
+    /// They only give way while they hold more than half of the pool, and then after every
+    /// group that holds several; their newcomers evict nobody then. So neither a flood through
+    /// a proxy nor one around it takes the other side's half.
+    fn evict_for(&mut self, key: IpAddr, shared: bool, now: Instant) -> bool {
+        let own = if shared {
+            0
+        } else {
+            self.per_ip.get(&key).copied().unwrap_or(0)
+        };
+        let mut shared_pending = 0usize;
+        let mut oldest_shared = None;
+        let mut largest: Option<(u32, Arc<Pending>)> = None;
         for p in self.queue.iter().filter_map(Weak::upgrade) {
-            if p.released.load(Ordering::Relaxed)
-                || now.saturating_duration_since(p.since) < MIN_EVICT_AGE
-                || self.trusted.contains(&p.key)
+            if p.released.load(Ordering::Relaxed) {
+                continue;
+            }
+            if p.shared {
+                shared_pending = shared_pending.saturating_add(1);
+            }
+            if now.saturating_duration_since(p.since) < MIN_EVICT_AGE
+                || (p.via == Via::Socket && self.trusted.contains(&p.key))
             {
                 continue;
             }
+            if p.shared {
+                oldest_shared.get_or_insert(p);
+                continue;
+            }
             let held = self.per_ip.get(&p.key).copied().unwrap_or(0);
-            if held > own && victim.as_ref().is_none_or(|(most, _)| held > *most) {
-                victim = Some((held, p));
+            if held > own && largest.as_ref().is_none_or(|(most, _)| held > *most) {
+                largest = Some((held, p));
             }
         }
-        let Some((_, p)) = victim else {
+        let victim = if shared_pending <= self.pending / 2 {
+            largest.map(|(_, p)| p)
+        } else if shared {
+            None
+        } else {
+            largest
+                .filter(|(held, _)| *held > 1)
+                .map(|(_, p)| p)
+                .or(oldest_shared.filter(|_| own == 0))
+        };
+        let Some(p) = victim else {
             return false;
         };
         self.release(&p);
@@ -329,7 +377,12 @@ impl ConnectionLimiter {
 
     /// Admits a connection or refuses it.
     pub fn admit(self: &Arc<Self>, ip: IpAddr) -> Option<ConnectionGuard> {
-        match self.decide(ip, false) {
+        self.admit_via(ip, Via::Socket)
+    }
+
+    /// [`ConnectionLimiter::admit`] for an address known in another way than from the socket.
+    pub fn admit_via(self: &Arc<Self>, ip: IpAddr, via: Via) -> Option<ConnectionGuard> {
+        match self.decide(ip, via, false) {
             Admission::Admitted(guard) => Some(guard),
             Admission::Wait(_) | Admission::Refused => None,
         }
@@ -339,11 +392,11 @@ impl ConnectionLimiter {
     /// full for its address group: under a burst of logins the connection then waits for
     /// room instead of being closed. Waiting connections are bounded in total and per
     /// address group and cost nothing but their unread socket.
-    pub fn admit_or_wait(self: &Arc<Self>, ip: IpAddr) -> Admission {
-        self.decide(ip, true)
+    pub fn admit_or_wait(self: &Arc<Self>, ip: IpAddr, via: Via) -> Admission {
+        self.decide(ip, via, true)
     }
 
-    fn decide(self: &Arc<Self>, ip: IpAddr, may_wait: bool) -> Admission {
+    fn decide(self: &Arc<Self>, ip: IpAddr, via: Via, may_wait: bool) -> Admission {
         let limits = &self.limits;
         let key = ip_key(ip);
         let Ok(mut g) = self.state.lock() else {
@@ -354,22 +407,23 @@ impl ConnectionLimiter {
         if s.total >= limits.max_total {
             return Admission::Refused;
         }
-        let trusted = s.is_trusted(ip);
-        if !s.throttle(limits, ip, trusted, now, false) {
+        let trusted = s.is_trusted(ip, via);
+        let exempt = trusted || (via == Via::Socket && canonical(ip).is_loopback());
+        if !s.throttle(limits, ip, exempt, now, false) {
             return Admission::Refused;
         }
         let room = s.has_room(limits, ip, trusted)
-            && (s.pending < limits.max_pending || s.evict_for(key, now));
+            && (s.pending < limits.max_pending || s.evict_for(key, trusted, now));
         if room {
-            s.throttle(limits, ip, trusted, now, true);
-            return Admission::Admitted(self.grant(s, ip, trusted, now));
+            s.throttle(limits, ip, exempt, now, true);
+            return Admission::Admitted(self.grant(s, (ip, via), trusted, now));
         }
         if !may_wait || !s.may_wait(limits, key, trusted) {
             return Admission::Refused;
         }
-        s.throttle(limits, ip, trusted, now, true);
+        s.throttle(limits, ip, exempt, now, true);
         let (grant, wait) = tokio::sync::oneshot::channel();
-        s.waiting.push_back(Waiter { ip, grant });
+        s.waiting.push_back(Waiter { ip, via, grant });
         Admission::Wait(wait)
     }
 
@@ -377,7 +431,7 @@ impl ConnectionLimiter {
     fn grant(
         self: &Arc<Self>,
         s: &mut LimiterState,
-        ip: IpAddr,
+        (ip, via): (IpAddr, Via),
         trusted: bool,
         now: Instant,
     ) -> ConnectionGuard {
@@ -397,6 +451,8 @@ impl ConnectionLimiter {
             wide,
             since: now,
             released: AtomicBool::new(false),
+            via,
+            shared: trusted,
             evict: tokio::sync::Notify::new(),
         });
         if s.queue.len() >= limits.max_pending.saturating_mul(2).max(64) {
@@ -431,14 +487,14 @@ impl ConnectionLimiter {
                 s.waiting.remove(i);
                 continue;
             }
-            let ip = w.ip;
-            let trusted = s.is_trusted(ip);
+            let (ip, via) = (w.ip, w.via);
+            let trusted = s.is_trusted(ip, via);
             if !s.has_room(limits, ip, trusted) {
                 i = i.saturating_add(1);
                 continue;
             }
             let Some(w) = s.waiting.remove(i) else { break };
-            let guard = self.grant(s, ip, trusted, now);
+            let guard = self.grant(s, (ip, via), trusted, now);
             if let Err(guard) = w.grant.send(guard) {
                 unclaimed.push(guard);
             }
@@ -475,13 +531,6 @@ impl ConnectionLimiter {
             }),
             pending: None,
         }
-    }
-}
-
-fn is_mapped_loopback(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
-        IpAddr::V4(_) => false,
     }
 }
 
@@ -867,7 +916,7 @@ mod tests {
         let mut first = limiter.admit(ip("192.0.2.1"));
         let second = limiter.admit(ip("192.0.2.2"));
         assert!(first.is_some() && second.is_some());
-        let Admission::Wait(mut wait) = limiter.admit_or_wait(ip("192.0.2.3")) else {
+        let Admission::Wait(mut wait) = limiter.admit_or_wait(ip("192.0.2.3"), Via::Socket) else {
             panic!("a full pool lets the newcomer wait");
         };
         assert!(wait.try_recv().is_err(), "no room yet");
@@ -914,6 +963,89 @@ mod tests {
         assert!(second.is_some());
         drop((first, second));
         assert!(limiter.admit(proxy).is_some());
+    }
+
+    /// A full pool: the clients of a trusted proxy are not evicted as one group, and neither
+    /// a flood through the proxy nor one around it takes more than half from the other side.
+    #[test]
+    fn a_full_pool_spares_trusted_networks_up_to_half() {
+        const POOL: usize = 16;
+        let proxy = ip("10.0.0.1");
+        let direct = |i: usize| IpAddr::from([192, 0, 2, u8::try_from(i).unwrap_or(0)]);
+        let fill = |from: &dyn Fn(usize) -> IpAddr| {
+            let limiter = ConnectionLimiter::with_limits(ConnectionLimits {
+                max_pending: POOL,
+                ..ConnectionLimits::new(1000, 8)
+            });
+            limiter.set_trusted_networks(IpNet::parse("10.0.0.0/8").into_iter().collect());
+            let held: Vec<_> = (0..POOL).map_while(|i| limiter.admit(from(i))).collect();
+            assert_eq!(held.len(), POOL);
+            (limiter, held)
+        };
+        // Whether a newcomer gets in once everything there is old enough to be evicted.
+        let newcomer = |limiter: &ConnectionLimiter, ip: IpAddr| {
+            let later = soulshale_platform::time::now()
+                .checked_add(MIN_EVICT_AGE)
+                .expect("later");
+            let mut s = limiter.state.lock().expect("state");
+            let shared = s.is_trusted(ip, Via::Socket);
+            s.evict_for(ip_key(ip), shared, later)
+        };
+        let kept = |held: &[ConnectionGuard], shared: bool| {
+            held.iter()
+                .filter_map(|g| g.pending.as_ref())
+                .filter(|p| p.shared == shared && !p.released.load(Ordering::Relaxed))
+                .count()
+        };
+
+        // An attacker with several connections goes first, not the proxy that holds more.
+        let (limiter, held) = fill(&|i| if i < 3 { direct(1) } else { proxy });
+        assert!(newcomer(&limiter, direct(2)));
+        assert_eq!((kept(&held, true), kept(&held, false)), (13, 2));
+
+        // A flood through the proxy: the pool has no more room for it, a direct client still
+        // gets in, and the direct clients that are there stay.
+        let (limiter, held) = fill(&|i| if i < 13 { proxy } else { direct(i) });
+        assert!(limiter.admit(proxy).is_none());
+        assert!(!newcomer(&limiter, proxy));
+        assert!(newcomer(&limiter, direct(1)));
+        assert_eq!((kept(&held, true), kept(&held, false)), (12, 3));
+
+        // A flood from many addresses: a client behind the proxy gets in and stays.
+        let (limiter, held) = fill(&|i| if i == 0 { proxy } else { direct(i) });
+        assert!(newcomer(&limiter, proxy));
+        assert!(newcomer(&limiter, direct(100)));
+        assert_eq!((kept(&held, true), kept(&held, false)), (1, 13));
+    }
+
+    /// An address a tunnel relay named counts like any other, also when it is a loopback or a
+    /// trusted one.
+    #[test]
+    fn tunnel_addresses_have_no_exemption() {
+        let limiter = ConnectionLimiter::with_limits(ConnectionLimits {
+            max_new_per_ip: 2,
+            ..ConnectionLimits::new(64, 64)
+        });
+        let proxy = ip("198.51.100.7");
+        limiter.trust(proxy);
+        limiter.set_trusted_networks(IpNet::parse("10.0.0.0/8").into_iter().collect());
+        for address in [
+            proxy,
+            ip("10.0.0.5"),
+            ip("127.0.0.1"),
+            ip("::ffff:127.0.0.1"),
+        ] {
+            let admitted = |via| {
+                (0..4)
+                    .filter(|_| {
+                        matches!(limiter.admit_or_wait(address, via), Admission::Admitted(_))
+                    })
+                    .count()
+            };
+            assert_eq!(admitted(Via::Socket), 4, "{address}");
+            // The two IPv4 loopback forms are one address group.
+            assert!(admitted(Via::Tunnel) <= 2, "{address}");
+        }
     }
 
     /// The total slot stays taken while a share of it (the writer) lives.

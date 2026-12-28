@@ -5,8 +5,8 @@
 use soulshale_abi::worlds::{WorldCreate, WorldInfo, world_create_flag};
 use soulshale_abi::{Location, Str, Uuid, Vec3, WorldHandle};
 use soulshale_abi::{status, worlds::environment, worlds::world_flag};
-use soulshale_plugin_host::WorldCreator;
 use soulshale_plugin_host::api::{Caller, PlayersGlobal, WorldHandles, WorldsGlobal, WorldsRead};
+use soulshale_plugin_host::{Handover, WorldCreator};
 
 use std::path::Path;
 
@@ -40,14 +40,22 @@ fn start_in(dir: &Path, toml: &str) -> Server {
 
 /// [`start_in`]; `at_once`: a chunk ticket loads its chunks before the tick goes on.
 fn start_loading(dir: &Path, toml: &str, at_once: bool) -> Server {
+    write_config(dir, toml);
+    start_with(dir, at_once, |_| {}).expect("server starts")
+}
+
+/// Writes the configuration of a test server into its folder `dir`.
+fn write_config(dir: &Path, toml: &str) {
     fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
     // The watchdog's limit above `WAIT`: a synchronous world open under heavy parallel test
     // load can take longer than the default 60 s tick, and the watchdog would end the whole
-    // test process without a failure message.
+    // test process without a failure message. No pause without players: the ticks here follow
+    // each other at once, so the default would stop the worlds before slow saves are done.
     fs::write(
         dir.join("server.properties"),
         format!(
-            "view-distance=2\nsimulation-distance=2\nmax-tick-time={}\n",
+            "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=0\n\
+             max-tick-time={}\n",
             2 * WAIT.as_millis()
         ),
     )
@@ -57,10 +65,19 @@ fn start_loading(dir: &Path, toml: &str, at_once: bool) -> Server {
         format!("profile = \"vanilla\"\n{toml}"),
     )
     .unwrap();
+}
+
+/// Starts the server of the prepared folder `dir`, its builder changed by `change`.
+fn start_with(
+    dir: &Path,
+    at_once: bool,
+    change: impl FnOnce(&mut ServerBuilder),
+) -> Result<Server, StartError> {
     let mut builder = ServerBuilder::new(dir);
     builder.vanilla_pack(VanillaPack::None).network(false);
     builder.harness = at_once;
-    builder.start().expect("server starts")
+    change(&mut builder);
+    builder.start()
 }
 
 impl Server {
@@ -91,6 +108,28 @@ impl Server {
             self.global.world.dimensions.is_loaded(id),
             "world {id:?} loads"
         );
+    }
+
+    /// A plugin's `unload` of the world `id`.
+    fn unload_later(&mut self, id: WorldId, save: bool) {
+        use crate::dimensions::Closing;
+        let how = if save {
+            Closing::Save
+        } else {
+            Closing::Discard
+        };
+        if self.global.world.dimensions.begin_closing(id, how) {
+            self.unload_closing(id);
+        }
+    }
+
+    fn step_until_unloaded(&mut self, id: WorldId) {
+        let deadline = Instant::now() + WAIT;
+        // Until its files are free, not only until it has left.
+        while self.global.world.dimensions.is_open(id) {
+            assert!(Instant::now() < deadline, "world {id:?} unloads");
+            self.step_once();
+        }
     }
 
     fn sync_loads_to_report(&self, id: WorldId) -> (u64, u64) {
@@ -176,6 +215,9 @@ fn open_in(
             z: 0.0,
         },
         spawn_yaw: 0.0,
+        generator_settings: Str::new(""),
+        replaces: Str::new(""),
+        spawn_pitch: 0.0,
     };
     services
         .create(&Caller::server(), &spec)
@@ -266,7 +308,9 @@ fn extra_worlds_load_move_players_and_unload() {
     assert_eq!(env, environment::NETHER);
     // The void generator is a flat one without layers.
     let flat_extra = world_flag::LOADED | world_flag::EXTRA | world_flag::FLAT;
-    assert_eq!((flags, info(&services, lobby).1), (flat_extra, flat_extra));
+    assert_eq!(flags, flat_extra);
+    let configured = flat_extra | world_flag::CONFIGURED;
+    assert_eq!(info(&services, lobby).1, configured);
     // Paper's World.getWorldFolder and getWorldPath: the dimension folder (Multiverse deletes
     // it), also the default world's overworld.
     assert_eq!(
@@ -334,8 +378,7 @@ fn extra_worlds_load_move_players_and_unload() {
     services
         .unload(&Caller::server(), handle(&services, lobby), true)
         .unwrap();
-    server.step_once();
-    assert!(!dims.is_loaded(lobby));
+    server.step_until_unloaded(lobby);
     assert_eq!(dims.world("minecraft:lobby"), None);
     drop(lock_world(&lobby_dir).expect("an unloaded world's folder is free"));
     assert_eq!(
@@ -346,72 +389,10 @@ fn extra_worlds_load_move_players_and_unload() {
         open(&services, "lobby", world_create_flag::EXISTING).map(|h| h.index),
         Ok(u32::from(lobby.0))
     );
-    server.step_once();
+    server.step_until_loaded(lobby);
     assert_eq!(dims.world("minecraft:lobby"), Some(lobby));
     assert_eq!(dims.seed(lobby), Some(42));
 
-    server.shutdown();
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn invalid_density_rejects_world_before_saving_generator() {
-    use crate::world_setup::{BuiltInGenerators, WorldGen};
-    use soulshale_storage::level_dat::{LevelData, Spawn};
-    use soulshale_worldgen::template::StructureTemplateManager;
-
-    let (dir, mut server) = start("invalid-density", "");
-    let folder = dir.join("Broken");
-    let key = "minecraft:broken";
-    let generator = serde_json::json!({
-        "type": "minecraft:noise",
-        "biome_source": {},
-        "settings": {
-            "noise": {},
-            "noise_router": {"temperature": {"type": "minecraft:interpolated"}}
-        }
-    });
-    WorldGen::create_single(
-        &folder,
-        (key, "minecraft:overworld"),
-        Some(&generator),
-        37,
-        true,
-    )
-    .unwrap();
-    let mut level = LevelData::new("Broken");
-    level.spawn = Some(Spawn {
-        dimension: key.to_owned(),
-        pos: [0, 64, 0],
-        yaw: 0.0,
-        pitch: 0.0,
-    });
-    level.write(&folder).unwrap();
-    let file = folder.join("level.dat");
-    let before = fs::read(&file).unwrap();
-
-    let packs = soulshale_datapack::load(&[]).unwrap();
-    server.factory.generator = Box::new(BuiltInGenerators {
-        templates: Arc::new(StructureTemplateManager::new(&packs)),
-        packs: Some(Arc::new(packs)),
-        world_gen: WorldGen::empty(),
-        created: Arc::clone(&server.factory.terrains),
-        extra: Arc::clone(&server.factory.extra_gens),
-        config: Arc::new(server.config.clone()),
-        dense_chunks: 0,
-        worldgen_cache_shift: 0,
-        java_math: None,
-    });
-    let spec = crate::worlds::WorldSpec::from_config(&soulshale_config::ExtraWorld::new("Broken"))
-        .unwrap();
-    let error = server.open_world(&spec, false).unwrap_err().to_string();
-    assert!(error.contains(key), "{error}");
-    assert!(
-        error.contains("density function: unknown type interpolated"),
-        "{error}"
-    );
-    assert_eq!(fs::read(file).unwrap(), before);
-    assert!(!server.factory.terrains.lock().unwrap().contains_key(key));
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -430,7 +411,8 @@ fn imported_save_keeps_its_nested_dimension_across_restart() {
     let file = region.join("r.10.10.mca");
     fs::write(&file, [0; 8192]).unwrap();
     let key = "minecraft:overworld";
-    crate::world_setup::WorldGen::create_single(&folder, (key, key), None, 37, true).unwrap();
+    crate::world_setup::WorldGen::create_single(&folder, (key, key), None, 37, (true, false))
+        .unwrap();
     let mut level = LevelData::new("Imported");
     level.spawn = Some(Spawn {
         dimension: key.to_owned(),
@@ -525,7 +507,7 @@ fn new_worlds_are_dimension_folders_and_old_ones_stay() {
         ("minecraft:old", "minecraft:the_nether"),
         None,
         5,
-        true,
+        (true, false),
     )
     .unwrap();
     soulshale_storage::level_dat::LevelData::new("Old")
@@ -678,7 +660,7 @@ fn save_all_reports_level_dat_failure_and_recovery() {
         server.save_everything(
             flush,
             true,
-            Some(Box::new(move |ok| done.send(ok).unwrap())),
+            Some(Box::new(move |ok| done.send(ok.is_ok()).unwrap())),
         );
         let deadline = Instant::now() + WAIT;
         loop {
@@ -704,19 +686,57 @@ fn save_all_reports_level_dat_failure_and_recovery() {
 #[path = "extra_worlds_tests/world_save.rs"]
 mod world_save;
 
+#[path = "extra_worlds_tests/read_backups.rs"]
+mod read_backups;
+#[path = "extra_worlds_tests/save_moment.rs"]
+mod save_moment;
+
+#[path = "extra_worlds_tests/asked_kicks.rs"]
+mod asked_kicks;
+
+#[path = "extra_worlds_tests/last_saves.rs"]
+mod last_saves;
+
 #[path = "extra_worlds_tests/large_records.rs"]
 mod large_records;
 
+#[path = "extra_worlds_tests/new_world_files.rs"]
+mod new_world_files;
+#[path = "extra_worlds_tests/unload_transfers.rs"]
+mod unload_transfers;
 #[path = "extra_worlds_tests/unload_writes.rs"]
 mod unload_writes;
 #[path = "extra_worlds_tests/world_uids.rs"]
 mod world_uids;
+
+#[path = "extra_worlds_tests/many_worlds.rs"]
+mod many_worlds;
+
+#[path = "extra_worlds_tests/resting_worlds.rs"]
+mod resting_worlds;
 
 #[path = "extra_worlds_tests/kills.rs"]
 mod kills;
 
 #[path = "extra_worlds_tests/nether_spawn.rs"]
 mod nether_spawn;
+
+fn arena_void_creator() -> WorldCreator<'static> {
+    WorldCreator {
+        name: "Arena",
+        environment: environment::NORMAL,
+        generator: "void",
+        generator_settings: "",
+        seed: Some(7),
+        structures: false,
+        bonus_chest: false,
+        dimension_type: "",
+        spawn: Some(([0.0, 80.0, 0.0], [0.0; 2])),
+        base: "",
+        replaces: None,
+        only_new: false,
+    }
+}
 
 /// An unload joins the world's thread while every world waits: the thread must end at once, not
 /// at the next poll of its wait for the world (a second later).
@@ -728,16 +748,7 @@ fn unloading_a_world_ends_its_thread_at_once() {
         "unload-thread",
         "[performance.tick]\nparallel-dimensions = true\n",
     );
-    let creator = WorldCreator {
-        name: "Arena",
-        environment: environment::NORMAL,
-        generator: "void",
-        seed: Some(7),
-        structures: false,
-        dimension_type: "",
-        spawn: Some(([0.0, 80.0, 0.0], 0.0)),
-        base: "",
-    };
+    let creator = arena_void_creator();
     let mut fastest = Duration::MAX;
     for _ in 0..4 {
         let mut worlds = lent::LentWorlds::new(&mut server);
@@ -793,14 +804,24 @@ fn new_worlds_prepare_off_the_server_thread() {
         name: "Void".to_owned(),
         environment: Environment::Normal,
         generator: "void".to_owned(),
+        generator_settings: String::new(),
         seed: Some(1),
         generate_structures: true,
+        bonus_chest: false,
         dimension_type: None,
         spawn: None,
         base: String::new(),
+        replaces: None,
+        only_new: false,
+        held: None,
     };
     let void = server.open_world_in_background(&spec, true).unwrap();
     assert!(!server.global.world.dimensions.is_loaded(void));
+    // This thread attaches the world: a plugin's call must not wait here for its owner.
+    let early = server
+        .services()
+        .with_world(u32::from(void.0), true, &mut |_, _| {});
+    assert_eq!(early, Err(soulshale_handover::Refused::Closed));
     assert_eq!(server.preparing.get("minecraft:void"), Some(&void));
     assert_eq!(
         server.open_world_in_background(&spec, true).unwrap(),
@@ -818,102 +839,21 @@ fn new_worlds_prepare_off_the_server_thread() {
     );
 
     // #700: a spawn its creator gives (Bukkit's getFixedSpawnLocation) is taken as it is: the
-    // world opens at once and loads no chunk.
+    // world opens once its generator is made and loads no chunk.
     let fixed = crate::worlds::WorldSpec {
         name: "Fixed".to_owned(),
-        spawn: Some(([0.5, 96.0, 0.5], 90.0)),
+        spawn: Some(([0.5, 96.0, 0.5], [90.0, 0.0])),
         base: String::new(),
         ..spec
     };
     let fixed = server.open_world_in_background(&fixed, true).unwrap();
-    assert!(
-        server.global.world.dimensions.is_loaded(fixed),
-        "nothing to prepare"
-    );
+    server.step_until_loaded(fixed);
     assert_eq!(server.sync_loads_to_report(fixed).0, 0, "no spawn search");
     assert!(
         dir.join("world/dimensions/minecraft/fixed/level.dat")
             .exists()
     );
 
-    server.shutdown();
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn forced_chunk_has_live_block_entities_when_a_world_reopens() {
-    use soulshale_abi::{BlockPos, blocks::set_mode, chunks::chunk_state};
-    use soulshale_plugin_host::GlobalWorlds;
-    use soulshale_plugin_host::api::{BlocksRead, BlocksWrite, ChunksRead, ChunksWrite};
-
-    let (dir, mut server) = start("forced-sign", "");
-    let creator = WorldCreator {
-        name: "Arena",
-        environment: environment::NORMAL,
-        generator: "void",
-        seed: Some(7),
-        structures: false,
-        dimension_type: "",
-        spawn: Some(([0.0, 80.0, 0.0], 0.0)),
-        base: "",
-    };
-    let pos = BlockPos {
-        x: 16,
-        y: 80,
-        z: 22,
-    };
-    let sign = u32::from(soulshale_data::block::ids::OAK_SIGN.default_state().0);
-    let reopened;
-    {
-        let mut worlds = lent::LentWorlds::new(&mut server);
-        worlds.lend();
-        let arena = worlds.open_world(&creator, true).unwrap();
-        let mut handle = None;
-        let result = worlds.with_world(arena, &mut |w| {
-            let world = w.handle();
-            handle = Some(world);
-            ChunksWrite::load(w, world, 1, 1).unwrap();
-            assert!(BlocksWrite::set(w, world, pos, sign, set_mode::NO_PHYSICS).unwrap());
-            BlocksWrite::merge_entity_nbt(w, world, pos, "{is_waxed:1b}").unwrap();
-            ChunksWrite::set_force_loaded(w, world, 1, 1, true).unwrap();
-            status::OK
-        });
-        assert_eq!(result, status::OK);
-        worlds.unload_now(handle.unwrap(), true).unwrap();
-        reopened = worlds.open_world(&creator, false).unwrap();
-        let result = worlds.with_world(reopened, &mut |w| {
-            let world = w.handle();
-            assert!(ChunksRead::is_force_loaded(w, world, 1, 1).unwrap());
-            assert_ne!(
-                ChunksRead::state(w, world, 1, 1).unwrap(),
-                chunk_state::UNLOADED
-            );
-            assert_eq!(BlocksRead::get(w, world, pos).unwrap(), sign);
-            let bytes = BlocksRead::entity_nbt_bytes(w, world, pos).unwrap();
-            let data = soulshale_nbt::read::read_named(
-                &mut &bytes[..],
-                &mut soulshale_nbt::Budget::network(),
-            )
-            .unwrap();
-            assert!(data.get_bool_or("is_waxed", false));
-            ChunksWrite::load(w, world, 1, 1).unwrap();
-            BlocksWrite::merge_entity_nbt(w, world, pos, "{is_waxed:0b}").unwrap();
-            status::OK
-        });
-        assert_eq!(result, status::OK);
-    }
-    server.step_once();
-    {
-        let mut worlds = lent::LentWorlds::new(&mut server);
-        worlds.lend();
-        let result = worlds.with_world(reopened, &mut |w| {
-            let text = BlocksRead::entity_nbt(w, w.handle(), pos).unwrap();
-            let data = soulshale_nbt::snbt::parse_compound(&text).unwrap();
-            assert!(!data.get_bool_or("is_waxed", true));
-            status::OK
-        });
-        assert_eq!(result, status::OK);
-    }
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -935,11 +875,15 @@ fn global_callbacks_use_every_world_and_open_worlds_at_once() {
             name: "Arena",
             environment: environment::NORMAL,
             generator: "void",
+            generator_settings: "",
             seed: Some(7),
             structures: true,
+            bonus_chest: false,
             dimension_type: "",
             spawn: None,
             base: "",
+            replaces: None,
+            only_new: false,
         };
         {
             let mut worlds = lent::LentWorlds::new(&mut server);
@@ -972,7 +916,8 @@ fn global_callbacks_use_every_world_and_open_worlds_at_once() {
                 name: "missing",
                 ..creator
             };
-            assert_eq!(worlds.open_world(&missing, false), Err(status::NOT_FOUND));
+            let refused = worlds.open_world(&missing, false).map_err(|e| e.code);
+            assert_eq!(refused, Err(status::NOT_FOUND));
         }
         // The worlds tick again after they were given back.
         for _ in 0..2 {
@@ -1036,6 +981,32 @@ fn event_views_read_the_current_spawn_of_each_world() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Worlds of one seed draw their own randoms ([`soulshale_game::level::Level`]'s
+/// `use_unique_randoms`): what clients see of them says nothing about the seed.
+#[test]
+fn worlds_of_one_seed_draw_different_randoms() {
+    let (dir, server) = start(
+        "own-randoms",
+        "[extra-worlds.a]\ngenerator = \"void\"\nseed = \"5\"\n\
+         [extra-worlds.b]\ngenerator = \"void\"\nseed = \"5\"\n",
+    );
+    let Worlds::Sequential(worlds) = &server.worlds else {
+        unreachable!("sequential test server")
+    };
+    let states: Vec<_> = worlds
+        .iter()
+        .flatten()
+        .filter(|w| w.level().seed() == 5)
+        .map(|w| w.level().random_ref().state())
+        .collect();
+    let [a, b] = states[..] else {
+        panic!("two worlds of seed 5, got {}", states.len())
+    };
+    assert_ne!(a, b);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[path = "extra_worlds_tests/plugin_transfers.rs"]
 mod plugin_transfers;
 
@@ -1047,52 +1018,6 @@ mod building_spawn;
 
 #[path = "extra_worlds_tests/fake_players.rs"]
 mod fake_players;
-
-#[test]
-fn exclusive_player_move_finishes_before_returning() {
-    use soulshale_plugin_host::{GlobalWorlds, api::EntitiesRead};
-
-    for (name, toml) in [
-        ("move-sequential", ""),
-        (
-            "move-parallel",
-            "[performance.tick]\nparallel-dimensions = true\n",
-        ),
-    ] {
-        let (dir, mut server) = start(name, toml);
-        let uuid = 0x1234;
-        let _inbound = server.join_unread("Traveller", uuid, None, 2);
-        for _ in 0..3 {
-            server.step_once();
-        }
-        let services = server.services();
-        let mut destination = to(&services, WorldId(1));
-        destination.pos.y = 95.0;
-        {
-            let mut worlds = lent::LentWorlds::new(&mut server);
-            worlds.lend();
-            let mut stale = destination;
-            stale.world.generation += 1;
-            assert_eq!(worlds.move_player_now(uuid, &stale), Err(status::NOT_FOUND));
-            assert_eq!(worlds.entity_world(uuid), Some(0));
-            worlds.move_player_now(uuid, &destination).unwrap();
-            assert_eq!(worlds.entity_world(uuid), Some(1));
-            let mut position = None;
-            worlds.with_world(1, &mut |world| {
-                let pos = EntitiesRead::location(&*world, Uuid::from_u128(uuid))
-                    .unwrap()
-                    .pos;
-                position = Some((pos.x, pos.y, pos.z));
-                status::OK
-            });
-            assert_eq!(position, Some((0.5, 95.0, 0.5)));
-        }
-        server.step_once();
-        assert_eq!(server.world_of(uuid), Some(WorldId(1)));
-        server.shutdown();
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
 
 #[test]
 fn load_test_can_read_each_tick_before_the_next_one() {
@@ -1112,20 +1037,40 @@ fn load_test_can_read_each_tick_before_the_next_one() {
 #[path = "extra_worlds_tests/console.rs"]
 mod console;
 
+#[path = "extra_worlds_tests/converted_worlds.rs"]
+mod converted_worlds;
+
 #[path = "extra_worlds_tests/own_values.rs"]
 mod own_values;
 
 #[path = "extra_worlds_tests/tracking.rs"]
 mod tracking;
 
+#[path = "extra_worlds_tests/compass_targets.rs"]
+mod compass_targets;
 #[path = "extra_worlds_tests/respawn.rs"]
 mod respawn;
+#[path = "extra_worlds_tests/respawn_points.rs"]
+mod respawn_points;
 
 #[path = "extra_worlds_tests/world_init.rs"]
 mod world_init;
 
+#[path = "extra_worlds_tests/leaving_worlds.rs"]
+pub(super) mod leaving_worlds;
+#[path = "extra_worlds_tests/remote_menus.rs"]
+mod remote_menus;
+#[path = "extra_worlds_tests/reopened_worlds.rs"]
+mod reopened_worlds;
+
 #[path = "extra_worlds_tests/shoot_bow.rs"]
 mod shoot_bow;
+
+#[path = "extra_worlds_tests/riders.rs"]
+mod riders;
+
+#[path = "extra_worlds_tests/crashes.rs"]
+mod crashes;
 
 #[path = "extra_worlds_tests/travel.rs"]
 mod travel;
@@ -1133,14 +1078,153 @@ mod travel;
 #[path = "extra_worlds_tests/refused_portals.rs"]
 mod refused_portals;
 
+#[path = "extra_worlds_tests/portal_values.rs"]
+mod portal_values;
+
 #[path = "extra_worlds_tests/player_ping.rs"]
 mod player_ping;
+
+#[path = "extra_worlds_tests/hidden_players.rs"]
+mod hidden_players;
+
+#[path = "extra_worlds_tests/item_tick_events.rs"]
+mod item_tick_events;
+
+#[path = "extra_worlds_tests/player_drops.rs"]
+mod player_drops;
+
+#[path = "extra_worlds_tests/tick_time_left.rs"]
+mod tick_time_left;
+
+#[path = "extra_worlds_tests/own_process.rs"]
+mod own_process;
+
+#[cfg(unix)]
+#[path = "extra_worlds_tests/plugin_data_packs_tests.rs"]
+mod plugin_data_packs_tests;
+
+#[path = "extra_worlds_tests/failed_reloads.rs"]
+mod failed_reloads;
 
 #[path = "extra_worlds_tests/plugin_reads.rs"]
 mod plugin_reads;
 
+#[path = "extra_worlds_tests/plugin_builds.rs"]
+mod plugin_builds;
+
+#[path = "extra_worlds_tests/event_write_tests.rs"]
+mod event_write_tests;
+
+#[path = "extra_worlds_tests/background_task_tests.rs"]
+mod background_task_tests;
+#[path = "extra_worlds_tests/trims_with_a_lock_tests.rs"]
+mod trims_with_a_lock_tests;
+
+#[path = "extra_worlds_tests/structure_event_tests.rs"]
+mod structure_event_tests;
+
+#[path = "extra_worlds_tests/whole_players.rs"]
+mod whole_players;
+
+#[path = "extra_worlds_tests/taken_items.rs"]
+mod taken_items;
+#[path = "extra_worlds_tests/unload_events.rs"]
+mod unload_events;
+#[path = "extra_worlds_tests/used_items.rs"]
+mod used_items;
+
+#[path = "extra_worlds_tests/entity_lists.rs"]
+mod entity_lists;
+
+#[path = "extra_worlds_tests/growth_blocks.rs"]
+mod growth_blocks;
+
+#[path = "extra_worlds_tests/permission_provider.rs"]
+mod permission_provider;
+
+#[path = "extra_worlds_tests/operator_changes.rs"]
+mod operator_changes;
+
+#[path = "extra_worlds_tests/global_events.rs"]
+mod global_events;
+#[path = "extra_worlds_tests/late_plugins.rs"]
+mod late_plugins;
+#[path = "extra_worlds_tests/permission_lists.rs"]
+mod permission_lists;
+#[path = "extra_worlds_tests/plugin_limits.rs"]
+mod plugin_limits;
+#[path = "extra_worlds_tests/whitelist_changes.rs"]
+mod whitelist_changes;
+
+#[path = "extra_worlds_tests/player_commands.rs"]
+mod player_commands;
+
+#[path = "extra_worlds_tests/programs.rs"]
+mod programs;
+
+#[path = "extra_worlds_tests/typed_lines.rs"]
+mod typed_lines;
+
+#[path = "extra_worlds_tests/command_writes.rs"]
+mod command_writes;
+
+#[path = "extra_worlds_tests/command_ports.rs"]
+mod command_ports;
+
+#[path = "extra_worlds_tests/later_handlers.rs"]
+mod later_handlers;
+
+#[path = "extra_worlds_tests/direct_stacks.rs"]
+mod direct_stacks;
+
+#[path = "extra_worlds_tests/moved_items.rs"]
+mod moved_items;
+
+#[path = "extra_worlds_tests/asked_saves.rs"]
+mod asked_saves;
+#[path = "extra_worlds_tests/joint_input.rs"]
+mod joint_input;
+#[path = "extra_worlds_tests/joint_saves.rs"]
+mod joint_saves;
+
+#[path = "extra_worlds_tests/join_input.rs"]
+mod join_input;
+
 #[path = "extra_worlds_tests/join_placement.rs"]
 mod join_placement;
+
+#[path = "extra_worlds_tests/chosen_chunks.rs"]
+mod chosen_chunks;
+
+#[path = "extra_worlds_tests/trim_generators.rs"]
+mod trim_generators;
+
+#[path = "extra_worlds_tests/deleted_worlds.rs"]
+mod deleted_worlds;
+
+#[path = "extra_worlds_tests/world_copies.rs"]
+mod world_copies;
+
+#[path = "extra_worlds_tests/unsaved_chunks.rs"]
+mod unsaved_chunks;
+
+#[path = "extra_worlds_tests/held_stops.rs"]
+mod held_stops;
+
+#[path = "extra_worlds_tests/trim_own_generator_tests.rs"]
+mod trim_own_generator_tests;
+
+#[path = "extra_worlds_tests/only_new_worlds.rs"]
+mod only_new_worlds;
+
+#[path = "extra_worlds_tests/moved_entities.rs"]
+mod moved_entities;
+
+#[path = "extra_worlds_tests/taken_over_worlds.rs"]
+mod taken_over_worlds;
+
+#[path = "extra_worlds_tests/trim_slot_generator_tests.rs"]
+mod trim_slot_generator_tests;
 
 /// With the worlds ticking in parallel, another world can get to its tick before the overworld
 /// advanced the shared game time: it still runs on the advanced time, like after the overworld in
@@ -1156,7 +1240,7 @@ fn other_worlds_run_on_the_advanced_time_before_the_overworld_ticks() {
     };
     let nether = worlds[1].as_mut().expect("the Nether is loaded");
     let mut outbox = Vec::new();
-    let mut ctx = TickContext::new(
+    let mut ctx = crate::world::TickContext::new(
         nether.id(),
         server.tick_count + 1,
         time,
@@ -1217,8 +1301,7 @@ fn damage_and_death_read_live_player_distances() {
             _: &str,
             amount: f32,
             _: &soulshale_game::hooks::DamageReductions,
-            _: Option<u128>,
-            _: Option<u128>,
+            _: &soulshale_game::hooks::DamagedBy,
         ) -> Option<f32> {
             self.read(world.read(), entity, EventKind::EntityDamage);
             let soulshale_game::hooks::DamageWorld::Level(level) = world else {
@@ -1278,124 +1361,6 @@ fn damage_and_death_read_live_player_distances() {
             (EventKind::PlayerDeath, 6, 5),
         ]
     );
-    server.shutdown();
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn idle_remote_menu_allows_saved_return_after_joint_save() {
-    use soulshale_abi::menu_targets::{MenuTarget, menu_owner};
-    use soulshale_data::item::ids::OAK_LOG;
-    use soulshale_game::item::ItemStack;
-    use soulshale_plugin_host::{GlobalWorlds, Text};
-    use soulshale_protocol::packets::play::serverbound::{
-        ContainerClick, ContainerInput, HashedStack,
-    };
-    use soulshale_protocol::sets::ServerboundPlay;
-
-    let (dir, mut server) = start("remote-return", "");
-    let (viewer, owner) = (1, 2);
-    let _viewer = server.join_unread("Viewer", viewer, None, 2);
-    let _owner = server.join_unread("Owner", owner, None, 2);
-    server.step_until_held(WorldId(0), viewer);
-    server.step_until_held(WorldId(0), owner);
-    let global = Arc::clone(&server.global);
-    let mut destination = to(&server.services(), WorldId(1));
-    destination.pos.y = 95.0;
-    let pos = soulshale_abi::BlockPos { x: 0, y: 0, z: 0 };
-    let spec = MenuTarget {
-        size: soulshale_abi::size_of::<MenuTarget>(),
-        kind: menu_owner::PLAYER,
-        world: destination.world,
-        entity: Uuid::from_u128(owner),
-        pos,
-        other: pos,
-        first: 0,
-        second: 0,
-        reachable: 0,
-        session: 1,
-    };
-    let logs = |count| ItemStack::new(OAK_LOG.0, count);
-    let restore = |world: &mut ServerWorld| world.restore_saved(&global, viewer, logs(3), 42);
-    let mut worlds = lent::LentWorlds::new(&mut server);
-    worlds.lend();
-    worlds.move_player_now(owner, &destination).unwrap();
-    let target = worlds.world(1).unwrap().entities_mut();
-    let other = target.player_by_uuid(owner).unwrap();
-    target.player_mut(other).unwrap().inventory.items[0] = logs(7);
-    let window = worlds
-        .open_remote(viewer, &spec, "minecraft:generic_9x4", Text::Plain("Items"))
-        .unwrap();
-    let home = worlds.world(0).unwrap().entities_mut();
-    let player = home.player_by_uuid(viewer).unwrap();
-    let menu = home
-        .player_mut(player)
-        .unwrap()
-        .inventory
-        .container
-        .as_mut()
-        .unwrap();
-    menu.remote
-        .as_mut()
-        .unwrap()
-        .push(ServerboundPlay::ContainerClick(Box::new(ContainerClick {
-            container_id: i32::try_from(window).unwrap(),
-            state_id: 0,
-            slot: 0,
-            button: 0,
-            input: ContainerInput::Pickup,
-            changed: Vec::new(),
-            carried: HashedStack { item: None },
-        })));
-    worlds.save_players_now().unwrap();
-    worlds.tick_menus();
-    let home = worlds.world(0).unwrap();
-    assert_eq!(restore(home).unwrap_err().kind(), io::ErrorKind::WouldBlock);
-    // Paper's saveData does not fail here: the live state joins the joint save it requests.
-    assert!(
-        global
-            .world
-            .level
-            .writer()
-            .journal()
-            .unwrap()
-            .independent(0)
-            .is_err()
-    );
-    assert!(home.save_player_data(&global, viewer).unwrap());
-    assert_eq!(
-        soulshale_game::menu::cursor(home.level(), player),
-        Some(logs(7))
-    );
-    assert!(home.entities().player(player).unwrap().inventory.items[0].is_empty());
-    let target = worlds.world(1).unwrap();
-    assert!(target.entities().player(other).unwrap().inventory.items[0].is_empty());
-    assert!(
-        global
-            .world
-            .level
-            .writer()
-            .journal()
-            .unwrap()
-            .independent(1)
-            .is_err()
-    );
-    worlds.save_players_now().unwrap();
-    drop(worlds);
-    server.global_pre_phase();
-    let mut worlds = lent::LentWorlds::new(&mut server);
-    worlds.lend();
-    let home = worlds.world(0).unwrap();
-    assert!(restore(home).unwrap());
-    assert!(restore(home).unwrap());
-    let inv = &home.entities().player(player).unwrap().inventory;
-    assert_eq!(inv.items[0], logs(3));
-    assert_eq!(inv.container.as_ref().unwrap().session, spec.session);
-    assert_eq!(
-        soulshale_game::menu::cursor(home.level(), player),
-        Some(logs(7))
-    );
-    drop(worlds);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

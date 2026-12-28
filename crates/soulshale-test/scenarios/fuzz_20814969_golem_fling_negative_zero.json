@@ -1,0 +1,167 @@
+{
+  "description": "Random parity scenario (#132), seed 20814969: a golem flings a zombie whose motion has a -0.0, which the added vector turns into 0.0.",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 62,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -60,
+        5
+      ],
+      "block": "minecraft:sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -59,
+        5
+      ],
+      "block": "minecraft:sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -59,
+        4
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -58,
+        4
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -60,
+        4
+      ],
+      "block": "minecraft:honey_block"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        3.5,
+        -56.0,
+        4.5
+      ],
+      "rot": [
+        135.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:egg",
+          16
+        ],
+        [
+          14,
+          "minecraft:iron_sword",
+          1
+        ],
+        [
+          19,
+          "minecraft:ender_pearl",
+          4
+        ],
+        [
+          19,
+          "minecraft:bucket",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:zombie",
+      "pos": [
+        0.5,
+        -60,
+        8.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 699566,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:spider",
+      "pos": [
+        2.5,
+        -60,
+        6.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "seed": 932022,
+      "finalize": false
+    },
+    {
+      "name": "m2",
+      "type": "minecraft:iron_golem",
+      "pos": [
+        4.5,
+        -60,
+        1.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 11982,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 20,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40109207901f7addc04c3596c82e019b400edbf0dfc10a4600",
+      "what": "MovePlayerPos { x: 4.142606975480445, y: -56.418664, z: 3.8573930245195553, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 54,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40254497c5a57c6ec04e0000000000003ffe18b276ab26c301",
+      "what": "MovePlayerPos { x: 10.633970428896841, y: -60.0, z: 1.8810295711031564, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    }
+  ]
+}

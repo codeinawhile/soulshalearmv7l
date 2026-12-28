@@ -1,0 +1,181 @@
+{
+ "description": "Pandas that look at a player above them and get bamboo while they cannot breed (Age 6000): they sit down and eat with a level head (Panda.tick: setXRot(0) while sitting), whatever the running look goal wants.",
+ "tier": "fast",
+ "time": 6000,
+ "dimensions": true,
+ "client_view": true,
+ "client_effects": true,
+ "rules": {
+  "spawn_monsters": "false",
+  "mob_griefing": "false"
+ },
+ "region": [
+  [
+   0,
+   -61,
+   0
+  ],
+  [
+   16,
+   -53,
+   16
+  ]
+ ],
+ "ticks": 200,
+ "setup": [
+  {
+   "op": "fill",
+   "from": [
+    4,
+    -60,
+    4
+   ],
+   "to": [
+    12,
+    -60,
+    4
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    4,
+    -60,
+    12
+   ],
+   "to": [
+    12,
+    -60,
+    12
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    4,
+    -60,
+    4
+   ],
+   "to": [
+    4,
+    -60,
+    12
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    12,
+    -60,
+    4
+   ],
+   "to": [
+    12,
+    -60,
+    12
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    8,
+    -60,
+    2
+   ],
+   "to": [
+    8,
+    -57,
+    2
+   ],
+   "block": "minecraft:stone"
+  }
+ ],
+ "entities": [
+  {
+   "name": "steve",
+   "type": "minecraft:player",
+   "client": true,
+   "pos": [
+    8.5,
+    -56.0,
+    2.5
+   ],
+   "rot": [
+    0,
+    60
+   ],
+   "inventory": [
+    [
+     0,
+     "minecraft:bamboo",
+     16
+    ]
+   ]
+  },
+  {
+   "name": "p0",
+   "type": "minecraft:panda",
+   "pos": [
+    5.7,
+    -60.0,
+    6.5
+   ],
+   "seed": 31,
+   "finalize": false
+  },
+  {
+   "name": "p1",
+   "type": "minecraft:panda",
+   "pos": [
+    8.5,
+    -60.0,
+    6.5
+   ],
+   "seed": 32,
+   "finalize": false
+  },
+  {
+   "name": "p2",
+   "type": "minecraft:panda",
+   "pos": [
+    11.3,
+    -60.0,
+    6.5
+   ],
+   "seed": 33,
+   "finalize": false
+  }
+ ],
+ "actions": [
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "execute as @e[type=minecraft:panda] run data merge entity @s {Age:6000,MainGene:\"normal\",HiddenGene:\"normal\",PersistenceRequired:1b}"
+  },
+  {
+   "tick": 60,
+   "op": "interact",
+   "entity": "steve",
+   "target": "p0",
+   "item": "minecraft:bamboo"
+  },
+  {
+   "tick": 75,
+   "op": "interact",
+   "entity": "steve",
+   "target": "p1",
+   "item": "minecraft:bamboo"
+  },
+  {
+   "tick": 90,
+   "op": "interact",
+   "entity": "steve",
+   "target": "p2",
+   "item": "minecraft:bamboo"
+  }
+ ]
+}

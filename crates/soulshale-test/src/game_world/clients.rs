@@ -57,9 +57,8 @@ impl GameWorld {
             .iter_mut()
             .find(|c| c.id == id)
             .ok_or("packets need a client player (`\"client\": true`)")?;
-        client.seq += 1;
         let inbound = soulshale_protocol::Inbound {
-            seq: client.seq,
+            seq: soulshale_platform::time::monotonic_nanos(),
             packet,
         };
         if client.tx.try_send(inbound) {
@@ -233,6 +232,7 @@ impl GameWorld {
                     advancements: Some(&mut player.advancements),
                     connection: None,
                     moved: Vec::new(),
+                    stood: None,
                 };
                 let chat = ChatContext {
                     uuid,
@@ -268,7 +268,7 @@ impl GameWorld {
             match handled {
                 Handled::Ok => {}
                 Handled::Disconnected => kicked = Some(format!("{id:?} disconnected")),
-                Handled::Kick(reason) => kicked = Some(format!("{id:?} kicked: {reason:?}")),
+                Handled::Kick(kick) => kicked = Some(format!("{id:?} kicked: {:?}", kick.reason)),
                 Handled::Reconfigure => kicked = Some(format!("{id:?} reconfigures")),
             }
             let Some(mut entity) = self.level.entities.store.get_mut(id) else {
@@ -329,7 +329,9 @@ impl GameWorld {
                 );
             }
             for (player, input) in inputs {
-                soulshale_server::player_vehicle_input(level, ents, env, cx, player, input);
+                let asked =
+                    soulshale_server::player_vehicle_input(level, ents, env, cx, player, input);
+                debug_assert!(asked.is_none(), "no plugins listen here");
             }
         });
         self.apply_actions();
@@ -432,6 +434,7 @@ impl GameWorld {
                     advancements: Some(&mut player.advancements),
                     connection: None,
                     moved: Vec::new(),
+                    stood: None,
                 };
                 player.connection.play.tick(&mut play, &NoSink);
             }
@@ -482,7 +485,7 @@ impl GameWorld {
                         continue;
                     };
                     let target_ok = item.target.is_none_or(|t| t == uuid);
-                    if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
+                    if item.pickup_delay > 0 || !target_ok || item.stack.is_empty() {
                         continue;
                     }
                     if let Some(pickup) =

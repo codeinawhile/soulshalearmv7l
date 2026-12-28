@@ -128,6 +128,7 @@ pub fn arrow_of(
 pub fn start_using_item(t: &mut Tick<'_, '_>) {
     let m = t.mob();
     m.using_item = 0;
+    m.plugin_use = None;
     m.stabbed.clear();
     t.core_mut().mark_data_dirty();
 }
@@ -137,6 +138,7 @@ pub fn stop_using_item(t: &mut Tick<'_, '_>) {
     if t.mob_ref().using_item >= 0 {
         let m = t.mob();
         m.using_item = -1;
+        m.plugin_use = None;
         m.stabbed = Vec::new();
         t.core_mut().mark_data_dirty();
     }
@@ -189,7 +191,43 @@ pub fn shoot_arrow(
     pickup: u8,
     crossbow: Option<u8>,
 ) -> Shot {
-    let (weapon, force) = weapon.map_or((None, 0.0), |(w, force)| (Some(w), force));
+    let id = make_arrow(
+        seeds,
+        ents,
+        network_ids,
+        start,
+        dir,
+        (power, uncertainty, movement),
+        owner,
+        weapon.map(|(w, _)| w),
+        ammo,
+        crit,
+        pickup,
+        crossbow,
+    );
+    let shot = shoot_made(ents, level, id, owner, weapon, ammo);
+    if shot == Shot::Flies(id) {
+        arrow_added(game_data, ents, id, ammo, weapon.map(|(w, _)| w));
+    }
+    shot
+}
+
+/// The arrow of [`shoot_arrow`], made but not added.
+#[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
+pub(crate) fn make_arrow(
+    seeds: &crate::seeds::Seeds,
+    ents: &mut Entities,
+    network_ids: &soulshale_world::entity::NetworkIds,
+    start: Vec3,
+    dir: Vec3,
+    (power, uncertainty, movement): (f32, f32, Vec3),
+    owner: Option<EntityId>,
+    weapon: Option<&crate::item::ItemStack>,
+    ammo: &crate::item::ItemStack,
+    crit: bool,
+    pickup: u8,
+    crossbow: Option<u8>,
+) -> EntityId {
     // The arrow's own random (its constructor), then `shoot` draws the spread from it.
     let mut own = LegacyRandom::new(crate::seeds::new_entity_seed(seeds));
     let uuid = crate::seeds::new_uuid(seeds);
@@ -207,13 +245,19 @@ pub fn shoot_arrow(
     new.velocity = velocity;
     new.rot = rot;
     new.flags = EntityFlags::HAS_IMPULSE;
-    let id = ents.make_arrow(new, data);
-    let shot = shoot_made(ents, level, id, owner, weapon.map(|w| (w, force)), ammo);
-    if shot == Shot::Flies(id) {
-        flame(game_data, ents, id, weapon);
-        queue_projectile_spawned(game_data, ents, id, ammo, weapon);
-    }
-    shot
+    ents.make_arrow(new, data)
+}
+
+/// What `weapon` does to the arrow `id` just added (`onProjectileSpawned`).
+pub(crate) fn arrow_added(
+    game_data: Option<&soulshale_gamedata::GameData>,
+    ents: &mut Entities,
+    id: EntityId,
+    ammo: &crate::item::ItemStack,
+    weapon: Option<&crate::item::ItemStack>,
+) {
+    flame(game_data, ents, id, weapon);
+    queue_projectile_spawned(game_data, ents, id, ammo, weapon);
 }
 
 /// The shot of the projectile `id`, made but not added: Bukkit's `EntityShootBowEvent` of an
@@ -232,7 +276,7 @@ pub(crate) fn shoot_made(
             return shot;
         }
     }
-    crate::gameplay_actions::added_to_world(ents, id);
+    crate::gameplay_actions::added_to_world(level, ents, id);
     if ents.launched(level, id, owner) {
         Shot::Flies(id)
     } else {
@@ -936,7 +980,7 @@ fn fire_effects(
                     && may_interact(cauldron)
                 {
                     cx.actions
-                        .push(super::WorldAction::BurningInCauldron(cauldron));
+                        .push(super::WorldAction::BurningInCauldron(cauldron, id));
                 }
             }
             a.fire = a.fire.min(0);
@@ -982,6 +1026,17 @@ fn hit_sound(a: &ArrowData) -> &'static str {
     } else {
         names::sound_event::ENTITY_ARROW_HIT
     }
+}
+
+/// `ProjectileUtil.rotateTowardsMovement(this, 0.2F)` of fireballs, wither skulls and wind charges:
+/// other angles than those of an arrow's flight ([`lerp_rotation`]).
+pub fn rotate_towards_movement(rot: &mut Rotation, v: Vec3) {
+    if v.x * v.x + v.y * v.y + v.z * v.z == 0.0 {
+        return;
+    }
+    let horizontal = (v.x * v.x + v.z * v.z).sqrt();
+    rot.y_rot = lerp_rotation(rot.y_rot, atan2_deg(v.z, v.x) as f32 + 90.0);
+    rot.x_rot = lerp_rotation(rot.x_rot, atan2_deg(horizontal, v.y) as f32 - 90.0);
 }
 
 /// `Projectile.lerpRotation`.

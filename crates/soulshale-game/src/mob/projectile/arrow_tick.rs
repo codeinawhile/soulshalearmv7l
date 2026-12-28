@@ -31,9 +31,12 @@ pub fn tick_arrow(
     cx: &mut MobContext,
     id: EntityId,
 ) {
-    let Some(mut a) = ents.arrow(id).cloned() else {
+    let Some(d) = ents.arrow_mut(id) else {
         return;
     };
+    // `tickNonPassenger`: counted before the tick, whose events read the entity.
+    d.tick_count += 1;
+    let mut a = crate::state::cut::lent_copy(d);
     // `getOwner`: the owner by its UUID.
     if a.owner_uuid.is_none() {
         a.owner_uuid = a.owner.and_then(|o| ents.store.get(o)).map(|e| e.uuid());
@@ -54,7 +57,6 @@ pub fn tick_arrow(
     let (kind, network_id) = (e.kind(), e.network_id().0);
     let no_gravity = e.flags().contains(EntityFlags::NO_GRAVITY);
     let mut random = LegacyRandom::from_state(a.random_state);
-    a.tick_count += 1;
     let block_pos = BlockPos::containing(pos.x, pos.y, pos.z);
     let state = level.block(block_pos);
     if !state.is_air() && inside_collision(state, block_pos, pos) {
@@ -172,7 +174,12 @@ pub fn tick_arrow(
         color_changed = true;
     }
     if discard || !ents.store.contains(id) {
-        cx.discarded.push(id);
+        crate::mob::missile::discard_removed(cx, id);
+        return;
+    }
+    // `checkBelowWorld` in `super.tick()`, after the move.
+    if !a.in_ground && level.below_world(pos.y) {
+        cx.discard_for(id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
         return;
     }
     if let Some(mut e) = ents.store.get_mut(id) {
@@ -455,17 +462,19 @@ fn arrow_hit_block(
         );
     }
     let pitch = 1.2 / (random.next_float() * 0.2 + 0.9);
-    let seed = crate::output::sound_seed(env.seeds);
-    play_sound(
-        env.out,
-        None,
-        h.pos,
-        hit_sound(a),
-        SoundSource::Neutral,
-        1.0,
-        pitch,
-        seed,
-    );
+    if !crate::entity_fields::silent(ents, id) {
+        let seed = crate::output::sound_seed(env.seeds);
+        play_sound(
+            env.out,
+            None,
+            h.pos,
+            hit_sound(a),
+            SoundSource::Neutral,
+            1.0,
+            pitch,
+            seed,
+        );
+    }
     super::super::missile::land_event(env.out, level, id, a.owner, Some(hit_pos), at);
     a.in_ground = true;
     a.shake = 7;
@@ -597,7 +606,7 @@ pub(crate) fn forced_arrow_hit(
     target: EntityId,
     at: Vec3,
 ) -> bool {
-    let Some(mut a) = ents.arrow(id).cloned() else {
+    let Some(mut a) = ents.arrow(id).map(crate::state::cut::lent_copy) else {
         return false;
     };
     let Some(e) = ents.store.get(id) else {
@@ -716,7 +725,7 @@ fn hit_entity(
     // A burning arrow sets the target on fire for 5 seconds before the hurt.
     let fire_before = fire_ticks(ents, target);
     if h.a.fire > 0 {
-        super::super::living::ignite_by(env.data, ents, target, 100, Some(id));
+        super::super::living::ignite_by(level, ents, target, 100, Some(id));
     }
     let hurt = combat::hurt(level, ents, env, cx, target, source, damage as f32);
     // A perched dragon sets the arrow burning (`AbstractDragonSittingPhase.onHurt`).
@@ -726,7 +735,7 @@ fn hit_entity(
     let living = part.is_none() && crate::effect::thrown::is_living(ents, target);
     if hurt && !living {
         // A vehicle, crystal or decoration: only the hit sound (`onHitEntity`).
-        play_hit_sound(env, h);
+        play_hit_sound(ents, env, h);
         return if h.a.pierce_level == 0 {
             HitEnd::Discard
         } else {
@@ -759,6 +768,7 @@ fn hit_entity(
         // Stopped: it drops as an item if it may be picked up
         // (`spawnAtLocation(pickupItem, 0.1F)`).
         if h.a.pickup == 1 {
+            ents.note_remains(id, true);
             Game::spawn_item(
                 env,
                 Vec3::new(pos.x, pos.y + f64::from(0.1_f32), pos.z),
@@ -772,9 +782,12 @@ fn hit_entity(
     HitEnd::Next
 }
 
-/// The arrow's hit sound where it is.
-fn play_hit_sound(env: &mut Env<'_>, h: &mut ArrowHit<'_>) {
+/// The arrow's hit sound where it is (`playSound`: none of a silent one).
+fn play_hit_sound(ents: &Entities, env: &mut Env<'_>, h: &mut ArrowHit<'_>) {
     let pitch = 1.2 / (h.random.next_float() * 0.2 + 0.9);
+    if crate::entity_fields::silent(ents, h.id) {
+        return;
+    }
     let seed = crate::output::sound_seed(env.seeds);
     play_sound(
         env.out,
@@ -870,7 +883,7 @@ fn hit_living(
             packet: hit_sound(),
         });
     }
-    play_hit_sound(env, h);
+    play_hit_sound(ents, env, h);
     if h.a.pierce_level == 0 {
         HitEnd::Discard
     } else {
@@ -972,6 +985,7 @@ mod tests {
                 rocket_hand: Vec3::ZERO,
                 network_id: 7,
                 lives: 0,
+                luck: 0.0,
             })
         }
         fn name(&self, uuid: u128) -> Option<String> {
@@ -993,7 +1007,7 @@ mod tests {
             data.left_owner = true;
             let from = at + Vec3::new(0.0, 2.5, 0.0);
             let new = NewEntity::new(entity_ids::ARROW, network_ids.next(), uuid, from);
-            let arrow = level.entities.spawn_arrow(new, data);
+            let arrow = level.entities.spawn_arrow(None, new, data);
             if let Some(mut e) = level.entities.store.get_mut(arrow) {
                 e.set_velocity(Vec3::new(0.0, -2.0, 0.0));
             }
@@ -1002,7 +1016,15 @@ mod tests {
         let zombie_at = Vec3::new(0.5, -60.0, 0.5);
         let data = crate::mob::MobData::new(crate::mob::Kind::Zombie, 1);
         let rot = Rotation::default();
-        let zombie = crate::mob::spawn(&mut level.entities, &network_ids, 5, zombie_at, rot, data);
+        let zombie = crate::mob::spawn(
+            None,
+            &mut level.entities,
+            &network_ids,
+            5,
+            zombie_at,
+            rot,
+            data,
+        );
         if let Some(m) = level.entities.mob_mut(zombie) {
             m.health = 1.0;
         }

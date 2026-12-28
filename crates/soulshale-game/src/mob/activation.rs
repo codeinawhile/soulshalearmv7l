@@ -1,7 +1,7 @@
 //! The activation range (`performance.activation-range.*`, off in the Vanilla profile): mobs
 //! farther than their group's range from every player are inactive. An inactive mob gets a
-//! full tick only every 20th tick (staggered by its network id); in between it only ages
-//! ([`age`]) and, with the goal selector throttle, chooses goals now and then ([`super::think`]).
+//! full tick only every 20th tick (staggered by its network id, [`is_turn`]); in between it
+//! only ages ([`age`]) and, with the goal selector throttle, chooses goals now and then ([`super::think`]).
 //!
 //! Immunities keep mobs active that are busy with something a player may care about: fresh
 //! mobs, leashed, burning or just hurt ones at once; mobs in water, falling, riding or ridden,
@@ -24,6 +24,7 @@ use soulshale_base::Vec3;
 use soulshale_world::entity::{EntityFlags, EntityId};
 
 use super::brain::Activity;
+use super::crowds::{self, Crowds};
 use super::nearby::NearbyPlayers;
 use super::spawn::Category;
 use super::{Kind, MobData};
@@ -94,7 +95,7 @@ pub const MAX_RANGE: u16 = 128;
 impl ActivationSettings {
     /// Whether any group has a range.
     pub fn enabled(&self) -> bool {
-        self.ranges.iter().any(|&r| r > 0) || self.dynamic.is_some()
+        self.ranges.iter().any(|&r| r > 0) || self.dynamic.is_some() || self.crowd_interval > 1
     }
 }
 
@@ -110,6 +111,10 @@ pub enum Decision {
     /// The full tick without the goal and target selectors and the brain (dynamic
     /// activation): the mob moves on with what it chose before.
     Throttled,
+    /// [`super::crowds::rest`]: a calm animal inside a crowd stands still until its next full
+    /// tick, if it stands on plain ground ([`super::crowds::stands_free`], else
+    /// [`Decision::Throttled`]).
+    Rest,
 }
 
 /// Ticks a mob stays immune after it was created or loaded (`tickCount`).
@@ -123,6 +128,7 @@ const INACTIVE_INTERVAL: u64 = 20;
 pub struct Activation {
     settings: ActivationSettings,
     nearby: NearbyPlayers,
+    crowds: Crowds,
     budget: [u16; Group::COUNT],
     now: u64,
 }
@@ -132,6 +138,7 @@ impl Default for Activation {
         Activation {
             settings: ActivationSettings::default(),
             nearby: NearbyPlayers::new(0, false),
+            crowds: Crowds::default(),
             budget: [0; Group::COUNT],
             now: 0,
         }
@@ -167,6 +174,13 @@ impl Activation {
         }
     }
 
+    /// Finds the crowds of the tick [`Self::begin_tick`] started, among the entities as they
+    /// stand before it.
+    pub fn find_crowds(&mut self, ents: &Entities, players: &[(EntityId, Vec3)]) {
+        let on = self.settings.crowd_interval > 1;
+        self.crowds.update(on, self.now, &ents.store, players);
+    }
+
     /// Whether the activation range is on this tick.
     #[inline]
     pub fn enabled(&self) -> bool {
@@ -194,8 +208,8 @@ impl Activation {
             return Decision::Active;
         };
         let range = self.settings.ranges[group as usize].min(MAX_RANGE);
-        let busy = m.tick_count < FRESH_TICKS
-            || !m.is_alive()
+        let fresh = m.tick_count < FRESH_TICKS;
+        let busy = !m.is_alive()
             || m.hurt_time > 0
             || m.fire_ticks > 0
             || leashed
@@ -205,11 +219,16 @@ impl Activation {
                 && (m.nav.is_in_progress()
                     || m.nav.move_queued
                     || super::fam::wildlife::bee::is_pollinating(m));
+        if fresh && !busy {
+            m.active_until = now;
+            return self.in_crowd(ents, id, group, Decision::Active);
+        }
         if range == 0 {
             if busy {
                 return Decision::Active;
             }
-            return self.dynamic(m, group, pos, flags, velocity, riding, phase);
+            let decision = self.dynamic(m, group, pos, flags, velocity, riding, phase);
+            return self.in_crowd(ents, id, group, decision);
         }
         if now <= m.active_until {
             return Decision::Active;
@@ -220,11 +239,10 @@ impl Activation {
         }
         if self.nearby.any_within_xz(pos, f64::from(range)) {
             m.active_until = now;
-            return self.dynamic(m, group, pos, flags, velocity, riding, phase);
+            let decision = self.dynamic(m, group, pos, flags, velocity, riding, phase);
+            return self.in_crowd(ents, id, group, decision);
         }
-        // In step with Vanilla's full goal selector ticks, like the thinking ticks of
-        // `dynamic`.
-        if beat(m, phase).is_multiple_of(INACTIVE_INTERVAL) {
+        if is_turn(m, now, phase, INACTIVE_INTERVAL) {
             let inactive_for = now - m.active_until;
             if let Some(ticks) = self.immunity(m, group, flags, velocity, riding, inactive_for) {
                 m.active_until = now + ticks - 1;
@@ -244,6 +262,39 @@ impl Activation {
         match self.settings.goal_throttle {
             Some(n) if n > 0 && (now + phase).is_multiple_of(u64::from(n)) => Decision::Think,
             _ => Decision::Inactive,
+        }
+    }
+
+    /// The `decision` for a mob in range of a player that is not busy, cut down inside a crowd.
+    #[inline]
+    fn in_crowd(
+        &self,
+        ents: &Entities,
+        id: EntityId,
+        group: Group,
+        decision: Decision,
+    ) -> Decision {
+        if decision != Decision::Active || self.crowds.is_empty() {
+            return decision;
+        }
+        let (Some(e), Some(m)) = (ents.store.get(id), ents.mob(id)) else {
+            return decision;
+        };
+        let phase = u64::from(e.network_id().0.unsigned_abs());
+        let interval = u64::from(self.settings.crowd_interval).next_multiple_of(2);
+        let riding = ents.vehicle_of(id).is_some() || !ents.passengers_of(id).is_empty();
+        let Some(place) = self.crowds.place(e.pos(), phase) else {
+            return Decision::Active;
+        };
+        if is_turn(m, self.now, phase, interval)
+            || Self::doing_something(m, group, e.flags(), e.velocity(), riding)
+            || crowds::must_think(ents, id, m, group)
+        {
+            Decision::Active
+        } else if crowds::is_calm(ents, m, e.velocity(), place) {
+            Decision::Rest
+        } else {
+            Decision::Throttled
         }
     }
 
@@ -267,7 +318,7 @@ impl Activation {
         let distance = self.nearby.nearest_distance_sqr(pos, start * start);
         let interval = d.interval(distance);
         if interval <= 1
-            || beat(m, phase).is_multiple_of(interval.next_multiple_of(2))
+            || is_turn(m, self.now, phase, interval.next_multiple_of(2))
             || Self::doing_something(m, group, flags, velocity, riding)
             || (group == Group::Villagers
                 && m.brain
@@ -333,11 +384,15 @@ impl Activation {
     }
 }
 
-/// `tickCount + id` of the mob's coming tick: `Mob.serverAiStep` runs the goal selectors
-/// fully when it is even, so a mob that ticks fully only now and then must do so in such ticks,
-/// else a mob out of step with the world's ticks would never choose a goal.
-fn beat(m: &MobData, phase: u64) -> u64 {
-    u64::try_from(m.tick_count).unwrap_or(0) + 1 + phase
+/// Whether a mob that ticks fully once per `interval` (even) ticks does so in tick `now`. The
+/// world's tick and the id spread the mobs over the interval: `tickCount + id` alone is the same
+/// for all mobs that spawned one per tick, and they would all tick fully at once. Of the two
+/// ticks this leaves, the mob takes the one in which `Mob.serverAiStep` runs the goal selectors
+/// fully (`tickCount + id` is even), else a mob out of step with the world's ticks would never
+/// choose a goal.
+fn is_turn(m: &MobData, now: u64, phase: u64, interval: u64) -> bool {
+    let coming = u64::try_from(m.tick_count).unwrap_or(0) + 1 + phase;
+    coming.is_multiple_of(2) && ((now + phase) / 2).is_multiple_of(interval / 2)
 }
 
 /// What an inactive mob does every tick: `tickCount` and the age of animals go on, so babies
@@ -402,7 +457,7 @@ mod tests {
         new.flags = EntityFlags::ON_GROUND;
         let mut m = MobData::new(kind, 1);
         m.tick_count = 1000;
-        ents.spawn_mob(new, m)
+        ents.spawn_mob(None, new, m)
     }
 
     fn settings() -> ActivationSettings {
@@ -458,14 +513,46 @@ mod tests {
         let ids = [near, far, in_love, leashed, villager];
         let mut a = Activation::default();
         run(&mut a, &mut ents, &ids, 1000);
-        // The villager works again only after 100 inactive ticks: 14 + its full tick.
-        assert_eq!(run(&mut a, &mut ents, &ids, 1020), [20, 1, 20, 20, 15]);
-        // Two far animals inactive for longer than `every` with the same beat (full tick at
-        // 2417): one wake-up per tick, so the cow wakes for 2417..2420 and the pig only ticks.
+        // The villager works in 1016..1036 and again only after 100 inactive ticks: 16 + its
+        // full tick at 1036.
+        assert_eq!(run(&mut a, &mut ents, &ids, 1020), [20, 1, 20, 20, 17]);
+        // Two far animals inactive for longer than `every` with the same turn (full tick at
+        // 2419): one wake-up per tick, so the cow wakes for 2419..2422 and the pig only ticks.
         let pig = spawn(&mut ents, Kind::Pig, 22, 240.0);
-        assert_eq!(run(&mut a, &mut ents, &[far, pig], 2400), [3, 1]);
-        assert_eq!(ents.mob(far).unwrap().active_until, 2417 + 99);
+        assert_eq!(run(&mut a, &mut ents, &[far, pig], 2402), [3, 1]);
+        assert_eq!(ents.mob(far).unwrap().active_until, 2419 + 99);
         assert_eq!(ents.mob(pig).unwrap().active_until, 0);
+    }
+
+    /// Far mobs that spawned one per tick (a spawner, a command block) have the same
+    /// `tickCount + id`; their full ticks still spread over the interval.
+    #[test]
+    fn mobs_spawned_one_per_tick_do_not_tick_fully_at_once() {
+        let mut ents = Entities::default();
+        let ids: Vec<EntityId> = (0..200)
+            .map(|i| {
+                let id = spawn(&mut ents, Kind::Cow, i, 200.0);
+                ents.mob_mut(id).unwrap().tick_count = 1000 - i;
+                id
+            })
+            .collect();
+        let mut a = Activation::default();
+        let mut most = 0;
+        let mut full = vec![0; ids.len()];
+        for now in 1000..1020 {
+            a.begin_tick(settings(), now, &[]);
+            let mut active = 0;
+            for (&id, full) in ids.iter().zip(&mut full) {
+                if a.check(&mut ents, id) == Decision::Active {
+                    active += 1;
+                    *full += 1;
+                }
+                ents.mob_mut(id).unwrap().tick_count += 1;
+            }
+            most = most.max(active);
+        }
+        assert_eq!(full, vec![1; ids.len()]);
+        assert!(most <= 20, "{most} of 200 mobs ticked fully in one tick");
     }
 
     /// An inactive mob's idle time grows every tick like Vanilla's, so a far idle monster may
@@ -514,7 +601,7 @@ mod tests {
                     Decision::Active => mob::tick(level, ents, env, cx, id),
                     Decision::Think => mob::think(level, ents, env, cx, id),
                     Decision::Inactive => age(ents.mob_mut(id).unwrap()),
-                    Decision::Throttled => unreachable!(),
+                    Decision::Throttled | Decision::Rest => unreachable!(),
                 }
                 if ents.mob(id).unwrap().removed {
                     break;

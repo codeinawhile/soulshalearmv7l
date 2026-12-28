@@ -11,6 +11,8 @@ use soulshale_abi::worlds::{BorderInfo, RayHit, explode_flag, ray_hit};
 use soulshale_abi::{self as abi, status};
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_config::GameMode;
+use soulshale_data::entity::ids as entity_ids;
+use soulshale_game::entities::Entities;
 use soulshale_game::level::{
     BlockInteraction, ExplosionStyle, Level, MAX_CENTER_COORDINATE, MAX_SIZE,
 };
@@ -161,9 +163,21 @@ fn indirect_source(
     (entities.player(id).is_some() || entities.mob(id).is_some()).then_some(id)
 }
 
-/// `ServerLevel.explode` as `PrimedTnt.explode` makes it (`ExplosionInteraction.TNT`: drops
-/// decay with `tnt_explosion_drop_decay`), without breaking blocks unless asked, with fire
-/// when asked; the damage applies at once.
+/// The damage and blocks of an explosion a plugin's call set off (it hurt an end crystal, made a
+/// creeper explode), before the call returns as on Paper: the next explosion would end this one
+/// early, with every push before its damage and the damage without its source.
+pub(super) fn settle_explosion(w: &mut PluginWorld<'_>) {
+    if w.0.level_mut().explosion_waits() {
+        let dimension = w.0.dimension().to_owned();
+        let (level, frame) = w.0.level_and_frame();
+        frame.settle_explosion(level, &dimension);
+    }
+}
+
+/// `ServerLevel.explode` without breaking blocks unless asked, with fire when asked; the damage
+/// applies at once. As with Paper's `createExplosion` all drops of an explosion without a source
+/// stay, primed TNT and TNT minecarts take `tnt_explosion_drop_decay`, every other source
+/// `mob_explosion_drop_decay`.
 pub(super) fn explode(
     w: &mut PluginWorld<'_>,
     [x, y, z]: [f64; 3],
@@ -171,6 +185,8 @@ pub(super) fn explode(
     flags: u32,
     source: Option<u128>,
 ) -> Result<()> {
+    w.0.ports()?;
+    settle_explosion(w);
     let (source, indirect) = match source {
         Some(uuid) => {
             let entities = w.0.entities();
@@ -180,9 +196,17 @@ pub(super) fn explode(
         None => (None, None),
     };
     let level = w.0.level_mut();
+    let kind = source
+        .and_then(|s| level.entities.store.get(s))
+        .map(|e| e.kind());
+    let decays = match kind {
+        None => false,
+        Some(entity_ids::TNT | entity_ids::TNT_MINECART) => level.settings.tnt_explosion_drop_decay,
+        Some(_) => level.settings.mob_explosion_drop_decay,
+    };
     let interaction = if flags & explode_flag::BREAK_BLOCKS == 0 {
         BlockInteraction::Keep
-    } else if level.settings.tnt_explosion_drop_decay {
+    } else if decays {
         BlockInteraction::DestroyWithDecay
     } else {
         BlockInteraction::Destroy
@@ -199,7 +223,7 @@ pub(super) fn explode(
         interaction,
         style,
     );
-    w.0.after_explosion();
+    w.0.ports_mut()?.after_explosion();
     Ok(())
 }
 
@@ -393,12 +417,11 @@ fn trace_blocks(level: &Level, from: Vec3, to: Vec3, flags: u32) -> Option<(Bloc
 /// The nearest entity whose box the segment enters (`ProjectileUtil.getEntityHitResult`: a
 /// box the segment starts in is hit at its start), not a spectator nor `ignore`.
 fn trace_entities(
-    level: &Level,
+    entities: &Entities,
     from: Vec3,
     to: Vec3,
     ignore: Option<u128>,
 ) -> Option<(u128, f64, Vec3)> {
-    let entities = &level.entities;
     let area = Aabb::new(
         from.x.min(to.x),
         from.y.min(to.y),
@@ -478,7 +501,7 @@ pub(super) fn raytrace(
         hit.face = face;
     }
     if flags & raytrace_flag::ENTITIES != 0
-        && let Some((entity, _, pos)) = trace_entities(level, from, end, ignore)
+        && let Some((entity, _, pos)) = trace_entities(w.entities()?, from, end, ignore)
     {
         hit.kind = ray_hit::ENTITY;
         hit.pos = vec(pos);

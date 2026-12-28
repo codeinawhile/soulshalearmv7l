@@ -5,9 +5,9 @@ use crate::actions::{Game, RidingActions};
 use super::super::memory::MemoryType as M;
 use super::super::{MemValue, Tick, Tracker, WalkTarget, brain, brain_ref, sensing};
 use super::{
-    Behavior, FamBehavior, StrollMode, alive, can_attack, closer_than, dist_sqr, entity_pos,
-    for_manhattan, holding_non_melee_weapon, is_alive, living_from_uuid, set_walk_and_look,
-    swing_for_attack, tracker_pos, within_attack_range,
+    Behavior, FamBehavior, LookFilter, StrollMode, alive, can_attack, closer_than, dist_sqr,
+    entity_pos, for_manhattan, holding_non_melee_weapon, is_alive, living_from_uuid,
+    set_walk_and_look, swing_for_attack, tracker_pos, within_attack_range,
 };
 use crate::mob::{Kind, nav, randompos};
 use soulshale_base::random::RandomSource;
@@ -127,12 +127,9 @@ pub(super) fn one_shot(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) -> bool
         }
         Behavior::LookAtEntity { filter, max_dist } => {
             let max_sqr = f64::from(*max_dist * *max_dist);
-            let filter = *filter;
             let me = t.id;
-            let target = sensing::visible_find_closest(t, |t, id| {
-                filter.is_none_or(|f| f(t, id))
-                    && in_look_range(t, id, max_sqr)
-                    && !t.ents.passengers_of(me).contains(&id)
+            let target = closest_to_look_at(t, *filter, |t, id| {
+                in_look_range(t, id, max_sqr) && !t.ents.passengers_of(me).contains(&id)
             });
             match target {
                 Some(id) => {
@@ -150,10 +147,7 @@ pub(super) fn one_shot(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) -> bool
             ticks,
         } => {
             let max_sqr = f64::from(*max_dist * *max_dist);
-            let filter = *filter;
-            let target = sensing::visible_find_closest(t, |t, id| {
-                filter.is_none_or(|f| f(t, id)) && in_look_range(t, id, max_sqr)
-            });
+            let target = closest_to_look_at(t, *filter, |t, id| in_look_range(t, id, max_sqr));
             let Some(id) = target else {
                 return false;
             };
@@ -170,6 +164,19 @@ pub(super) fn one_shot(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) -> bool
             true
         }
         _ => one_shot_locomotion(t, b, now),
+    }
+}
+
+/// The closest visible entity of `filter` that also passes `test`.
+fn closest_to_look_at(
+    t: &mut Tick<'_, '_>,
+    filter: LookFilter,
+    test: impl Fn(&Tick<'_, '_>, EntityId) -> bool,
+) -> Option<EntityId> {
+    match filter {
+        LookFilter::Any => sensing::visible_find_closest(t, test),
+        LookFilter::Player => sensing::visible_find_player(t, test),
+        LookFilter::Where(f) => sensing::visible_find_closest(t, |t, id| f(t, id) && test(t, id)),
     }
 }
 

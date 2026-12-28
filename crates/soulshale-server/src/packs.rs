@@ -7,7 +7,6 @@
 
 use std::sync::Arc;
 
-use soulshale_datapack::repository::Pack;
 use soulshale_datapack::{LoadedPacks, OpenedPack};
 use soulshale_gamedata::GameData;
 use soulshale_gamedata::registry_errors::{self, ElementError};
@@ -19,7 +18,9 @@ use crate::commands::functions::{self, FunctionLibrary};
 use crate::global::Global;
 use crate::systems::RegistryTags as TagMap;
 
-pub(crate) use soulshale_command_exec::packs::{DataPacks, Selected, registry_tags, select};
+pub(crate) use soulshale_command_exec::packs::{
+    DataPacks, Selected, layers, registry_tags, select,
+};
 
 /// What a reload loaded, ready to be swapped in.
 struct Reloaded {
@@ -34,18 +35,17 @@ struct Reloaded {
     advancement_roots: Vec<std::path::PathBuf>,
 }
 
-/// Loads `packs` (off the tick thread): opens them, loads the tags of the existing registries
-/// and the functions.
+/// Loads the `opened` packs (off the tick thread): the tags of the existing registries and the
+/// functions.
 fn load(
     global: &Global,
     frame: &std::sync::Arc<crate::frame::Frame>,
-    packs: &[Pack],
+    opened: &[OpenedPack],
 ) -> Result<Reloaded, String> {
     let data_packs = &global.systems.packs;
-    let opened = data_packs.open(packs);
     let (tags, game) = match data_packs.loaded() {
         Some(loaded) => {
-            let reloaded = loaded.reload(&opened).map_err(|e| e.to_string())?;
+            let reloaded = loaded.reload(opened).map_err(|e| e.to_string())?;
             for warning in &reloaded.warnings {
                 log::warn!("{warning}");
             }
@@ -66,7 +66,7 @@ fn load(
     // `ReloadableServerRegistries` first: the functions parse against the new advancements,
     // then (`ReloadableServerResources`) against the new loot data.
     let advancements = Arc::new(crate::commands::load_advancements(
-        &opened,
+        opened,
         &global.systems.game.plugin_advancements(),
     ));
     let mut errors = game.as_deref().map(game_errors).unwrap_or_default();
@@ -76,15 +76,12 @@ fn load(
     let functions = functions::load(
         &global.parts(),
         &**frame,
-        &opened,
+        opened,
         game.clone(),
         tags.as_ref().map(|(tags, _)| Arc::clone(tags)),
         Some(Arc::clone(&advancements)),
     );
-    let roots: Vec<std::path::PathBuf> = opened
-        .iter()
-        .flat_map(|p| p.layers.iter().cloned())
-        .collect();
+    let roots = layers(opened);
     Ok(Reloaded {
         advancement_roots: roots.clone(),
         template_roots: roots,
@@ -104,6 +101,12 @@ fn apply(
     network: Option<&soulshale_net::Network>,
 ) {
     if let Some((tags, network_tags)) = reloaded.tags {
+        let damage = tags.get(soulshale_data::names::registry::DAMAGE_TYPE);
+        global
+            .world
+            .level
+            .damage_types
+            .set_tags(|name| damage?.get(name).map(Vec::as_slice));
         global.systems.game.set_tags(tags);
         // `PlayerList.reloadResources`.
         global.roster.players.broadcast(
@@ -147,11 +150,10 @@ fn apply(
 /// `ReloadCommand.reloadPacks` (`MinecraftServer.reloadResources`): selects `ids` at once (so
 /// the next commands see the selection, as after Vanilla's blocking reload), loads them on a
 /// worker thread and swaps the results in at the next global pre-phase. A failure restores
-/// the previous selection and `level.dat`'s `DataPacks` (so the failed packs are not disabled
-/// and the next `/reload` tries them again), unless another reload followed, and is reported
-/// to `source` with
-/// `commands.reload.failure`. After the swap plugins get `RESOURCES_RELOADED` with `cause`
-/// (`soulshale_abi::events::reload_cause`).
+/// the selection and `level.dat`'s `DataPacks` of the packs that were loaded last (so the
+/// failed packs are not disabled and the next `/reload` tries them again), unless another
+/// reload followed, and is reported to `source` with `commands.reload.failure`. After the swap
+/// plugins get `RESOURCES_RELOADED` with `cause` (`soulshale_abi::events::reload_cause`).
 pub(crate) fn reload(
     global: &Global,
     frame: &std::sync::Arc<crate::frame::Frame>,
@@ -163,17 +165,11 @@ pub(crate) fn reload(
         return;
     };
     let packs = global.systems.packs.repository().packs(ids);
-    let previous_config = global.world.level.data_pack_config();
-    let previous = global.systems.packs.select(&global.world, ids);
-    let generation = global.systems.packs.next_generation();
+    let reload = global.systems.packs.begin(&global.world, ids);
+    let failed_reload = reload.clone();
     let failed = move |global: &Global, source: &CommandSource, e: &dyn std::fmt::Display| {
         log::warn!("Failed to execute reload: {e}");
-        if global.systems.packs.is_latest(generation) {
-            global.systems.packs.select(&global.world, &previous);
-            if let Some(config) = &previous_config {
-                global.world.level.set_data_configuration(config, None);
-            }
-        }
+        global.systems.packs.failed(&global.world, &failed_reload);
         source.send_failure(
             &global.parts(),
             Component::translatable("commands.reload.failure", vec![]),
@@ -185,29 +181,36 @@ pub(crate) fn reload(
     let worker_failed = failed.clone();
     let work = move || {
         let global = worker;
-        // Reloads load one at a time, so their results are applied in order.
-        let _serial = global.systems.packs.serial();
-        match load(&global, &frame, &packs) {
+        let data_packs = &global.systems.packs;
+        let _serial = data_packs.serial();
+        // What the reload applied before this one replaced.
+        data_packs.remove_outdated(&[]);
+        let opened = data_packs.open(&packs);
+        match load(&global, &frame, &opened) {
             Ok(reloaded) => {
                 if let Some(handle) = frame.handle.get() {
+                    data_packs.loaded_by(reload, reloaded.template_roots.clone());
                     let applied = Arc::clone(&global);
                     handle.run_global(move |server| {
                         let frame = Arc::clone(server.frame());
                         apply(&applied, &frame, reloaded, server.network());
+                        server.share_game_data();
                         server.release_memory_soon();
-                        applied.plugin.plugins.resources_reloaded(cause);
+                        server.fire_global(|plugins| plugins.resources_reloaded(cause));
                     });
                 }
             }
-            Err(e) => worker_failed(&global, &worker_source, &e),
+            Err(e) => {
+                data_packs.remove_outdated(&layers(&opened));
+                worker_failed(&global, &worker_source, &e);
+            }
         }
     };
     if global.systems.packs.is_synchronous() {
         work();
         return;
     }
-    let spawned = soulshale_platform::thread::named("Reload".to_owned()).spawn(work);
-    if let Err(e) = spawned {
+    if let Err(e) = global.systems.packs.spawn(work) {
         failed(&global, source, &e);
     }
 }

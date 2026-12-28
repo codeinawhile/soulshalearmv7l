@@ -6,6 +6,7 @@ mod effect;
 mod elytra;
 mod enchant;
 mod experience_orb;
+mod explosion_damage;
 mod firework;
 mod fishing;
 mod item_entity;

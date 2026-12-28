@@ -14,7 +14,8 @@ use soulshale_base::ChunkPos;
 use soulshale_base::hash::FxHashMap;
 use soulshale_chunk::ProtoChunk;
 use soulshale_chunk::slots::{
-    ChunkCodec, ChunkStore, CompletionTarget, DimensionId, Priority, RecordKey, StoreOp, Token,
+    ChunkCodec, ChunkStatus, ChunkStore, CompletionTarget, DimensionId, Priority, RecordKey,
+    StoreOp, Token,
 };
 
 use super::{
@@ -23,7 +24,7 @@ use super::{
 };
 
 /// The priority of encode jobs that run before generation.
-const FIRST: u32 = 0;
+const FIRST: u32 = super::order::SOON;
 
 /// The newest encode job (its token) whose record of each kind a chunk's pending snapshots
 /// submitted: a job that runs after a newer one skips the records that one already wrote.
@@ -34,6 +35,34 @@ struct Submitted {
     poi: AtomicU64,
 }
 
+/// A chunk with encode jobs whose records are not submitted yet.
+struct Encoding {
+    /// The newest snapshot.
+    chunk: Arc<ProtoChunk>,
+    submitted: Arc<Submitted>,
+    /// How many jobs.
+    jobs: usize,
+    /// The newest job's batch.
+    batch: Token,
+    /// The newest snapshot's [`Snapshot::moment`].
+    moment: u32,
+    /// A record could not be made: what the store gets is not all that was captured.
+    failed: bool,
+}
+
+impl Encoding {
+    fn new(chunk: &Arc<ProtoChunk>) -> Self {
+        Encoding {
+            chunk: Arc::clone(chunk),
+            submitted: Arc::default(),
+            jobs: 0,
+            batch: Token(0),
+            moment: 0,
+            failed: false,
+        }
+    }
+}
+
 /// Orders the records of a joint save point ahead of later ones while the point completes in
 /// the background (one per server, shared by its worlds). The global owner captures the point
 /// between ticks and holds the fence; until the storage writer took every record of the jobs
@@ -42,6 +71,8 @@ struct Submitted {
 pub struct SaveFence {
     holding: AtomicBool,
     in_flight: AtomicUsize,
+    /// A chunk could not be encoded since the last [`SaveFence::release`].
+    failed: AtomicBool,
     /// The worlds with chunks left out of their saves, how many and why; told to the owner.
     left_out: Mutex<FxHashMap<String, (usize, String)>>,
     left_out_changed: AtomicBool,
@@ -69,8 +100,12 @@ impl SaveFence {
     }
 
     /// Lets the worlds start their kept jobs again (after their records may go to the next point).
-    pub fn release(&self) {
+    /// Whether every chunk since the last call could be encoded: read while no job runs, so a
+    /// failure counts for the point its records belong to and for no other.
+    pub fn release(&self) -> bool {
+        let encoded = !self.failed.swap(false, Ordering::AcqRel);
         self.holding.store(false, Ordering::Release);
+        encoded
     }
 
     /// Whether new encode jobs are kept back.
@@ -110,7 +145,9 @@ fn run_waiting(waiting: &Waiting) {
         .unwrap_or_else(PoisonError::into_inner)
         .take();
     if let Some((job, counted)) = job {
-        job.run();
+        if !job.run() {
+            counted.0.failed.store(true, Ordering::Release);
+        }
         drop(counted);
     }
 }
@@ -120,6 +157,12 @@ fn run_waiting(waiting: &Waiting) {
 struct SaveRound {
     pending: VecDeque<ChunkPos>,
     waiters: Vec<SavedCallback>,
+    /// The light of blocks changed before is still computed: the round captures no chunk it
+    /// reaches and does not end before it is applied ([`super::Chunks::save_with_light`]).
+    light: bool,
+    /// Somebody waits for the round (`save-all flush`): it takes more of each tick, and its
+    /// encode jobs run before generation.
+    prompt: bool,
 }
 
 /// Encoding, submitting and committing the saves of one world.
@@ -138,7 +181,7 @@ pub(super) struct SavePipeline {
     /// hold a record of a kind the newer one does not write (its blocks while the newer one
     /// writes only entities), and a load from the store in between would find the chunk's
     /// records torn. Once submitted, the store answers loads from the pending writes.
-    encoding: FxHashMap<ChunkPos, (Arc<ProtoChunk>, Arc<Submitted>, usize)>,
+    encoding: FxHashMap<ChunkPos, Encoding>,
     /// Held by encode jobs while they check [`Submitted`] and submit.
     submit_order: Arc<Mutex<()>>,
     /// Encode jobs whose records are not submitted yet.
@@ -147,6 +190,10 @@ pub(super) struct SavePipeline {
     behind: Vec<Weak<Waiting>>,
     /// Heap bytes of the unloaded chunks in `encoding` (their only copy).
     unloaded_bytes: usize,
+    /// Bytes of the snapshots in the encode jobs whose records are not submitted yet, but for
+    /// those of joint save points, which run first anyway. A chunk a save round captured may
+    /// unload before its job ran, and then the job holds its only copy as well.
+    waiting_bytes: usize,
     /// Unloaded chunks whose records could not be encoded: saved again with the next round.
     unsaved_unloaded: Vec<Snapshot>,
     /// Encode jobs of the save round whose records are not submitted yet.
@@ -197,6 +244,7 @@ impl SavePipeline {
             encode_jobs: 0,
             behind: Vec::new(),
             unloaded_bytes: 0,
+            waiting_bytes: 0,
             unsaved_unloaded: Vec::new(),
             round_jobs: 0,
             saved: None,
@@ -259,9 +307,29 @@ impl SavePipeline {
         }
     }
 
+    /// Sets the limit of the waiting snapshots and returns their bytes and the number of encode
+    /// jobs started behind generation so far.
+    #[cfg(test)]
+    pub(super) fn limit_waiting(&mut self, bytes: usize) -> (usize, usize) {
+        self.settings.max_unsaved_unloaded = bytes;
+        (self.waiting_bytes, self.behind.len())
+    }
+
     /// The version of a chunk being saved, which a load must take.
     pub(super) fn encoding(&self, pos: ChunkPos) -> Option<Arc<ProtoChunk>> {
-        self.encoding.get(&pos).map(|(chunk, ..)| Arc::clone(chunk))
+        self.encoding.get(&pos).map(|e| Arc::clone(&e.chunk))
+    }
+
+    /// Whether the version of a chunk being saved is generated to the end.
+    pub(super) fn is_encoding_full(&self, pos: ChunkPos) -> bool {
+        self.encoding
+            .get(&pos)
+            .is_some_and(|e| e.chunk.status == ChunkStatus::Full)
+    }
+
+    /// Whether the store does not have the newest records of a chunk yet.
+    pub(super) fn is_encoding(&self, pos: ChunkPos) -> bool {
+        self.encoding.contains_key(&pos)
     }
 
     /// The latest commit that has not succeeded, if any.
@@ -270,7 +338,12 @@ impl SavePipeline {
     }
 
     pub(super) fn outstanding(&self) -> bool {
-        self.under_way() || !self.left_out.is_empty() || !self.unsaved_unloaded.is_empty()
+        self.under_way() || !self.has_all()
+    }
+
+    /// Whether every chunk handed over was stored.
+    pub(super) fn has_all(&self) -> bool {
+        self.left_out.is_empty() && self.unsaved_unloaded.is_empty()
     }
 
     /// Whether a save is under way or was not confirmed: unlike a chunk that is left out, it
@@ -294,9 +367,9 @@ impl SavePipeline {
         self.unloaded_bytes
     }
 
-    /// Chunks of the running round still to capture; `None`: no round runs.
-    pub(super) fn round_pending(&self) -> Option<usize> {
-        self.round.as_ref().map(|r| r.pending.len())
+    /// The chunks of the running round still to capture; `None`: no round runs.
+    pub(super) fn round_chunks(&self) -> Option<&VecDeque<ChunkPos>> {
+        self.round.as_ref().map(|r| &r.pending)
     }
 
     /// See [`super::Chunks::track_saved`].
@@ -348,6 +421,37 @@ impl SavePipeline {
         self.round.as_mut()?.pending.pop_front()
     }
 
+    /// Returns chunks taken by [`SavePipeline::next_in_round`] that cannot be captured yet.
+    pub(super) fn put_back(&mut self, chunks: Vec<ChunkPos>) {
+        if let Some(round) = &mut self.round {
+            round.pending.extend(chunks);
+        }
+    }
+
+    /// Lets the running round end soon ([`SaveRound::prompt`]).
+    pub(super) fn hurry(&mut self) {
+        if let Some(round) = &mut self.round {
+            round.prompt = true;
+        }
+    }
+
+    /// Whether somebody waits for the running round.
+    pub(super) fn prompt(&self) -> bool {
+        self.round.as_ref().is_some_and(|r| r.prompt)
+    }
+
+    /// Starts (`true`) or ends the running round's wait for light.
+    pub(super) fn await_light(&mut self, wait: bool) {
+        if let Some(round) = &mut self.round {
+            round.light = wait;
+        }
+    }
+
+    /// Whether the running round waits for light.
+    pub(super) fn awaits_light(&self) -> bool {
+        self.round.as_ref().is_some_and(|r| r.light)
+    }
+
     /// Every chunk of the running round still to capture.
     pub(super) fn take_round(&mut self) -> Vec<ChunkPos> {
         self.round
@@ -369,8 +473,16 @@ impl SavePipeline {
     /// the saves of unloaded chunks every commit interval.
     pub(super) fn seal(&mut self, tick: u64) {
         self.release_held();
-        let sealed =
-            self.round.as_ref().is_some_and(|r| r.pending.is_empty()) && self.round_jobs == 0;
+        let sealed = self
+            .round
+            .as_ref()
+            .is_some_and(|r| r.pending.is_empty() && !r.light)
+            && self.round_jobs == 0;
+        // Ahead of generation the encode jobs would hold up the light the round waits for, and
+        // the generation steps that light waits for.
+        if !sealed && self.prompt() && !self.awaits_light() {
+            self.bring_forward();
+        }
         if sealed {
             self.finish_round(tick);
         } else if self.round.is_none()
@@ -387,6 +499,16 @@ impl SavePipeline {
         let waiters = self.round.take().map(|r| r.waiters).unwrap_or_default();
         self.commit(waiters, tick);
         self.commits
+    }
+
+    /// [`SavePipeline::finish_round`] for a joint save point, which waits for no light: a round
+    /// that does goes on after it.
+    pub(super) fn finish_cut(&mut self, tick: u64) {
+        if self.awaits_light() {
+            self.commit(Vec::new(), tick);
+        } else {
+            self.finish_round(tick);
+        }
     }
 
     /// Commits everything submitted so far; `waiters` run when it is done.
@@ -426,15 +548,18 @@ impl SavePipeline {
     }
 
     /// An encode job is done: its records are submitted, its snapshots go to `dead`. The
-    /// owner keeps what failed ([`SavePipeline::keep_unloaded`] for unloaded chunks).
+    /// owner keeps what failed ([`SavePipeline::keep_unloaded`] for unloaded chunks). `whole`
+    /// gets the chunks of which everything captured with a [`Snapshot::moment`] is submitted now.
     pub(super) fn encoded(
         &mut self,
-        round: bool,
+        (round, bytes): (bool, usize),
         chunks: Vec<Snapshot>,
         errors: Vec<(ChunkPos, io::Error)>,
         dead: &mut Dead,
+        mut whole: impl FnMut(ChunkPos, Token, u32),
     ) {
         self.encode_jobs -= 1;
+        self.waiting_bytes = self.waiting_bytes.saturating_sub(bytes);
         self.round_jobs -= usize::from(round);
         self.uncommitted = true;
         let failed: Vec<ChunkPos> = errors.iter().map(|(pos, _)| *pos).collect();
@@ -481,9 +606,16 @@ impl SavePipeline {
             if !round {
                 self.unloaded_bytes = self.unloaded_bytes.saturating_sub(chunk.chunk.heap_bytes());
             }
-            if let Some((_, _, jobs)) = self.encoding.get_mut(&chunk.pos) {
-                *jobs = jobs.saturating_sub(1);
-                if *jobs == 0 {
+            if let Some(encoding) = self.encoding.get_mut(&chunk.pos) {
+                encoding.jobs = encoding.jobs.saturating_sub(1);
+                encoding.failed |= failed.contains(&chunk.pos);
+                if encoding.jobs == 0 {
+                    // Loaded again while a record from before its unload still fails: not whole.
+                    let kept = |s: &Snapshot| s.chunk.pos == chunk.pos;
+                    let failed = encoding.failed || self.unsaved_unloaded.iter().any(kept);
+                    if encoding.moment > 0 && !failed {
+                        whole(chunk.pos, encoding.batch, encoding.moment);
+                    }
                     self.encoding.remove(&chunk.pos);
                 }
             }
@@ -496,7 +628,7 @@ impl SavePipeline {
     pub(super) fn keep_unloaded(&mut self, snapshot: Snapshot) {
         self.encoding
             .entry(snapshot.chunk.pos)
-            .or_insert_with(|| (Arc::clone(&snapshot.chunk), Arc::default(), 0));
+            .or_insert_with(|| Encoding::new(&snapshot.chunk));
         self.unsaved_unloaded.push(snapshot);
     }
 
@@ -532,25 +664,19 @@ impl SavePipeline {
             saved.extend(chunks.iter().filter(|s| s.blocks).map(|s| s.chunk.pos));
         }
         for snapshot in chunks {
-            let (newest, shared, jobs) = self
+            let encoding = self
                 .encoding
                 .entry(snapshot.chunk.pos)
-                .or_insert_with(|| (Arc::clone(&snapshot.chunk), Arc::default(), 0));
-            *newest = Arc::clone(&snapshot.chunk);
-            *jobs += 1;
-            submitted.push(Arc::clone(shared));
+                .or_insert_with(|| Encoding::new(&snapshot.chunk));
+            encoding.chunk = Arc::clone(&snapshot.chunk);
+            encoding.jobs += 1;
+            encoding.moment = snapshot.moment;
+            submitted.push(Arc::clone(&encoding.submitted));
             if !round {
                 self.unloaded_bytes += snapshot.chunk.chunk.heap_bytes();
             }
         }
-        // Saving is due anyway; above the limit it goes first, so memory stays bounded.
-        let urgent = first || (!round && self.unloaded_bytes > self.settings.max_unsaved_unloaded);
         let per_job = self.slots.codec.chunks_per_job().max(1);
-        let priority = if urgent {
-            FIRST
-        } else {
-            job_priority(MAX_LEVEL + 1 + NOT_URGENT, MAX_LEVEL + 1, 0)
-        };
         self.release_held();
         let mut start = 0;
         while start < chunks.len() {
@@ -580,17 +706,31 @@ impl SavePipeline {
             let batch = &chunks[start..end];
             let submitted = &submitted[start..end];
             start = end;
+            let token = Token(self.tokens.fetch_add(1, Ordering::Relaxed) + 1);
+            for snapshot in batch {
+                if let Some(encoding) = self.encoding.get_mut(&snapshot.chunk.pos) {
+                    encoding.batch = token;
+                }
+            }
+            self.waiting_bytes += bytes;
+            // Saving is due anyway; above the limit it goes first, so memory stays bounded.
+            let priority = if first || self.waiting_bytes > self.settings.max_unsaved_unloaded {
+                FIRST
+            } else {
+                job_priority(MAX_LEVEL + 1 + NOT_URGENT, MAX_LEVEL + 1, 0)
+            };
             let job = EncodeJob {
                 batch: batch.to_vec(),
                 submitted: submitted.to_vec(),
                 round,
+                bytes,
                 order: Arc::clone(&self.submit_order),
                 codec: Arc::clone(&self.slots.codec),
                 store: Arc::clone(&self.slots.store),
                 dimension: self.settings.dimension,
                 tx: self.done_tx.clone(),
                 inbox: self.inbox_tx.clone(),
-                token: Token(self.tokens.fetch_add(1, Ordering::Relaxed) + 1),
+                token,
             };
             self.encode_jobs += 1;
             self.round_jobs += usize::from(round);
@@ -608,6 +748,8 @@ struct EncodeJob {
     batch: Vec<Snapshot>,
     submitted: Vec<Arc<Submitted>>,
     round: bool,
+    /// Its part of [`SavePipeline::waiting_bytes`].
+    bytes: usize,
     order: Arc<Mutex<()>>,
     codec: Arc<dyn ChunkCodec>,
     store: Arc<dyn ChunkStore>,
@@ -624,11 +766,13 @@ fn attempt<T>(encode: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
 }
 
 impl EncodeJob {
-    fn run(self) {
+    /// Encodes and submits; whether every record could be.
+    fn run(self) -> bool {
         let EncodeJob {
             batch,
             submitted,
             round,
+            bytes,
             order,
             codec,
             store,
@@ -649,6 +793,7 @@ impl EncodeJob {
                 blocks: false,
                 entities: false,
                 poi: false,
+                moment: 0,
             };
             if snapshot.blocks && !newer(&written.blocks) {
                 match attempt(|| codec.encode(&packed(chunk))) {
@@ -719,12 +864,15 @@ impl EncodeJob {
                 store.submit(token, ops, Priority::Background, inbox);
             }
         }
+        let whole = errors.is_empty();
         tx.send(Done::Encoded {
             round,
+            bytes,
             chunks: batch,
             errors,
             failed,
         });
+        whole
     }
 }
 

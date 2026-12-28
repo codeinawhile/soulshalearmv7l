@@ -77,7 +77,9 @@ impl ItemMeta {
         self.component("item_name", snbt)
     }
 
-    /// The lore lines (`lore`, up to 256).
+    /// The lore lines (`lore`, up to 256). The server does not translate a plugin's own keys on
+    /// items: players see the key, so take the text for the player's locale from
+    /// [`translations::pattern(key, locale)`](crate::translations::pattern).
     #[must_use]
     pub fn lore<T: Into<Text>>(self, lines: impl IntoIterator<Item = T>) -> ItemMeta {
         let mut snbt = String::from("[");

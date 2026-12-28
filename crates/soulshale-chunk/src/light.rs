@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use crate::packet::SectionMask;
+
 /// Bytes of one full nibble array.
 pub const NIBBLE_BYTES: usize = 2048;
 
@@ -305,6 +307,31 @@ impl ChunkLight {
         }
     }
 
+    /// The sky and block light layers with data.
+    pub fn present_layers(&self) -> (SectionMask, SectionMask) {
+        let present = |layers: &[LightNibbles]| {
+            let mut mask = SectionMask::default();
+            for (index, layer) in layers.iter().take(MASK_BITS).enumerate() {
+                if *layer != LightNibbles::Absent {
+                    mask.set(index);
+                }
+            }
+            mask
+        };
+        (present(&self.sky), present(&self.block))
+    }
+
+    /// This light without the data of `layers`.
+    #[must_use]
+    pub fn without_layers(&self, layers: &SectionMask) -> ChunkLight {
+        let mut light = self.clone();
+        for index in (0..light.len().min(MASK_BITS)).filter(|&i| layers.contains(i)) {
+            light.sky[index] = LightNibbles::Absent;
+            light.block[index] = LightNibbles::Absent;
+        }
+        light
+    }
+
     /// Whether both keep data for the same layers.
     pub fn same_layers(&self, other: &ChunkLight) -> bool {
         let kept = |layers: &[LightNibbles]| {
@@ -345,6 +372,76 @@ impl ChunkLight {
     pub fn block_mut(&mut self) -> &mut [LightNibbles] {
         &mut self.block
     }
+}
+
+/// Layers a [`SectionMask`] holds.
+pub const MASK_BITS: usize = 256;
+
+/// The light layers kept around the sections with blocks of `chunks` (a chunk and its
+/// neighbours): layer `i + 1` is section `i`.
+pub fn kept_layers<'c>(chunks: impl IntoIterator<Item = &'c crate::Chunk>) -> SectionMask {
+    let mut kept = SectionMask::default();
+    for chunk in chunks {
+        let layers = (chunk.section_count() + 2).min(MASK_BITS);
+        for section in 0..chunk.section_count() {
+            if !chunk.section_blocks(section).is_empty() {
+                for layer in section..(section + 3).min(layers) {
+                    kept.set(layer);
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// The layers `light` has data for although no block of `area` keeps them ([`kept_layers`]): the
+/// light of blocks that are gone, until the light is computed again. `area` is the chunk of the
+/// light first, then its eight neighbours; no layers if one of those that matter is unknown.
+pub fn unkept_layers<'c>(
+    light: &ChunkLight,
+    area: impl IntoIterator<Item = Option<&'c crate::Chunk>>,
+) -> SectionMask {
+    let mut left = SectionMask::default();
+    let layers = light.sky().iter().zip(light.block()).take(MASK_BITS);
+    for (index, (sky, block)) in layers.enumerate() {
+        if *sky != LightNibbles::Absent || *block != LightNibbles::Absent {
+            left.set(index);
+        }
+    }
+    for chunk in area {
+        let Some(chunk) = chunk else {
+            return SectionMask::default();
+        };
+        left = left.without(&kept_layers([chunk]));
+        // Mostly after the chunk's own blocks.
+        if left.is_empty() {
+            break;
+        }
+    }
+    left
+}
+
+/// The layers `light` has data for that only blocks around its `chunk` can keep: a client that
+/// lacks the chunks around does not keep them, and stores the data for later. Not those that are
+/// right whatever the light to come brings: full sky light with no blocks of the chunk above, and
+/// no block light.
+pub fn borrowed_layers(light: &ChunkLight, chunk: &crate::Chunk) -> SectionMask {
+    let own = kept_layers([chunk]);
+    let mut borrowed = SectionMask::default();
+    let mut open = true;
+    let layers = light.sky().iter().zip(light.block()).take(MASK_BITS);
+    for (index, (sky, block)) in layers.enumerate().rev() {
+        if own.contains(index) {
+            open = false;
+            continue;
+        }
+        let sky_stays =
+            *sky == LightNibbles::Absent || (open && sky.same_levels(&LightNibbles::Uniform(15)));
+        if !sky_stays || !block.same_levels(&LightNibbles::Absent) {
+            borrowed.set(index);
+        }
+    }
+    borrowed
 }
 
 /// What a chunk's light keeps when a neighbour unloads (`ThreadedLevelLightEngine
@@ -457,6 +554,7 @@ pub fn restore_kept_light(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{self, AIR, STONE};
 
     #[test]
     fn nibbles() {
@@ -473,5 +571,43 @@ mod tests {
         layer.set(0, 0, 0, 0);
         assert_eq!(shared.get(0, 0, 0), 15);
         assert_eq!(layer.get(0, 0, 0), 0);
+    }
+
+    fn left_out(light: &ChunkLight, chunk: &crate::Chunk) -> Vec<usize> {
+        let borrowed = borrowed_layers(light, chunk);
+        (0..light.len())
+            .filter(|&layer| borrowed.contains(layer))
+            .collect()
+    }
+
+    /// Under an edit that is not lit yet, the dark reaches over several layers: all of them stay
+    /// out, not only the highest.
+    #[test]
+    fn layers_below_a_borrowed_one_are_borrowed_too() {
+        test_support::install();
+        let chunk = crate::Chunk::new(0, 128, 0, AIR);
+        let mut light = ChunkLight::new(8);
+        light.sky_mut()[..5].fill(LightNibbles::Uniform(0));
+        light.sky_mut()[5..].fill(LightNibbles::Uniform(15));
+        assert_eq!(left_out(&light, &chunk), [0, 1, 2, 3, 4]);
+        light.sky_mut()[9] = LightNibbles::Uniform(0);
+        light.block_mut()[7] = LightNibbles::Uniform(3);
+        assert_eq!(left_out(&light, &chunk), [0, 1, 2, 3, 4, 7, 9]);
+    }
+
+    /// Layers the chunk's own blocks keep go out. Those below them stay out also where they read
+    /// the same: the light to come may change what is above them.
+    #[test]
+    fn layers_below_own_ones_are_borrowed() {
+        test_support::install();
+        let mut chunk = crate::Chunk::new(0, 128, 0, AIR);
+        // Keeps the layers 5 to 7.
+        chunk.set_block(0, 5 * 16, 0, STONE);
+        let mut light = ChunkLight::new(8);
+        light.sky_mut()[2..8].fill(LightNibbles::Uniform(0));
+        light.sky_mut()[8..].fill(LightNibbles::Uniform(15));
+        assert_eq!(left_out(&light, &chunk), [2, 3, 4]);
+        light.sky_mut()[2..8].fill(LightNibbles::Uniform(15));
+        assert_eq!(left_out(&light, &chunk), [2, 3, 4]);
     }
 }

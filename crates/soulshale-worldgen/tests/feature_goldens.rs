@@ -403,7 +403,7 @@ fn placed_features_match_vanilla() {
             )
         });
 
-        let Some(id) = generator.features().env.registry.placed_id(&name) else {
+        let Some(id) = generator.features().env.parsed.registry.placed_id(&name) else {
             failures.push((name, vec!["not in the feature registry".to_owned()]));
             continue;
         };

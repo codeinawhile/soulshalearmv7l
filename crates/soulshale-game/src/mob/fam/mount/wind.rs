@@ -81,6 +81,7 @@ pub fn player_throw(
     let eye = crate::mob::missile::eye_height(ents, player);
     if crate::mob::missile::spawn_from_rotation(
         env.seeds,
+        env.hook_world.level,
         ents,
         network_ids,
         player,
@@ -133,9 +134,11 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
         return;
     };
     // Above the build height plus 30: it bursts.
-    if pos.y > f64::from(t.level.max_y() + 30) {
+    if crate::mob::missile::too_high(t.level, pos) {
         burst(t, pos);
         discard(t);
+        t.cx.discard_causes
+            .insert(t.id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
         return;
     }
     // `getOwner`: never a removed entity (then the charge flies on without an owner; the
@@ -177,9 +180,7 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
     // `rotateTowardsMovement(this, 0.2)`.
     if let Some(mut e) = t.ents.store.get_mut(t.id) {
         let mut rot = e.as_ref().rot();
-        let target = rotation_of(velocity);
-        rot.y_rot += (target.y_rot - rot.y_rot) * 0.2;
-        rot.x_rot += (target.x_rot - rot.x_rot) * 0.2;
+        crate::mob::projectile::rotate_towards_movement(&mut rot, velocity);
         e.set_rot(rot);
         e.set_pos(new_pos);
     }
@@ -197,14 +198,14 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
         crate::mob::attack::aim_deflect(t.ents, target, owner, owner);
         on_hit_entity(t, target, owner, new_pos);
         crate::mob::missile::land_event(t.env.out, t.level, t.id, owner, None, hit);
-        discard(t);
+        discard_hit(t);
     } else if let Some((block, at)) = block_hit {
         // `onHitBlock`: `super.onHitBlock`, then the burst a quarter block out of the hit face.
         crate::mob::missile::hit_block(t.level, t.cx, t.id, block, at);
         let normal = face_normal(block, at);
         burst(t, at + normal * 0.25);
         crate::mob::missile::land_event(t.env.out, t.level, t.id, owner, Some(block), at);
-        discard(t);
+        discard_hit(t);
     }
 }
 
@@ -239,12 +240,12 @@ fn hit_entity(
     _kind: MissileKind,
     owner: Option<EntityId>,
 ) -> Option<(EntityId, Vec3)> {
-    let (life, left) = t
+    let (ticks, left) = t
         .ents
         .missile(t.id)
-        .map_or((0, true), |d| (d.life, d.left_owner));
+        .map_or((0, true), |d| (d.tick_count, d.left_owner));
     // `computeMargin`: grows from 0 to 0.3 over the first ticks.
-    let margin = ((life - 2) as f32 / 20.0).clamp(0.0, 0.3);
+    let margin = ((ticks - 2) as f32 / 20.0).clamp(0.0, 0.3);
     let swept = Aabb::new(
         from.x.min(to.x),
         from.y.min(to.y),
@@ -331,7 +332,7 @@ pub(crate) fn forced_hit(t: &mut MissileTick<'_, '_>, target: EntityId, at: Vec3
     crate::mob::attack::aim_deflect(t.ents, target, owner, owner);
     on_hit_entity(t, target, owner, at);
     crate::mob::missile::land_event(t.env.out, t.level, t.id, owner, None, at);
-    discard(t);
+    discard_hit(t);
     true
 }
 
@@ -384,7 +385,7 @@ pub fn explode_now(
         id,
     };
     burst(&mut t, pos);
-    t.cx.discarded.push(id);
+    t.cx.discard_for(id, crate::gameplay_actions::remove_cause::EXPLODE);
     true
 }
 
@@ -412,6 +413,13 @@ fn burst(t: &mut MissileTick<'_, '_>, pos: Vec3) {
         knockback,
         sound,
     }));
+}
+
+/// [`discard`] of a charge that hit something: plugins see the removal cause `HIT`.
+fn discard_hit(t: &mut MissileTick<'_, '_>) {
+    discard(t);
+    let hit = crate::gameplay_actions::remove_cause::HIT;
+    t.cx.discard_causes.insert(t.id, hit);
 }
 
 fn discard(t: &mut MissileTick<'_, '_>) {

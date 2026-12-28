@@ -275,9 +275,11 @@ impl SharedPacket {
     }
 }
 
-/// A validated serverbound play packet with its sequence number on its connection.
+/// A validated serverbound play packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inbound {
+    /// When it arrived (`soulshale_platform::time::monotonic_nanos`): orders the packets of
+    /// all connections.
     pub seq: u64,
     pub packet: ServerboundPlay,
 }
@@ -373,6 +375,24 @@ impl Drop for InboundSender {
     }
 }
 
+/// Looks at what waits in an [`inbound_queue`] without taking it.
+#[derive(Debug, Clone)]
+pub struct InboundPeek {
+    queue: Arc<Mutex<InboundState>>,
+}
+
+impl InboundPeek {
+    /// Whether the network side is gone.
+    pub fn ended(&self) -> bool {
+        lock(&self.queue).sender_gone
+    }
+
+    /// Whether a waiting packet passes `test`.
+    pub fn any(&self, mut test: impl FnMut(&ServerboundPlay) -> bool) -> bool {
+        lock(&self.queue).packets.iter().any(|i| test(&i.packet))
+    }
+}
+
 /// The world side of an [`inbound_queue`].
 #[derive(Debug)]
 pub struct InboundReceiver {
@@ -380,6 +400,13 @@ pub struct InboundReceiver {
 }
 
 impl InboundReceiver {
+    /// A look at what waits here, for the server's thread.
+    pub fn peek(&self) -> InboundPeek {
+        InboundPeek {
+            queue: Arc::clone(&self.queue),
+        }
+    }
+
     /// The next packet, like [`std::sync::mpsc::Receiver::try_recv`].
     pub fn try_recv(&self) -> Result<Inbound, TryRecvError> {
         let mut queue = lock(&self.queue);

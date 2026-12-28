@@ -16,6 +16,7 @@ use soulshale_world::entity::{Dimensions, EntityFlags, EntityId};
 
 use super::{Goal, HurtBy, Melee, State, goal, sound, state, state_mut};
 use crate::effect as effects;
+use crate::hooks::codes::effect_cause;
 use crate::item::{EquipmentSlot, ItemStack};
 use crate::mob::animal::Interaction;
 use crate::mob::common::{self, CommonGoal, MoveToBlock};
@@ -25,7 +26,7 @@ use crate::mob::goals::{self, MeleeKind};
 use crate::mob::nav::{self, MoveKind, NavKind};
 use crate::mob::{Environment, Kind, MobData, Tick, kinds, randompos};
 use crate::rules::{Difficulty, Rule};
-use crate::state::Level;
+use crate::state::{Entities, Level};
 
 mod conversion;
 mod finalize;
@@ -546,7 +547,7 @@ pub fn move_control(t: &mut Tick<'_, '_>) -> bool {
     if wants_to_swim(t) && t.mob_ref().fluids.in_water() {
         if target_higher || zs(t.mob_ref()).is_some_and(|z| z.searching_for_land) {
             let v = t.velocity();
-            t.set_velocity(Vec3::new(v.x, v.y + 0.002, v.z));
+            t.set_velocity(v + Vec3::new(0.0, 0.002, 0.0));
         }
         let ctl = t.mob_ref().move_ctl;
         if ctl.operation != nav::Operation::MoveTo || t.nav_ref().is_done() {
@@ -580,7 +581,7 @@ pub fn move_control(t: &mut Tick<'_, '_>) -> bool {
     } else {
         if !t.on_ground() {
             let v = t.velocity();
-            t.set_velocity(Vec3::new(v.x, v.y - 0.008, v.z));
+            t.set_velocity(v + Vec3::new(0.0, -0.008, 0.0));
         }
         t.mob().move_ctl.kind = MoveKind::Default;
         nav::tick_move_control(t);
@@ -769,19 +770,14 @@ pub fn do_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> Option<bool> {
         .is_empty();
     // `Zombie.doHurtTarget`: a burning zombie with an empty hand sets its target on fire.
     if empty && t.mob_ref().is_on_fire() && t.mob().random.next_float() < diff * 0.3 {
-        crate::mob::living::ignite_by(
-            t.level.game_data(),
-            t.ents,
-            target,
-            2 * diff as i32 * 20,
-            Some(t.id),
-        );
+        crate::mob::living::ignite_by(t.level, t.ents, target, 2 * diff as i32 * 20, Some(t.id));
     }
     if kind == Kind::Husk && empty {
         let ticks = 140 * diff as i32;
         let me = t.id;
         super::add_effect(
             t.level.game_data(),
+            Some(t.level),
             t.ents,
             target,
             effects::EffectInstance::new(effects::MobEffect::HUNGER, ticks, 0),
@@ -896,7 +892,15 @@ pub fn reinforcements(h: &mut Hurt<'_, '_>) {
             x_rot: 0.0,
             y_head_rot: y_rot,
         };
-        let id = crate::mob::spawn(h.ents, h.level.network_ids(), uuid, at, rot, new);
+        let id = crate::mob::spawn(
+            Some(h.level),
+            h.ents,
+            h.level.network_ids(),
+            uuid,
+            at,
+            rot,
+            new,
+        );
         let parent = h.ents.store.get(h.target).map_or(0, |e| e.uuid());
         if !h.spawned(id, crate::hooks::codes::spawn_reason::REINFORCEMENT, parent) {
             return;
@@ -984,40 +988,95 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     }
     crate::mob::animal::use_item(ix.ents, ix.player, ix.hand);
     let starter = ix.ents.store.get(ix.player).map(|e| e.uuid());
-    let difficulty = ix.env.difficulty;
     let Some(m) = ix.ents.mob_mut(ix.target) else {
         return Interaction::Success;
     };
     let time = m.random.next_int_bounded(2401) + 3600;
-    start_curing(ix.level.game_data(), m, starter, time, difficulty);
-    crate::mob::animal::entity_event(ix.ents, ix.env, ix.target, 16);
-    if let Some(mut e) = ix.ents.store.get_mut(ix.target) {
-        e.mark_data_dirty();
-    }
+    let mut t = Tick {
+        level: ix.level,
+        ents: ix.ents,
+        env: ix.env,
+        cx: ix.cx,
+        id: ix.target,
+    };
+    start_curing(&mut t, starter, time);
     Interaction::Success
 }
 
-/// `startConverting`: weakness goes, strength for the cure time.
-fn start_curing(
-    data: Option<&soulshale_gamedata::GameData>,
-    m: &mut MobData,
-    starter: Option<u128>,
-    time: i32,
-    difficulty: Difficulty,
-) {
+/// `ZombieVillager.startConverting`: weakness goes, strength for the cure time (Bukkit's
+/// `EntityPotionEffectEvent` with the cause `CONVERSION` for each), and the clients hear it.
+pub fn start_curing(t: &mut Tick<'_, '_>, starter: Option<u128>, time: i32) {
+    let Some(m) = t
+        .ents
+        .mob_mut(t.id)
+        .filter(|m| m.kind == Kind::ZombieVillager)
+    else {
+        return;
+    };
+    set_curing(m, starter, time);
+    let id = t.id;
+    cure_effects(t.level.game_data(), Some(t.level), t.ents, id);
+    crate::mob::animal::entity_event(t.ents, t.env, id, 16);
+    if let Some(mut e) = t.ents.store.get_mut(id) {
+        e.mark_data_dirty();
+    }
+}
+
+/// Paper's `setConversionTime` below 0: the cure stops and its strength goes.
+pub fn stop_curing(level: Option<&crate::state::Level>, ents: &mut Entities, id: EntityId) {
+    let Some(m) = ents.mob_mut(id).filter(|m| m.kind == Kind::ZombieVillager) else {
+        return;
+    };
+    let z = zs_mut(m);
+    z.curing = false;
+    z.cure_time = -1;
+    z.cure_starter = None;
+    let strength = effects::MobEffect::STRENGTH;
+    effects::living::remove_detached_by(level, ents, id, strength, effect_cause::CONVERSION);
+    if let Some(mut e) = ents.store.get_mut(id) {
+        e.mark_data_dirty();
+    }
+}
+
+fn set_curing(m: &mut MobData, starter: Option<u128>, time: i32) {
     let z = zs_mut(m);
     z.cure_starter = starter;
     z.cure_time = time;
     z.curing = true;
+}
+
+/// The effects of `startConverting` on the zombie villager `id` being cured, in the world.
+/// The strength's level is always 0 (`Math.min(difficulty.getId() - 1, 0)`).
+pub fn cure_effects(
+    data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
+    ents: &mut Entities,
+    id: EntityId,
+) {
+    let Some(time) = ents.mob(id).and_then(cure_time) else {
+        return;
+    };
+    let cause = effect_cause::CONVERSION;
+    effects::living::remove_detached_by(level, ents, id, effects::MobEffect::WEAKNESS, cause);
+    let strength = effects::EffectInstance::new(effects::MobEffect::STRENGTH, time, 0);
+    effects::living::add_detached_by(data, level, ents, id, strength, None, cause);
+}
+
+/// [`cure_effects`] of one that loads: it is in no world yet, so no plugin hears of it.
+pub fn loaded_cure_effects(m: &mut MobData) {
+    let Some(time) = cure_time(m) else {
+        return;
+    };
     m.effects.remove(effects::MobEffect::WEAKNESS);
-    // `Math.min(difficulty.getId() - 1, 0)`: level 0 (no zombie villagers in peaceful).
-    let _ = difficulty;
-    let amplifier = 0;
-    effects::living::add_to_mob(
-        data,
-        m,
-        effects::EffectInstance::new(effects::MobEffect::STRENGTH, time, amplifier),
-    );
+    let strength = effects::EffectInstance::new(effects::MobEffect::STRENGTH, time, 0);
+    effects::living::add_to_mob(None, m, strength);
+}
+
+/// The ticks left of a zombie villager's cure, `None` for others.
+pub fn cure_time(m: &MobData) -> Option<i32> {
+    zs(m)
+        .filter(|z| m.kind == Kind::ZombieVillager && z.curing)
+        .map(|z| z.cure_time)
 }
 
 /// `ZombieVillager.removeWhenFarAway`: not while curing or with trade experience.
@@ -1030,7 +1089,7 @@ pub fn pick_up_items(t: &mut Tick<'_, '_>) {
     // `Zombie.canHoldItem`: a baby riding something takes no eggs.
     let riding_baby = t.mob_ref().baby && t.ents.vehicle_of(t.id).is_some();
     let rules = match (t.mob_ref().kind, riding_baby) {
-        (Kind::Giant, _) => return,
+        (Kind::Giant, _) => return equipment::pick_up_any(t),
         (Kind::Drowned, false) => PickupRules {
             wants: |d, _, s| {
                 zombie_wants(d, false, s) && !in_tag(d, s, soulshale_data::tags::item::SPEARS)

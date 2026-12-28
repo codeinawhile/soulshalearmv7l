@@ -473,6 +473,16 @@ pub fn game_rule_set(
         RuleType::Bool => i32::from(value != 0),
         RuleType::Int { .. } => value,
     };
+    let rules = &global.world.values(source.world).rules;
+    if rules.get(rule) == value {
+        return Err(error(
+            "commands.gamerule.not_set",
+            vec![
+                ErrArg::Str(info.name.to_owned()),
+                ErrArg::Str(rule.serialize(value)),
+            ],
+        ));
+    }
     // `GAME_RULE_CHANGE` (Paper's `WorldGameRuleChangeEvent`): cancelled, nothing changes; a
     // plugin may set another value.
     if source
@@ -486,6 +496,7 @@ pub fn game_rule_set(
         let key = qualify(info.name).into_owned();
         let mut ev = soulshale_game::hooks::Event {
             player,
+            source: source.program_id().into(),
             key,
             text: rule.serialize(value),
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::GameRuleChange)
@@ -502,19 +513,7 @@ pub fn game_rule_set(
             };
         }
     }
-    {
-        let rules = &global.world.values(source.world).rules;
-        if rules.get(rule) == value {
-            return Err(error(
-                "commands.gamerule.not_set",
-                vec![
-                    ErrArg::Str(info.name.to_owned()),
-                    ErrArg::Str(rule.serialize(value)),
-                ],
-            ));
-        }
-        rules.set(rule, value);
-    }
+    rules.set(rule, value);
     on_game_rule_changed(global, frame, source.world, rule, value);
     source.send_success(
         global,
@@ -586,13 +585,14 @@ pub fn kill(source: &CommandSource, env: &mut Env<'_>, victims: &[Target]) -> i3
                 super::entities_cmd::kill_any(env.level, global, env.frame, dimension, id);
             }
             _ => {
-                let uuid = victim.uuid;
+                let (uuid, world) = (victim.uuid, victim.world);
                 super::entities_cmd::on_level(
                     env,
                     victim.world,
                     move |level, global, frame, dimension| {
                         if let Some(id) = super::select::find_uuid(&level.entities, uuid) {
                             super::entities_cmd::kill_any(level, global, frame, dimension, id);
+                            frame.player_changed(level, world, Some(uuid));
                         }
                     },
                 );

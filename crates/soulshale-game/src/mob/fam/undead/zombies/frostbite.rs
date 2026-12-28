@@ -188,6 +188,7 @@ pub(super) fn freeze_target(t: &mut Tick<'_, '_>, target: EntityId) {
         let me = t.id;
         super::super::add_effect(
             t.level.game_data(),
+            Some(t.level),
             t.ents,
             target,
             EffectInstance::new(MobEffect::FREEZING, 60, 0),

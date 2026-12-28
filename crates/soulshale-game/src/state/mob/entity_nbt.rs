@@ -1,6 +1,6 @@
 use crate::state::MobData;
 use soulshale_base::Vec3;
-use soulshale_item::effect::attribute::{Attribute, Modifier};
+use soulshale_item::effect::attribute::{Attribute, Modifier, Modifiers};
 use soulshale_world::entity::Rotation;
 
 /// The `attributes` a mob was given (by NBT or a base value change), which its save keeps.
@@ -13,6 +13,19 @@ pub struct NbtAttribute {
     pub attribute: Attribute,
     pub base: f64,
     pub modifiers: Vec<Modifier>,
+}
+
+impl NbtAttribute {
+    /// The base value to keep: as it was saved, also beyond the attribute's range (only the
+    /// value computed from it is clamped); one that is not finite is put into the range of
+    /// `own`.
+    pub fn finite_base(&self, own: &Modifiers) -> f64 {
+        if self.base.is_finite() {
+            self.base
+        } else {
+            own.sanitize(self.attribute, self.base)
+        }
+    }
 }
 
 /// The common part of an entity loaded from NBT.

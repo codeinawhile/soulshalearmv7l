@@ -17,6 +17,7 @@ use soulshale_protocol::text::Component;
 use soulshale_protocol::types;
 
 use super::sink::PacketSink;
+use crate::hooks::codes::kick_cause;
 use crate::survival::player::MoveCollision;
 
 /// The player's `step_height` attribute default.
@@ -35,28 +36,58 @@ pub use crate::state::player::movement::Body;
 pub use crate::state::player::movement::{Kick, Movement};
 
 impl Kick {
-    /// Vanilla's `multiplayer.disconnect.invalid_player_movement`.
-    pub fn invalid_movement() -> Kick {
-        Kick(Box::new(Component::translatable(
-            "multiplayer.disconnect.invalid_player_movement",
-            vec![],
-        )))
+    /// A kick with a reason of Vanilla's language file. `cause`: a [`kick_cause`].
+    pub(crate) fn translatable(key: &'static str, cause: u32) -> Kick {
+        Kick {
+            reason: Box::new(Component::translatable(key, vec![])),
+            cause: Some(cause),
+        }
     }
 
-    /// Vanilla's `multiplayer.disconnect.flying`.
+    /// A kick for something a Vanilla client never does.
+    pub(crate) fn illegal_action(reason: &str) -> Kick {
+        Kick {
+            reason: Box::new(Component::text(reason)),
+            cause: Some(kick_cause::ILLEGAL_ACTION),
+        }
+    }
+
+    /// A packet that makes no sense in play: plugins hear nothing, as of one that cannot be read.
+    pub(crate) fn invalid_packet() -> Kick {
+        Kick {
+            reason: Box::new(Component::translatable(
+                "multiplayer.disconnect.invalid_packet",
+                vec![],
+            )),
+            cause: None,
+        }
+    }
+
+    /// Vanilla's `multiplayer.disconnect.invalid_player_movement`.
+    pub fn invalid_movement() -> Kick {
+        Self::translatable(
+            "multiplayer.disconnect.invalid_player_movement",
+            kick_cause::INVALID_PLAYER_MOVEMENT,
+        )
+    }
+
+    /// Vanilla's `multiplayer.disconnect.flying`. Who asks for it tells the plugins.
     pub fn flying() -> Kick {
-        Kick(Box::new(Component::translatable(
-            "multiplayer.disconnect.flying",
-            vec![],
-        )))
+        Kick {
+            reason: Box::new(Component::translatable(
+                "multiplayer.disconnect.flying",
+                vec![],
+            )),
+            cause: None,
+        }
     }
 
     /// Vanilla's `multiplayer.disconnect.invalid_vehicle_movement`.
     pub fn invalid_vehicle_movement() -> Kick {
-        Kick(Box::new(Component::translatable(
+        Self::translatable(
             "multiplayer.disconnect.invalid_vehicle_movement",
-            vec![],
-        )))
+            kick_cause::INVALID_VEHICLE_MOVEMENT,
+        )
     }
 }
 
@@ -87,9 +118,6 @@ const CLIENT_TICK: Duration = Duration::from_millis(50);
 /// Ticks between two sends of the blocks below a player that stands on nothing
 /// (`forceSendPlayerSupportBlocks`).
 const SUPPORT_BLOCKS_INTERVAL: i32 = 200;
-
-/// Ticks between two "moved wrongly" warnings of one player.
-const WRONGLY_LOG_INTERVAL: i32 = 20;
 
 /// `Mth.wrapDegrees`.
 pub fn wrap_degrees(angle: f32) -> f32 {
@@ -135,6 +163,14 @@ pub(crate) fn snap_rotation(body: &mut Body, y_rot: f32, x_rot: f32) {
     }
 }
 
+/// The id of the teleport before `id` ([`next_teleport`]).
+pub(crate) fn last_teleport(id: i32) -> i32 {
+    match id {
+        0 => i32::MAX.wrapping_sub(1),
+        id => id.wrapping_sub(1),
+    }
+}
+
 /// The id of the teleport after `last` (`++awaitingTeleport`, 0 at the highest).
 pub(crate) fn next_teleport(last: i32) -> i32 {
     match last.wrapping_add(1) {
@@ -176,6 +212,27 @@ impl Movement {
         Ok((pos, wrap_degrees(y_rot), wrap_degrees(x_rot)))
     }
 
+    /// How far (squared) a move of the steered `vehicle` from `now` to `target` leads, the longer
+    /// of the ways from `now` and from where the tick's first move found it (Vanilla: the
+    /// latter).
+    pub(crate) fn vehicle_way(
+        &mut self,
+        vehicle: soulshale_world::entity::EntityId,
+        now: Vec3,
+        target: Vec3,
+    ) -> f64 {
+        let start = match self.vehicle_start {
+            Some((v, start)) if v == vehicle => start,
+            _ => {
+                self.vehicle_start = Some((vehicle, now));
+                now
+            }
+        };
+        target
+            .distance_to_sqr(start)
+            .max(target.distance_to_sqr(now))
+    }
+
     /// State for a player that just joined at `pos`.
     pub fn new(pos: Vec3) -> Movement {
         Movement {
@@ -188,6 +245,7 @@ impl Movement {
             tick_count: 0,
             last_supported_blocks_send: 0,
             awaiting_teleport: 0,
+            placed: (pos, 0.0, 0.0),
             awaiting_position: None,
             awaiting_teleport_time: 0,
             changing_dimension: false,
@@ -196,35 +254,25 @@ impl Movement {
             load_event_timeout: CLIENT_LOADED_TIMEOUT,
             loaded_event: None,
             moves: Vec::new(),
+            before_moves: Vec::new(),
             passenger: false,
             known_movement: Vec3::ZERO,
             vehicle_movement: None,
+            vehicle_start: None,
             received_movement_this_tick: false,
             chunk_move: false,
             path: Vec::new(),
             stuck: Vec3::ZERO,
             lag_allowance: LAG_BURST_PACKETS,
             lag_clock: None,
-            wrongly_logged: None,
-            wrongly_held: 0,
+            warnings: soulshale_base::log_limit::LogLimit::default(),
             floating: super::floating::Floating::default(),
         }
     }
 
-    /// Logs "moved wrongly" (Vanilla logs every one): at most once per second and player,
-    /// the rest as a count, so one client cannot flood the log.
     fn warn_moved_wrongly(&mut self) {
-        if self.wrongly_log_due() {
-            log::warn!("Player moved wrongly!");
-            self.wrongly_logged = Some(self.tick_count);
-        } else {
-            self.wrongly_held = self.wrongly_held.saturating_add(1);
-        }
-    }
-
-    fn wrongly_log_due(&self) -> bool {
-        self.wrongly_logged
-            .is_none_or(|at| self.tick_count.wrapping_sub(at) >= WRONGLY_LOG_INTERVAL)
+        let what = "Player moved wrongly!";
+        self.warnings.warn(what, format_args!("{what}"));
     }
 
     /// A teleport waits for the client's confirmation (moves are ignored meanwhile).
@@ -236,6 +284,13 @@ impl Movement {
     /// (`awaitingTeleport`, `awaitingPositionFromClient`).
     pub fn pending_teleport(&self) -> Option<(i32, Vec3)> {
         self.awaiting_position.map(|p| (self.awaiting_teleport, p))
+    }
+
+    /// The id of the last teleport and where it put the player, with the look it left it.
+    pub(crate) fn last_placed(&self) -> (i32, crate::hooks::Place) {
+        let (pos, y_rot, x_rot) = self.placed;
+        let place = crate::hooks::Place::looking(pos, y_rot, x_rot);
+        (self.awaiting_teleport, place)
     }
 
     /// The id of the last teleport (`awaitingTeleport`).
@@ -348,15 +403,12 @@ impl Movement {
     /// next tick are handled.
     pub fn tick(&mut self, body: &Body) {
         self.reset_position(body.pos);
+        self.vehicle_start = None;
         // The player's tick walked them (`applyEffectsFromBlocks`).
         self.path.clear();
         self.tick_count = self.tick_count.wrapping_add(1);
         self.known_move_packets = self.received_move_packets;
-        if self.wrongly_held > 0 && self.wrongly_log_due() {
-            let held = std::mem::take(&mut self.wrongly_held);
-            log::warn!("Player moved wrongly {held} more times in the last second");
-            self.wrongly_logged = Some(self.tick_count);
-        }
+        self.warnings.flush();
         // TODO(milestone 3): the "floating too long" kick needs `noBlocksAround`, i.e. block
         // collision.
     }
@@ -429,6 +481,7 @@ impl Movement {
         };
         // `teleportSetPosition`: `clearMovementThisTick`.
         self.path.clear();
+        self.before_moves.clear();
         self.awaiting_teleport_time = self.tick_count;
         self.awaiting_teleport = next_teleport(self.awaiting_teleport);
         let current = body.pos;
@@ -460,6 +513,7 @@ impl Movement {
         snap_rotation(body, abs_y, abs_x);
         self.dropped_position_ticks = 0;
         self.awaiting_position = Some(body.pos);
+        self.placed = (body.pos, body.y_rot, body.x_rot);
         sink.send(&PlayerPosition {
             teleport_id: self.awaiting_teleport,
             change: PositionMoveRotation {
@@ -636,7 +690,7 @@ impl Movement {
 
     /// `movement.unsent-chunk-check`: the move from `from` to `target` leads into a chunk the
     /// client has no terrain of. Not for spectators, nor when the player does not move.
-    fn lacks_terrain(ctx: MoveContext<'_>, from: Vec3, target: Vec3) -> bool {
+    pub(super) fn lacks_terrain(ctx: MoveContext<'_>, from: Vec3, target: Vec3) -> bool {
         use soulshale_base::math::floor;
         ctx.rules.unsent_chunk_check
             && !ctx.no_physics
@@ -766,7 +820,9 @@ impl Movement {
                         target.y - self.first_good.y,
                         target.z - self.first_good.z,
                     );
-                    log::warn!("Player moved too quickly! {},{},{}", d.x, d.y, d.z);
+                    let what = "Player moved too quickly!";
+                    self.warnings
+                        .warn(what, format_args!("{what} {},{},{}", d.x, d.y, d.z));
                 }
                 let (pos, y, x) = (body.pos, body.y_rot, body.x_rot);
                 self.teleport(body, pos, y, x, sink);
@@ -1057,6 +1113,10 @@ impl Movement {
                 break;
             };
             let requested = requested.unwrap_or(pos);
+            // The handling kicks for it.
+            if contains_invalid_values(requested, 0.0, 0.0) {
+                break;
+            }
             let target = Vec3::new(
                 clamp_horizontal(requested.x),
                 clamp_vertical(requested.y),

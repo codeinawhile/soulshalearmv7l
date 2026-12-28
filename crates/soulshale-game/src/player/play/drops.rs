@@ -10,7 +10,6 @@ pub use soulshale_base::block_pos_of;
 use soulshale_base::math::{cos, sin};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
-use soulshale_data::names;
 
 /// The world's random source as the enchantment effects draw from it.
 impl soulshale_gamedata::enchant::FloatRandom for LevelRandom<'_> {
@@ -19,6 +18,9 @@ impl soulshale_gamedata::enchant::FloatRandom for LevelRandom<'_> {
     }
     fn next_gaussian(&mut self) -> f64 {
         self.0.random_gaussian()
+    }
+    fn next_below(&mut self, bound: i32) -> i32 {
+        self.0.random_int(bound.max(1))
     }
 }
 
@@ -90,15 +92,20 @@ pub(super) fn drop_resources(
                 .block_drops(Some(ctx.data), &loot, &mut rng, &mut stacks);
         }
     }
-    for stack in stacks {
-        if let Some(level) = ctx.level.level_mut() {
-            crate::block::drops::pop_into(level, pos, stack, drops);
-        } else if drops.capturing() {
-            drops.stacks.push(stack);
-        } else {
-            pop_resource(ctx.level, pos, stack);
-        }
+    if stacks.is_empty() {
+        return;
     }
+    ctx.lend_level(|level| {
+        for stack in stacks {
+            if let Some(level) = level.level_mut() {
+                crate::block::drops::pop_into(level, pos, stack, drops);
+            } else if drops.capturing() {
+                drops.stacks.push(stack);
+            } else {
+                pop_resource(level, pos, stack);
+            }
+        }
+    });
 }
 
 /// The world's random source for loot rolls.
@@ -160,18 +167,19 @@ pub fn throw_item(
     level.spawn_item(from, drop.stack, velocity, 40, thrower);
 }
 
-/// [`throw_item`] of a stack the player throws while a plugin listens to `PLAYER_DROP_ITEM`
-/// (Bukkit's `PlayerDropItemEvent`): the item entity is made and the plugins see it before it
-/// joins the world. Cancelled, the entity goes again and the stack comes back (`Err`).
-/// An already removed entity is neither announced nor refunded.
+/// [`throw_item`] while a plugin listens to `PLAYER_DROP_ITEM` ([`super::super::dropping`]). A
+/// cancelled drop goes back into the inventory. `Ok` is the stack that fell (empty for none,
+/// `None` when it was cancelled), `Err` the drop when there is no level to make the item in.
+/// `in_click`: the handlers get the open menu lent ([`PlayContext::lend_menu_event`]).
 pub fn throw_item_event(
     play: &mut PlayContext<'_>,
     actor: &Actor,
-    stack: ItemStack,
-) -> Result<bool, ItemStack> {
-    let (Some(level), Some(survival)) = (play.level.level_mut(), play.survival.as_deref_mut())
-    else {
-        return Err(stack);
+    drop: Drop,
+    in_click: bool,
+) -> Result<Option<ItemStack>, Drop> {
+    use crate::player::dropping::{self, Dropped};
+    let (Some(_), Some(survival)) = (play.level.level(), play.survival.as_deref_mut()) else {
+        return Err(drop);
     };
     let (from, velocity) = throw_motion(
         actor.pos,
@@ -180,42 +188,39 @@ pub fn throw_item_event(
         actor.x_rot,
         &mut survival.random,
     );
-    let (uuid, y_rot, _, item_random) = crate::seeds::new_item_entity(&level.seeds);
-    let network_id = level.network_ids().next();
-    let id = level.entities.spawn_item(
-        network_id,
-        uuid,
-        from,
-        velocity,
-        y_rot,
-        crate::item_entity::ItemData::new(stack.clone(), 40, Some(actor.uuid), item_random),
-    );
-    let mut ev = crate::hooks::Event {
-        entity: actor.uuid,
-        player: actor.uuid,
-        other: uuid,
-        other_type: names::entity_type::ITEM.to_owned(),
-        item: crate::hooks::item_snbt(&stack),
-        ..crate::hooks::Event::new(crate::hooks::EventKind::PlayerDropItem)
+    let thrower = drop.thrown.then_some(actor.uuid);
+    let made = play.lend_level(|level| {
+        let level = level.level_mut()?;
+        let stack = drop.stack.clone();
+        Some(dropping::make_item(level, from, velocity, stack, thrower))
+    });
+    let Some((id, uuid)) = made else {
+        return Err(drop);
     };
-    play.lend_event(&mut ev);
+    let mut ev = dropping::drop_event(actor.uuid, uuid, &drop.stack);
+    if in_click {
+        play.lend_menu_event(&mut ev);
+    } else {
+        play.lend_event(&mut ev);
+    }
     let Some(level) = play.level.level_mut() else {
-        return Ok(false);
+        return Ok(Some(ItemStack::EMPTY));
     };
-    if level
-        .entities
-        .store
-        .get(id)
-        .is_none_or(|e| e.uuid() != uuid)
-    {
-        return Ok(false);
+    match dropping::after_drop_event(&mut level.entities, id, uuid, ev.cancelled) {
+        Dropped::Falls(stack) => {
+            play.lend_level(|level| {
+                if let Some(level) = level.level_mut() {
+                    level.spawned(id, crate::hooks::codes::spawn_reason::DEFAULT, 0);
+                }
+            });
+            Ok(Some(stack))
+        }
+        Dropped::Back(stack) => {
+            dropping::take_back_drop(play.inventory, stack, drop.thrown);
+            Ok(None)
+        }
+        Dropped::Gone => Ok(Some(ItemStack::EMPTY)),
     }
-    if ev.cancelled {
-        level.entities.despawn_unspawned(id);
-        return Err(stack);
-    }
-    level.spawned(id, crate::hooks::codes::spawn_reason::DEFAULT, 0);
-    Ok(true)
 }
 
 /// `createItemStackToDrop(stack, false, _)`'s start position and motion for a player at `pos`

@@ -233,8 +233,8 @@ impl FamilyHooks for Hooks {
     fn look_control(t: &mut Tick<'_, '_>) -> bool {
         by_kind!(t.mob_ref().kind, look_control(t))
     }
-    fn after_base_tick(t: &mut Tick<'_, '_>) {
-        by_kind!(t.mob_ref().kind, after_base_tick(t));
+    fn after_base_tick(t: &mut Tick<'_, '_>, pre_air: i32) {
+        by_kind!(t.mob_ref().kind, after_base_tick(t, pre_air));
     }
     fn thunder_hit(h: &mut Hurt<'_, '_>) -> bool {
         by_kind!(
@@ -272,6 +272,12 @@ impl FamilyHooks for Hooks {
             after_hurt(h, amount)
         );
     }
+    fn on_dying(h: &mut Hurt<'_, '_>) {
+        by_kind!(
+            h.ents.mob(h.target).map_or(Kind::Villager, |m| m.kind),
+            on_dying(h)
+        );
+    }
     fn on_die(h: &mut Hurt<'_, '_>) {
         by_kind!(
             h.ents.mob(h.target).map_or(Kind::Villager, |m| m.kind),
@@ -298,7 +304,7 @@ impl FamilyHooks for Hooks {
         parent: &MobData,
         partner: &MobData,
         child: &mut MobData,
-        random: &mut LegacyRandom,
+        random: &mut crate::mob::fam::BreedRandom<'_>,
     ) {
         by_kind!(
             parent.kind,

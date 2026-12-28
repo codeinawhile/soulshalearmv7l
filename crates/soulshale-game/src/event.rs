@@ -2,17 +2,111 @@
 
 use soulshale_base::BlockPos;
 use soulshale_data::block::BlockState;
+use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_protocol::text::Component;
+
+use crate::item::ItemStack;
+
 mod kinds;
 pub use kinds::EventKind;
+
+/// The sound of a death, which hooks may change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeathSound {
+    /// The sound event; empty for none.
+    pub name: String,
+    /// Its category.
+    pub source: SoundSource,
+    /// Its volume.
+    pub volume: f32,
+    /// Its pitch.
+    pub pitch: f32,
+    /// Whether it plays.
+    pub plays: bool,
+}
+
+impl DeathSound {
+    /// Whether it is heard: it plays and is a sound event of the registry.
+    pub fn audible(&self) -> bool {
+        self.plays
+            && soulshale_data::registry::SOUND_EVENT
+                .id(&self.name)
+                .is_some()
+    }
+}
+
+/// What becomes of a dead player's level and experience at its respawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LevelFate {
+    /// They stay with the inventory.
+    #[default]
+    WithInventory,
+    /// They stay (Bukkit's `setKeepLevel`).
+    Keep,
+    /// The player starts with these.
+    Reset {
+        /// The level.
+        level: i32,
+        /// The total experience.
+        total: i32,
+        /// Points given on top of both.
+        points: i32,
+    },
+}
 
 /// What a player's death does that hooks may change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Death {
+    /// The player lives on: nothing of the death happens.
+    pub cancelled: bool,
     /// The death message; `None` shows none.
     pub message: Option<Component>,
-    /// The player keeps its inventory and experience.
+    /// The death message where the game rule shows none.
+    pub hidden_message: Option<Component>,
+    /// The text of the death screen in place of the death message.
+    pub screen_message: Option<Component>,
+    /// The player keeps its inventory (and its experience, see `levels`).
     pub keep_inventory: bool,
+    /// What becomes of its level and experience.
+    pub levels: LevelFate,
+    /// What drops, or would of an inventory the player keeps, for the hooks to read; empty while
+    /// none listens.
+    pub drops: Vec<crate::item::ItemStack>,
+    /// Out: the stacks that drop in place of the inventory's.
+    pub drops_out: Option<Vec<crate::item::ItemStack>>,
+    /// The experience that drops, for the hooks to read.
+    pub experience: i32,
+    /// Out: the experience that drops in its place.
+    pub experience_out: Option<i32>,
+    /// The sound of the death.
+    pub sound: DeathSound,
+    /// The health of a player that lives on.
+    pub revive_health: f64,
+}
+
+/// The death of a mob or armor stand, before anything of it happens.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dying {
+    /// It lives on.
+    pub cancelled: bool,
+    /// The entity.
+    pub entity: u128,
+    /// Its type, e.g. `minecraft:zombie`.
+    pub entity_type: &'static str,
+    /// The entity responsible (0 for none).
+    pub killer: u128,
+    /// The damage type that kills it.
+    pub damage_type: String,
+    /// What it drops; a hook may replace it.
+    pub drops: Vec<crate::item::ItemStack>,
+    /// Whether a hook replaced the drops.
+    pub drops_changed: bool,
+    /// The experience it drops.
+    pub experience: i32,
+    /// The sound of the death.
+    pub sound: DeathSound,
+    /// The health it lives on with when cancelled.
+    pub revive_health: f64,
 }
 
 /// A place in a world for [`Event::from`] and [`Event::to`].
@@ -125,6 +219,34 @@ pub fn parse_positions(text: &str) -> impl Iterator<Item = BlockPos> + '_ {
     })
 }
 
+/// A block that is about to change ([`Event::blocks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlannedBlock {
+    /// Where.
+    pub pos: BlockPos,
+    /// The state it gets; a handler may change it ([`Self::set_state`]).
+    pub state: BlockState,
+    /// Whether it changes; a handler sets `false` to leave it as it is.
+    pub keep: bool,
+}
+
+impl PlannedBlock {
+    /// The block at `pos` gets `state`.
+    pub fn new(pos: BlockPos, state: BlockState) -> Self {
+        Self {
+            pos,
+            state,
+            keep: true,
+        }
+    }
+
+    /// Takes the state id a handler gave; one that does not exist changes nothing.
+    pub fn set_state(&mut self, id: u32) {
+        let state = u16::try_from(id).map(BlockState);
+        self.state = state.ok().filter(|s| s.is_valid()).unwrap_or(self.state);
+    }
+}
+
 /// A plugin event of a kind without its own hook method ([`EventKind`]).
 /// The hook site fills what the kind documents; after [`crate::hooks::GameHooks::event`] the fields hold the
 /// handlers' changes (`cancelled`, `to`, `amount`, `value`, `extra`, `flags`, `item_out`,
@@ -162,10 +284,12 @@ pub struct Event {
     pub from: Place,
     /// Where to.
     pub to: Place,
-    /// An item or a list of items as SNBT ([`item_snbt`], [`items_snbt`]).
-    pub item: String,
-    /// A second item as SNBT.
-    pub other_item: String,
+    /// A third place of the kind.
+    pub place: Place,
+    /// An item or a list of items ([`event_item`], [`event_items`]).
+    pub item: EventItems,
+    /// A second item.
+    pub other_item: EventItems,
     /// A text.
     pub text: String,
     /// A number.
@@ -176,12 +300,18 @@ pub struct Event {
     pub extra: i64,
     /// Flags.
     pub flags: u32,
-    /// Out: the item SNBT a handler put in place of `item` ([`parse_item`], [`parse_items`]).
-    pub item_out: Option<String>,
+    /// Out: the stacks a handler put in place of `item` ([`Event::new_item`], [`drops_out`]).
+    pub item_out: Option<Vec<ItemStack>>,
     /// Out: the text a handler put in place of `text`.
     pub text_out: Option<NewText>,
+    /// Out: `text_out` comes from a sandboxed plugin, wholly or in part: its commands run with
+    /// that plugin's limits.
+    pub text_sandboxed: bool,
     /// A list of entities (UUIDs), for the kinds about many.
     pub entities: Vec<u128>,
+    /// The blocks about to change, for the kinds whose handlers decide about single ones. A
+    /// handler changes the entries, never the list.
+    pub blocks: Vec<PlannedBlock>,
 }
 
 impl Event {
@@ -203,8 +333,9 @@ impl Event {
             state: None,
             from: Place::default(),
             to: Place::default(),
-            item: String::new(),
-            other_item: String::new(),
+            place: Place::default(),
+            item: EventItems::None,
+            other_item: EventItems::None,
             text: String::new(),
             amount: 0.0,
             value: 0,
@@ -212,63 +343,59 @@ impl Event {
             flags: 0,
             item_out: None,
             text_out: None,
+            text_sandboxed: false,
             entities: Vec::new(),
+            blocks: Vec::new(),
+        }
+    }
+
+    /// The stack a handler put in place of the event's (the empty one: none); `None` when it
+    /// changed nothing.
+    pub fn new_item(&self) -> Option<ItemStack> {
+        let stacks = self.item_out.as_deref()?;
+        Some(stacks.last().cloned().unwrap_or_default())
+    }
+}
+
+/// The stacks an event hands over, as they are: handlers get them without a text in between. An
+/// empty one keeps its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum EventItems {
+    /// None.
+    #[default]
+    None,
+    /// One.
+    One(ItemStack),
+    /// A list.
+    List(Vec<ItemStack>),
+}
+
+impl std::ops::Deref for EventItems {
+    type Target = [ItemStack];
+
+    fn deref(&self) -> &[ItemStack] {
+        match self {
+            EventItems::None => &[],
+            EventItems::One(stack) => std::slice::from_ref(stack),
+            EventItems::List(stacks) => stacks,
         }
     }
 }
 
-/// An item stack as SNBT (`{id:"minecraft:stone",count:3}`; `{}` for none).
-pub fn item_snbt(stack: &crate::item::ItemStack) -> String {
-    if stack.is_empty() {
-        return "{}".to_owned();
+impl<'a> FromIterator<&'a ItemStack> for EventItems {
+    fn from_iter<I: IntoIterator<Item = &'a ItemStack>>(stacks: I) -> EventItems {
+        EventItems::List(stacks.into_iter().cloned().collect())
     }
-    soulshale_nbt::snbt::to_string(&soulshale_nbt::Tag::Compound(
-        soulshale_item::item_nbt::stack_to_nbt(stack),
-    ))
 }
 
-/// Item stacks as an SNBT list.
-pub fn items_snbt<'a>(stacks: impl IntoIterator<Item = &'a crate::item::ItemStack>) -> String {
-    let list = stacks
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .map(|s| soulshale_nbt::Tag::Compound(soulshale_item::item_nbt::stack_to_nbt(s)))
-        .collect();
-    soulshale_nbt::snbt::to_string(&soulshale_nbt::Tag::List(soulshale_nbt::List(list)))
+/// The stack of an event.
+pub fn event_item(stack: &ItemStack) -> EventItems {
+    EventItems::One(stack.clone())
 }
 
-/// An item stack from SNBT (`{}` and unknown items: empty); `None` for bad SNBT.
-pub fn parse_item(snbt: &str) -> Option<crate::item::ItemStack> {
-    if snbt.trim().is_empty() {
-        return Some(crate::item::ItemStack::EMPTY);
-    }
-    let c = soulshale_nbt::snbt::parse_compound(snbt).ok()?;
-    if c.is_empty() {
-        return Some(crate::item::ItemStack::EMPTY);
-    }
-    Some(soulshale_item::item_nbt::stack_from_nbt(&c))
-}
-
-/// Item stacks from an SNBT list (empty stacks dropped); `None` for bad SNBT.
-pub fn parse_items(snbt: &str) -> Option<Vec<crate::item::ItemStack>> {
-    if snbt.trim().is_empty() {
-        return Some(Vec::new());
-    }
-    match soulshale_nbt::snbt::parse(snbt).ok()? {
-        soulshale_nbt::Tag::List(list) => Some(
-            list.0
-                .iter()
-                .filter_map(|t| match t {
-                    soulshale_nbt::Tag::Compound(c) => {
-                        Some(soulshale_item::item_nbt::stack_from_nbt(c))
-                    }
-                    _ => None,
-                })
-                .filter(|s| !s.is_empty())
-                .collect(),
-        ),
-        _ => None,
-    }
+/// The stacks of an event, without the empty ones.
+pub fn event_items<'a>(stacks: impl IntoIterator<Item = &'a ItemStack>) -> EventItems {
+    stacks.into_iter().filter(|s| !s.is_empty()).collect()
 }
 
 /// The most experience a handler may set (`value` of [`EventKind::EntityDrops`]
@@ -287,12 +414,12 @@ pub fn experience_value(value: i64) -> i32 {
     i32::try_from(value.clamp(0, MAX_EXPERIENCE)).unwrap_or(0)
 }
 
-/// The drops a handler put in place of an event's (`item_out`, an SNBT list): `None` when
-/// it changed nothing or sent bad SNBT, else at most [`MAX_DROPS`] stacks.
-pub fn drops_out(event: &Event) -> Option<Vec<crate::item::ItemStack>> {
-    let mut items = parse_items(event.item_out.as_deref()?)?;
-    items.truncate(MAX_DROPS);
-    Some(items)
+/// The drops a handler put in place of an event's (`item_out`): `None` when it changed nothing,
+/// else at most [`MAX_DROPS`] stacks.
+pub fn drops_out(event: &Event) -> Option<Vec<ItemStack>> {
+    let stacks = event.item_out.as_deref()?;
+    let stacks = stacks.iter().filter(|s| !s.is_empty()).take(MAX_DROPS);
+    Some(stacks.cloned().collect())
 }
 
 /// The details of a fishing rod action ([`crate::hooks::GameHooks::player_fish`]).
@@ -307,7 +434,7 @@ pub struct FishCatch {
     /// The experience of a fish; changeable.
     pub experience: i32,
     /// The item caught.
-    pub item: Option<crate::item::ItemStack>,
+    pub item: Option<ItemStack>,
 }
 
 /// What a plugin goal sees of its mob.
@@ -350,6 +477,10 @@ pub struct GoalAction {
     pub target: u128,
 }
 
+/// The most events of one batch ([`crate::hooks::GameHooks::physics_batch`]): the neighbours of
+/// the seven positions a changed redstone wire updates.
+pub const MAX_PHYSICS_BATCH: usize = 7 * 6;
+
 /// One `BLOCK_PHYSICS` event of a batch ([`crate::hooks::GameHooks::physics_batch`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhysicsEntry {
@@ -357,6 +488,8 @@ pub struct PhysicsEntry {
     pub pos: BlockPos,
     /// Its state.
     pub state: BlockState,
+    /// The block that changed next to it.
+    pub source: BlockPos,
     /// Out: a plugin cancelled it (the block keeps its state).
     pub cancelled: bool,
 }

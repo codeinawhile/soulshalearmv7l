@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use soulshale_abi::interop::interop_status;
+use soulshale_abi::worldgen::area_status;
 use soulshale_abi::{Status, status};
 
 /// Why a call failed: what the host answered, with its message when it gave one.
@@ -17,7 +19,7 @@ pub struct Error {
 pub enum ErrorCode {
     /// A failure without a more precise code.
     Other,
-    /// This server does not support it.
+    /// This server does not support it. For [areas](crate::area): it is too old.
     Unsupported,
     /// Something named does not exist.
     NotFound,
@@ -37,6 +39,19 @@ pub enum ErrorCode {
     Limit,
     /// Refused.
     Denied,
+    /// A function of another plugin did not run: its plugin is in a call that waits for this one, or
+    /// it cannot run here ([`crate::calls`]). Or the limits of [areas](crate::area) are reached now:
+    /// the same call can succeed later.
+    Busy,
+    /// A function of another plugin failed in the middle or did not answer: what it was asked to do
+    /// may have happened. Calling it again may do it twice ([`crate::calls`]).
+    Unclear,
+    /// The server can do it, but not in this world ([`crate::area`]).
+    WorldUnsupported,
+    /// The data packs have nothing with this key ([`crate::area`]).
+    UnknownKey,
+    /// The structure cannot start in this chunk; another one may do ([`crate::area`]).
+    CannotStart,
     /// A status code this SDK does not know.
     Unknown(Status),
 }
@@ -56,6 +71,11 @@ impl ErrorCode {
             status::NOT_LOADED => ErrorCode::NotLoaded,
             status::LIMIT => ErrorCode::Limit,
             status::DENIED => ErrorCode::Denied,
+            interop_status::BUSY => ErrorCode::Busy,
+            interop_status::UNCLEAR => ErrorCode::Unclear,
+            area_status::WORLD_UNSUPPORTED => ErrorCode::WorldUnsupported,
+            area_status::UNKNOWN_KEY => ErrorCode::UnknownKey,
+            area_status::CANNOT_START => ErrorCode::CannotStart,
             other => ErrorCode::Unknown(other),
         }
     }
@@ -74,6 +94,11 @@ impl ErrorCode {
             ErrorCode::NotLoaded => status::NOT_LOADED,
             ErrorCode::Limit => status::LIMIT,
             ErrorCode::Denied => status::DENIED,
+            ErrorCode::Busy => interop_status::BUSY,
+            ErrorCode::Unclear => interop_status::UNCLEAR,
+            ErrorCode::WorldUnsupported => area_status::WORLD_UNSUPPORTED,
+            ErrorCode::UnknownKey => area_status::UNKNOWN_KEY,
+            ErrorCode::CannotStart => area_status::CANNOT_START,
             ErrorCode::Unknown(code) => code,
         }
     }

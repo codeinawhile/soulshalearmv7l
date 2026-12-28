@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use soulshale_abi::{self as abi, BlockPos, Uuid, WorldHandle, owner};
 
+use crate::entry::Mode;
 use crate::error::Result;
 use crate::raw;
 
@@ -53,16 +54,81 @@ impl Ctx<'_> {
         crate::world::WorldMut::new(self, world)
     }
 
+    /// The players that `text`, one name or selector such as `@a[distance=..5]`, selects for the
+    /// running command, as an argument of [`ArgType::Players`](crate::ArgType::Players) would: for a
+    /// command that takes its line as text. For a list such as `Kim,@a[team=red]` ask for each entry
+    /// of [`target_list`](crate::target_list).
+    ///
+    /// Nobody found gives an empty list. Players hidden from the sender are in it: to keep them
+    /// secret, leave out those [`Player::can_see`](crate::Player::can_see) denies and answer as if
+    /// nobody was found.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Denied`](crate::ErrorCode::Denied) for a selector when the sender may not use
+    /// them, [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for a text that does not
+    /// parse, [`ErrorCode::WrongPhase`](crate::ErrorCode::WrongPhase) outside the handler of a
+    /// command, [`ErrorCode::Unsupported`](crate::ErrorCode::Unsupported) on a server before
+    /// commands 1.18.
+    pub fn select_players(&self, text: &str) -> Result<Vec<Uuid>> {
+        self.select(abi::commands::arg::PLAYERS, text)
+    }
+
+    /// The entities (players too) that `text`, one name, UUID or selector, selects for the running
+    /// command, as [`Ctx::select_players`] and with its errors. Entities other than players are found
+    /// in other worlds only when the command has these at hand, as for a declared argument.
+    pub fn select_entities(&self, text: &str) -> Result<Vec<Uuid>> {
+        self.select(abi::commands::arg::ENTITIES, text)
+    }
+
+    fn select(&self, kind: u32, text: &str) -> Result<Vec<Uuid>> {
+        let mut found = Vec::new();
+        raw::commands::select(self, kind, text, &mut |uuid: &Uuid| found.push(*uuid))?;
+        Ok(found)
+    }
+
     /// Fires a plugin event ([`crate::Load::event_kind`]) with its data to every handler;
     /// whether a handler cancelled it.
     pub fn fire(&self, kind: u32, data: &[u8]) -> Result<bool> {
         raw::events::fire(self, kind, data)
+    }
+
+    /// Adds a command while the plugin runs, or replaces the one of that name this plugin added
+    /// before (also with [`Load::command`](crate::Load::command)). Works in every callback, on
+    /// every owner. The server adds it at its next tick, and every player gets the changed
+    /// command tree. It goes away with [`Ctx::remove_command`] and when the plugin is turned
+    /// off or reloaded.
+    ///
+    /// The command names the plugin's type: `Command::<Self>::literal(..)`, in a concurrent
+    /// plugin `Command::<Self, Concurrent>::literal(..)`.
+    ///
+    /// The name of a server command gets the plugin's one; the server's stays as
+    /// `minecraft:<name>`. A name another plugin has stays with that plugin, without an error;
+    /// this command takes it once the other one is removed.
+    ///
+    /// # Errors
+    /// [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for a command of
+    /// another plugin type or an invalid tree. When the server refuses the tree, a command it
+    /// was to replace is gone.
+    pub fn command<P, M>(&self, command: crate::Command<P, M>) -> Result<()>
+    where
+        P: Send + 'static,
+        M: Mode<P>,
+    {
+        crate::command::add(command)
+    }
+
+    /// Removes a command of this plugin by its first word; whether there was one. Works in
+    /// every callback, also in the command itself. A server command it replaced comes back, and
+    /// every player gets the changed command tree.
+    pub fn remove_command(&self, name: &str) -> Result<bool> {
+        crate::command::remove(name)
     }
 }
 
 /// Who runs a callback. Contracts name owners of subjects, never threads: today a world owns
 /// its blocks and entities; regions of a world may own them later without a change here.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum Owner {
     /// Server-wide state (players list, scoreboards, config); owns no world.
     Global,

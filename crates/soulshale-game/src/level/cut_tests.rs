@@ -113,7 +113,7 @@ fn record_round_writes_the_rest() {
     );
 
     level.entities.cut_mark(pig);
-    level.entities.despawn_kept(pig);
+    level.entities.despawn_kept(None, pig);
     level.save_cut(&inline_fork);
     assert_eq!(level.entities.cut.entities.len(), 0);
     assert_eq!(marked(&level).len(), 0);
@@ -284,7 +284,7 @@ fn random_changes_keep_every_cut_equal_to_a_full_one() {
                     && level.entities.passengers_of(id).is_empty()
                 {
                     level.entities.remove_passenger(id);
-                    level.entities.despawn_kept(id);
+                    level.entities.despawn_kept(None, id);
                     ids.retain(|&i| i != id);
                 }
             }

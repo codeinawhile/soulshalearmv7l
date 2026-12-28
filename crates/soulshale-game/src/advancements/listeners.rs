@@ -81,6 +81,13 @@ impl Listeners {
         }
     }
 
+    /// Whether `entry` listens.
+    pub(crate) fn contains(&self, entry: Entry) -> bool {
+        self.added.binary_search(&entry).is_ok()
+            || (self.shared.binary_search(&entry).is_ok()
+                && self.removed.binary_search(&entry).is_err())
+    }
+
     /// Adds `entry` if missing.
     pub(crate) fn insert(&mut self, entry: Entry) {
         if let Some(own) = self.own() {
@@ -193,6 +200,9 @@ mod tests {
             }
             assert_eq!(list(&shared), own);
             assert_eq!(shared.len(), own.len());
+            assert!(
+                (0..12).all(|a| (0..4).all(|c| shared.contains((a, c)) == own.contains(&(a, c))))
+            );
         }
         // Many differences: the player takes a list of its own, the shared one is untouched.
         assert_eq!(shared.removed.len() + shared.added.len(), 0);

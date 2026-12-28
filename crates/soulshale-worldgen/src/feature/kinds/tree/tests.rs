@@ -68,7 +68,7 @@ fn tree_like_features_place_on_flat_ground() {
     let packs = packs();
     let biomes = BiomeRegistry::load(packs).expect("biomes");
     let random_state = RandomState::new(packs, 12345, false).expect("random state");
-    let mut parser = FeatureParser::new(packs, &biomes, &random_state);
+    let mut parser = FeatureParser::new(packs, &biomes);
     let registry = packs
         .registry("minecraft:worldgen/feature")
         .expect("feature registry");
@@ -83,12 +83,11 @@ fn tree_like_features_place_on_flat_ground() {
             features.push((entry.id.clone(), id));
         }
     }
-    let env = FeatureEnv {
-        registry: parser.finish(),
-        context: WorldGenerationContext::new(-64, 384, 63),
-        biome_feature_sets: Vec::new(),
-        java_math: std::sync::OnceLock::new(),
-    };
+    let env = FeatureEnv::new(
+        crate::feature::ParsedFeatures::of(parser.finish()),
+        WorldGenerationContext::new(-64, 384, 63),
+        12345,
+    );
     let grass = flat_area(&biomes, default_state("minecraft:grass_block"));
     let crimson = flat_area(&biomes, default_state("minecraft:crimson_nylium"));
     let warped = flat_area(&biomes, default_state("minecraft:warped_nylium"));

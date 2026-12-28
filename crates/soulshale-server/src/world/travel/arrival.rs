@@ -16,7 +16,7 @@ use soulshale_data::names;
 use soulshale_game::level::SavedTickets;
 use soulshale_game::mob;
 use soulshale_game::player::{self, Body, ChunkView, PacketSink, effective_view_distance};
-use soulshale_game::portal::{self, EntryPortal};
+use soulshale_game::portal::{self, EntryPortal, ExitSearch};
 use soulshale_game::survival::{GameRules, Rule};
 use soulshale_protocol::packets::play::clientbound::{
     RemoveEntities, Respawn, SetChunkCacheRadius, SetExperience, SetHeldSlot,
@@ -51,7 +51,7 @@ impl ServerWorld {
                 );
                 continue;
             };
-            frame.run_in_world(world, move |world: &mut ServerWorld| {
+            frame.run_held(world, move |world: &mut ServerWorld| {
                 world.load_pearl(&tag);
             });
         }
@@ -67,7 +67,8 @@ impl ServerWorld {
                 .is_some_and(|p| p.survival.is_dead_or_dying() && !p.survival.portal.won_game)
         });
         if dead {
-            mob::take_owned(&mut self.level.entities, uuid, "");
+            self.level
+                .with_lent_entities(|level, ents| mob::take_owned(Some(level), ents, uuid, ""));
         }
     }
 
@@ -95,13 +96,17 @@ impl ServerWorld {
     fn load_pearl(&mut self, tag: &soulshale_nbt::Compound) {
         let level_data = self.level.game_data_arc().cloned();
         let network_ids = Arc::clone(self.level.network_ids_arc());
-        match mob::spawn_saved(
-            &self.level.seeds,
-            level_data.as_deref(),
-            &mut self.level.entities,
-            &network_ids,
-            tag,
-        ) {
+        let chunk = self.level.with_lent_entities(|level, ents| {
+            mob::spawn_saved(
+                &level.seeds,
+                level_data.as_deref(),
+                Some(level),
+                ents,
+                &network_ids,
+                tag,
+            )
+        });
+        match chunk {
             Some(chunk) => self.place_pearl_ticket(chunk),
             None => log::warn!(
                 "Failed to spawn player ender pearl in level ({}), skipping",
@@ -143,11 +148,12 @@ impl ServerWorld {
 
         let entities = &self.level.entities;
         let id = entities.player_by_uuid(uuid).ok_or(status::NOT_FOUND)?;
-        if entities.player(id).is_none_or(|p| {
-            p.survival.is_dead_or_dying()
-                || p.survival.portal.won_game
-                || p.connection.sink.is_closed()
-        }) || target.level.entities.player_by_uuid(uuid).is_some()
+        // A closed connection is no reason to stay: a handler of the teleport event may have
+        // kicked the player, which arrives before it leaves, as on Paper.
+        if entities
+            .player(id)
+            .is_none_or(|p| p.survival.is_dead_or_dying() || p.survival.portal.won_game)
+            || target.level.entities.player_by_uuid(uuid).is_some()
         {
             return Err(status::DENIED);
         }
@@ -193,6 +199,7 @@ impl ServerWorld {
         if super::step::step(global, pair, departure).is_some() {
             return Err(status::NOT_LOADED);
         }
+        crate::world::republish(&target.level, (global, target.id), Some(uuid));
         Ok(())
     }
 
@@ -289,12 +296,6 @@ impl ServerWorld {
         let defer_tree = defers_tree(global);
         self.arrival_data(global, &mut traveller, keep_all);
         let data = &mut traveller.data;
-        // A respawn position that is gone (`NO_RESPAWN_BLOCK_AVAILABLE`): cleared, the world
-        // spawn stands in.
-        let respawn_missing = keep_all.is_some() && landing.missing;
-        if respawn_missing {
-            data.survival.respawn = None;
-        }
         data.survival.reset_sent();
         data.survival.teleported();
         data.connection.chunks.reset();
@@ -320,19 +321,21 @@ impl ServerWorld {
             mount,
             attributes,
             sent_data,
+            died,
             ..
         } = traveller;
-        let id = self.level.entities.spawn_player_as(
-            network_id,
-            uuid,
-            body.pos,
-            Rotation {
-                y_rot: body.y_rot,
-                x_rot: body.x_rot,
-                y_head_rot: body.y_rot,
-            },
-            data,
-        );
+        let rotation = Rotation {
+            y_rot: body.y_rot,
+            x_rot: body.x_rot,
+            y_head_rot: body.y_rot,
+        };
+        let id = self
+            .level
+            .entities
+            .spawn_player_as(network_id, uuid, body.pos, rotation, data);
+        if let Some(died) = died {
+            self.hand_over_menus(global, from_world, died, id);
+        }
         global.diagnostics.session.arrived(
             self.id,
             self.dimension(),
@@ -341,11 +344,7 @@ impl ServerWorld {
             network_id.0,
             cause,
             body.pos,
-            Rotation {
-                y_rot: body.y_rot,
-                x_rot: body.x_rot,
-                y_head_rot: body.y_rot,
-            },
+            rotation,
         );
         self.level.entities.set_tags(id, tags);
         self.level.entities.set_persistent_data(id, persistent);
@@ -364,6 +363,8 @@ impl ServerWorld {
         }
         self.players
             .add_dirty_attributes(&mut self.level.entities, id, attributes);
+        // `addDuringTeleport` and `addRespawnedPlayer`: before the level info and the inventory.
+        soulshale_game::gameplay_actions::player_enters_world(&mut self.level, id);
         let anchor = self.send_placed(
             global,
             frame,
@@ -402,6 +403,9 @@ impl ServerWorld {
                 .server_tick
                 .load(std::sync::atomic::Ordering::Relaxed);
             self.deferred_trees.push((now + 1, uuid));
+        }
+        if keep_all.is_some() && landing.missing {
+            self.clear_respawn(global, id, uuid);
         }
         // Plugins see the player in its place: a respawn, or the arrival in another world
         // (`PlayerChangedWorldEvent` inside `teleport`, before the rest of the player's tick
@@ -488,6 +492,11 @@ impl ServerWorld {
                 &crate::border::level_packets(&self.level.border, global),
                 &crate::survival::time_for(global, traveller_uuid, self.id),
                 &crate::survival::weather_for(global, traveller_uuid, self.survival.join_weather()),
+            );
+            let players = &global.roster.players;
+            players.told_spawn(
+                crate::player_list::Uuid(traveller_uuid),
+                &self.players.level,
             );
             crate::client_views::arrived(&**frame, sink.as_ref(), traveller_uuid);
         }
@@ -583,8 +592,9 @@ impl ServerWorld {
                 // The world of the death decides, not this one: `keep_inventory` may differ.
                 let died_in = global.world.values(traveller.from);
                 let keep = died_in.rules.bool(Rule::KEEP_INVENTORY);
-                if traveller.asked {
-                    data.restore_all_but_inventory(keep);
+                let java = crate::plugins::java_plugins(global);
+                if traveller.asked || java {
+                    data.restore_all_but_inventory(keep, java);
                 } else {
                     data.restore_after_death(keep);
                 }
@@ -593,11 +603,33 @@ impl ServerWorld {
             }
             // PlayerList.respawn constructs a new ServerPlayer even after the credits.
             data.connection.presence.respawned();
+            let uuid = crate::player_list::Uuid(traveller.uuid);
+            global.roster.players.move_to_end(uuid);
             // Its UUID comes from the profile and LivingEntity draws the initial yaw.
             let seed = self.level.seeds.entity_seed();
             let _ = self.level.seeds.parity_uuid();
             data.survival.random = soulshale_base::random::LegacyRandom::new(seed);
             soulshale_base::random::RandomSource::next_float(&mut data.survival.random);
+        }
+    }
+
+    /// The respawn point of the player that respawned here is gone
+    /// (`NO_RESPAWN_BLOCK_AVAILABLE`): cleared, unless plugins keep it or set another.
+    fn clear_respawn(&mut self, global: &Global, id: EntityId, uuid: u128) {
+        use soulshale_game::hooks::codes::spawn_change_cause;
+        let player = self.level.entities.player(id);
+        let Some(old) = player.and_then(|p| p.survival.respawn.clone()) else {
+            return;
+        };
+        let mut change =
+            soulshale_game::survival::spawn_change(spawn_change_cause::RESPAWN, None, old, false);
+        change.cleared = true;
+        let hooks = crate::plugins::hooks_of_world(global, self.id);
+        let world = soulshale_game::hooks::HookWorld::of(&self.level);
+        if soulshale_game::hooks::GameHooks::spawn_change(&hooks, world, uuid, &mut change)
+            && let Some(player) = self.level.entities.player_mut(id)
+        {
+            soulshale_game::survival::apply_spawn_change(player, change);
         }
     }
 
@@ -670,6 +702,11 @@ impl ServerWorld {
                 &crate::survival::time_for(global, traveller_uuid, self.id),
                 &crate::survival::weather_for(global, traveller_uuid, self.survival.join_weather()),
             );
+            let players = &global.roster.players;
+            players.told_spawn(
+                crate::player_list::Uuid(traveller_uuid),
+                &self.players.level,
+            );
             crate::client_views::arrived(&**frame, sink.as_ref(), traveller_uuid);
             data.connection.movement.restart_client_load_timer();
             // The respawned player is a new `ServerPlayer`.
@@ -681,7 +718,7 @@ impl ServerWorld {
                 // `isChangingDimension` until the client accepts the teleport below.
                 data.connection
                     .movement
-                    .start_changing_dimension(global.world.level.java_plugins());
+                    .start_changing_dimension(crate::plugins::java_plugins(global));
                 let portal = &mut data.survival.portal;
                 let main_to = main_dimension(global, self.id);
                 let to_nether = main_to == Some(names::dimension::THE_NETHER);
@@ -836,13 +873,13 @@ impl ServerWorld {
         match route {
             Route::NetherPortal {
                 approx,
-                to_nether,
+                search,
                 entry,
                 ..
             } => self.nether_landing(
                 global,
                 *approx,
-                *to_nether,
+                *search,
                 entry,
                 leaver.width,
                 leaver.height,
@@ -971,14 +1008,15 @@ impl ServerWorld {
     }
 
     /// `NetherPortalBlock.getExitPortal` in this world: the closest portal to `approx`, else a
-    /// new one (not for spectators); the landing in it (`createDimensionTransition`). `entity`
-    /// is the traveller's UUID (the creator of a new portal).
+    /// new one (not for spectators, nor where `search` forbids it); the landing in it
+    /// (`createDimensionTransition`). `entity` is the traveller's UUID (the creator of a new
+    /// portal).
     #[allow(clippy::too_many_arguments, reason = "Vanilla's method parameters")]
     pub(super) fn nether_landing(
         &mut self,
         global: &Global,
         approx: BlockPos,
-        to_nether: bool,
+        search: ExitSearch,
         entry: &EntryPortal,
         width: f32,
         height: f32,
@@ -987,14 +1025,14 @@ impl ServerWorld {
     ) -> Option<Landing> {
         let level = &mut self.level;
         // `getExitPortal`.
-        let found = portal::find_closest_portal(level, approx, portal::search_radius(to_nether));
+        let found = portal::find_closest_portal(level, approx, search.radius);
         let (exit, ticket) = if let Some(pos) = found {
             let state = level.block(pos);
             let axis = HorizontalAxis::of(state)?;
             let rect = portal::largest_rectangle_around(pos, axis, |p| level.block(p) == state);
             (rect, Some(pos))
         } else {
-            if spectator {
+            if spectator || !search.may_create {
                 return None;
             }
             let logical_height = global
@@ -1003,8 +1041,15 @@ impl ServerWorld {
                 .facts(self.id)
                 .map_or(256, |t| t.logical_height);
             // The player is still in its world (held): plugins reach it there.
-            let created =
-                portal::create_portal_by(level, approx, entry.axis, logical_height, entity, None);
+            let created = portal::create_portal_by(
+                level,
+                approx,
+                entry.axis,
+                logical_height,
+                search.creation_radius,
+                entity,
+                None,
+            );
             let Some(created) = created else {
                 log::error!("Unable to create a portal, likely target out of worldborder");
                 return None;

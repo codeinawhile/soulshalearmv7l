@@ -21,6 +21,7 @@ use soulshale_protocol::types::Uuid;
 
 use super::movement::Kick;
 use super::sink::PacketSink;
+use crate::hooks::codes::kick_cause;
 
 /// Entries of a receiver's signature cache (`MessageSignatureCache.DEFAULT_CAPACITY`).
 const SIGNATURE_CACHE_SIZE: usize = 128;
@@ -100,6 +101,8 @@ pub struct ChatSettings {
     pub joined_parse_error: bool,
     /// `commands.max-data-bytes` (0 = no limit).
     pub max_data_bytes: usize,
+    /// `chat.design`: the name and colours of the server's own messages.
+    pub look: soulshale_protocol::text::style::Look,
 }
 
 impl Default for ChatSettings {
@@ -114,6 +117,7 @@ impl Default for ChatSettings {
             book_resolution_for_everyone: true,
             joined_parse_error: false,
             max_data_bytes: 0,
+            look: soulshale_protocol::text::style::Look::default(),
         }
     }
 }
@@ -141,10 +145,10 @@ impl ChatSession {
         keys: &ServicesKeys,
     ) -> Result<ChatSession, Kick> {
         let invalid = || {
-            Kick(Box::new(Component::translatable(
+            Kick::translatable(
                 "multiplayer.disconnect.invalid_public_key_signature",
-                vec![],
-            )))
+                kick_cause::INVALID_PUBLIC_KEY,
+            )
         };
         let mut payload = Vec::with_capacity(data.public_key.len().saturating_add(24));
         payload.extend_from_slice(&profile_id.to_be_bytes());
@@ -433,7 +437,8 @@ impl LastSeenValidator {
     }
 
     /// `applyUpdate`: applies the offset and the acknowledged bits and returns the signatures
-    /// the client has seen, in window order.
+    /// the client has seen, in window order. After an error the window stays moved, as in
+    /// Vanilla: a player that plugins keep is in step again with its next message.
     pub fn apply_update(
         &mut self,
         update: &LastSeenUpdate,
@@ -573,7 +578,12 @@ impl ChatInbox {
         if !self.accepts_chat() {
             return true;
         }
-        if message.is_system() || !sender_listed {
+        // The packet holds 256 characters. A signed command argument can be longer where
+        // `commands.max-message-length` allows it: left out of the signed chain, it does not
+        // disturb what this client and the server know of the messages before and after it.
+        let content = &message.body.content;
+        let encodable = content.len() <= 256 || content.encode_utf16().count() <= 256;
+        if message.is_system() || !sender_listed || !encodable {
             sink.send(&DisguisedChat {
                 message: message.decorated_content(),
                 chat_type: chat_type.clone(),
@@ -582,13 +592,7 @@ impl ChatInbox {
         }
         let global_index = self.next_index;
         self.next_index = self.next_index.wrapping_add(1);
-        // Content above the packet's 256 characters (a signed command argument can be longer)
-        // does not encode; Vanilla skips such a packet (`isSkippable`) and goes on.
-        let content = &message.body.content;
-        let encodable = content.len() <= 256 || content.encode_utf16().count() <= 256;
-        if encodable {
-            self.send_player_chat(message, chat_type, sink, global_index);
-        }
+        self.send_player_chat(message, chat_type, sink, global_index);
         if let Some(signature) = &message.signature {
             self.cache.push(&message.body.last_seen, signature);
             self.last_seen.add_pending(signature);
@@ -725,30 +729,32 @@ mod tests {
         assert_eq!(cache.pack(&sig(1)), PackedSignature::Id(2));
     }
 
+    /// Keeps the packets it is sent.
+    #[derive(Default)]
+    struct Sink(std::sync::Mutex<Vec<Vec<u8>>>);
+    impl PacketSink for Sink {
+        fn send_body(&self, body: Vec<u8>) -> bool {
+            self.0.lock().unwrap().push(body);
+            true
+        }
+        fn send_shared(&self, _: &Arc<soulshale_protocol::SharedPacket>) -> bool {
+            true
+        }
+        fn close(&self) {}
+        fn is_closed(&self) -> bool {
+            false
+        }
+        fn latency_ms(&self) -> u32 {
+            0
+        }
+    }
+
     /// A client shows "Chat validation error" for a `player_chat` whose sender is not on its
     /// tab list: such a player gets the message as `disguised_chat`, outside its signed chain.
     #[test]
     fn hidden_sender_goes_disguised_outside_the_chain() {
         use soulshale_protocol::Packet;
         use soulshale_protocol::codec::{Decode, Reader};
-        #[derive(Default)]
-        struct Sink(std::sync::Mutex<Vec<Vec<u8>>>);
-        impl PacketSink for Sink {
-            fn send_body(&self, body: Vec<u8>) -> bool {
-                self.0.lock().unwrap().push(body);
-                true
-            }
-            fn send_shared(&self, _: &Arc<soulshale_protocol::SharedPacket>) -> bool {
-                true
-            }
-            fn close(&self) {}
-            fn is_closed(&self) -> bool {
-                false
-            }
-            fn latency_ms(&self) -> u32 {
-                0
-            }
-        }
         let message = ChatMessage {
             signature: Some(sig(1)),
             ..ChatMessage::unsigned(7, "hi".to_owned())
@@ -774,6 +780,36 @@ mod tests {
         let mut player = Reader::new(player);
         assert_eq!(player.varint().unwrap(), PlayerChat::ID);
         assert_eq!(PlayerChat::decode(&mut player).unwrap().global_index, 0);
+    }
+
+    #[test]
+    fn a_message_too_long_for_player_chat_leaves_the_signed_chain_alone() {
+        use soulshale_protocol::Packet;
+        use soulshale_protocol::codec::{Decode, Reader};
+        let message = |n: u8, content: String| ChatMessage {
+            signature: Some(sig(n)),
+            ..ChatMessage::unsigned(7, content)
+        };
+        let chat_type = ChatTypeBound {
+            chat_type: 0,
+            name: Component::text("sender"),
+            target_name: None,
+        };
+        let sink = Sink::default();
+        let mut inbox = ChatInbox::default();
+        let window = inbox.last_seen.tracked_count();
+        assert!(inbox.send(&message(1, "a".repeat(257)), &chat_type, &sink, 4096, true));
+        assert_eq!(inbox.last_seen.tracked_count(), window);
+        assert!(inbox.send(&message(2, "a".repeat(256)), &chat_type, &sink, 4096, true));
+        assert_eq!(inbox.last_seen.tracked_count(), window + 1);
+        let bodies = sink.0.into_inner().unwrap();
+        let [long, short] = bodies.as_slice() else {
+            panic!("two packets expected, got {}", bodies.len());
+        };
+        assert_eq!(Reader::new(long).varint().unwrap(), DisguisedChat::ID);
+        let mut short = Reader::new(short);
+        assert_eq!(short.varint().unwrap(), PlayerChat::ID);
+        assert_eq!(PlayerChat::decode(&mut short).unwrap().global_index, 0);
     }
 
     #[test]

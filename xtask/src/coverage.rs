@@ -10,6 +10,8 @@
 //! `coverage.json` in `target/parity-coverage/` (never committed, #213). `cargo xtask parity
 //! fuzz` reads that `coverage.json` and weights its generated scenarios towards what is
 //! least exercised. `--history <file>` appends the run's per-system figures as one JSON line; `--trend [<file>]` prints that history.
+//! `--part K/N` records only that part of the scenarios (split by name) and reports it together
+//! with the last recordings of the other parts, kept in `target/parity-coverage/parts/`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
@@ -38,6 +40,8 @@ const CLI: (&str, &str) = (
 const CHUNK: usize = 8;
 /// A recorder that finishes no scenario for this long is stopped.
 const STALL: Duration = Duration::from_mins(15);
+/// What a finished part (`--part`) leaves next to its coverage data.
+const PART: &str = "part.json";
 /// Areas listed in the summary.
 const TOP: usize = 30;
 
@@ -88,7 +92,7 @@ fn default_history(root: &Path) -> PathBuf {
 }
 
 /// `cargo xtask parity coverage [--jobs N] [--heap SIZE] [--fuzz-minutes N] [--generate FAMILY]
-/// [--report-only]
+/// [--report-only] [--part K/N]
 /// [--history FILE] [<scenario>...]` or `cargo xtask parity coverage --trend [FILE]`.
 pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
     if let Some(i) = args.iter().position(|a| *a == "--trend") {
@@ -104,6 +108,7 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
     let mut generate: Vec<&str> = Vec::new();
     let mut report_only = false;
     let mut history = None;
+    let mut part = None;
     let mut names = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -117,24 +122,30 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
             "--generate" => generate.extend(["--generate", *value()?]),
             "--history" => history = Some(PathBuf::from(value()?)),
             "--report-only" => report_only = true,
+            "--part" => part = Some(parse_part(value()?)?),
             other if other.starts_with("--") => return Err(format!("unknown argument {other}")),
             name => names.push(name),
         }
     }
+    if part.is_some() && (report_only || fuzz_minutes.is_some() || !generate.is_empty()) {
+        return Err("--part goes with neither --report-only, --fuzz-minutes nor --generate".into());
+    }
     let key = golden::Key::current(root)?;
     let out = out_dir(root);
+    // A part records into a folder of its own and replaces its last data once it is complete.
+    let rec = part.map_or_else(|| out.clone(), |_| out.join("part-recording"));
     let tools = root.join("target/vanilla/jacoco");
     let agent = fetch(&tools, AGENT)?;
     let cli = fetch(&tools, CLI)?;
-    let exec_dir = out.join("exec");
+    let exec_dir = rec.join("exec");
     let work_dir = root.join("target/vanilla").join(&key.minecraft);
     // The last run's figures, for `--report-only`.
     let mut stats = crate::read_json(&out.join("coverage.json"))
         .map_or_else(|_| json!({}), |j| j["run"].clone());
     if !report_only {
         for d in ["exec", "traces", "logs", "html"] {
-            remove_dir(&out.join(d))?;
-            std::fs::create_dir_all(out.join(d)).map_err(|e| e.to_string())?;
+            remove_dir(&rec.join(d))?;
+            std::fs::create_dir_all(rec.join(d)).map_err(|e| e.to_string())?;
         }
         let (classes, cp, broken) = golden::harness(root, &key)?;
         if broken
@@ -158,6 +169,9 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
                     .is_some_and(|s| names.contains(&s))
             });
         }
+        if let Some((k, n)) = part {
+            scenarios.retain(|p| part_of(p, n) == k);
+        }
         println!(
             "coverage: recording {} scenarios on {jobs} JVMs with JaCoCo {JACOCO}",
             scenarios.len()
@@ -178,7 +192,7 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
                 .arg("dev.soulshale.extractor.golden.ScenarioRecorder");
             cmd
         };
-        let failed = record_all(&java, &scenarios, &out, jobs);
+        let failed = record_all(&java, &scenarios, &rec, jobs);
         println!(
             "coverage: recorded in {:.0} s, {} failed",
             started.elapsed().as_secs_f64(),
@@ -193,32 +207,63 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
             let opt = jacoco_option(&agent, &exec_dir.join("generated.exec")) + ",append=true";
             stats["generated"] = record_generated(root, &generate, jobs, &out, opt);
         }
-        remove_dir(&out.join("traces"))?;
+        remove_dir(&rec.join("traces"))?;
     }
 
-    let mut execs: Vec<PathBuf> = std::fs::read_dir(&exec_dir)
-        .map_err(|e| format!("{}: {e}", exec_dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "exec"))
-        .collect();
-    execs.sort();
-    if execs.is_empty() {
-        return Err(format!("no coverage data in {}", exec_dir.display()));
-    }
-    let jar = work_dir
+    // The failures of this run; the figures below may also count those of earlier parts.
+    let recorded = stats.clone();
+    let execs = if let Some((k, n)) = part {
+        exec_files(&exec_dir)?;
+        finish_part(root, &out, &rec, &key.jar_sha1, (k, n), &stats)?;
+        let Some((all, execs)) = join_parts(&out, &key.jar_sha1, n)? else {
+            println!("coverage: no figures until all {n} parts are recorded");
+            return check_recordings(&recorded);
+        };
+        stats = all;
+        stats["part"] = json!(format!("{k}/{n}"));
+        stats["recorded"] = recorded["scenarios"].clone();
+        execs
+    } else {
+        exec_files(&exec_dir)?
+    };
+    report(
+        root,
+        &key.minecraft,
+        &cli,
+        &execs,
+        stats,
+        history.as_deref(),
+    )?;
+    check_recordings(&recorded)
+}
+
+/// JaCoCo's report on `execs` and its summary with the run's figures `stats`, also appended to
+/// `history`.
+fn report(
+    root: &Path,
+    minecraft: &str,
+    cli: &Path,
+    execs: &[PathBuf],
+    mut stats: Value,
+    history: Option<&Path>,
+) -> Result<()> {
+    let out = out_dir(root);
+    let jar = root
+        .join("target/vanilla")
+        .join(minecraft)
         .join("versions")
-        .join(&key.minecraft)
-        .join(format!("server-{}.jar", key.minecraft));
+        .join(minecraft)
+        .join(format!("server-{minecraft}.jar"));
     let xml = out.join("jacoco.xml");
     run(Command::new(java_tool("java"))
         .arg("-jar")
-        .arg(&cli)
+        .arg(cli)
         .arg("report")
-        .args(&execs)
+        .args(execs)
         .arg("--classfiles")
         .arg(&jar)
         .arg("--name")
-        .arg(format!("Vanilla {} (parity scenarios)", key.minecraft))
+        .arg(format!("Vanilla {minecraft} (parity scenarios)"))
         .arg("--xml")
         .arg(&xml)
         .arg("--html")
@@ -230,11 +275,11 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
         .collect();
     let (classes, excluded) = exclude(classes);
     stats["excluded_instructions"] = json!(excluded.im + excluded.ic);
-    let (json, md) = summarise(&key.minecraft, &classes, &stats);
+    let (json, md) = summarise(minecraft, &classes, &stats);
     write(&out.join("coverage.json"), &(json.to_string() + "\n"))?;
     write(&out.join("summary.md"), &md)?;
     if let Some(file) = history {
-        append_history(root, &file, &json)?;
+        append_history(root, file, &json)?;
         println!("coverage: appended to {}", file.display());
     }
     let g = &json["gameplay"]["instructions"];
@@ -244,7 +289,131 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
         out.join("summary.md").display(),
         out.join("html/index.html").display()
     );
-    check_recordings(&json["run"])
+    Ok(())
+}
+
+/// `K/N` of `--part`: part K (from 0) of N.
+fn parse_part(text: &str) -> Result<(u64, u64)> {
+    text.split_once('/')
+        .and_then(|(k, n)| Some((k.parse().ok()?, n.parse().ok()?)))
+        .filter(|(k, n)| k < n)
+        .ok_or_else(|| format!("--part {text}: expected K/N with K from 0 to N-1"))
+}
+
+/// The part a scenario belongs to: by its name (FNV-1a), so a new scenario moves no other one.
+fn part_of(scenario: &Path, parts: u64) -> u64 {
+    let name = scenario.file_name().unwrap_or_default().to_string_lossy();
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    (hash ^ (hash >> 32)) % parts
+}
+
+fn part_dir(out: &Path, (k, n): (u64, u64)) -> PathBuf {
+    out.join("parts").join(format!("{k}-of-{n}"))
+}
+
+fn exec_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut execs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "exec"))
+        .collect();
+    execs.sort();
+    if execs.is_empty() {
+        return Err(format!("no coverage data in {}", dir.display()));
+    }
+    Ok(execs)
+}
+
+/// Puts the recorded part in the place of its last recording, with what was recorded when.
+fn finish_part(
+    root: &Path,
+    out: &Path,
+    rec: &Path,
+    jar_sha1: &str,
+    part: (u64, u64),
+    stats: &Value,
+) -> Result<()> {
+    let mut info = stats.clone();
+    info["jar_sha1"] = json!(jar_sha1);
+    info["date"] = json!(utc_now()?);
+    info["commit"] = json!(commit(root));
+    write(&rec.join(PART), &(info.to_string() + "\n"))?;
+    let dir = part_dir(out, part);
+    remove_dir(&dir)?;
+    std::fs::create_dir_all(out.join("parts")).map_err(|e| e.to_string())?;
+    std::fs::rename(rec, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// The run figures and coverage data of all `n` parts together, each from its last recording
+/// on this jar; `None` while one is missing: a part alone would look like lost coverage.
+fn join_parts(out: &Path, jar_sha1: &str, n: u64) -> Result<Option<(Value, Vec<PathBuf>)>> {
+    let mut scenarios = 0;
+    let mut failed = Vec::new();
+    let mut oldest = String::new();
+    let mut execs = Vec::new();
+    for k in 0..n {
+        let dir = part_dir(out, (k, n));
+        let Ok(info) = crate::read_json(&dir.join(PART)) else {
+            return Ok(None);
+        };
+        if info["jar_sha1"] != jar_sha1 {
+            return Ok(None);
+        }
+        scenarios += info["scenarios"].as_u64().unwrap_or(0);
+        failed.extend(info["failed"].as_array().into_iter().flatten().cloned());
+        let date = info["date"].as_str().unwrap_or_default();
+        if oldest.is_empty() || date < oldest.as_str() {
+            date.clone_into(&mut oldest);
+        }
+        execs.extend(exec_files(&dir.join("exec"))?);
+    }
+    let stats = json!({"scenarios": scenarios, "failed": failed, "oldest_part": oldest});
+    Ok(Some((stats, execs)))
+}
+
+#[test]
+fn parts_cover_every_scenario_once_and_join_only_when_complete() {
+    assert_eq!(parse_part("2/3"), Ok((2, 3)));
+    assert!(parse_part("3/3").is_err() && parse_part("0/0").is_err() && parse_part("1").is_err());
+    let mut sizes = [0; 3];
+    for i in 0..900 {
+        sizes[part_of(Path::new(&format!("a/scenario_{i}.json")), 3) as usize] += 1;
+    }
+    assert!(sizes.iter().all(|&n| n > 200), "{sizes:?}");
+
+    let out = std::env::temp_dir().join(format!("coverage-parts-{}", std::process::id()));
+    let add = |k: u64, jar: &str, date: &str| {
+        let dir = part_dir(&out, (k, 2));
+        std::fs::create_dir_all(dir.join("exec")).unwrap();
+        std::fs::write(dir.join("exec/run-0000.exec"), "").unwrap();
+        let info = json!({"scenarios": 10 + k, "failed": [format!("{k}.json")], "jar_sha1": jar, "date": date});
+        std::fs::write(dir.join(PART), info.to_string()).unwrap();
+    };
+    add(0, "new", "2026-12-26 02:00");
+    assert!(join_parts(&out, "new", 2).unwrap().is_none());
+    add(1, "old", "2026-12-25 02:00");
+    assert!(join_parts(&out, "new", 2).unwrap().is_none());
+    add(1, "new", "2026-12-25 02:00");
+    let (stats, execs) = join_parts(&out, "new", 2).unwrap().unwrap();
+    std::fs::remove_dir_all(&out).unwrap();
+    assert_eq!(
+        stats,
+        json!({"scenarios": 21, "failed": ["0.json", "1.json"], "oldest_part": "2026-12-25 02:00"})
+    );
+    assert_eq!(execs.len(), 2);
+}
+
+fn utc_now() -> Result<String> {
+    let date =
+        crate::loadtest::command_output(Command::new("date").args(["-u", "+%Y-%m-%d %H:%M"]))?;
+    Ok(date.trim().to_owned())
+}
+
+fn commit(root: &Path) -> String {
+    crate::loadtest::git(root, &["rev-parse", "--short=12", "HEAD"])
+        .map_or_else(|_| "unknown".to_owned(), |c| c.trim().to_owned())
 }
 
 fn check_recordings(run: &Value) -> Result<()> {
@@ -285,14 +454,10 @@ fn append_history(root: &Path, file: &Path, json: &Value) -> Result<()> {
         .flatten()
         .filter_map(|s| Some((s["name"].as_str()?.to_owned(), pct(s))))
         .collect();
-    let date =
-        crate::loadtest::command_output(Command::new("date").args(["-u", "+%Y-%m-%d %H:%M"]))?;
-    let commit = crate::loadtest::git(root, &["rev-parse", "--short=12", "HEAD"])
-        .unwrap_or_else(|_| "unknown".to_owned());
     let run = &json["run"];
-    let line = json!({
-        "date": date.trim(),
-        "commit": commit.trim(),
+    let mut line = json!({
+        "date": utc_now()?,
+        "commit": commit(root),
         "minecraft": json["minecraft"],
         "scenarios": run["scenarios"],
         "failed": run["failed"].as_array().map_or(0, Vec::len),
@@ -300,6 +465,11 @@ fn append_history(root: &Path, file: &Path, json: &Value) -> Result<()> {
         "total": pct(&json["total"]),
         "systems": systems,
     });
+    for field in ["part", "recorded", "oldest_part"] {
+        if !run[field].is_null() {
+            line[field] = run[field].clone();
+        }
+    }
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }

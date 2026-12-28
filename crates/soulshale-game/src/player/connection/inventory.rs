@@ -7,6 +7,7 @@ use soulshale_protocol::packets::play::clientbound::{ContainerSetSlot, SetCursor
 use super::Connection;
 use crate::item::ItemStack;
 use crate::menu::MenuSlots;
+use crate::menu::container::Opener;
 use crate::player::play::PlayContext;
 
 impl Connection {
@@ -66,6 +67,7 @@ pub(super) fn select_bundle_item(slot: i32, index: i32, play: &mut PlayContext<'
         let index = crate::inventory_events::bundle_select(
             play.hooks,
             play.actor.uuid,
+            |ev| play.lend_event(ev),
             slot,
             &stack,
             contents.selected,
@@ -74,5 +76,25 @@ pub(super) fn select_bundle_item(slot: i32, index: i32, play: &mut PlayContext<'
         contents.toggle_selected(index);
         play.inventory.bundle_selection = (contents.selected >= 0)
             .then(|| (soulshale_item::bundle::key(&stack), contents.selected));
+    }
+}
+
+impl PlayContext<'_> {
+    pub(super) fn is_dead(&self) -> bool {
+        (self.survival.as_ref()).is_some_and(|s| s.is_dead_or_dying())
+    }
+
+    /// The player as one that closes a menu. A dead one is not `isRemoved` until it respawns:
+    /// what the menu holds goes into the emptied inventory of the body.
+    pub(super) fn closing(&self, infinite: bool) -> Opener {
+        Opener {
+            spectator: self.actor.game_mode == soulshale_config::GameMode::Spectator,
+            infinite,
+            disconnected: false,
+            dead: self.is_dead(),
+            drops_all: false,
+            enchantment_seed: 0,
+            luck: 0.0,
+        }
     }
 }

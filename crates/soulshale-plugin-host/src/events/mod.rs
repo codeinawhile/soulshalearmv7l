@@ -8,21 +8,33 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::PoisonError;
 
 use soulshale_abi::events::{self as ev, event};
+use soulshale_abi::interop::interop_status;
 use soulshale_abi::{self as abi, Status, status};
 
+use crate::held::Held;
 use crate::{Inner, PluginHost};
 
 pub(crate) mod bus;
 mod chat;
+pub(crate) mod edits;
+mod exit_portal;
+pub(crate) mod failure;
 mod game;
+#[cfg(test)]
+mod listeners_tests;
 mod packs;
+mod ping_names;
+#[cfg(test)]
+mod ping_names_tests;
 pub(crate) mod removal_watch;
-mod server_events;
+pub(crate) mod server_events;
 
+pub use bus::BatchTaker;
 use bus::record;
 pub(crate) use bus::{Events, Slot};
-pub use chat::{ChatLine, ChatRenderer};
-pub use game::GameEvent;
+pub use chat::{ChatLine, ChatRenderer, ChatSignature};
+pub use edits::{EditSource, EditedChunk};
+pub use game::{GameEvent, PlannedBlocks};
 pub use packs::{ConfiguringPlayer, OfferedPack, check_resource_pack};
 pub use server_events::PingStatus;
 
@@ -39,6 +51,25 @@ pub struct RespawnPlace {
     pub missing: bool,
     /// The place.
     pub location: crate::Location,
+}
+
+/// A player's respawn point about to be set ([`PluginHost::spawn_change`]).
+#[derive(Clone, Debug)]
+pub struct SpawnPoint {
+    /// What sets it, one of `spawn_change_cause`.
+    pub cause: u32,
+    /// The block there, `None` where it is not loaded.
+    pub state: Option<u16>,
+    /// The point; changeable.
+    pub location: crate::Location,
+    /// It holds also without a bed or respawn anchor; changeable.
+    pub forced: bool,
+    /// The player is told; changeable.
+    pub notify: bool,
+    /// Out: the text a handler put in place of the server's.
+    pub message: Option<NewText>,
+    /// The point is cleared, `location` is the old one; changeable.
+    pub cleared: bool,
 }
 
 fn uuid(v: Option<u128>) -> abi::Uuid {
@@ -167,6 +198,10 @@ impl PluginHost {
                         world: conv.world(index),
                         message: abi::Str::new(message),
                         message_out: slot.out(),
+                    },
+                    later | r,
+                    _ | {
+                        conv.set_component(&mut r.message, &slot);
                     }
                 );
             },
@@ -261,7 +296,7 @@ impl PluginHost {
             kind,
             world,
             false,
-            &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
+            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
                     h,
                     c,
@@ -271,6 +306,10 @@ impl PluginHost {
                         advancement,
                         message: abi::Str::new(message),
                         message_out: slot.out(),
+                    },
+                    later | r,
+                    _ | {
+                        conv.set_component(&mut r.message, &slot);
                     }
                 );
             },
@@ -280,14 +319,15 @@ impl PluginHost {
 
     /// A player sends a chat message to `recipients` (the online players): whether a plugin
     /// cancelled it, the text players see instead (the message's unsigned content), who sees
-    /// it and the renderer of its lines ([`Self::render_chat`]). `world`: the worlds the
-    /// handlers use.
+    /// it and the renderer of its lines ([`Self::render_chat`]). `signature`: the message's, the
+    /// default when it is unsigned. `world`: the worlds the handlers use.
     pub fn player_chat(
         &self,
         world: EventWorlds<'_>,
         player: u128,
         name: &str,
         message: &str,
+        signature: ChatSignature<'_>,
         recipients: &[u128],
     ) -> TextDecision {
         self.player_text(
@@ -295,6 +335,7 @@ impl PluginHost {
             world,
             player,
             (name, message),
+            signature,
             recipients,
         )
     }
@@ -308,7 +349,14 @@ impl PluginHost {
         name: &str,
         command: &str,
     ) -> TextDecision {
-        self.player_text(event::PLAYER_COMMAND, world, player, (name, command), &[])
+        self.player_text(
+            event::PLAYER_COMMAND,
+            world,
+            player,
+            (name, command),
+            ChatSignature::default(),
+            &[],
+        )
     }
 
     fn player_text(
@@ -317,6 +365,7 @@ impl PluginHost {
         world: EventWorlds<'_>,
         player: u128,
         (name, text): (&str, &str),
+        signature: ChatSignature<'_>,
         recipients: &[u128],
     ) -> TextDecision {
         if !self.wants(kind) {
@@ -341,12 +390,13 @@ impl PluginHost {
         } else {
             std::ptr::null()
         };
+        let mut unlogged = false;
         let cancelled = self.inner.fire_kind_in(
             kind,
             world,
             false,
-            &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
-                record!(
+            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                let r = record!(
                     h,
                     c,
                     kind,
@@ -358,10 +408,24 @@ impl PluginHost {
                         recipients: abi::Items::new(&recipient_ids),
                         receives: receives_raw,
                         renderer_out,
+                        signature: abi::Bytes::new(signature.bytes),
+                        timestamp: signature.timestamp,
+                        salt: signature.salt,
+                        unlogged: 0,
+                    },
+                    later | r,
+                    _ | {
+                        if kind == event::PLAYER_CHAT {
+                            conv.set_message(&mut r.text, &slot);
+                        } else {
+                            conv.set_text(&mut r.text, &slot);
+                        }
                     }
                 );
+                unlogged = r.unlogged != 0;
             },
         );
+        let sandboxed = slot.sandboxed();
         let (text, line) = slot.take_line();
         let recipients = receives.contains(&0).then(|| {
             recipients
@@ -374,9 +438,11 @@ impl PluginHost {
         TextDecision {
             cancelled,
             text,
+            sandboxed,
             line,
             recipients,
             renderer: renderer.take(),
+            unlogged,
         }
     }
 
@@ -412,6 +478,57 @@ impl PluginHost {
                     ev::PlayersMovedEvent {
                         world: conv.world(index),
                         moves: abi::Items::new(&records),
+                    }
+                );
+            },
+        );
+    }
+
+    /// The entities of a world that are in another block than at the last tick
+    /// (`ENTITIES_MOVED`).
+    pub fn entities_moved(&self, world: &mut dyn crate::api::World, moves: &[ev::EntityMoved]) {
+        let kind = event::ENTITIES_MOVED;
+        if moves.is_empty() || !self.wants(kind) {
+            return;
+        }
+        let index = world.handle().index;
+        self.inner.fire_kind(
+            kind,
+            Some(world),
+            false,
+            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                record!(
+                    h,
+                    c,
+                    kind,
+                    ev::EntitiesMovedEvent {
+                        world: conv.world(index),
+                        moves: abi::Items::new(moves),
+                    }
+                );
+            },
+        );
+    }
+
+    /// The players of a world whose vehicles carried them this tick (`PLAYERS_CARRIED`).
+    pub fn players_carried(&self, world: &mut dyn crate::api::World, moves: &[ev::CarriedMove]) {
+        let kind = event::PLAYERS_CARRIED;
+        if moves.is_empty() || !self.wants(kind) {
+            return;
+        }
+        let index = world.handle().index;
+        self.inner.fire_kind(
+            kind,
+            Some(world),
+            false,
+            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                record!(
+                    h,
+                    c,
+                    kind,
+                    ev::PlayersCarriedEvent {
+                        world: conv.world(index),
+                        moves: abi::Items::new(moves),
                     }
                 );
             },
@@ -456,8 +573,7 @@ impl PluginHost {
         damage_type: &str,
         amount: f32,
         reductions: &DamageReductions,
-        attacker: Option<u128>,
-        direct: Option<u128>,
+        by: &DamagedBy,
     ) -> Option<f32> {
         let kind = event::ENTITY_DAMAGE;
         if !self.wants(kind) {
@@ -479,14 +595,22 @@ impl PluginHost {
                         kind: Conv::key(entity_type),
                         damage_type: Conv::key(damage_type),
                         amount: amount.get(),
-                        attacker: uuid(attacker),
-                        direct: uuid(direct),
+                        attacker: uuid(by.attacker),
+                        direct: uuid(by.direct),
                         protection: reductions.protection,
                         armor: reductions.armor,
                         toughness: reductions.toughness,
                         resistance: reductions.resistance,
                         absorption: reductions.absorption,
                         helmet: u32::from(reductions.helmet),
+                        last_hurt: reductions.last_hurt,
+                        has_source: u32::from(by.block.is_some()),
+                        source: block_pos(by.block.map_or([0; 3], |(pos, _)| pos)),
+                        source_state: by
+                            .block
+                            .and_then(|(_, state)| state)
+                            .map_or(abi::block_state::NONE, u32::from),
+                        direct_kind: by.direct_kind.map_or(abi::key::NONE, Conv::key),
                     }
                 );
                 amount.set(r.amount);
@@ -495,17 +619,18 @@ impl PluginHost {
         (!cancelled).then(|| amount.get())
     }
 
-    /// A player event about a block (`PLAYER_BED_ENTER`, `PLAYER_BED_LEAVE`,
-    /// `PLAYER_SPAWN_CHANGE`). Returns `false` when a plugin cancelled it.
+    /// A player event about a block (`PLAYER_BED_ENTER`, `PLAYER_BED_LEAVE`). Returns `false`
+    /// when a plugin cancelled it.
     pub fn player_block(
         &self,
         kind: u32,
+        access: Option<&mut dyn crate::api::World>,
         world: u32,
         player: u128,
         pos: [i32; 3],
         state: &str,
     ) -> bool {
-        !self.block_event(kind, None, world, player, pos, state, None)
+        !self.block_event(kind, access, world, player, pos, state, None)
     }
 
     /// A player is about to break (`placed` `None`) or place a block. Returns `false` when a
@@ -513,7 +638,7 @@ impl PluginHost {
     pub fn block_change(
         &self,
         access: Option<&mut dyn crate::api::World>,
-        placed: Option<&PlaceFacts<'_>>,
+        placed: Option<&PlaceFacts>,
         world: u32,
         player: u128,
         pos: [i32; 3],
@@ -537,7 +662,7 @@ impl PluginHost {
         player: u128,
         pos: [i32; 3],
         state: &str,
-        placed: Option<&PlaceFacts<'_>>,
+        placed: Option<&PlaceFacts>,
     ) -> bool {
         if !self.wants(kind) {
             return false;
@@ -558,9 +683,15 @@ impl PluginHost {
                         state: conv.state(state),
                         against: block_pos(placed.map_or(pos, |p| p.against)),
                         hand: placed.map_or(0, |p| p.hand),
-                        item: conv.item(placed.map_or("", |p| p.item)),
+                        item: placed.map_or(abi::item_stack::EMPTY, |p| p.item),
                         experience: 0,
                         drop_items: 1,
+                        spawn_cause: 0,
+                        spawn_forced: 0,
+                        spawn_notify: 0,
+                        spawn: NO_PLACE,
+                        spawn_message_out: std::ptr::null(),
+                        spawn_cleared: 0,
                     }
                 );
             },
@@ -568,7 +699,7 @@ impl PluginHost {
     }
 }
 
-use crate::api::events::convert::Conv;
+use crate::api::events::convert::{Conv, NO_PLACE};
 
 /// What reduces an entity's damage after `ENTITY_DAMAGE`, as it is when the event fires (the
 /// record's modifier inputs).
@@ -586,17 +717,32 @@ pub struct DamageReductions {
     pub absorption: f32,
     /// It wears something on its head.
     pub helmet: bool,
+    /// The last hit's damage while within its cool-down, else 0.
+    pub last_hurt: f32,
+}
+
+/// Who or what deals a hit (`ENTITY_DAMAGE`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DamagedBy {
+    /// The responsible entity.
+    pub attacker: Option<u128>,
+    /// The entity that hit.
+    pub direct: Option<u128>,
+    /// The type of `direct`.
+    pub direct_kind: Option<&'static str>,
+    /// The block that hurts and its state, `None` when unknown.
+    pub block: Option<([i32; 3], Option<u16>)>,
 }
 
 /// How a player places a block (`BLOCK_PLACE`).
 #[derive(Clone, Copy, Debug)]
-pub struct PlaceFacts<'a> {
+pub struct PlaceFacts {
     /// The block it is placed against.
     pub against: [i32; 3],
     /// The hand (0 main, 1 off).
     pub hand: u32,
-    /// The item placed as SNBT.
-    pub item: &'a str,
+    /// The item placed; the server owns the handle.
+    pub item: abi::ItemStack,
 }
 
 /// A text a handler put in place of the server's.
@@ -608,20 +754,33 @@ pub enum NewText {
     Json(String),
 }
 
+impl NewText {
+    /// The text as the handler gave it (plain or JSON).
+    pub fn as_str(&self) -> &str {
+        match self {
+            NewText::Plain(s) | NewText::Json(s) => s,
+        }
+    }
+}
+
 /// The last text set through a [`TextSlot`], and whether it is a whole chat line
 /// ([`ev::chat_format::CHAT_LINE`]).
 #[derive(Default)]
 struct SlotText {
     text: Option<NewText>,
     line: bool,
+    /// Set since [`TextSlot::fresh`] was asked last.
+    fresh: Cell<bool>,
     /// Only shown (a message), no change of the simulation.
     display: bool,
+    /// A child plugin set the text, or one that a later handler changed.
+    sandboxed: bool,
 }
 
 /// Collects the last text set through a text out record.
 pub(crate) struct TextSlot {
     record: abi::TextOut,
-    text: Box<SlotText>,
+    text: Held<SlotText>,
 }
 
 impl TextSlot {
@@ -636,11 +795,11 @@ impl TextSlot {
     }
 
     fn with(display: bool) -> TextSlot {
-        let mut text = Box::new(SlotText {
+        let text = Held::new(SlotText {
             display,
             ..SlotText::default()
         });
-        let state = std::ptr::from_mut::<SlotText>(&mut *text).cast();
+        let state = text.as_ptr().cast();
         TextSlot {
             record: abi::TextOut {
                 size: abi::size_of::<abi::TextOut>(),
@@ -660,9 +819,20 @@ impl TextSlot {
         self.take_line().0
     }
 
+    /// The text and whether it is a whole chat line, when a handler set one since the last call.
+    pub(crate) fn fresh(&self) -> Option<(&NewText, bool)> {
+        let text = self.text.text.as_ref().filter(|_| self.text.fresh.take())?;
+        Some((text, self.text.line))
+    }
+
+    /// Whether the text comes from a child plugin, wholly or in part.
+    pub(crate) fn sandboxed(&self) -> bool {
+        self.text.sandboxed
+    }
+
     /// The text and whether it is a whole chat line.
     fn take_line(self) -> (Option<NewText>, bool) {
-        let TextSlot { text, .. } = self;
+        let text = self.text.into_inner();
         (text.text, text.line)
     }
 
@@ -693,7 +863,9 @@ unsafe extern "C" fn set_text(state: *mut c_void, text: abi::Str, format: u32) {
             bus::note_out_write();
         }
         slot.text = Some(text);
+        slot.sandboxed |= crate::crash::in_sandbox();
         slot.line = format == ev::chat_format::CHAT_LINE;
+        slot.fresh.set(true);
     }));
 }
 
@@ -704,6 +876,8 @@ pub struct TextDecision {
     pub cancelled: bool,
     /// The text a plugin put in its place; `None` keeps it.
     pub text: Option<NewText>,
+    /// `text` comes from a sandboxed plugin: as a command it has that plugin's rights only.
+    pub sandboxed: bool,
     /// Chat only: `text` is the whole chat line
     /// ([`chat_format::CHAT_LINE`](ev::chat_format::CHAT_LINE)).
     pub line: bool,
@@ -712,6 +886,8 @@ pub struct TextDecision {
     pub recipients: Option<Vec<u128>>,
     /// Chat only: the renderer a handler set ([`PluginHost::render_chat`]).
     pub renderer: Option<ChatRenderer>,
+    /// Chat only: the server leaves the message out of its log.
+    pub unlogged: bool,
 }
 
 /// What the plugins decided about a login.
@@ -724,15 +900,6 @@ pub struct LoginOutcome {
     /// The profile a pre-login handler put in place of the player's (the session server's
     /// JSON object); `None` keeps it.
     pub profile: Option<String>,
-}
-
-/// What the plugins changed of a player's death.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlayerDeath {
-    /// The death message a plugin set (an empty one shows none); `None` keeps the server's.
-    pub message: Option<NewText>,
-    /// Whether the player keeps its inventory and experience.
-    pub keep_inventory: bool,
 }
 
 /// The block of an interaction on a block.
@@ -748,15 +915,25 @@ pub struct InteractTarget<'a> {
     pub cursor: Option<[f64; 3]>,
 }
 
+mod death;
 mod player;
 
+pub use death::{DeathSound, EntityDying, PlayerDeath, Victim};
+
+/// The id of the plugin a plugin event's name belongs to: what comes before its `:`.
+pub(crate) fn namespace(name: &str) -> Option<&str> {
+    name.split_once(':').map(|(id, _)| id)
+}
+
 impl Inner {
-    /// Fires a plugin event (`index` of its name) to every plugin except the firing plugin
-    /// (`source.0`, `u32::MAX` for none); returns whether it ended cancelled.
+    /// Fires a plugin event (`index` of its name) that the plugin `source.1` fires, to every
+    /// plugin except `source.0`; returns whether it ended cancelled. In a call that must not wait
+    /// ([`crate::no_wait`]) it takes the locks of all who hear it first: `BUSY`, and nobody heard
+    /// it, when another thread holds one.
     pub(crate) fn fire_custom(
         &self,
         index: usize,
-        source: (u32, &str),
+        source: (Option<u32>, &str),
         data: &[u8],
         world: Option<&mut dyn crate::api::World>,
         cancelled: bool,
@@ -767,12 +944,31 @@ impl Inner {
             .ok_or(status::INVALID_ARGUMENT)?;
         let index32 = u32::try_from(index).map_err(|_| status::INVALID_ARGUMENT)?;
         let kind = event::FIRST_CUSTOM.saturating_add(index32);
-        let except = (source.0 != u32::MAX).then_some(source.0);
-        Ok(self.fire(
-            Slot::Custom(index),
+        let Some(mut list) = self.events.list(Slot::Custom(index)) else {
+            return Ok(cancelled);
+        };
+        let wants_genuine = |s: &bus::Subscriber| s.flags & ev::subscribe_flag::GENUINE != 0;
+        if namespace(&name) != Some(source.1) && list.iter().any(wants_genuine) {
+            list = list.iter().filter(|s| !wants_genuine(s)).cloned().collect();
+        }
+        let hearing: Vec<_> = if crate::no_wait::active() {
+            let others = list.iter().filter(|s| Some(s.plugin) != source.0);
+            others.filter_map(|s| self.plugin(s.plugin)).collect()
+        } else {
+            Vec::new()
+        };
+        let serials = hearing.iter().filter_map(|p| p.serialized.as_ref());
+        let _locks: Vec<_> = serials
+            .map(|serial| serial.lock_now().ok_or(interop_status::BUSY))
+            .collect::<Result<_, _>>()?;
+        // No handler is left out: with the locks here, one that waits for a lock of its own is
+        // seen by whoever waits for these.
+        let _may_wait = (!hearing.is_empty()).then(|| crate::no_wait::set(false));
+        Ok(self.fire_list(
+            &list,
             kind,
-            world,
-            except,
+            bus::Scope::Local(world),
+            source.0,
             cancelled,
             &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
@@ -805,7 +1001,7 @@ impl PluginHost {
             return None;
         };
         self.inner
-            .fire_custom(index, (u32::MAX, source), data, None, cancelled)
+            .fire_custom(index, (None, source), data, None, cancelled)
             .ok()
     }
 

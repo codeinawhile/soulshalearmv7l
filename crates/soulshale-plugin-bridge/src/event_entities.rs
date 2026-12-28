@@ -3,7 +3,8 @@
 
 use soulshale_abi::Uuid;
 use soulshale_game::entities::Entities;
-use soulshale_game::hooks::DamageWorld;
+use soulshale_game::hooks::{DamageWorld, LentWrites};
+use soulshale_game::level::Level;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_plugin_host::api::{Error, Result};
 use soulshale_world::entity::EntityId;
@@ -27,16 +28,42 @@ impl LevelView<'_> {
         (entities.unadded.contains(&id) && entities.item(id).is_some()).then_some((entities, id))
     }
 
+    /// Removes the item entity `entity` at once, where the event lets it: one a drop event
+    /// announces, and a lying one in a damage event of a tick. Another entity may be in the
+    /// middle of its step there.
+    pub(super) fn remove_event_item(&mut self, entity: Uuid) -> Option<Result<()>> {
+        if let Some((entities, id)) = self.waiting_item(entity) {
+            entities.despawn_unspawned(id);
+            return Some(Ok(()));
+        }
+        let Some(DamageWorld::Split(level, entities)) = &mut self.damage else {
+            return None;
+        };
+        let id = entities.store.by_uuid(entity.to_u128())?;
+        entities.item(id)?;
+        let done = entity_ops::remove_in_event(entities, *level, entity.to_u128());
+        Some(done.map_err(Error::code))
+    }
+
     pub(super) fn merge_event_nbt(&mut self, entity: Uuid, nbt: &Compound) -> Result<()> {
         let (seeds, data) = (crate::seeds_of(self), crate::game_data_of(self));
         if let Some((entities, id)) = self.waiting_item(entity) {
-            return entity_ops::merge_nbt_into(entities, id, &seeds, data.as_deref(), nbt)
+            // An item fires no events when it takes data.
+            return entity_ops::merge_nbt_into(None, entities, id, &seeds, data.as_deref(), nbt)
                 .map_err(Error::code);
         }
         if nbt.len() != 1 {
             return Err(Error::wrong_owner());
         }
         let uuid = entity.to_u128();
+        // `Item.setItemStack` with no item, at once as a load of another item.
+        if nbt.get("Item").is_some()
+            && let Ok(entities) = self.event_entities()
+            && let Some(id) = entities.store.by_uuid(uuid)
+            && entity_ops::empties_item(entities, id, nbt)
+        {
+            return Ok(());
+        }
         if let Some(tag) = nbt.get("respawn") {
             let respawn = entity_ops::respawn_config(tag).map_err(Error::code)?;
             let survival = if self.lent_play(uuid).is_some() {
@@ -52,6 +79,15 @@ impl LevelView<'_> {
                     .survival
             };
             survival.respawn = respawn;
+            return Ok(());
+        }
+        // The pickup of an item goes on, or not, with the delay its handlers set.
+        if let Some(delay) = soulshale_game::mob::nbt_get_int(nbt, "PickupDelay") {
+            let entities = self.event_entities()?;
+            let id = entities.store.by_uuid(uuid);
+            let item = id.and_then(|id| entities.item_mut(id));
+            // `getShortOr`: the low 16 bits.
+            item.ok_or_else(Error::wrong_owner)?.pickup_delay = delay as i16;
             return Ok(());
         }
         let Some(Tag::List(tags)) = nbt.get("Tags") else {
@@ -75,19 +111,48 @@ impl LevelView<'_> {
         level.ok_or_else(Error::wrong_owner)
     }
 
+    /// The level of an event between two steps of its entities ([`LentWrites::Released`]).
+    pub(super) fn released_level(&mut self) -> Option<&mut Level> {
+        match &mut self.damage {
+            Some(DamageWorld::Level(level)) if self.writes == LentWrites::Released => Some(level),
+            _ => None,
+        }
+    }
+
     pub(super) fn event_entities(&mut self) -> Result<&mut Entities> {
-        if self.peers.is_none() {
-            if self.lent_entities.is_some() {
-                let lent = self.lent_entities.as_deref_mut();
-                return lent.ok_or_else(Error::wrong_owner);
-            }
-            if matches!(self.damage, Some(DamageWorld::Split(..))) {
-                return match &mut self.damage {
-                    Some(DamageWorld::Split(_, entities)) => Ok(entities),
-                    _ => Err(Error::wrong_owner()),
-                };
-            }
+        if self.lends_entities() {
+            return Ok(self.lent_split()?.1);
         }
         Ok(&mut *self.event_level()?.entities)
+    }
+
+    /// Whether the event lends its entities next to the level, not the whole level.
+    fn lends_entities(&self) -> bool {
+        self.peers.is_none()
+            && (self.lent_entities.is_some() || matches!(self.damage, Some(DamageWorld::Split(..))))
+    }
+
+    /// The entities the event lends and the level they are lent out of.
+    fn lent_split(&mut self) -> Result<(Option<&Level>, &mut Entities)> {
+        if let Some(entities) = self.lent_entities.as_deref_mut() {
+            return Ok((self.world.level, entities));
+        }
+        match &mut self.damage {
+            Some(DamageWorld::Split(level, entities)) => Ok((*level, entities)),
+            _ => Err(Error::wrong_owner()),
+        }
+    }
+
+    /// Runs `f` on the entities the event lends and the level they are lent out of.
+    pub(super) fn with_event_entities<R>(
+        &mut self,
+        f: impl FnOnce(Option<&Level>, &mut Entities) -> R,
+    ) -> Result<R> {
+        if self.lends_entities() {
+            let (level, entities) = self.lent_split()?;
+            return Ok(f(level, entities));
+        }
+        let level = self.event_level()?;
+        Ok(level.with_lent_entities(|level, entities| f(Some(level), entities)))
     }
 }

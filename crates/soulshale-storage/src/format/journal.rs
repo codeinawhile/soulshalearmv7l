@@ -6,6 +6,7 @@ use super::{
     region_files,
 };
 use crate::files;
+use crate::swr::{OLD_EXTENSION, current_name};
 
 use soulshale_platform::fs;
 use std::{
@@ -19,8 +20,46 @@ pub(super) fn journal_path(level_dir: &Path) -> PathBuf {
     level_dir.join("soulshale").join("convert")
 }
 
+/// The suffix of the folder a file is converted in.
+const STAGING: &str = ".convert.tmp";
+/// At the end of the header: own-format files are named `.swr`. Servers that only know `.vwr`
+/// refuse such a journal.
+const NAMES: &str = " swr";
+
+/// The first line of a journal.
+pub(super) fn header(to: WorldFormat, mixed: bool) -> String {
+    let mixed = if mixed { " mixed" } else { "" };
+    format!("to={}{mixed}{NAMES}\n", to.name())
+}
+
+/// Whether the world has a journal from before the files were renamed.
+pub(super) fn has_old_names(level: &Path) -> io::Result<bool> {
+    match fs::read_to_string(journal_path(level)) {
+        Ok(text) => Ok(!text.lines().next().is_some_and(|l| l.ends_with(NAMES))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Gives a journal from before the rename today's header. Its files are read by their new names
+/// either way ([`read_journal`]).
+pub(super) fn renew_header(level: &Path) -> io::Result<()> {
+    let Some(journal) = read_journal(level)? else {
+        return Ok(());
+    };
+    let path = journal_path(level);
+    let text = fs::read_to_string(&path)?;
+    let lines = text.split_once('\n').map_or("", |(_, lines)| lines);
+    let text = header(journal.to, journal.mixed) + lines;
+    files::write_atomic(&path, text.as_bytes(), false)?;
+    files::sync_parent(&path)
+}
+
 pub(super) struct Journal {
     pub(super) to: WorldFormat,
+    /// The remaining Anvil regions of an own-format world: the world is in the own format
+    /// before, during and after it, and regions the journal does not list stay as they are.
+    pub(super) mixed: bool,
     pub(super) committed: bool,
     pub(super) verified: HashMap<PathBuf, (String, String)>,
 }
@@ -43,13 +82,15 @@ pub(super) fn read_journal(level: &Path) -> io::Result<Option<Journal>> {
         Err(e) => return Err(e),
     };
     let mut lines = text.lines();
-    let to = match lines.next() {
-        Some("to=soulshale" | "to=vanillite") => WorldFormat::Soulshale,
-        Some("to=anvil") => WorldFormat::Anvil,
+    let (to, mixed) = match lines.next().map(|l| l.strip_suffix(NAMES).unwrap_or(l)) {
+        Some("to=soulshale" | "to=vanillite") => (WorldFormat::Soulshale, false),
+        Some("to=soulshale mixed") => (WorldFormat::Soulshale, true),
+        Some("to=anvil") => (WorldFormat::Anvil, false),
         _ => return Err(conflict(&path)),
     };
     let mut journal = Journal {
         to,
+        mixed,
         committed: false,
         verified: HashMap::new(),
     };
@@ -68,7 +109,7 @@ pub(super) fn read_journal(level: &Path) -> io::Result<Option<Journal>> {
             serde_json::from_str(line).map_err(|_| conflict(&path))?;
         if journal
             .verified
-            .insert(target, (source_hash, target_hash))
+            .insert(current_name(&target), (source_hash, target_hash))
             .is_some()
         {
             return Err(conflict(&path));
@@ -118,7 +159,7 @@ fn external(path: &Path, region: (i32, i32)) -> io::Result<Vec<PathBuf>> {
             continue;
         }
         let mut id = [0];
-        fs::read_exact_at(&file, &mut id, u64::from(offset >> 8) * 4096 + 4)?;
+        fs::read_exact_at(&file, &mut id, (u64::from(offset >> 8) << 12) | 4)?;
         if id[0] & 128 != 0 {
             let pos = pos_of(region, slot);
             paths.push(path.with_file_name(format!("c.{}.{}.mcc", pos.x, pos.z)));
@@ -145,7 +186,7 @@ pub(super) fn staged(
     root: &Path,
 ) -> io::Result<ConvertStats> {
     let source = stamp(&job.source, job.region)?;
-    let dir = files::with_suffix(&job.target, ".convert.tmp");
+    let dir = files::with_suffix(&job.target, STAGING);
     // Left by a killed run: never verified, so nothing refers to it.
     match fs::remove_dir_all(&dir) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -231,8 +272,58 @@ fn remove_targets(root: &Path, level: &Path) -> io::Result<()> {
     files::sync_parent(&path)
 }
 
+/// Clears the staging folders a killed run left. A target it had linked but not yet listed in
+/// the journal is still the same as its staged copy: it is removed too and converted again.
+pub(super) fn clear_staged(
+    root: &Path,
+    dirs: &[PathBuf],
+    to: WorldFormat,
+    verified: &HashMap<PathBuf, (String, String)>,
+) -> io::Result<()> {
+    let mut suffixes = vec![format!(".{}{STAGING}", to.extension())];
+    if to == WorldFormat::Soulshale {
+        suffixes.push(format!(".{OLD_EXTENSION}{STAGING}"));
+    }
+    for dir in dirs {
+        for (_, folder) in STREAMS {
+            let dir = dir.join(folder);
+            let entries = match fs::read_dir(&dir) {
+                Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            for staged in entries {
+                let name = staged.file_name();
+                let Some(stem) = name
+                    .to_str()
+                    .and_then(|n| suffixes.iter().find_map(|s| n.strip_suffix(s.as_str())))
+                else {
+                    continue;
+                };
+                let target = dir.join(format!("{stem}.{}", to.extension()));
+                let source = target.with_extension(to.other().extension());
+                let listed = target
+                    .strip_prefix(root)
+                    .is_ok_and(|relative| verified.contains_key(relative));
+                if !listed && source.try_exists()? {
+                    for copy in fs::read_dir(staged.path())? {
+                        let copy = copy?;
+                        let linked = current_name(&dir.join(copy.file_name()));
+                        if linked.try_exists()? && digest(&linked)? == digest(&copy.path())? {
+                            fs::remove_file(&linked)?;
+                            files::sync_parent(&linked)?;
+                        }
+                    }
+                }
+                fs::remove_dir_all(staged.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The region coordinates of `r.<x>.<z>.<ext>`.
-fn region_of(path: &Path) -> Option<(i32, i32)> {
+pub(super) fn region_of(path: &Path) -> Option<(i32, i32)> {
     let mut parts = path.file_name()?.to_str()?.split('.');
     let (Some("r"), Some(x), Some(z)) = (parts.next(), parts.next(), parts.next()) else {
         return None;
@@ -260,7 +351,7 @@ pub(super) fn originals(
             for (source, _) in region_files(&dir, from)? {
                 let target = source.with_extension(to.extension());
                 let relative = target.strip_prefix(root).map_err(|_| conflict(&source))?;
-                if !journal.verified.contains_key(relative) {
+                if !journal.mixed && !journal.verified.contains_key(relative) {
                     return Err(conflict(&source));
                 }
             }

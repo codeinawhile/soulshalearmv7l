@@ -13,6 +13,7 @@ use soulshale_base::scratch::ScratchPool;
 use soulshale_chunk::BiomeId;
 use soulshale_data::block::{BlockId, BlockState};
 use soulshale_datapack::LoadedPacks;
+use soulshale_platform::thread::lock_briefly;
 
 use super::context::MaterialRuleContext;
 use super::rule::{BelowSurface, FoldMode, FoldedRules, FoldedY, YBoundsInput};
@@ -712,14 +713,10 @@ impl MaterialSystem {
                 .map(|y| rules.fold_at(&self.rules, generation, ore_present, mode, y))
                 .collect()
         };
-        let cached = self
-            .fold_cache
-            .lock()
-            .ok()
-            .and_then(|cache| cache.get(&key).cloned());
+        let cached = lock_briefly(&self.fold_cache).and_then(|cache| cache.get(&key).cloned());
         cached.unwrap_or_else(|| {
             let tables = Arc::new((fold(FoldMode::BelowSurface), fold(FoldMode::DeepInStone)));
-            if let Ok(mut cache) = self.fold_cache.lock() {
+            if let Some(mut cache) = lock_briefly(&self.fold_cache) {
                 if cache.len() >= FOLD_CACHE_MAX {
                     cache.clear();
                 }
@@ -913,12 +910,16 @@ impl MaterialSystem {
                     && y > jcast::d2i(extension_bottom)
                     && y < sea_level
                     && random.next_double() > 0.15);
-            if place && !carved(y) {
-                if snow_depth <= max_snow_depth && y > min_snow_height {
-                    set_column_block(chunk, block_x, y, block_z, self.snow_block);
+            if place {
+                let state = if snow_depth <= max_snow_depth && y > min_snow_height {
+                    // Snow in carved blocks counts, although Vanilla's column drops it.
                     snow_depth += 1;
+                    self.snow_block
                 } else {
-                    set_column_block(chunk, block_x, y, block_z, self.packed_ice);
+                    self.packed_ice
+                };
+                if !carved(y) {
+                    set_column_block(chunk, block_x, y, block_z, state);
                 }
             }
         }

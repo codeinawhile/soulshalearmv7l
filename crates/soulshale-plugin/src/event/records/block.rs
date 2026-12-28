@@ -58,12 +58,15 @@ impl<'a> BlockDropEvent<'a> {
         self.raw.state
     }
 
-    ///  The drops.
+    ///  What drops, as the handlers before left it: without those one of them took out
+    ///  of `add`, removed or left out of the list it set. At the start one per entry of
+    ///  `entities`.
     pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
         self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
     }
 
-    ///  Replaces the drops.
+    ///  Replaces the drops: the item entities left in `add` get the stacks in order,
+    ///  those without one leave `add`.
     pub fn set_drops(&mut self, items: &[abi::ItemStack]) {
         self.lent.set_items(self.raw.drops_out, items);
     }
@@ -83,7 +86,7 @@ impl<'a> BlockDropEvent<'a> {
         self.lent.str(self.raw.block_entity)
     }
 
-    ///  Since 1.48. The item entity of each entry of `drops`, made but not yet in the
+    ///  Since 1.48. The item entity of each entry `drops` had at the start, made but not yet in the
     ///  world: a handler reads and changes them (their stacks too) with the entity
     ///  functions, and one it removes does not drop. Entity queries leave them out. What
     ///  is left joins the world after the event.
@@ -145,13 +148,21 @@ impl<'a> BlockChangeEvent<'a> {
     }
 
     ///  The state it gets (`block_state::NONE` for leaves that decay and burnt blocks:
-    ///  they become air).
+    ///  they become air; before 1.75 their old state).
     pub fn new_state(&self) -> abi::BlockState {
         self.raw.new_state
     }
+
+    ///  Since 1.66. `BLOCK_BURN`: the block of the fire that burns it. Since 1.70 also
+    ///  `BLOCK_SPREAD`: the block it spreads from (the catalyst for sculk). Since 1.75 also
+    ///  `BLOCK_GROW` of a melon or pumpkin: its stem. Else `pos`.
+    pub fn source(&self) -> abi::BlockPos {
+        self.raw.source
+    }
 }
 
-///  `BLOCK_FLUID_FLOW`.
+///  `BLOCK_FLUID_FLOW`. Since 1.75 also a dragon egg that is about to teleport because it was
+///  hit or used (as Bukkit's `BlockFromToEvent`): `new_state` is then the egg.
 ///
 /// The record of [`BlockFluidFlow`](super::super::BlockFluidFlow).
 #[derive(Debug)]
@@ -186,14 +197,19 @@ impl<'a> FluidFlowEvent<'a> {
         self.raw.world
     }
 
-    ///  The block the fluid flows from.
+    ///  The block the fluid flows from; the dragon egg's old place.
     pub fn from(&self) -> abi::BlockPos {
         self.raw.from
     }
 
-    ///  The block it flows into.
+    ///  The block it flows into; the dragon egg's new place, for the egg changeable.
     pub fn pos(&self) -> abi::BlockPos {
         self.raw.pos
+    }
+
+    /// Changes `pos`.
+    pub fn set_pos(&mut self, value: abi::BlockPos) {
+        self.raw.pos = value;
     }
 
     ///  That block's state now.
@@ -260,6 +276,17 @@ impl<'a> IgniteEvent<'a> {
     ///  The player that caused it (`Uuid::NIL` when unknown).
     pub fn player(&self) -> abi::Uuid {
         self.raw.player
+    }
+
+    ///  Since 1.70. Whether a block lit it (`source`): lava, the fire that spreads or a
+    ///  dispenser.
+    pub fn has_source(&self) -> bool {
+        self.raw.has_source != 0
+    }
+
+    ///  Since 1.70. That block; `pos` without one.
+    pub fn source(&self) -> abi::BlockPos {
+        self.raw.source
     }
 }
 
@@ -370,12 +397,13 @@ impl<'a> PistonEvent<'a> {
         self.raw.facing
     }
 
-    ///  The blocks it moves.
+    ///  The blocks it moves: those it pushes, or those a retracting sticky piston pulls
+    ///  (since 1.67; empty when it leaves the block in front of it).
     pub fn moved(&self) -> &'a [abi::BlockPos] {
         self.lent.items(self.raw.moved)
     }
 
-    ///  The blocks it breaks.
+    ///  The blocks it breaks, on their way.
     pub fn broken(&self) -> &'a [abi::BlockPos] {
         self.lent.items(self.raw.broken)
     }
@@ -433,13 +461,22 @@ impl<'a> SignChangeEvent<'a> {
     }
 
     ///  The four lines as plain text.
+    ///  Later handlers read what earlier ones set.
     pub fn lines(&self) -> Vec<&'a str> {
         self.lent.strs(self.raw.lines)
     }
 
-    ///  Replaces the lines: a JSON array of four texts (strings or components).
+    ///  Replaces the lines: a JSON array of four texts (strings or components). A
+    ///  component brings its own formatting; a string keeps the line's, also what an
+    ///  earlier handler set when it is the text read here.
     pub fn set_lines(&mut self, text: &crate::Text) {
         self.lent.set_text(self.raw.lines_out, text);
+    }
+
+    ///  Since 1.87. The four lines as JSON text components with the formatting they get.
+    ///  Later handlers read what earlier ones set.
+    pub fn lines_json(&self) -> Vec<&'a str> {
+        self.lent.strs(self.raw.lines_json)
     }
 }
 
@@ -488,9 +525,21 @@ impl<'a> DispenseEvent<'a> {
         self.raw.state
     }
 
-    ///  The stack it dispenses; changeable.
+    ///  The stack it dispenses; changeable. Another item goes out in its own way.
     pub fn item(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.item)
+    }
+
+    ///  Since 1.67. The movement of an item that drops, the direction of a projectile, the
+    ///  place where TNT, a boat or a minecart appears, else the block it acts on;
+    ///  changeable.
+    pub fn velocity(&self) -> abi::Vec3 {
+        self.raw.velocity
+    }
+
+    /// Changes `velocity`.
+    pub fn set_velocity(&mut self, value: abi::Vec3) {
+        self.raw.velocity = value;
     }
 }
 

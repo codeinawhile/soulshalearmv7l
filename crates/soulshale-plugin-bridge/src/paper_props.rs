@@ -93,7 +93,7 @@ fn mob(entities: &Entities, id: EntityId) -> bool {
         .is_some_and(|m| m.kind.family() != Family::Decor)
 }
 
-/// A fireball (`AbstractHurtingProjectile`) or primed TNT: Bukkit's `Explosive`.
+/// A fireball (`AbstractHurtingProjectile`), primed TNT or a TNT minecart: Bukkit's `Explosive`.
 fn explosive(entities: &Entities, id: EntityId) -> bool {
     entities.store.get(id).is_some_and(|e| {
         let k = e.kind();
@@ -104,6 +104,7 @@ fn explosive(entities: &Entities, id: EntityId) -> bool {
             || k == ids::WIND_CHARGE
             || k == ids::BREEZE_WIND_CHARGE
             || k == ids::TNT
+            || k == ids::TNT_MINECART
     })
 }
 
@@ -164,11 +165,10 @@ fn max_air(entities: &Entities, id: EntityId) -> Result<i32> {
 
 /// Sets one of this module's properties, `None` for the others. Flags take 0 or 1,
 /// `INCENDIARY` also -1, `MAX_AIR` whole ticks.
-pub(super) fn set(w: &mut PluginWorld<'_>, id: EntityId, p: u32, value: f64) -> Option<Result<()>> {
+pub(super) fn set(entities: &mut Entities, id: EntityId, p: u32, value: f64) -> Option<Result<()>> {
     if !ours(p) {
         return None;
     }
-    let entities = w.0.entities_mut();
     Some(set_in(entities, id, p, value))
 }
 

@@ -61,8 +61,8 @@ pub struct MobData {
     pub dead: bool,
     /// Removed during its own tick (`isRemoved`); the world despawns it after the tick.
     pub removed: bool,
-    /// Removed by `checkDespawn` (Bukkit's removal cause `DESPAWN`).
-    pub despawned: bool,
+    /// What removed it while it lives (`remove_cause`), as plugins see it.
+    pub removed_for: u8,
     /// Removed by `kill` without dying (an armor stand): Bukkit's removal cause `DEATH`.
     pub killed: bool,
     pub no_action_time: i32,
@@ -132,6 +132,9 @@ pub struct MobData {
     pub age_lock_timer: u8,
     /// Ticks the mob draws its bow (`useItemRemaining` counted up), `-1` when not using it.
     pub using_item: i32,
+    /// The use a plugin started (`startUsingItem`), of any item in either hand; `None` for the
+    /// uses of the mob's own goals.
+    pub plugin_use: Option<Box<crate::state::using::UsingItem>>,
     /// `Entity.lastKnownPosition` (`None` before the first tick).
     pub last_known_pos: Option<Vec3>,
     /// `Entity.lastKnownSpeed`: the movement between the starts of the last two ticks.
@@ -170,7 +173,8 @@ pub struct MobData {
     pub order_to_sit: bool,
     pub in_sitting_pose: bool,
     /// `loveCause`: the player who fed it.
-    pub love_cause: Option<u128>,
+    #[cut(state = "a player id, no items")]
+    pub love_cause: Option<Box<u128>>,
     /// `forcedAge` and `forcedAgeTimer` (babies fed to grow).
     pub forced_age: i32,
     pub forced_age_timer: i32,
@@ -218,6 +222,8 @@ pub struct MobData {
     pub boarding_cooldown: i32,
     /// `FollowOwnerGoal` runs: its `start` set the water path cost to 0 (`stop` restores it).
     pub follow_water_free: bool,
+    /// More than `max_entity_cramming` entities were in its box at its last push. Not saved.
+    pub crammed: bool,
 }
 
 /// Performance knobs of the entity tick (rules of `performance.*`). The default is Vanilla.

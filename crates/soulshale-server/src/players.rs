@@ -14,7 +14,7 @@ use soulshale_base::slot_map::SlotKey;
 use soulshale_base::{BlockPos, ChunkPos, Vec3};
 use soulshale_config::GameMode;
 use soulshale_game::entities::Entities;
-use soulshale_game::level::Level;
+use soulshale_game::level::{BlockEntity, Level};
 use soulshale_game::player::{
     Actor, ChatInbox, DataSync, LevelInfo, SentData, encode_update_with, player_actor,
 };
@@ -44,15 +44,18 @@ mod protection;
 mod reload;
 mod riders;
 pub(crate) use arrival::SpawnAt;
+pub(crate) use connection_tick::closed;
 pub(crate) use joint::JointInput;
 pub(crate) use memory_connection::MemoryConnection;
-pub(crate) use menus::drop_menus_on_leave;
+pub(crate) use menus::{close_menu_of_dead, drop_menus_on_leave};
 pub(crate) use tick::{Leave, Leaving};
 
 mod joining;
-pub(crate) use joining::send_player_list;
+pub(crate) use joining::{idling, kick_asking, send_player_list};
 mod joint;
+mod record;
 mod tick;
+pub(crate) use record::restore_saved;
 pub(crate) use tick::PlayerWalk;
 
 /// Packets handled per player and tick; the rest waits for the next tick (SEC-16).
@@ -75,6 +78,22 @@ pub(crate) fn works_ahead(compute: &Compute, players: usize) -> bool {
 const FAN_OUT_VIEWERS_PER_JOB: usize = 64;
 /// Pairs (message, viewer) per fan-out job at least: fewer are copied on the world thread.
 const FAN_OUT_PAIRS_PER_JOB: usize = 64 * 1024;
+
+/// The rounds of a tick in which the tracker's messages are sent: each has its own usual size
+/// per viewer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SendRound {
+    /// Entities added or removed during the tick, paired at once.
+    Pairing,
+    /// The tracker's update before the entities tick.
+    Tracking,
+    /// What the entities did this tick.
+    Changes,
+}
+
+impl SendRound {
+    const COUNT: usize = 3;
+}
 
 /// One job's batches and their sizes for a range of viewer slots.
 type BatchPart<'a> = (&'a mut [Vec<u8>], &'a mut [usize]);
@@ -101,8 +120,10 @@ pub(crate) struct FanOut {
     slot_of: Vec<(u32, u32)>,
     /// Batches per job, by viewer slot.
     batches: Vec<Vec<Vec<u8>>>,
-    /// Size of each batch at the last tick, by job and viewer slot: its capacity this tick.
-    last_sizes: Vec<Vec<usize>>,
+    /// Size of each batch when its round was last sent, by [`SendRound`], job and viewer slot:
+    /// its capacity this time. Kept per round: a round with few messages would else leave a
+    /// large one's batches to grow from nothing.
+    last_sizes: [Vec<Vec<usize>>; SendRound::COUNT],
     /// The synched data sent of each entity: `set_entity_data` carries only what changed.
     data: DataSync,
     /// The attribute changes due this tick by entity, for [`EntityUpdate::Attributes`].
@@ -138,6 +159,7 @@ impl FanOut {
         updates: &TrackerOutput,
         compute: &Compute,
         tap: &PacketTap,
+        round: SendRound,
     ) {
         let seen = entities.seen_by();
         for &id in updates.data_packed() {
@@ -164,7 +186,7 @@ impl FanOut {
             return;
         }
         let workers = compute.phase_threads();
-        let jobs = self.fill_batches(updates, seen, compute, workers, viewers_n, pairs);
+        let jobs = self.fill_batches(updates, seen, compute, round, viewers_n, pairs);
 
         // Queue each viewer's batches in job order, in parallel over ranges of viewers.
         let send_jobs = workers
@@ -176,7 +198,7 @@ impl FanOut {
         for (batches, sizes) in self
             .batches
             .iter_mut()
-            .zip(self.last_sizes.iter_mut())
+            .zip(self.last_sizes[round as usize].iter_mut())
             .take(jobs)
         {
             let chunks = batches[..viewers_n]
@@ -340,7 +362,7 @@ impl FanOut {
         updates: &TrackerOutput,
         seen: &SeenBy,
         compute: &Compute,
-        workers: usize,
+        round: SendRound,
         viewers_n: usize,
         pairs: usize,
     ) -> usize {
@@ -363,7 +385,10 @@ impl FanOut {
         };
 
         // Jobs over ranges of runs with about the same number of pairs.
-        let jobs = workers.min(pairs.div_ceil(FAN_OUT_PAIRS_PER_JOB)).max(1);
+        let jobs = compute
+            .phase_threads()
+            .min(pairs.div_ceil(FAN_OUT_PAIRS_PER_JOB))
+            .max(1);
         let per_job = pairs.div_ceil(jobs);
         let mut ranges = Vec::with_capacity(jobs);
         let (mut first, mut acc) = (0, 0);
@@ -381,9 +406,9 @@ impl FanOut {
         let jobs = ranges.len();
         self.batches
             .resize_with(jobs.max(self.batches.len()), Vec::new);
-        self.last_sizes
-            .resize_with(jobs.max(self.last_sizes.len()), Vec::new);
-        for (batches, sizes) in self.batches.iter_mut().zip(&mut self.last_sizes) {
+        let last_sizes = &mut self.last_sizes[round as usize];
+        last_sizes.resize_with(jobs.max(last_sizes.len()), Vec::new);
+        for (batches, sizes) in self.batches.iter_mut().zip(last_sizes.iter_mut()) {
             batches.resize_with(viewers_n, Vec::new);
             sizes.resize(viewers_n, 0);
         }
@@ -405,7 +430,7 @@ impl FanOut {
         let per_job = self
             .batches
             .iter_mut()
-            .zip(&self.last_sizes)
+            .zip(&*last_sizes)
             .zip(ranges.iter().cloned());
         if jobs == 1 {
             for ((batches, sizes), range) in per_job {
@@ -496,7 +521,7 @@ pub(crate) struct WorldPlayers {
     left: Vec<(u128, bool)>,
     /// Players that left this tick and are off the player list already; their tab list entries
     /// go after the entity removal.
-    unlisted: Vec<u128>,
+    unlisted: Vec<(u128, Vec<crate::player_list::Uuid>)>,
     /// Players a plugin sends back to configuration (`switchToConfig`).
     reconfiguring: Vec<EntityId>,
     /// Players with chat or command requests this tick.
@@ -623,6 +648,14 @@ impl WorldPlayers {
             .all_players_mut()
             .map(|(_, player)| {
                 let connection = &mut player.connection;
+                let editor = &mut connection.play.sign_editor;
+                // The server ends the edit of a sign that is gone or too far away.
+                if editor.is_some_and(|at| {
+                    !matches!(block_entities.get(at), Some(BlockEntity::Sign(s)) if s.editor.is_some())
+                }) {
+                    *editor = None;
+                }
+                connection.chunks.hold_for_editor(editor.map(BlockPos::chunk));
                 (&mut connection.chunks, connection.sink.as_ref())
             })
             .collect();
@@ -650,7 +683,8 @@ impl WorldPlayers {
         }
     }
 
-    /// Whether `chunk` is in view of `player` but not sent yet.
+    /// Whether `chunk` is in view of `player` but not sent yet: one that only goes out again
+    /// keeps its entities.
     pub(crate) fn chunk_pending(
         entities: soulshale_game::entities::TrackerView<'_>,
         player: EntityId,
@@ -658,7 +692,7 @@ impl WorldPlayers {
     ) -> bool {
         entities
             .player(player)
-            .is_some_and(|p| p.connection.chunks.is_pending(chunk))
+            .is_some_and(|p| p.connection.chunks.lacks_terrain(chunk))
     }
 
     /// Sends the tracker's updates: each encoded once, then copied into one batch per viewer
@@ -828,14 +862,15 @@ impl WorldPlayers {
         compute: &Compute,
         fan_out: &mut FanOut,
         tap: &PacketTap,
+        round: SendRound,
     ) {
-        fan_out.run(entities, updates, compute, tap);
+        fan_out.run(entities, updates, compute, tap, round);
     }
 }
 
 /// The keys of a player data file that only exist for some live states: dropped before the
 /// live state is written, so a stale value never stays.
-const LIVE_KEYS: [&str; 19] = [
+const LIVE_KEYS: [&str; 26] = [
     "Silent",
     "soulshale:menu_items",
     "Tags",
@@ -855,17 +890,25 @@ const LIVE_KEYS: [&str; 19] = [
     "ticks_since_last_hurt_by_mob",
     "last_hurt_by_player",
     "last_hurt_by_player_memory_time",
+    "ShoulderEntityLeft",
+    "ShoulderEntityRight",
+    "raid_omen_position",
+    "soulshale:keep_inventory",
+    "soulshale:death_levels",
+    "Paper.Origin",
+    "Bukkit.MaxAirSupply",
 ];
 
 /// The players tracking `id` (`ServerEntity.seenBy`) for a packet to them: the tracker's,
 /// or for an entity paired at entry that the tracker has not taken over those players, after
 /// they got its spawn ([`Entities::pair_now`]).
-pub(crate) fn trackers_of(entities: &Entities, id: EntityId) -> &[EntityId] {
+pub(crate) fn trackers_of(level: &Level, id: EntityId) -> &[EntityId] {
+    let entities = &level.entities;
     let seen = entities.seen_by();
     if seen.tracks(id) {
         return seen.get(id);
     }
-    entities.pair_now(id).unwrap_or_default()
+    entities.pair_now(Some(level), id).unwrap_or_default()
 }
 
 /// `isUnderSpawnProtection` of one world for one tick.
@@ -984,6 +1027,7 @@ pub(crate) fn player_entry(
         },
         sink: Arc::clone(&arrival.sink),
         inbox: Arc::clone(&arrival.inbox),
+        inbound: arrival.inbound.peek(),
         ip: address.ip().to_string(),
         port: address.port(),
         allows_listing: arrival.client.allows_listing,
@@ -993,7 +1037,8 @@ pub(crate) fn player_entry(
         presence: Arc::default(),
         own_time: None,
         own_weather: None,
-        hidden: Vec::new(),
+        compass: None,
+        listed: false,
         chat_name: None,
         fake: false,
     }

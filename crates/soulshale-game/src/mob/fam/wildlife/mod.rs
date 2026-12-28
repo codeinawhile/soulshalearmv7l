@@ -38,7 +38,6 @@ use crate::mob::missile::{MissileData, MissileKind, MissileTick};
 use crate::mob::path::{MalusTable, PathType};
 use crate::mob::{Environment, MobData, Tick};
 use crate::state::Level;
-use crate::state::damage::DamageSource;
 use soulshale_item::effect::EffectInstance;
 
 /// The family's hooks.
@@ -49,7 +48,6 @@ pub use crate::state::mob::fam::wildlife::{Goal, State};
 
 impl State {
     const EMPTY: State = State {
-        pre_air: 300,
         was_baby: false,
         from_bucket: false,
         leader: None,
@@ -134,8 +132,10 @@ use crate::seeds::Seeds;
 use soulshale_gamedata::GameData;
 
 /// Adds a status effect to a mob or player, applied by `source`.
+#[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub(crate) fn add_effect(
     data: Option<&GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut crate::state::Entities,
     target: EntityId,
     effect: soulshale_item::effect::MobEffect,
@@ -145,6 +145,7 @@ pub(crate) fn add_effect(
 ) {
     effects::living::add_detached_by(
         data,
+        level,
         ents,
         target,
         EffectInstance::new(effect, duration, i32::from(amplifier)),
@@ -199,7 +200,7 @@ pub(crate) fn save_ageable(m: &MobData, out: &mut Compound) {
 /// `Animal` save data (love).
 pub(crate) fn save_love(m: &MobData, out: &mut Compound) {
     out.insert("InLove", m.in_love);
-    if let Some(cause) = m.love_cause {
+    if let Some(&cause) = m.love_cause.as_deref() {
         out.insert("LoveCause", Tag::uuid(cause));
     }
 }
@@ -211,7 +212,7 @@ pub(crate) fn load_ageable(m: &mut MobData, tag: &Compound) {
     m.forced_age = int(tag, "ForcedAge").unwrap_or(0);
     m.age_locked = tag.get_bool_or("AgeLocked", false);
     m.in_love = int(tag, "InLove").unwrap_or(0);
-    m.love_cause = tag.get_uuid("LoveCause");
+    m.love_cause = tag.get_uuid("LoveCause").map(Box::new);
 }
 
 /// An int (or byte/short) value.
@@ -331,8 +332,14 @@ impl FamilyHooks for Hooks {
         ) || is_fish(kind)
     }
 
+    /// `AbstractFish.removeWhenFarAway`: a named fish stays, but still counts for the mob caps.
+    fn remove_when_far_away_mob(m: &MobData, _dist_sqr: f64) -> bool {
+        Self::remove_when_far_away(m.kind)
+            && !(is_fish(m.kind) && (st(m).from_bucket || m.custom_name.is_some()))
+    }
+
     fn requires_custom_persistence(m: &MobData) -> bool {
-        is_fish(m.kind) && (st(m).from_bucket || m.custom_name.is_some())
+        is_fish(m.kind) && st(m).from_bucket
     }
 
     fn malus(kind: Kind) -> &'static MalusTable {
@@ -655,8 +662,6 @@ impl FamilyHooks for Hooks {
     }
 
     fn before_tick(t: &mut Tick<'_, '_>) {
-        let air = t.mob_ref().air;
-        st_mut(t.mob()).pre_air = air;
         match t.mob_ref().kind {
             Kind::Pufferfish => fish::puffer_tick(t),
             Kind::Strider => strider::before_tick(t),
@@ -664,20 +669,11 @@ impl FamilyHooks for Hooks {
         }
     }
 
-    fn after_base_tick(t: &mut Tick<'_, '_>) {
+    fn after_base_tick(t: &mut Tick<'_, '_>, pre_air: i32) {
         let kind = t.mob_ref().kind;
         if is_fish(kind) || matches!(kind, Kind::Squid | Kind::GlowSquid) {
-            handle_air_supply(t);
-        } else if kind == Kind::Dolphin {
-            // `increaseAirSupply` gives the full 4800 out of water.
-            if !t.mob_ref().fluids.eye_in_water {
-                t.mob().air = t.ents.max_air(t.id, 4800);
-            }
-        } else if kind == Kind::IronGolem {
-            // `decreaseAirSupply` keeps the air.
-            let pre = st(t.mob_ref()).pre_air;
-            let m = t.mob();
-            m.air = m.air.max(pre);
+            let (wet, drown) = (t.mob_ref().fluids.in_water(), t.env.types.drown);
+            crate::mob::living::dry_out(t, pre_air, wet, 300, drown);
         }
     }
 
@@ -851,7 +847,7 @@ impl FamilyHooks for Hooks {
             }
             Kind::Turtle => {
                 // `Turtle.thunderHit`: the strike kills it.
-                let source = DamageSource::of(h.env.types.lightning_bolt);
+                let source = h.source;
                 crate::mob::combat::hurt(h.level, h.ents, h.env, h.cx, h.target, source, f32::MAX);
                 true
             }
@@ -887,10 +883,10 @@ impl FamilyHooks for Hooks {
         parent: &MobData,
         partner: &MobData,
         child: &mut MobData,
-        random: &mut LegacyRandom,
+        random: &mut crate::mob::fam::BreedRandom<'_>,
     ) {
         if parent.kind == Kind::Mooshroom {
-            mooshroom::offspring(parent, partner, child, random);
+            mooshroom::offspring(parent, partner, child, random.parent);
         }
     }
 
@@ -1006,6 +1002,8 @@ impl FamilyHooks for Hooks {
     fn pick_up_items(t: &mut Tick<'_, '_>) {
         if t.mob_ref().kind == Kind::Dolphin {
             dolphin::pick_up_items(t);
+        } else {
+            crate::mob::equipment::pick_up_any(t);
         }
     }
 
@@ -1043,7 +1041,6 @@ impl FamilyHooks for Hooks {
         match g {
             Goal::Swim { .. }
             | Goal::DolphinMoveToItem { .. }
-            | Goal::DolphinPlayWithItems { .. }
             | Goal::MoveTowardsTarget { .. }
             | Goal::TurtlePanic { .. }
             | Goal::TurtleStroll { .. }
@@ -1256,21 +1253,6 @@ pub(crate) fn ageable_group_baby(
     if ctx.group_index > 0 && random.next_float() <= chance {
         m.age = crate::mob::age_lock::baby_start_age(m.kind);
         m.baby = true;
-    }
-}
-
-/// `WaterAnimal.handleAirSupply`: out of water the air runs out, in water it refills.
-fn handle_air_supply(t: &mut Tick<'_, '_>) {
-    let pre = st(t.mob_ref()).pre_air;
-    if t.mob_ref().is_alive() && !t.mob_ref().fluids.in_water() {
-        t.mob().air = pre - 1;
-        if t.mob_ref().air <= -20 {
-            t.mob().air = 0;
-            let source = DamageSource::of(t.env.types.drown);
-            crate::mob::living::hurt_self(t, source, 2.0);
-        }
-    } else {
-        t.mob().air = 300;
     }
 }
 

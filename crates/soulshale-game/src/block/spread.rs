@@ -81,7 +81,7 @@ pub(super) fn spreading_snowy_dirt_random_tick(
         if level.block(target).is(base) && can_propagate(level, spread, target) {
             let snowy = block_tags().snow.contains(level.block(target.above()));
             let grown = spread.set(SNOWY, snowy);
-            he::set_block_and_update(level, EventKind::BlockSpread, target, grown);
+            he::spread(level, pos, target, grown, update::ALL);
         }
     }
 }
@@ -136,11 +136,11 @@ pub(super) fn leaves_random_tick(level: &mut Level, state: BlockState, pos: Bloc
             let mut ev = crate::hooks::Event {
                 pos,
                 key: he::state_text(state),
-                state: Some(state),
                 ..crate::hooks::Event::new(EventKind::LeavesDecay)
             };
-            hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
-            if ev.cancelled {
+            hooks.event_level(&mut crate::hooks::LentLevel::of(level), &mut ev);
+            // As Paper: a handler that replaced the leaves keeps its block.
+            if ev.cancelled || !level.block(pos).is(state.block()) {
                 return;
             }
         }
@@ -168,6 +168,7 @@ pub(super) fn mushroom_random_tick(level: &mut Level, state: BlockState, pos: Bl
             }
         }
     }
+    let source = pos;
     let mut pos = pos;
     let mut offset = random_offset(level, pos);
     for _ in 0..4 {
@@ -177,13 +178,7 @@ pub(super) fn mushroom_random_tick(level: &mut Level, state: BlockState, pos: Bl
         offset = random_offset(level, pos);
     }
     if mushroom_can_spread_to(level, offset) {
-        he::set_block(
-            level,
-            EventKind::BlockSpread,
-            offset,
-            state,
-            update::CLIENTS,
-        );
+        he::spread(level, source, offset, state, update::CLIENTS);
     }
 }
 

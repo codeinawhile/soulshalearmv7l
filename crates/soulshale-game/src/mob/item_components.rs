@@ -2,7 +2,7 @@
 //! the item's entity components (`applyImplicitComponents` of the entity classes: variants,
 //! sound variants, collars, colours) and then its `entity_data` (`updateCustomEntityTag`).
 
-use crate::actions::{ArmorStand, DecorationActions, Game};
+use crate::actions::{ArmorStand, Game};
 use soulshale_data::names;
 
 use soulshale_nbt::Tag;
@@ -248,13 +248,7 @@ fn set(m: &mut MobData, name: &str, cid: u16, wire: &[u8]) {
 /// setters write).
 pub fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[u8]>> {
     if cid == soulshale_protocol::components::ids::CUSTOM_NAME {
-        return ents
-            .mob(id)
-            .and_then(|m| m.custom_name.as_deref())
-            .or_else(|| Game::custom_name(ents, id))
-            .or_else(|| ents.boat(id).and_then(|b| b.custom_name.as_deref()))
-            .or_else(|| ents.minecart(id).and_then(|m| m.custom_name.as_deref()))
-            .map(Box::from);
+        return crate::entity_fields::custom_name(ents, id).map(Box::from);
     }
     if soulshale_protocol::components_nbt::type_by_name(names::data_component_type::CUSTOM_DATA)
         == Some(cid)

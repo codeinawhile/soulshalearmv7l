@@ -1,9 +1,9 @@
 //! Resolving entity selectors (Vanilla's `EntitySelector.findEntities` and `findPlayers`).
-//! Entities of the source's world are read directly; players of other worlds are known by
-//! name, UUID and game mode from the player list. Other kinds in other worlds are only
-//! reachable when the execution has those worlds at hand ([`Env::other_levels`], sequential
-//! dimensions); otherwise (region mode) selectors without position options see the
-//! non-player entities of the source's world only.
+//! Entities of the source's world and of the worlds at hand ([`Env::other_levels`], sequential
+//! dimensions) are read directly. A world that ticks beside this one is not: the player list knows
+//! the names, UUIDs and game modes of its players, and their [`Presence`] the tags, level and
+//! rotation. Options that ask for more never match them, and its other entities are not found.
+//! [`player_matches`] chooses between the two.
 
 #![allow(
     clippy::cast_lossless,
@@ -12,19 +12,22 @@
 )]
 
 use soulshale_base::{Aabb, Vec3};
-use soulshale_command::Source as _;
+use soulshale_command::argument::ParseCtx;
 use soulshale_command::error::CommandError;
+use soulshale_command::reader::StringReader;
 use soulshale_command::selector::{AdvancementCheck, EntitySelector, Filter, Order};
+use soulshale_command::{ArgValue, ArgumentType, Source as _};
 use soulshale_data::entity::{EntityTypeId, ids};
 use soulshale_data::names;
 use soulshale_game::entities::Entities;
+use soulshale_game::presence::Presence;
 use soulshale_protocol::text::Component;
 use soulshale_world::entity::{EntityId, KindSet};
 
 use super::Env;
 use super::source::{CommandSource, SourceEntity};
-use crate::Parts;
 use crate::WorldId;
+use crate::{Arc, Parts};
 
 /// A selected entity.
 #[derive(Clone, Debug)]
@@ -45,12 +48,47 @@ pub struct Target {
     pub kind: EntityTypeId,
     /// `getCustomName` (entities that are no players, in the command's world).
     pub custom: Option<Box<Component>>,
-    /// The translation key of `getTypeName` when it is not the type's (a villager's
-    /// profession).
-    pub type_key: Option<Box<str>>,
+    /// What only some targets have; boxed, so that the many without it stay small.
+    pub more: Option<Box<More>>,
+}
+
+/// What only some [`Target`]s have; no target has two of them.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "it is boxed whole: a second box costs selectors 1 % more"
+)]
+#[derive(Clone, Debug)]
+pub enum More {
+    /// `getTypeName` when it is not the type's (a villager's profession, a falling block with
+    /// its block), or an item's name.
+    TypeName(Component),
+    /// What a player of another world published.
+    Seen(Arc<Presence>),
 }
 
 impl Target {
+    /// [`More::TypeName`].
+    pub fn type_name(&self) -> Option<&Component> {
+        match self.more.as_deref()? {
+            More::TypeName(name) => Some(name),
+            More::Seen(_) => None,
+        }
+    }
+
+    /// [`More::Seen`].
+    pub fn seen(&self) -> Option<&Arc<Presence>> {
+        match self.more.as_deref()? {
+            More::Seen(seen) => Some(seen),
+            More::TypeName(_) => None,
+        }
+    }
+
+    /// Whether its world, which is not at hand, does not say what `nbt`, `advancements` and
+    /// `predicate` ask. They never match then, also not with `=!`: the player could have it.
+    fn is_unreadable(&self) -> bool {
+        self.entity.is_none() && self.seen().is_some()
+    }
+
     /// Whether it is a player.
     pub fn is_player(&self) -> bool {
         self.kind == ids::PLAYER
@@ -77,7 +115,7 @@ impl Target {
             &self.name,
             self.uuid,
             self.custom.as_deref(),
-            self.type_key.as_deref(),
+            self.type_name(),
         )
     }
 
@@ -90,7 +128,7 @@ impl Target {
             kind: self.kind,
             name: self.name.clone(),
             custom: self.custom.clone(),
-            type_key: self.type_key.clone(),
+            type_name: self.type_name().cloned().map(Box::new),
             eye_height: f64::from(self.kind.info().eye_height),
         }
     }
@@ -103,16 +141,13 @@ pub(crate) fn entity_display(
     name: &str,
     uuid: u128,
     custom: Option<&Component>,
-    type_key: Option<&str>,
+    type_name: Option<&Component>,
 ) -> Component {
     if kind == ids::PLAYER {
         return crate::scoreboard::display_name(global, name, uuid);
     }
-    let shown = custom.cloned().unwrap_or_else(|| {
-        let key = type_key.map_or_else(
-            || format!("entity.{}", kind.name().replace(':', ".")),
-            str::to_owned,
-        );
+    let shown = custom.or(type_name).cloned().unwrap_or_else(|| {
+        let key = format!("entity.{}", kind.name().replace(':', "."));
         Component::translatable(key, vec![])
     });
     let text = soulshale_protocol::types::Uuid(uuid).to_string();
@@ -205,7 +240,7 @@ fn local_target(entities: &Entities, world: WorldId, id: EntityId, names: bool) 
         game_mode,
         kind,
         custom: None,
-        type_key: None,
+        more: None,
     };
     if names {
         set_name(&mut target, entities, id);
@@ -219,14 +254,20 @@ fn set_name(target: &mut Target, entities: &Entities, id: EntityId) {
     }
     target.custom = soulshale_game::mob::custom_name_of(entities, id).map(Box::new);
     let name = type_name(target.kind);
-    // `getTypeName` of villagers: their profession.
-    let type_key = soulshale_game::mob::own_type_name_key(entities, id);
+    // `getTypeName` of villagers (their profession) and falling blocks (with their block).
+    let own = soulshale_game::mob::own_type_name(entities, id);
     // `ItemEntity.getName`: the item's name (`/summon item` says "Summoned new Stone").
     let item_key = entities
         .item(id)
         .map(|item| super::items::item_name_key(item.stack.item));
-    let name = match type_key.as_deref().map(last_part) {
+    let falling = entities.falling_block(id).map(|d| {
+        let block = soulshale_item::item_name::block_description_id(d.state.block());
+        format!("Falling {}", title_words(last_part(&block)))
+    });
+    let own_key = own.as_ref().map(Component::plain);
+    let name = match own_key.as_deref().map(last_part) {
         _ if item_key.is_some() => item_key.as_deref().map(last_part).map_or(name, title_words),
+        _ if falling.is_some() => falling.unwrap_or(name),
         Some("none") | None => name,
         Some(profession) => {
             let mut c = profession.chars();
@@ -237,7 +278,10 @@ fn set_name(target: &mut Target, entities: &Entities, id: EntityId) {
     };
     // `getName`: the custom name before the type's name.
     target.name = target.custom.as_ref().map_or(name, |c| c.plain());
-    target.type_key = item_key.or(type_key).map(String::into_boxed_str);
+    target.more = item_key
+        .map(|key| Component::translatable(key, vec![]))
+        .or(own)
+        .map(|name| Box::new(More::TypeName(name)));
 }
 
 /// All online players in player list order; those in this world with their entity.
@@ -321,7 +365,7 @@ fn listed_target(
         game_mode: p.info.game_mode,
         kind: ids::PLAYER,
         custom: None,
-        type_key: None,
+        more: here.is_none().then(|| Box::new(More::Seen(p.presence))),
     }
 }
 
@@ -346,6 +390,12 @@ fn rotation_matches(range: &soulshale_command::bounds::FloatRange, rot: f32) -> 
     } else {
         rot >= min && rot <= max
     }
+}
+
+/// `y_rot` and `x_rot`, of a player of another world as published.
+fn rotation(target: &Target) -> Option<(f32, f32)> {
+    let seen = || target.seen()?.latest().map(|p| p.rot);
+    target.place.map(|(_, y, x)| (y, x)).or_else(seen)
 }
 
 /// `EntitySelector.createAabb` moved to the origin.
@@ -431,6 +481,10 @@ fn matching_local(
     world: WorldId,
     id: EntityId,
 ) -> Option<Target> {
+    // Made, but not in the world yet (the projectile of a shot event).
+    if ctx.entities.unadded.contains(&id) {
+        return None;
+    }
     let mut tags = None;
     for filter in &selector.filters {
         match filter {
@@ -455,6 +509,9 @@ fn matches(
     target: &Target,
     ctx: &Ctx<'_>,
 ) -> bool {
+    if target.is_unreadable() && selector.filters.iter().any(is_unpublished) {
+        return false;
+    }
     matches_after_tags(data, selector, target, ctx, false)
 }
 
@@ -493,25 +550,21 @@ fn matches_after_tags(
         }
     }
     if let Some(range) = &selector.level {
-        let level = target
-            .entity
-            .and_then(|id| ctx.entities.player(id))
-            .map(|p| p.survival.xp.level);
+        let level = match target.entity {
+            Some(id) => ctx.entities.player(id).map(|p| p.survival.xp.level),
+            None => target.seen().map(|s| s.level()),
+        };
         if !target.is_player() || !range.matches(level.unwrap_or(0)) {
             return false;
         }
     }
     if let Some(range) = &selector.x_rotation
-        && !target
-            .place
-            .is_some_and(|(_, _, x)| rotation_matches(range, x))
+        && !rotation(target).is_some_and(|(_, x)| rotation_matches(range, x))
     {
         return false;
     }
     if let Some(range) = &selector.y_rotation
-        && !target
-            .place
-            .is_some_and(|(_, y, _)| rotation_matches(range, y))
+        && !rotation(target).is_some_and(|(y, _)| rotation_matches(range, y))
     {
         return false;
     }
@@ -586,8 +639,11 @@ fn filter_matches(
                 != *inverted
         }
         Filter::Tag { tag, inverted } => {
-            let tags = target.entity.map_or(&[][..], |id| ctx.entities.tags_of(id));
-            has_tag(tags, tag) != *inverted
+            let has = match target.entity {
+                Some(id) => has_tag(ctx.entities.tags_of(id), tag),
+                None => target.seen().is_some_and(|s| s.has_tag(tag)),
+            };
+            has != *inverted
         }
         Filter::Nbt { nbt, inverted } => {
             let data = target
@@ -606,7 +662,6 @@ fn filter_matches(
                         .is_some_and(|s| range.matches(s.value))
             })
         }
-        // Players of other worlds are seen without progress.
         Filter::Advancements(checks) => {
             let progress = target
                 .entity
@@ -735,6 +790,27 @@ fn current(
         let t = matching_local(selector, &ctx, source.world, id)?;
         return Some(if names { named(t, &ctx, id) } else { t });
     }
+    // Of another world at hand (`execute in` moved the source): tested there.
+    if own.world != env.world
+        && let Some(level) = env.level_ref(own.world)
+        && let Some(id) = find_uuid(&level.entities, own.uuid)
+    {
+        if selector.world_limited {
+            return None;
+        }
+        let ctx = Ctx {
+            entities: &level.entities,
+            level: &level,
+            checks: Checks::default(),
+            ..ctx
+        };
+        let found = matching_local(selector, &ctx, own.world, id)?;
+        return Some(Target {
+            entity: None,
+            place: None,
+            ..named(found, &ctx, id)
+        });
+    }
     online_players(ctx.entities, ctx.global, source.world)
         .into_iter()
         .find(|p| p.uuid == own.uuid)
@@ -851,7 +927,7 @@ pub fn select_unnamed(
                 break;
             }
             if (!selector.world_limited || p.world == here)
-                && matches(env.level.game_data(), selector, &p, &ctx)
+                && player_matches(selector, env, &p, &ctx)
             {
                 found.push(p);
             }
@@ -880,6 +956,51 @@ pub fn select_unnamed(
     }
     found.truncate(usize::try_from(selector.max_results).unwrap_or(usize::MAX));
     found
+}
+
+/// Whether `filter` asks what a world does not publish of its players.
+fn is_unpublished(filter: &Filter) -> bool {
+    matches!(
+        filter,
+        Filter::Nbt { .. } | Filter::Advancements(_) | Filter::Predicate { .. }
+    )
+}
+
+/// Whether an option of `selector` asks what the player list does not know.
+fn asks_world(selector: &EntitySelector) -> bool {
+    selector.level.is_some()
+        || selector.x_rotation.is_some()
+        || selector.y_rotation.is_some()
+        || selector
+            .filters
+            .iter()
+            .any(|f| matches!(f, Filter::Tag { .. }) || is_unpublished(f))
+}
+
+/// [`matches`] for a player of the player list: one of another world is read there when that world
+/// is at hand, else as it published it ([`Target::seen`]).
+#[inline(never)]
+fn player_matches(
+    selector: &EntitySelector,
+    env: &Env<'_>,
+    player: &Target,
+    ctx: &Ctx<'_>,
+) -> bool {
+    if player.seen().is_some()
+        && player.world != env.world
+        && asks_world(selector)
+        && let Some(level) = env.level_ref(player.world)
+        && let Some(id) = find_uuid(&level.entities, player.uuid)
+    {
+        let ctx = Ctx {
+            entities: &level.entities,
+            level: &level,
+            checks: Checks::default(),
+            ..*ctx
+        };
+        return matching_local(selector, &ctx, player.world, id).is_some();
+    }
+    matches(env.level.game_data(), selector, player, ctx)
 }
 
 /// An entity of another world at hand: known like a player there, without entity and place.
@@ -1021,7 +1142,7 @@ fn select_entities(
             if found.len() >= limit {
                 break;
             }
-            if p.world != here && matches(env.level.game_data(), selector, &p, ctx) {
+            if p.world != here && player_matches(selector, env, &p, ctx) {
                 found.push(|| p);
             }
         }
@@ -1030,7 +1151,16 @@ fn select_entities(
 
 /// The entity of this world with a UUID.
 pub fn find_uuid(entities: &Entities, uuid: u128) -> Option<EntityId> {
-    entities.store.by_uuid(uuid)
+    let id = entities.store.by_uuid(uuid)?;
+    (!entities.unadded.contains(&id)).then_some(id)
+}
+
+/// Whether something rides `target`, as far as its world is at hand.
+pub(crate) fn ridden(env: &Env<'_>, target: &Target) -> bool {
+    env.level_ref(target.world).is_some_and(|level| {
+        let entities = &level.entities;
+        find_uuid(entities, target.uuid).is_some_and(|id| !entities.passengers_of(id).is_empty())
+    })
 }
 
 /// `EntityArgument.getEntities`/`getPlayers`: at least one, with the selector permission.
@@ -1061,6 +1191,39 @@ pub fn optional(
     Ok(select(selector, source, env))
 }
 
+/// The error of a source that may not use selectors.
+pub const NOT_ALLOWED: &str = "argument.entity.selector.not_allowed";
+
+/// Whom `text`, one name, UUID or selector, selects as an argument of several players or
+/// entities would; possibly nobody. A text longer than a command line may be does not parse. No
+/// plugin code runs meanwhile.
+pub fn text(
+    env: &Env<'_>,
+    source: &CommandSource,
+    text: &str,
+    players_only: bool,
+) -> Result<Vec<Target>, CommandError> {
+    let commands = env.global.systems.commands();
+    let limits = commands.limits();
+    let mut reader = StringReader::new(text);
+    let unknown = |reader: &StringReader<'_>| {
+        CommandError::new("command.unknown.argument", vec![]).at(reader)
+    };
+    if text.len() > limits.max_command_length {
+        return Err(unknown(&reader));
+    }
+    let ty = ArgumentType::Entity {
+        single: false,
+        players_only,
+    };
+    match ty.parse(&mut reader, ParseCtx { source, limits })? {
+        ArgValue::Entity(selector) if !reader.can_read() => {
+            optional_unnamed(env, source, &selector)
+        }
+        _ => Err(unknown(&reader)),
+    }
+}
+
 /// [`optional`] without the names of non-players ([`select_unnamed`]); [`with_names`] makes
 /// them when a target is shown.
 pub fn optional_unnamed(
@@ -1086,10 +1249,7 @@ pub fn with_names<'t>(target: &'t Target, env: &Env<'_>) -> std::borrow::Cow<'t,
 
 fn check_permission(source: &CommandSource, selector: &EntitySelector) -> Result<(), CommandError> {
     if selector.uses_selector && !source.allows_selectors() {
-        return Err(CommandError::new(
-            "argument.entity.selector.not_allowed",
-            vec![],
-        ));
+        return Err(CommandError::new(NOT_ALLOWED, vec![]));
     }
     Ok(())
 }

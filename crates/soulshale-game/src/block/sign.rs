@@ -19,6 +19,7 @@ use soulshale_nbt::{Compound, List, Tag};
 use soulshale_protocol::text::Component;
 
 use super::{BlockBehaviour, Interaction, ItemInteraction, UseContext, sound_id};
+use crate::command_marks::SANDBOXED;
 use crate::item::ItemStack;
 use crate::state::level::Level;
 use crate::state::level::block_entity::BlockEntity;
@@ -123,6 +124,11 @@ impl SignText {
 
 impl Sign {
     /// One side.
+    pub fn text(&self, front: bool) -> &SignText {
+        if front { &self.front } else { &self.back }
+    }
+
+    /// One side, to change it.
     pub fn text_mut(&mut self, front: bool) -> &mut SignText {
         if front {
             &mut self.front
@@ -136,6 +142,9 @@ impl Sign {
         if self.allow_op_features {
             out.insert("allow_op_features", Tag::Byte(1));
         }
+        if self.sandboxed {
+            out.insert(SANDBOXED, Tag::Byte(1));
+        }
         out.insert("front_text", self.front.save());
         out.insert("back_text", self.back.save());
         out.insert("is_waxed", Tag::Byte(i8::from(self.waxed)));
@@ -144,6 +153,7 @@ impl Sign {
     /// Loads the stored fields.
     pub fn load(&mut self, nbt: &Compound) {
         self.allow_op_features = nbt.get_bool_or("allow_op_features", false);
+        self.sandboxed = nbt.get_bool_or(SANDBOXED, false);
         if let Some(Tag::Compound(c)) = nbt.get("front_text") {
             self.front = SignText::load(c);
         }
@@ -285,7 +295,7 @@ fn execute_click_commands(level: &mut Level, pos: BlockPos, player: EntityId, fr
     let Some(BlockEntity::Sign(sign)) = level.block_entity_mut(pos) else {
         return false;
     };
-    let allowed = sign.allow_op_features;
+    let (allowed, sandboxed) = (sign.allow_op_features, sign.sandboxed);
     let mut commands = Vec::new();
     let mut any = false;
     for message in &sign.text_mut(front).messages {
@@ -320,6 +330,7 @@ fn execute_click_commands(level: &mut Level, pos: BlockPos, player: EntityId, fr
                         name: name.clone(),
                         entity: Some(player),
                         track_output: false,
+                        sandboxed,
                     },
                 );
             }
@@ -508,21 +519,22 @@ fn use_item_on(
 }
 
 /// `updateSignText` of `ServerboundSignUpdatePacket`: the editing player sets one side.
+/// `false` when the player may not edit the sign.
 pub fn update_text(
     level: &mut Level,
     pos: BlockPos,
     player: u128,
     front: bool,
     lines: &[String; 4],
-) {
+) -> bool {
     let Some(BlockEntity::Sign(sign)) = level.block_entity(pos) else {
-        return;
+        return true;
     };
     if sign.waxed || sign.editor != Some(player) {
-        log::warn!("A player just tried to change a non-editable sign");
-        return;
+        return false;
     }
     write_text(level, pos, player, front, lines);
+    true
 }
 
 /// [`update_text`] of an editable sign.
@@ -533,13 +545,22 @@ fn write_text(level: &mut Level, pos: BlockPos, player: u128, front: bool, lines
     for line in &mut plain {
         writing.cut_sign_line(line);
     }
+    let mut set = None;
+    let mut sandboxed = false;
     if let Some(hooks) = level.hooks_for(crate::hooks::EventKind::SignChange) {
+        // The lines as they get in, with the style of the ones they replace.
+        let styled: Vec<serde_json::Value> = match level.block_entity(pos) {
+            Some(BlockEntity::Sign(sign)) => (sign.text(front).messages.iter().zip(&plain))
+                .map(|(slot, line)| restyled(slot, line.clone()).to_json())
+                .collect(),
+            _ => return,
+        };
         let mut ev = crate::hooks::Event {
             player,
             pos,
             state: Some(level.block(pos)),
             flags: u32::from(front),
-            text: serde_json::to_string(&plain).unwrap_or_default(),
+            text: serde_json::Value::Array(styled).to_string(),
             ..crate::hooks::Event::new(crate::hooks::EventKind::SignChange)
         };
         hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
@@ -552,19 +573,20 @@ fn write_text(level: &mut Level, pos: BlockPos, player: u128, front: bool, lines
             return;
         }
         if let Some(new) = ev.text_out.as_ref().and_then(|t| plugin_lines(t.as_str())) {
-            plain = new;
+            set = Some(new);
+            sandboxed = ev.text_sandboxed;
         }
     }
     let Some(BlockEntity::Sign(sign)) = level.block_entity_mut(pos) else {
         return;
     };
+    sign.sandboxed |= sandboxed;
     let text = sign.text_mut(front);
-    for (slot, plain) in text.messages.iter_mut().zip(plain) {
-        // Keeping the line's style.
-        *slot = Component {
-            content: soulshale_protocol::text::Content::Text(plain),
-            style: slot.style.clone(),
-            extra: Vec::new(),
+    let lines = set.unwrap_or_else(|| plain.map(serde_json::Value::String));
+    for (slot, line) in text.messages.iter_mut().zip(lines) {
+        *slot = match line {
+            serde_json::Value::String(plain) => restyled(slot, plain),
+            component => Component::from_json(&component),
         };
     }
     // `setMessage(i, raw, filtered)` of every line: without a text filter both are the same.
@@ -573,26 +595,31 @@ fn write_text(level: &mut Level, pos: BlockPos, player: u128, front: bool, lines
     level.block_entity_changed(pos);
 }
 
-/// The most characters of a sign line a plugin may set (the line limit of
-/// `ServerboundSignUpdatePacket`).
-const MAX_PLUGIN_LINE: usize = 384;
+/// `line` in the style of the sign line `old`.
+fn restyled(old: &Component, line: String) -> Component {
+    Component {
+        content: soulshale_protocol::text::Content::Text(line),
+        style: old.style.clone(),
+        extra: Vec::new(),
+    }
+}
 
-/// Sign lines from a plugin: a JSON array of up to four strings (missing lines empty, longer
-/// lines cut, formatting codes removed); `None` for anything else.
-fn plugin_lines(json: &str) -> Option<[String; 4]> {
-    // Four escaped lines at most (`\uXXXX` is six bytes a character).
-    if json.len() > 4 * (MAX_PLUGIN_LINE * 6 + 4) + 2 {
+/// The longest JSON of the lines a plugin sets: every text in it fits an NBT string.
+const MAX_PLUGIN_LINES: usize = 32 * 1024;
+
+/// Sign lines from a plugin: a JSON array of up to four texts, strings or components (missing
+/// lines empty); `None` for anything else. They stay as the plugin wrote them, with their
+/// formatting: only what a player sends is stripped and cut.
+fn plugin_lines(json: &str) -> Option<[serde_json::Value; 4]> {
+    if json.len() > MAX_PLUGIN_LINES {
         return None;
     }
-    let lines: Vec<String> = serde_json::from_str(json).ok()?;
+    let mut lines: Vec<serde_json::Value> = serde_json::from_str(json).ok()?;
     if lines.len() > 4 {
         return None;
     }
-    Some(std::array::from_fn(|i| {
-        lines.get(i).map_or_else(String::new, |line| {
-            strip_formatting(&line.chars().take(MAX_PLUGIN_LINE).collect::<String>())
-        })
-    }))
+    lines.resize(4, serde_json::Value::String(String::new()));
+    lines.try_into().ok()
 }
 
 /// `ChatFormatting.stripFormatting`: removes `§` and the code after it.
@@ -634,9 +661,13 @@ pub fn tick(level: &mut Level, pos: BlockPos, _state: BlockState) {
             let dx = (x - eye.x).max(eye.x - (x + 1.0)).max(0.0);
             let dy = (y - eye.y).max(eye.y - (y + 1.0)).max(0.0);
             let dz = (z - eye.z).max(eye.z - (z + 1.0)).max(0.0);
-            let range =
-                Game::interaction_ranges(level.game_data(), &player.inventory, player.game_mode).0
-                    + 4.0;
+            let range = Game::interaction_ranges(
+                level.game_data(),
+                &player.survival.effects.modifiers,
+                &player.inventory,
+                player.game_mode,
+            )
+            .0 + 4.0;
             dx * dx + dy * dy + dz * dz < range * range
         })
     });

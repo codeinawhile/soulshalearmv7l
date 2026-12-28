@@ -73,8 +73,8 @@ impl ArmorStand for Game {
         crate::decoration::stand::moves(m, no_gravity)
     }
     #[inline(always)]
-    fn push_minecarts(ents: &mut Entities, id: EntityId) {
-        crate::decoration::stand::push_minecarts(ents, id);
+    fn push_minecarts(level: &Level, ents: &mut Entities, id: EntityId) {
+        crate::decoration::stand::push_minecarts(level, ents, id);
     }
     #[inline(always)]
     fn stand_save(m: &MobData, out: &mut Compound) {
@@ -108,10 +108,6 @@ impl DecorationActions for Game {
     #[inline(always)]
     fn break_in_level(level: &mut Level, id: EntityId) {
         crate::decoration::break_in_level(level, id);
-    }
-    #[inline(always)]
-    fn custom_name(ents: &Entities, id: EntityId) -> Option<&[u8]> {
-        crate::decoration::custom_name(ents, id)
     }
     #[inline(always)]
     fn decoration_data_2d(d: Direction) -> i32 {
@@ -158,7 +154,7 @@ impl DecorationActions for Game {
         crate::decoration::save(ents, id)
     }
     #[inline(always)]
-    fn decoration_spawn(
+    fn make_decoration(
         data: Option<&GameData>,
         ents: &mut Entities,
         network_ids: &NetworkIds,
@@ -168,7 +164,7 @@ impl DecorationActions for Game {
         rot: Rotation,
         decor: Decor,
     ) -> EntityId {
-        crate::decoration::spawn(data, ents, network_ids, kind, uuid, pos, rot, decor)
+        crate::decoration::make(data, ents, network_ids, kind, uuid, pos, rot, decor)
     }
     #[inline(always)]
     fn spawn_item(

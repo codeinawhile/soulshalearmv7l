@@ -1,0 +1,118 @@
+{
+  "description": "Random parity scenario (#132), seed 20814001: an experience orb slides down the side of a honey block.",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 50,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        15,
+        -60,
+        6
+      ],
+      "block": "minecraft:honey_block"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        11.5,
+        -60.0,
+        5.5
+      ],
+      "rot": [
+        315.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:oak_planks",
+          16
+        ],
+        [
+          17,
+          "minecraft:iron_pickaxe",
+          1
+        ],
+        [
+          18,
+          "minecraft:rail",
+          8
+        ],
+        [
+          9,
+          "minecraft:bone_meal",
+          8
+        ]
+      ]
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:iron_golem",
+      "pos": [
+        13.5,
+        -60,
+        5.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "seed": 440708,
+      "finalize": false
+    },
+    {
+      "name": "m2",
+      "type": "minecraft:zombie",
+      "pos": [
+        14.5,
+        -60,
+        6.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "seed": 895954,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 7,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m2"
+    },
+    {
+      "tick": 19,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m2"
+    }
+  ]
+}

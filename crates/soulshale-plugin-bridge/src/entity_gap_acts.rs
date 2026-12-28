@@ -251,13 +251,15 @@ fn release_shoulder(
         &crate::seeds_of(&*w),
         RandomSource::next_long,
     );
-    let mut loaded = soulshale_game::mob::load_mob(tag, seed).ok_or(status::INVALID_ARGUMENT)?;
+    let mut loaded = soulshale_game::mob::load_mob(tag, seed, &w.0.entities().limits)
+        .ok_or(status::INVALID_ARGUMENT)?;
     loaded.data.owner = Some(owner);
     let pos = GameVec3::new(p.x, p.y + f64::from(0.7_f32), p.z);
     let new =
         w.0.level_mut()
             .with_spawn_world(|ents, level, network_ids| {
                 let new = soulshale_game::mob::spawn(
+                    level,
                     ents,
                     network_ids,
                     loaded.uuid,
@@ -285,10 +287,10 @@ fn release_shoulder(
 /// the block as a dig would (`destroyBlock`).
 fn break_block(w: &mut PluginWorld<'_>, entity: u128, pos: BlockPos) -> Result<Value> {
     let level = w.0.level();
-    let id = level
-        .entities
-        .player_by_uuid(entity)
-        .ok_or(status::INVALID_ARGUMENT)?;
+    let id =
+        w.0.entities()
+            .player_by_uuid(entity)
+            .ok_or(status::INVALID_ARGUMENT)?;
     if !level.is_loaded(pos) || level.block(pos).is_air() {
         return Ok(flag(false));
     }
@@ -345,8 +347,7 @@ fn allay_duplicate(w: &mut PluginWorld<'_>, entity: u128) -> Result<Value> {
 fn hanging_refresh(w: &mut PluginWorld<'_>, entity: u128, check: bool) -> Result<Value> {
     use soulshale_protocol::packets::play::clientbound::{AddEntity, SetEntityData};
     use soulshale_protocol::types::{self, LpVec3, RawBytes};
-    let level = w.0.level();
-    let ents = &level.entities;
+    let (level, ents) = (w.0.level(), w.0.entities());
     let id = any_entity(ents, entity)?;
     let (data, pos) =
         soulshale_game::decoration::add_entity_packet(ents, id).ok_or(status::INVALID_ARGUMENT)?;
@@ -382,7 +383,7 @@ fn hanging_refresh(w: &mut PluginWorld<'_>, entity: u128, check: bool) -> Result
             items: RawBytes(items),
         })
     });
-    for viewer in w.0.seen_by(id) {
+    for viewer in w.0.ports()?.seen_by(id) {
         if let Some(p) = ents.player(*viewer) {
             p.connection.sink.send_shared(&add);
             if let Some(d) = &data {

@@ -141,6 +141,13 @@ fn on_fire(level: &Level, projectile: EntityId) -> bool {
             .store
             .get(projectile)
             .is_some_and(|e| e.flags().contains(EntityFlags::ON_FIRE))
+        || crate::entity_fire::burning(ents, projectile)
+}
+
+/// Whether plugins let the burning projectile light the block at `pos`.
+fn may_light(level: &Level, projectile: EntityId, pos: BlockPos) -> bool {
+    let shooter = owner(level, projectile);
+    super::hook_events::may_projectile_ignite(level, &level.entities, pos, projectile, shooter)
 }
 
 fn is_player(level: &Level, id: EntityId) -> bool {
@@ -265,13 +272,15 @@ fn tnt(level: &mut Level, _: BlockState, pos: BlockPos, hit: &ProjectileHit) {
             return;
         }
     }
-    if super::tnt::may_prime(
-        level,
-        pos,
-        crate::hooks::codes::tnt_cause::PROJECTILE,
-        source,
-        None,
-    ) && super::tnt::prime(level, pos, source)
+    if crate::hook_events::break_block_in(level, hit.projectile, pos)
+        && super::tnt::may_prime(
+            level,
+            pos,
+            super::tnt::Primer::of(crate::hooks::codes::tnt_cause::PROJECTILE)
+                .by(source)
+                .direct(Some(hit.projectile)),
+        )
+        && super::tnt::prime(level, pos, source)
     {
         level.remove_block(pos, false);
     }
@@ -283,6 +292,7 @@ fn campfire(level: &mut Level, state: BlockState, pos: BlockPos, hit: &Projectil
         && may_interact(level, hit.projectile, pos)
         && !state.flag(LIT)
         && !state.flag(WATERLOGGED)
+        && may_light(level, hit.projectile, pos)
     {
         level.set_block(pos, state.set(LIT, true), update::ALL_IMMEDIATE);
     }
@@ -292,21 +302,27 @@ fn campfire(level: &mut Level, state: BlockState, pos: BlockPos, hit: &Projectil
 fn candle(level: &mut Level, state: BlockState, pos: BlockPos, hit: &ProjectileHit) {
     let can_be_lit =
         !state.flag(LIT) && (block_tags().candle_cakes.contains(state) || !state.flag(WATERLOGGED));
-    if on_fire(level, hit.projectile) && can_be_lit {
+    if on_fire(level, hit.projectile) && can_be_lit && may_light(level, hit.projectile, pos) {
         level.set_block(pos, state.set(LIT, true), update::ALL_IMMEDIATE);
     }
 }
 
 /// `ChorusFlowerBlock.onProjectileHit`.
 fn chorus_flower(level: &mut Level, _: BlockState, pos: BlockPos, hit: &ProjectileHit) {
-    if may_interact(level, hit.projectile, pos) && may_break(level, hit.projectile, pos) {
+    if may_interact(level, hit.projectile, pos)
+        && may_break(level, hit.projectile, pos)
+        && crate::hook_events::break_block_in(level, hit.projectile, pos)
+    {
         level.destroy_block(pos, true, Some(hit.projectile));
     }
 }
 
 /// `DecoratedPotBlock.onProjectileHit`: the pot cracks and breaks.
 fn decorated_pot(level: &mut Level, state: BlockState, pos: BlockPos, hit: &ProjectileHit) {
-    if may_interact(level, hit.projectile, pos) && may_break(level, hit.projectile, pos) {
+    if may_interact(level, hit.projectile, pos)
+        && may_break(level, hit.projectile, pos)
+        && crate::hook_events::break_block_in(level, hit.projectile, pos)
+    {
         level.set_block(
             pos,
             state.set(CRACKED, true),
@@ -340,6 +356,7 @@ fn speleothem(level: &mut Level, _: BlockState, pos: BlockPos, hit: &ProjectileH
         && may_break(level, hit.projectile, pos)
         && trident
         && hit.speed > 0.6
+        && crate::hook_events::break_block_in(level, hit.projectile, pos)
     {
         level.destroy_block(pos, true, None);
     }

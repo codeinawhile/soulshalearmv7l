@@ -162,13 +162,37 @@ decl! {
             instance: *mut c_void,
             out: *const ListSink<GenCarverRule>,
         ) -> Status;
+        /// Since 1.16. Whether a generator instance has something to do in its populate step for
+        /// chunk (`chunk_x`, `chunk_z`): writes 0 to `out` (prefilled with 1) when it has not.
+        /// Asked before the 3×3 area of the chunk is copied for the call, which is most of the
+        /// cost of an empty populate step. A pure function of the chunk, called from many world
+        /// generation threads at once; a failure stops the world's generation.
+        pub type GeneratorPopulatesFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            chunk_x: i32,
+            chunk_z: i32,
+            out: *mut u32,
+        ) -> Status;
+        /// Since 1.19. Whether a chunk populator runs in `world`: writes 0 to `out` (prefilled
+        /// with 1) to leave it out, which then costs that world nothing. Asked once each time the
+        /// world loads, before its first chunk, with an empty `biomes`. After a failure the
+        /// populator does not run there, and the console says so.
+        pub type PopulatorAppliesFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            world: *const GenWorld,
+            out: *mut u32,
+        ) -> Status;
     }
     consts {
-        /// When a chunk populator runs ([`PopulatorSpec::stage`]).
+        /// When a chunk populator runs ([`PopulatorSpec::stage`]), in every world it
+        /// [`applies`](PopulatorSpec::applies) to: also in one of
+        /// a plugin generator, after the generator's own parts of the stage and whichever built-in
+        /// parts it runs.
         pub mod gen_stage: u32 {
-            /// After the terrain, surface and carvers, before the features.
+            /// After the terrain, surface, bedrock and carvers, before the features.
             AFTER_SURFACE = 1,
-            /// After the features (trees, ores, structures' pieces).
+            /// After the features (trees, ores, structures' pieces) and a plugin generator's
+            /// [`gen_step::POPULATE`].
             AFTER_FEATURES = 2,
         }
         /// The generation steps of a plugin generator ([`GenStepMask`]): flags of the masks and
@@ -219,6 +243,22 @@ decl! {
             /// compound containing id and absolute integer x, y, z inside that area.
             /// The final block must have the given block entity type.
             BLOCK_ENTITIES = 2,
+            /// Since 1.17. The generator can also make chunks that never enter its world, for
+            /// areas plugins open (`soulshale.worldgen`, `area_open`): its instance of the world
+            /// is called for them as for the world's own chunks, on more threads and for chunks
+            /// the world has. Without it, areas of its worlds are refused. A call that fails for
+            /// an area ends that area and, when it is `biomes`, `feature_factors` or a density
+            /// function, the others of the world that use the same answers. The world goes on.
+            AREAS = 4,
+            /// Since 1.18. No chunk of the generator reaches into another one: each step writes
+            /// only its own chunk and makes the same of it whenever it runs, whatever the chunks
+            /// around it hold. The server then does not save the unfinished chunks at the edge of
+            /// the generated area, which are made again when they are needed; finished ones are
+            /// saved as always. What such a generator still writes into a finished chunk beside its own
+            /// is dropped: a tree across the border is cut there.
+            /// Without effect where the built-in `DECORATIONS` or `STRUCTURES` run, and in a world
+            /// with a populator ([`Slots::populator`]). Older servers save these chunks.
+            STANDALONE_CHUNKS = 8,
         }
         /// Since 1.8. The axes a density function's value depends on
         /// ([`DensityInstance::axes`]).
@@ -295,14 +335,16 @@ decl! {
             pub height: u32,
             /// Numeric block state ids, index `((y - min_y) * w + z) * w + x` with
             /// `w = 16 * (2 * radius + 1)` and `x`, `z` in `0..w` from the area's lowest corner;
-            /// changed entries are kept, ids that name no block state are ignored. Empty in the
-            /// biome step.
+            /// changed entries are kept, ids that name no block state are ignored. A changed
+            /// block with a block entity (a chest, a sign) gets a new, empty one unless the
+            /// generator gives its data. Empty in the biome step.
             pub blocks: ItemsMut<u32>,
             /// Numeric biome ids ([`GenWorld::biomes`]) of the 4×4×4 cells, index
             /// `((qy * q) + qz) * q + qx` with `q = 4 * (2 * radius + 1)`,
             /// `qy = (y - min_y) / 4`. Changes are kept in the biome step, in terrain steps
-            /// without a built-in terrain part and in the populate step. Empty when the call
-            /// has none.
+            /// without a built-in terrain part and in the populate step. Those of the biome step
+            /// get Vanilla's uneven borders between the cells; a cell changed later sets its
+            /// 4×4×4 blocks. Empty when the call has none.
             pub biomes: ItemsMut<u32>,
             /// Since 1.12. The boxes of the structure pieces that reach the area in the
             /// populate step: what the built-in features step places there, also in chunks of
@@ -376,6 +418,9 @@ decl! {
             /// null: Vanilla's carvers. Only for instances with built-in `CAVES`. Records that end
             /// before this field have none.
             pub carvers: Option<GeneratorCarversFn>,
+            /// Since 1.16. Which chunks the populate step of an instance has something to do
+            /// for; null: all. Records that end before this field have none.
+            pub populates: Option<GeneratorPopulatesFn>,
         }
         /// Since 1.13. How often the built-in carvers step starts the carvers a rule names: a
         /// carver starts in a chunk with its probability times the scale. Rules apply in order:
@@ -501,16 +546,19 @@ decl! {
             pub function: Str,
         }
         /// A chunk populator: runs on generated chunks after a stage of the built-in
-        /// generation, from many threads at once.
+        /// generation, from many threads at once, also while the plugin is in another call (the
+        /// lock of a `serialized` plugin is not taken: its holder may wait for the chunk).
         pub struct PopulatorSpec {
             /// Size of this record in bytes.
             pub size: u32,
             /// One of [`gen_stage`].
             pub stage: u32,
-            /// Passed to `populate`; never freed.
+            /// Passed to `populate` and `applies`; never freed.
             pub user: *mut c_void,
             /// Populates a batch of chunks.
             pub populate: PopulateFn,
+            /// Since 1.19. Chooses the worlds it runs in; null for every world.
+            pub applies: Option<PopulatorAppliesFn>,
         }
         /// Since 1.2. The world whose players a player data store keeps (one per server).
         pub struct PlayerDataWorld {
@@ -544,7 +592,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 15), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 19), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

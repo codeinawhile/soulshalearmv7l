@@ -43,7 +43,7 @@ pub(crate) use wear::hurt_inventory_item;
 use wear::hurt_mob_equipment;
 
 mod enchant_effects;
-mod mace;
+pub(crate) mod mace;
 mod player_hit;
 pub use enchant_effects::*;
 pub use mace::*;
@@ -246,63 +246,49 @@ fn origin<'a>(
 
 /// A player's attribute value from the base, the modifiers of its equipment and those of
 /// its status effects (Strength, Weakness, Haste, Mining Fatigue, Luck, ...).
-pub fn player_attribute(
-    ents: &Entities,
-    player: EntityId,
-    name: &str,
-    base: f64,
-    min: f64,
-    max: f64,
-) -> f64 {
+pub fn player_attribute(ents: &Entities, player: EntityId, name: &str, base: f64) -> f64 {
     let Some(p) = ents.player(player) else {
         return base;
     };
-    player_data_attribute(p, name, base, min, max)
+    player_data_attribute(p, name, base)
 }
 
 /// [`player_attribute`] of a player's data: the modifiers its equipment had at the last
 /// `detectEquipmentUpdates` (an item switched to or taken off this tick counts from the next
 /// tick on, as in `getAttributeValue`), with those of its status effects.
-pub fn player_data_attribute(
-    p: &crate::state::PlayerData,
-    name: &str,
-    base: f64,
-    min: f64,
-    max: f64,
-) -> f64 {
-    survival_attribute(&p.survival, name, base, min, max)
+pub fn player_data_attribute(p: &crate::state::PlayerData, name: &str, base: f64) -> f64 {
+    survival_attribute(&p.survival, name, base)
 }
 
-fn survival_attribute(
-    s: &crate::survival::Survival,
-    name: &str,
-    base: f64,
-    min: f64,
-    max: f64,
-) -> f64 {
+/// `Player.getLuck()`: the `luck` attribute.
+pub fn luck(s: &crate::survival::Survival) -> f32 {
+    survival_attribute(s, names::mob_effect::LUCK, 0.0) as f32
+}
+
+/// [`luck`] of a player of the world, also while it acts; 0 without its data.
+pub fn player_luck(ents: &Entities, player: EntityId) -> f32 {
+    let acting = || (ents.acting.as_deref()?.find(|a| a.entity == player)).map(|a| &a.survival);
+    (ents.player(player).map(|p| &p.survival))
+        .or_else(acting)
+        .map_or(0.0, luck)
+}
+
+fn survival_attribute(s: &crate::survival::Survival, name: &str, base: f64) -> f64 {
     let Some(attribute) = item::attribute_id(name)
         .and_then(|id| u8::try_from(id).ok())
         .map(crate::effect::attribute::Attribute)
     else {
-        return base.clamp(min, max);
+        return base;
     };
     let own = &s.effects.modifiers;
     // A base value set by a command or plugin.
     let base = own.base(attribute).unwrap_or(base);
     own.value_with(&s.equipment_modifiers, attribute, base)
-        .clamp(min, max)
 }
 
 /// `getCurrentItemAttackStrengthDelay`: ticks until a full-strength attack.
 pub fn attack_strength_delay(ents: &Entities, player: EntityId) -> f32 {
-    let speed = player_attribute(
-        ents,
-        player,
-        names::attribute::ATTACK_SPEED,
-        4.0,
-        0.0,
-        1024.0,
-    );
+    let speed = player_attribute(ents, player, names::attribute::ATTACK_SPEED, 4.0);
 
     (1.0 / speed * 20.0) as f32
 }
@@ -317,7 +303,7 @@ pub fn attack_strength_scale(ents: &Entities, player: EntityId, a: f32) -> f32 {
 
 /// Attack strength while a player is handling its own packets outside the entity store.
 pub fn survival_attack_strength(s: &crate::survival::Survival, a: f32) -> f32 {
-    let speed = survival_attribute(s, names::attribute::ATTACK_SPEED, 4.0, 0.0, 1024.0);
+    let speed = survival_attribute(s, names::attribute::ATTACK_SPEED, 4.0);
     let delay = (1.0 / speed * 20.0) as f32;
     ((s.attack_ticker as f32 + a) / delay).clamp(0.0, 1.0)
 }
@@ -519,14 +505,7 @@ fn prepare_attack(
     let combat = combat_data(env.data);
     let (enchants, tags): (&Enchantments, &dyn EntityTags) = (&combat.enchants, combat);
 
-    let base = player_attribute(
-        ents,
-        attacker,
-        names::attribute::ATTACK_DAMAGE,
-        1.0,
-        0.0,
-        2048.0,
-    );
+    let base = player_attribute(ents, attacker, names::attribute::ATTACK_DAMAGE, 1.0);
     let mut base_damage = spin.as_ref().map_or(base as f32, |s| s.0);
     // `ItemStack.getDamageSource`: the stack's `damage_type`, else `getItemDamageSource` (a
     // smash attack is `mace_smash` damage), else `player_attack`.
@@ -555,7 +534,7 @@ fn prepare_attack(
     base_damage *= 0.2 + scale * scale * 0.8;
     // `onAttack`: `resetOnlyAttackStrengthTicker` (Paper's `PlayerAttackEntityCooldownResetEvent`
     // may keep the cooldown going).
-    if crate::gameplay_actions::attack_cooldown_reset(ents, attacker, target, scale)
+    if crate::gameplay_actions::attack_cooldown_reset(level, ents, attacker, target, scale)
         && let Some(p) = ents.player_mut(attacker)
     {
         p.survival.attack_ticker = 0;
@@ -585,6 +564,9 @@ fn prepare_attack(
     None
 }
 
+mod event;
+pub use event::attack_allowed;
+pub(crate) use event::will_attack;
 mod packet;
 pub use packet::PacketAttack;
 mod pose;
@@ -711,14 +693,7 @@ fn prepare_hit(
     // counts, a sprinting full strength hit is a knockback attack).
     let sweep = full && !crit && !knockback_attack && on_ground && {
         let known = Game::known_movement(ents, attacker);
-        let speed = player_attribute(
-            ents,
-            attacker,
-            names::attribute::MOVEMENT_SPEED,
-            0.1,
-            0.0,
-            1024.0,
-        ) as f32;
+        let speed = player_attribute(ents, attacker, names::attribute::MOVEMENT_SPEED, 0.1) as f32;
         let max = f64::from(speed) * 2.5;
         known.x * known.x + known.z * known.z < max * max
             && level
@@ -811,14 +786,7 @@ fn finish_hit(
         return;
     }
     // `getKnockback`: the attack knockback attribute through the enchantments, halved.
-    let kb_base = player_attribute(
-        ents,
-        attacker,
-        names::attribute::ATTACK_KNOCKBACK,
-        0.0,
-        0.0,
-        5.0,
-    );
+    let kb_base = player_attribute(ents, attacker, names::attribute::ATTACK_KNOCKBACK, 0.0);
     let kb = {
         let world = crate::loot::EnchantWorld::new(env.level, ents);
         let ecx = damage_context(&world, env.data, env.types, tags, target, &source);
@@ -869,7 +837,7 @@ fn finish_hit(
     if enemy && smash {
         mace_hurt_enemy(ents, env, cx, attacker, target, fall_distance);
     }
-    weapon_used_stat(ents, attacker, weapon, target);
+    weapon_used_stat(level, ents, attacker, weapon, target);
     post_attack(level, ents, env, cx, target, &source, Some(weapon));
     if enemy {
         hurt_weapon(ents, env, attacker, weapon);
@@ -878,8 +846,9 @@ fn finish_hit(
             crate::advancements::tracking::reset_fall_distance(p);
         }
     }
-    damage_stats_and_hearts(ents, cx, attacker, target, old_health);
+    damage_stats_and_hearts(level, ents, cx, attacker, target, old_health);
     crate::gameplay_events::exhaust_player(
+        Some(level),
         ents,
         attacker,
         0.1,
@@ -890,6 +859,7 @@ fn finish_hit(
 /// `Player.damageStatsAndHearts`: `DAMAGE_DEALT` of the health the living target lost, then
 /// dark hearts for more than one heart of damage.
 pub(crate) fn damage_stats_and_hearts(
+    level: &Level,
     ents: &mut Entities,
     cx: &mut MobContext,
     attacker: EntityId,
@@ -904,7 +874,7 @@ pub(crate) fn damage_stats_and_hearts(
         if let Some(p) = ents.player_mut(attacker) {
             let v = (damage * 10.0).round() as i32;
             p.stats.award(crate::stats::custom::DAMAGE_DEALT, v);
-            crate::gameplay_events::fire_player_stats(None, ents, attacker);
+            crate::gameplay_events::fire_player_stats(Some(level), ents, attacker);
         }
         if damage > 2.0
             && let Some(e) = ents.store.get(target)
@@ -955,14 +925,7 @@ pub(crate) fn knockback_resistance(ents: &Entities, id: EntityId) -> f64 {
     if let Some(m) = ents.mob(id) {
         return m.attrs.knockback_resistance;
     }
-    player_attribute(
-        ents,
-        id,
-        names::attribute::KNOCKBACK_RESISTANCE,
-        0.0,
-        0.0,
-        1.0,
-    )
+    player_attribute(ents, id, names::attribute::KNOCKBACK_RESISTANCE, 0.0).max(0.0)
 }
 
 /// `Entity.push(x, y, z)` of an entity that is not living (`needsSync`); wind charges keep
@@ -1063,14 +1026,7 @@ fn sweep_attack(
     };
     let y_rot = ents.store.get(attacker).map_or(0.0, |e| e.rot().y_rot);
     player_sound(env, ppos, names::sound_event::ENTITY_PLAYER_ATTACK_SWEEP);
-    let ratio = player_attribute(
-        ents,
-        attacker,
-        names::attribute::SWEEPING_DAMAGE_RATIO,
-        0.0,
-        0.0,
-        1.0,
-    );
+    let ratio = player_attribute(ents, attacker, names::attribute::SWEEPING_DAMAGE_RATIO, 0.0);
     let sweep_damage = 1.0 + ratio as f32 * base_damage;
     let Some(area) = ents
         .store
@@ -1300,7 +1256,9 @@ pub fn armor_effectiveness<'t>(
     let weapon = weapon.clone();
     let world = EnchantWorld::new(level, ents);
     let ecx = damage_context(&world, data, types, tags, victim, source);
-    let answers = enchants.armor_effectiveness_answers(&weapon, &ecx);
+    let answers = Game::with_entity_random(seeds, |r| {
+        enchants.armor_effectiveness_answers(data, &weapon, &ecx, r)
+    });
     let facts = (
         ecx.this,
         ecx.attacker,
@@ -1355,7 +1313,7 @@ pub fn ignite(
             e.mark_data_dirty();
         }
     } else if ents.player(id).is_some() {
-        let burning = player_attribute(ents, id, names::attribute::BURNING_TIME, 1.0, 0.0, 1024.0);
+        let burning = player_attribute(ents, id, names::attribute::BURNING_TIME, 1.0);
         let ticks = burning_ticks(ticks, burning);
         if let Some(p) = ents.player_mut(id) {
             if p.survival.fire_ticks < ticks {
@@ -1379,8 +1337,7 @@ pub fn ignite_mob(
     m: &mut crate::state::MobData,
     ticks: i32,
 ) -> bool {
-    let burning =
-        super::equipment::attribute(data, m, names::attribute::BURNING_TIME, 1.0, 0.0, 1024.0);
+    let burning = super::equipment::attribute(data, m, names::attribute::BURNING_TIME, 1.0);
     let ticks = burning_ticks(ticks, burning);
     if m.fire_ticks < ticks {
         m.fire_ticks = ticks;
@@ -1391,6 +1348,7 @@ pub fn ignite_mob(
 /// `ItemStack.hurtEnemy` on a living target: a player's weapon (an item with the `weapon`
 /// component) counts as used.
 pub fn weapon_used_stat(
+    level: &Level,
     ents: &mut Entities,
     attacker: EntityId,
     weapon: &ItemStack,
@@ -1406,7 +1364,7 @@ pub fn weapon_used_stat(
             1,
         );
         // As Paper: the statistic's event at once, before the weapon's durability event.
-        crate::gameplay_events::fire_player_stats(None, ents, attacker);
+        crate::gameplay_events::fire_player_stats(Some(level), ents, attacker);
     }
 }
 

@@ -321,6 +321,8 @@ pub struct StructureTemplate {
     size: BlockPos,
     /// `author`: who saved it with a structure block (not stored in the file).
     author: String,
+    /// See [`Self::too_old`].
+    too_old: Option<i64>,
 }
 
 impl Default for StructureTemplate {
@@ -330,6 +332,7 @@ impl Default for StructureTemplate {
             entities: Vec::new(),
             size: BlockPos::ZERO,
             author: "?".to_owned(),
+            too_old: None,
         }
     }
 }
@@ -726,11 +729,26 @@ impl StructureTemplate {
         let mut tag = soulshale_nbt::read::read_named(&mut &data[..], &mut budget)
             .map_err(|e| Error::new(format!("invalid structure NBT: {e}")))?;
         // `readStructure`: templates of older versions (data packs) are upgraded first.
-        let version = tag.get("DataVersion").and_then(Tag::as_i64).unwrap_or(500);
+        let version = soulshale_datafix::structure_version(&tag);
         if soulshale_datafix::is_old(version) {
             soulshale_datafix::upgrade_structure_template(&mut tag);
         }
-        Ok(Self::load_filtered(&tag, outline))
+        let mut template = Self::load_filtered(&tag, outline);
+        if version < i64::from(soulshale_datafix::OLDEST_STRUCTURE_VERSION) {
+            template.too_old = Some(version);
+        }
+        Ok(template)
+    }
+
+    /// Why a template read from a file is not complete: its data version is older than the data
+    /// fixers go back. For the log.
+    pub fn too_old(&self) -> Option<String> {
+        self.too_old.map(|version| {
+            format!(
+                "was saved by a version before Minecraft 1.9 (data version {version}): its \
+                 blocks are upgraded, but items and entities in it may be missing"
+            )
+        })
     }
 
     /// Estimated heap bytes of the template (for the template cache's limit).
@@ -752,6 +770,22 @@ impl StructureTemplate {
                 BlockPos::new(self.size.z, self.size.y, self.size.x)
             }
             _ => self.size,
+        }
+    }
+
+    /// Changes the data of the block entities and entities.
+    pub fn each_data_mut(&mut self, mut change: impl FnMut(&mut Compound)) {
+        for palette in &mut self.palettes {
+            match &mut palette.blocks {
+                Blocks::Packed { nbts, .. } => nbts.iter_mut().for_each(&mut change),
+                Blocks::Wide(infos) => infos
+                    .iter_mut()
+                    .filter_map(|info| info.nbt.as_mut())
+                    .for_each(&mut change),
+            }
+        }
+        for entity in &mut self.entities {
+            change(&mut entity.nbt);
         }
     }
 
@@ -950,6 +984,10 @@ impl StructureTemplate {
             }
             let previous_fluid = waterlogging.then(|| level.fluid(pos));
             let state = rotate_state(mirror_state(info.state, settings.mirror), settings.rotation);
+            // `Level.setBlock` fails where the block is there already; a `WorldGenRegion`'s does not.
+            if info.nbt.is_none() && level.records_writes() && level.block(pos) == state {
+                continue;
+            }
             if info.nbt.is_some() {
                 level.set_block(pos, ids::BARRIER.default_state(), 820);
             }
@@ -977,6 +1015,8 @@ impl StructureTemplate {
                 }
             }
         }
+
+        level.end_template_blocks();
 
         let mut filled = true;
         while filled && !to_fill.is_empty() {
@@ -1028,18 +1068,15 @@ impl StructureTemplate {
                 update_shape_at_edge(level, update_mode, &shape, min_x, min_y, min_z);
             }
             for &(pos, _) in &placed {
-                if !settings.known_shape && neighbours_in_region(level, pos) {
+                if !settings.known_shape {
                     let state = level.block(pos);
-                    let new_state =
-                        soulshale_block::update_from_neighbour_shapes(level, state, pos);
-                    if state != new_state {
-                        level.set_block(
-                            pos,
-                            new_state,
-                            (update_mode & !1) | crate::feature::region::flags::KNOWN_SHAPE,
-                        );
-                    }
-                    // `updateNeighborsAt` is a no-op on a `WorldGenRegion`.
+                    let new_state = if neighbours_in_region(level, pos) {
+                        soulshale_block::update_from_neighbour_shapes(level, state, pos)
+                    } else {
+                        state
+                    };
+                    let flags = (update_mode & !1) | crate::feature::region::flags::KNOWN_SHAPE;
+                    level.settle_template_block(pos, state, new_state, flags);
                 }
                 // `blockEntity.setChanged()` has no effect during generation.
             }

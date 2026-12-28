@@ -11,6 +11,7 @@ use soulshale_config::{
     Kind, Profile, PropertyKind, RuleSet, ServerProperties, ServerRules, ValueType, WorldRules,
     env_name,
 };
+use soulshale_data::entity::{ATTRIBUTE_RANGES, ATTRIBUTES};
 
 use crate::Result;
 
@@ -39,6 +40,71 @@ pub fn check(root: &Path) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The section on commands with `parallel-dimensions`, after the extra worlds.
+const COMMANDS: &str = r"
+### Commands and other dimensions
+
+As in Vanilla, `@a`, `@e` and a UUID also mean the players and mobs of other dimensions, unless the selector has `x`, `y`, `z`, `dx`, `dy`, `dz` or `distance`. With `parallel-dimensions = false` this is so for every command. With `parallel-dimensions = true` it depends on what starts the command:
+
+| Started by | What it reaches in other dimensions |
+|---|---|
+| Tick functions (`#minecraft:tick`), load functions (`#minecraft:load`), functions of `/schedule`, the console | Everything, as in Vanilla. Every selector option works, and each line sees what the lines before it did. |
+| Command blocks, commands of players, functions of advancements, commands of plugins | Not everything, see below. |
+
+The commands of the second row run while the other dimensions tick, and cannot look into them:
+
+| In another dimension | What these commands do |
+|---|---|
+| Lines with `execute as @a at @s` or `execute at @a` | Leave out the players there. |
+| `execute in` | Runs at the end of the tick. The next line does not see the result yet. |
+| `tag` of players | Up to date, with the `tag` commands the same function has already run. |
+| `level`, `x_rotation` and `y_rotation` of players | As at the end of the last tick. |
+| `nbt`, `predicate` and `advancements` of players | The player never matches, also not with `nbt=!{...}`. |
+| Mobs and other entities | Not found. |
+| `/item modify`, and slots from an item source, of players | Report one change for each player at once. What really changed follows as a second message. `execute store` keeps the first result. |
+| `/loot ... kill`, run as a player there | Drops as without an attacker: no Looting, for example. |
+| Lines that wait for the other dimension | Count as 0 successes for the plugin that ran them, also when they succeed later. |
+
+If a data pack needs one of these, let the command block or the advancement start the function with `/schedule function <name> 1t`: it then runs in the next tick and reaches everything. It runs without the player or block that started it, so mark the player with a tag first.
+";
+
+/// The section on `[attributes.max]`, after the extra worlds.
+fn attribute_maxima() -> String {
+    let mut out = String::from(
+        "\n### Attribute limits\n\n\
+         Minecraft caps every attribute: a player or mob can have at most 1024 maximum health, for \
+         example. Raise or lower these limits in `[attributes.max]`, one line per attribute, named \
+         as in `/attribute` (`minecraft:` may be left out):\n\n\
+         ```toml\n\
+         [attributes.max]\n\
+         max_health = 100000\n\
+         attack_damage = 100000\n\
+         ```\n\n\
+         - An attribute you do not list keeps Minecraft's limit.\n\
+         - A change needs a restart.\n\
+         - The server does not start with a mistake here (an unknown name, no number, a value below \
+         the lowest one); the message names the line.\n\
+         - Values are stored as they were set, only the result is limited. If you raise a limit \
+         later, a higher value that was set before works again. The current health does not come \
+         back: it is cut to the maximum health when a player or mob loads.\n\
+         - Paper and Spigot plugins that raise a limit themselves (`RangedAttribute.maxValue`) \
+         change it here too, until the server stops.\n\
+         - The first start in a Paper or Spigot folder takes over `settings.attribute.<name>.max` \
+         of `spigot.yml`. Later changes in `spigot.yml` have no effect.\n\
+         - **What players see:** the game itself still counts with Minecraft's limits. With more \
+         than 1024 maximum health the health bar shows 1024 at most and is full above that. The \
+         real health counts on the server. This holds for every Java version and for Bedrock.\n\
+         - **Very fast players:** as in Minecraft, the server moves a player back who is faster \
+         than about 10 blocks per tick. The game rule `player_movement_check` turns this off.\n\n\
+         | Attribute | Lowest value | Highest value in Minecraft |\n|---|---|---|\n",
+    );
+    for (attribute, (min, max)) in ATTRIBUTES.iter().zip(ATTRIBUTE_RANGES) {
+        let name = attribute.name.trim_start_matches("minecraft:");
+        let _ = writeln!(out, "| `{name}` | {min} | {max} |");
+    }
+    out
 }
 
 /// The section on `multiversion-blocks.toml`, after the extra worlds.
@@ -262,6 +328,7 @@ pub fn render() -> String {
          | `seed` | (empty) | text | The seed of a new world, like `level-seed`; empty for a random one. |\n\
          | `generate-structures` | `true` | `true`, `false` | Whether a new world gets structures. |\n",
     );
+    out.push_str(&(COMMANDS.to_owned() + &attribute_maxima()));
     out.push_str(STAND_IN_BLOCKS);
     out.push_str(VERSION_PACKS);
     out

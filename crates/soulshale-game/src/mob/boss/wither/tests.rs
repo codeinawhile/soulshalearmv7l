@@ -167,6 +167,7 @@ fn with_tick<R>(
         random: &mut random,
         out: &mut out,
         ahead: &[],
+        packet_at: None,
         lend: None,
     };
     let mut ents = std::mem::take(&mut level.entities);
@@ -217,6 +218,7 @@ fn skull_hit_withers_by_difficulty() {
         let wither = wither.expect("summoned");
         let network_ids = std::sync::Arc::clone(level.network_ids_arc());
         let target = crate::mob::spawn(
+            None,
             &mut level.entities,
             &network_ids,
             7,
@@ -276,6 +278,7 @@ fn skull_hit_withers_by_difficulty() {
             random: &mut random,
             out: &mut out,
             ahead: &[],
+            packet_at: None,
             lend: None,
         };
         let mut ents = std::mem::take(&mut level.entities);
@@ -310,6 +313,7 @@ fn powered_wither_ignores_arrows() {
     let (mut level, wither, _) = summon(true, true);
     let wither = wither.expect("summoned");
     let arrow = level.entities.spawn_arrow(
+        None,
         NewEntity::new(
             entity_ids::ARROW,
             level.network_ids().next(),
@@ -389,6 +393,7 @@ fn powered_wither_ignores_arrows() {
             random: &mut random,
             out: &mut out,
             ahead: &[],
+            packet_at: None,
             lend: None,
         };
         let mut ents = std::mem::take(&mut level.entities);

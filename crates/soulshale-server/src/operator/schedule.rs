@@ -346,7 +346,6 @@ pub(crate) fn run(
     let frame = std::sync::Arc::clone(server.frame());
     let result = match &task.action {
         Action::Restart { reason } => {
-            let global = server.global();
             if frame.operator.restart.plan().is_some() {
                 Err("a restart is scheduled already".to_owned())
             } else {
@@ -354,7 +353,7 @@ pub(crate) fn run(
                 let seconds =
                     restart_in.unwrap_or_else(|| u64::from(steps.first().copied().unwrap_or(0)));
                 let reason = if reason.is_empty() {
-                    global.edge.console_text(
+                    server.global().edge.console_text(
                         &Component::translatable_args("soulshale.restart.scheduled", vec![])
                             .fallback("Scheduled restart"),
                     )
@@ -362,8 +361,7 @@ pub(crate) fn run(
                     reason.clone()
                 };
                 if restart::schedule_with(
-                    global,
-                    server.frame(),
+                    server,
                     seconds,
                     &reason,
                     Some(steps.into()),
@@ -375,13 +373,10 @@ pub(crate) fn run(
                 }
             }
         }
-        Action::Backup => {
-            if server.start_backup(None) {
-                Ok(())
-            } else {
-                Err("a backup runs already, or a plugin cancelled it".to_owned())
-            }
-        }
+        Action::Backup => match server.start_backup(None) {
+            Ok(_) => Ok(()),
+            Err(why) => Err(why.to_string()),
+        },
         Action::Announce { text, action_bar } => {
             let line = announcement(text);
             let global = server.global();
@@ -393,7 +388,7 @@ pub(crate) fn run(
             Ok(())
         }
         Action::Command { command } => {
-            server.run_console_command(command);
+            server.run_scheduled_command(command);
             Ok(())
         }
     };
@@ -409,15 +404,14 @@ pub(crate) fn run(
 }
 
 /// Cancels the restart countdown `name` started; whether one ran.
-pub(crate) fn cancel_countdown(server: &Server, name: &str) -> bool {
-    let frame = std::sync::Arc::clone(server.frame());
-    let global = server.global();
-    let ours = frame
+pub(crate) fn cancel_countdown(server: &mut Server, name: &str) -> bool {
+    let ours = server
+        .frame()
         .operator
         .restart
         .plan()
         .is_some_and(|plan| plan.task.as_deref() == Some(name));
-    ours && restart::cancel(global, server.frame()).is_some()
+    ours && restart::cancel(server).is_some()
 }
 
 /// The text of an announcement: a JSON text component (`{...}`, `[...]`, `"..."`), else text

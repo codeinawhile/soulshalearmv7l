@@ -1,0 +1,538 @@
+{
+ "description": "LookAtPlayerGoal (also the fox's, the panda's and the trader's InteractGoal) never picks a player that rides the mob (EntitySelector.notRiding), also not one on another passenger of it: the only player near each mob is its own rider.",
+ "tier": "fast",
+ "time": 6000,
+ "dimensions": true,
+ "client_view": true,
+ "rules": {
+  "spawn_monsters": "false",
+  "mob_griefing": "false"
+ },
+ "region": [
+  [
+   0,
+   -61,
+   0
+  ],
+  [
+   48,
+   -53,
+   32
+  ]
+ ],
+ "ticks": 600,
+ "setup": [
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    1
+   ],
+   "to": [
+    7,
+    -60,
+    1
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    7
+   ],
+   "to": [
+    7,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    1
+   ],
+   "to": [
+    1,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    7,
+    -60,
+    1
+   ],
+   "to": [
+    7,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    1
+   ],
+   "to": [
+    23,
+    -60,
+    1
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    7
+   ],
+   "to": [
+    23,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    1
+   ],
+   "to": [
+    17,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    23,
+    -60,
+    1
+   ],
+   "to": [
+    23,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    1
+   ],
+   "to": [
+    39,
+    -60,
+    1
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    7
+   ],
+   "to": [
+    39,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    1
+   ],
+   "to": [
+    33,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    39,
+    -60,
+    1
+   ],
+   "to": [
+    39,
+    -60,
+    7
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    17
+   ],
+   "to": [
+    7,
+    -60,
+    17
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    23
+   ],
+   "to": [
+    7,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    1,
+    -60,
+    17
+   ],
+   "to": [
+    1,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    7,
+    -60,
+    17
+   ],
+   "to": [
+    7,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    17
+   ],
+   "to": [
+    23,
+    -60,
+    17
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    23
+   ],
+   "to": [
+    23,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    17,
+    -60,
+    17
+   ],
+   "to": [
+    17,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    23,
+    -60,
+    17
+   ],
+   "to": [
+    23,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    17
+   ],
+   "to": [
+    39,
+    -60,
+    17
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    23
+   ],
+   "to": [
+    39,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    33,
+    -60,
+    17
+   ],
+   "to": [
+    33,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    39,
+    -60,
+    17
+   ],
+   "to": [
+    39,
+    -60,
+    23
+   ],
+   "block": "minecraft:oak_fence"
+  }
+ ],
+ "entities": [
+  {
+   "name": "r0",
+   "type": "minecraft:player",
+   "client": true,
+   "pos": [
+    4.5,
+    -60.0,
+    4.5
+   ]
+  },
+  {
+   "name": "pig",
+   "type": "minecraft:pig",
+   "pos": [
+    4.5,
+    -60.0,
+    4.5
+   ],
+   "seed": 31,
+   "finalize": false
+  },
+  {
+   "name": "r1",
+   "type": "minecraft:player",
+   "client": true,
+   "pos": [
+    20.5,
+    -60.0,
+    4.5
+   ]
+  },
+  {
+   "name": "cow",
+   "type": "minecraft:cow",
+   "pos": [
+    20.5,
+    -60.0,
+    4.5
+   ],
+   "seed": 32,
+   "finalize": false
+  },
+  {
+   "name": "between",
+   "type": "minecraft:pig",
+   "pos": [
+    20.5,
+    -60.0,
+    4.5
+   ],
+   "seed": 50,
+   "finalize": false
+  },
+  {
+   "name": "r2",
+   "type": "minecraft:player",
+   "client": false,
+   "pos": [
+    36.5,
+    -60.0,
+    4.5
+   ]
+  },
+  {
+   "name": "fox",
+   "type": "minecraft:fox",
+   "pos": [
+    36.5,
+    -60.0,
+    4.5
+   ],
+   "seed": 33,
+   "finalize": false
+  },
+  {
+   "name": "r3",
+   "type": "minecraft:player",
+   "client": false,
+   "pos": [
+    4.5,
+    -60.0,
+    20.5
+   ]
+  },
+  {
+   "name": "panda",
+   "type": "minecraft:panda",
+   "pos": [
+    4.5,
+    -60.0,
+    20.5
+   ],
+   "seed": 34,
+   "finalize": false
+  },
+  {
+   "name": "r4",
+   "type": "minecraft:player",
+   "client": false,
+   "pos": [
+    20.5,
+    -60.0,
+    20.5
+   ]
+  },
+  {
+   "name": "wandering_trader",
+   "type": "minecraft:wandering_trader",
+   "pos": [
+    20.5,
+    -60.0,
+    20.5
+   ],
+   "seed": 35,
+   "finalize": false
+  },
+  {
+   "name": "r5",
+   "type": "minecraft:player",
+   "client": false,
+   "pos": [
+    36.5,
+    -60.0,
+    20.5
+   ]
+  },
+  {
+   "name": "strider",
+   "type": "minecraft:strider",
+   "pos": [
+    36.5,
+    -60.0,
+    20.5
+   ],
+   "seed": 36,
+   "finalize": false
+  }
+ ],
+ "actions": [
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "ride r0 mount @e[type=minecraft:pig,x=4.5,y=-60,z=4.5,distance=..2,limit=1]"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "ride @e[type=minecraft:pig,x=20.5,y=-60,z=4.5,distance=..2,limit=1] mount @e[type=minecraft:cow,limit=1]"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "ride r1 mount @e[type=minecraft:pig,x=20.5,y=-60,z=4.5,distance=..3,limit=1]"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "ride r2 mount @e[type=minecraft:fox,x=36.5,y=-60,z=4.5,distance=..2,limit=1]"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "ride r3 mount @e[type=minecraft:panda,x=4.5,y=-60,z=20.5,distance=..2,limit=1]"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "ride r4 mount @e[type=minecraft:wandering_trader,x=20.5,y=-60,z=20.5,distance=..2,limit=1]"
+  },
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "ride r5 mount @e[type=minecraft:strider,x=36.5,y=-60,z=20.5,distance=..2,limit=1]"
+  }
+ ]
+}

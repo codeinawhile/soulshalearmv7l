@@ -2,7 +2,8 @@
 //! Bedrock block for all colours, the colour lives in the block actor), banner patterns, the
 //! halves of double chests, skull rotations and the plants of flower pots (Bedrock keeps them in
 //! the block actor; Java pots are blocks without a block entity), shulker box facings, piston
-//! arms, decorated pot sherds, campfire items, spawner mobs and the book of lecterns.
+//! arms, decorated pot sherds, campfire items, spawner mobs, the book of lecterns and what
+//! shelves, suspicious blocks, vaults and trial spawners show ([`contents`]).
 
 use std::sync::LazyLock;
 
@@ -13,7 +14,11 @@ use soulshale_data::block::{BlockState, flags};
 use soulshale_data::registry::qualify;
 use soulshale_nbt::{Compound as JCompound, Tag};
 
+use crate::items::Enchantments;
 use crate::nbt::Compound;
+use crate::version::Version;
+
+mod contents;
 
 /// Java `DyeColor` names in id order (Bedrock beds use the same ids, banners `15 - id`).
 const DYES: [&str; 16] = [
@@ -118,6 +123,11 @@ fn skull_type(block: &str) -> Option<u8> {
 /// Whether a Java block is a flower pot (empty or with a plant).
 fn is_pot(block: &str) -> bool {
     block == "minecraft:flower_pot" || block.starts_with("minecraft:potted_")
+}
+
+/// Suspicious sand or gravel.
+fn is_brushable(block: &str) -> bool {
+    block == "minecraft:suspicious_sand" || block == "minecraft:suspicious_gravel"
 }
 
 /// The Bedrock pattern code (`cre`) of a Java banner pattern (`minecraft:creeper`).
@@ -329,14 +339,23 @@ fn decorated_pot(c: &mut Compound, nbt: Option<&JCompound>) {
     c.string("id", "DecoratedPot").strings("sherds", &all);
 }
 
+/// The Bedrock entity a Java spawner's data `key` spawns.
+fn spawned(nbt: &JCompound, key: &str, v: &Version) -> Option<String> {
+    let data = nbt.get(key)?.as_compound()?;
+    let java = data.get("entity")?.as_compound()?.get("id")?.as_str()?;
+    crate::entity::bedrock_name(crate::entity::shown_type(java, v))
+}
+
 /// The Bedrock block actor data (a root compound) for a Java block entity at `pos` with block
 /// state `state` and its client NBT (`None` when only the block changed).
 pub fn translate(
     pos: [i32; 3],
     state: u32,
     nbt: Option<&JCompound>,
-    palette: &crate::data::Palette,
+    v: &Version,
+    enchantments: &Enchantments,
 ) -> Option<Vec<u8>> {
+    let palette = v.palette;
     let state = BlockState(u16::try_from(state).ok()?);
     if !state.is_valid() {
         return None;
@@ -443,14 +462,7 @@ pub fn translate(
         c.string("id", "Campfire");
         campfire_items(&mut c, nbt, palette);
     } else if name == "minecraft:spawner" {
-        let entity = nbt
-            .and_then(|n| n.get("SpawnData"))
-            .and_then(Tag::as_compound)
-            .and_then(|d| d.get("entity"))
-            .and_then(Tag::as_compound)
-            .and_then(|e| e.get("id"))
-            .and_then(Tag::as_str)
-            .and_then(crate::entity::bedrock_name);
+        let entity = nbt.and_then(|n| spawned(n, "SpawnData", v));
         c.string("id", "MobSpawner");
         if let Some(entity) = entity {
             c.string("EntityIdentifier", &entity)
@@ -458,6 +470,16 @@ pub fn translate(
                 .float("DisplayEntityWidth", 1.0)
                 .float("DisplayEntityHeight", 1.0);
         }
+    } else if name.ends_with("_shelf") {
+        contents::shelf(&mut c, nbt, v, enchantments);
+    } else if is_brushable(name) {
+        contents::brushable(&mut c, state, nbt, v, enchantments);
+    } else if name == "minecraft:trial_spawner" {
+        contents::trial_spawner(&mut c, state, nbt, v);
+    } else if name == "minecraft:vault" {
+        // Bedrock sends a vault's data without an id and a position.
+        contents::vault(&mut c, nbt, v, enchantments);
+        return Some(c.root());
     } else {
         return None;
     }
@@ -466,7 +488,7 @@ pub fn translate(
 }
 
 /// Whether the Bedrock block actor data of a Java block state needs the block entity's NBT
-/// (signs, banner patterns).
+/// (signs, banner patterns, contents).
 pub fn needs_nbt(state: u32) -> bool {
     u16::try_from(state).is_ok_and(|s| {
         let s = BlockState(s);
@@ -475,10 +497,16 @@ pub fn needs_nbt(state: u32) -> bool {
             name.ends_with("_sign")
                 || name.ends_with("_banner")
                 || name.ends_with("campfire")
+                || name.ends_with("_shelf")
+                || is_brushable(name)
                 || is_player_head(name)
                 || matches!(
                     name,
-                    "minecraft:beacon" | "minecraft:decorated_pot" | "minecraft:spawner"
+                    "minecraft:beacon"
+                        | "minecraft:decorated_pot"
+                        | "minecraft:spawner"
+                        | "minecraft:trial_spawner"
+                        | "minecraft:vault"
                 )
         }
     })
@@ -561,6 +589,10 @@ pub fn from_state(state: u32) -> bool {
 mod tests {
     use super::*;
 
+    fn translate(pos: [i32; 3], state: u32, nbt: Option<&JCompound>) -> Option<Vec<u8>> {
+        super::translate(pos, state, nbt, Version::latest(), &Enchantments::default())
+    }
+
     #[test]
     fn colours_come_from_block_names() {
         assert_eq!(dye_prefix("minecraft:light_blue_bed"), Some(3));
@@ -578,7 +610,7 @@ mod tests {
             .map_or(0, |b| u32::from(b.default_state().0));
         let plant = crate::data::V26_60.potted_plant(pot).unwrap_or_default();
         assert!(plant.windows(5).any(|w| w == b"poppy"));
-        let actor = translate([0, 64, 0], pot, None, &crate::data::V26_60).unwrap_or_default();
+        let actor = translate([0, 64, 0], pot, None).unwrap_or_default();
         assert!(actor.windows(10).any(|w| w == b"PlantBlock"));
     }
 
@@ -594,14 +626,14 @@ mod tests {
         };
         let shulker = state("minecraft:red_shulker_box", &[("facing", "west")]);
         assert!(from_state(shulker));
-        let actor = translate([0; 3], shulker, None, &crate::data::V26_60).unwrap();
+        let actor = translate([0; 3], shulker, None).unwrap();
         let at = actor.windows(6).position(|w| w == b"facing").unwrap();
         assert_eq!(actor[at + 6], 4);
         let piston = state("minecraft:sticky_piston", &[("extended", "true")]);
-        let actor = translate([0; 3], piston, None, &crate::data::V26_60).unwrap();
+        let actor = translate([0; 3], piston, None).unwrap();
         assert!(actor.windows(9).any(|w| w == b"PistonArm"));
         let lectern = state("minecraft:lectern", &[("has_book", "true")]);
-        let actor = translate([0; 3], lectern, None, &crate::data::V26_60).unwrap();
+        let actor = translate([0; 3], lectern, None).unwrap();
         assert!(actor.windows(12).any(|w| w == b"written_book"));
     }
 

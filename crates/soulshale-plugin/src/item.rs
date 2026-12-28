@@ -89,7 +89,9 @@ impl ItemStack {
         raw::items::set_component(self.0, name, snbt)
     }
 
-    /// Sets its custom name.
+    /// Sets its custom name. The server does not translate a plugin's own keys on items: players
+    /// see the key, so take the text for the player's locale from
+    /// [`translations::pattern(key, locale)`](crate::translations::pattern).
     pub fn with_name(self, name: &Text) -> Result<ItemStack> {
         self.set_component("minecraft:custom_name", &meta::text_snbt(name))?;
         Ok(self)
@@ -119,14 +121,17 @@ impl ItemStack {
     /// says: little-endian numbers, UTF-8 strings). Typed:
     /// [`DataHolder::put_data`](crate::DataHolder::put_data).
     pub fn set_data(&self, key: &str, kind: u32, bytes: &[u8]) -> Result<()> {
-        raw::items::set_data(
-            self.0,
-            key,
-            &DataValue {
-                kind,
-                bytes: abi::Bytes::new(bytes),
-            },
-        )
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe {
+            raw::items::set_data(
+                self.0,
+                key,
+                &DataValue {
+                    kind,
+                    bytes: abi::Bytes::new(bytes),
+                },
+            )
+        }
     }
 
     /// Removes a value of its persistent data.

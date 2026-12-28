@@ -9,7 +9,7 @@ mod blob;
 mod column;
 mod crevasse;
 mod fluid;
-mod geode;
+pub(crate) mod geode;
 mod ice;
 mod monster_room;
 mod ore;

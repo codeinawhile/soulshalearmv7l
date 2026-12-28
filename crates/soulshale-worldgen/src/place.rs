@@ -9,7 +9,9 @@ use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
 
 use crate::Error;
-use crate::feature::{FeatureContext, FeatureEnv, FeatureId, FeatureParser, WorldGenRegion};
+use crate::feature::{
+    FeatureContext, FeatureEnv, FeatureId, FeatureParser, ParsedFeatures, WorldGenRegion,
+};
 use crate::generator::TerrainGenerator;
 use crate::structure::kinds::jigsaw::JigsawStructure;
 use crate::structure::kinds::jigsaw::placement::add_pieces;
@@ -42,18 +44,16 @@ impl CommandFeature {
         packs: &LoadedPacks,
         feature: &Value,
     ) -> Result<Self, Error> {
-        let mut parser = FeatureParser::new(packs, generator.biomes(), generator.random_state())
-            .with_templates(generator.templates());
+        let mut parser =
+            FeatureParser::new(packs, generator.biomes()).with_templates(generator.templates());
         let id = parser.feature(feature)?;
-        Ok(Self {
-            env: FeatureEnv {
-                registry: parser.finish(),
-                context: generator.features().env.context,
-                biome_feature_sets: Vec::new(),
-                java_math: generator.features().env.java_math.clone(),
-            },
-            id,
-        })
+        let mut env = FeatureEnv::new(
+            ParsedFeatures::of(parser.finish()),
+            generator.features().env.context,
+            generator.random_state().seed(),
+        );
+        env.java_math = generator.features().env.java_math.clone();
+        Ok(Self { env, id })
     }
 
     /// `Feature.place(level, generator, random, pos)`.
@@ -151,9 +151,12 @@ pub fn jigsaw_pieces(
         "max_distance_from_center": 128,
         "use_expansion_hack": false,
     });
-    let mut parser =
-        crate::structure::StructureParser::new(packs, generator.biomes(), generator.features())
-            .with_templates(generator.templates());
+    let mut parser = crate::structure::StructureParser::new(
+        packs,
+        generator.biomes(),
+        &generator.features().env.parsed,
+    )
+    .with_templates(generator.templates());
     let structure = JigsawStructure::parse(&definition, &mut parser)?;
     let biomes = any_biome(generator);
     let mut ctx = GenerationContext::new(generator, pos.chunk(), level, &biomes);
@@ -167,7 +170,7 @@ pub fn jigsaw_pieces(
 /// keepJigsaws)` of every piece.
 pub fn place_jigsaw(
     generator: &TerrainGenerator,
-    pieces: &mut [Box<dyn StructurePiece>],
+    pieces: &[Box<dyn StructurePiece>],
     region: &mut WorldGenRegion<'_>,
     random: &mut DecorationRandom,
     pos: BlockPos,

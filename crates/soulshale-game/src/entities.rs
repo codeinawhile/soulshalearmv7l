@@ -3,9 +3,7 @@
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_data::entity::{EntityTypeId, ids};
-use soulshale_world::entity::{
-    EntityFlags, EntityId, NetworkId, NetworkIds, NewEntity, Removed, Rotation,
-};
+use soulshale_world::entity::{EntityFlags, EntityId, NetworkIds, NewEntity, Removed, Rotation};
 
 use crate::experience_orb::ExperienceOrbData;
 
@@ -19,17 +17,20 @@ mod access;
 #[macro_use]
 mod kinds;
 pub(crate) mod cut;
+mod launch;
 mod membership;
 mod removal;
+mod spawn;
 
 pub use access::{Riding, SplitWorld};
 pub use kinds::KindData;
 pub use membership::{EntityCallbacks, Pairing, TrackerView};
 
-use crate::state::entities::EntityHooks;
 pub use crate::state::entities::{
     Entities, EntityExtra, FallingBlockData, KnotData, PrimedTntData,
 };
+use crate::state::hooks::EntityHooks;
+pub use crate::state::motion::SupportingBlock;
 
 impl KnotData {
     /// A new knot on the fence at `pos`.
@@ -38,6 +39,7 @@ impl KnotData {
             pos,
             held: false,
             since_check: 0,
+            tick_count: 0,
         }
     }
 }
@@ -57,6 +59,7 @@ impl FallingBlockData {
             fall_distance: 0.0,
             water_touched: false,
             stuck: soulshale_base::Vec3::ZERO,
+            supporting: crate::state::motion::SupportingBlock::default(),
             seed,
             block_data: crate::state::cut::Tracked::new(None),
         }
@@ -69,12 +72,6 @@ pub use crate::state::entities::{
 /// How long [`Entities::departed_uuid`] knows a player that left: longer than the slowest
 /// boss bar player update (once a second).
 const DEPARTED_TICKS: i64 = 100;
-
-impl std::fmt::Debug for EntityHooks {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.0.is_some() { "Hooks" } else { "NoHooks" })
-    }
-}
 
 impl Entities {
     /// No entities.
@@ -124,6 +121,14 @@ impl Entities {
             Some(h) if h.wants(kind) => Some(std::sync::Arc::clone(h)),
             _ => None,
         }
+    }
+
+    /// Whether nothing may merge with the item entity `id` or pick it up yet
+    /// ([`crate::hooks::GameHooks::item_waits`]).
+    pub fn item_waits(&self, id: EntityId) -> bool {
+        let uuid = |hooks| self.store.get(id).map(|e| (hooks, e.uuid()));
+        let waiting = self.hooks.0.as_ref().and_then(uuid);
+        waiting.is_some_and(|(hooks, uuid)| hooks.item_waits(uuid))
     }
 
     /// [`Self::hooks_for`] the `REMOVE_FROM_WORLD` action of `id`, about to leave: also when no
@@ -177,17 +182,16 @@ impl Entities {
             self.record_spawn(id, reason);
             let mut data = self.take_spawn_data(id);
             self.unadded.push(id);
-            let world = crate::hooks::HookWorld {
-                level,
-                ..crate::hooks::HookWorld::entities(self)
-            };
+            let world = crate::hooks::HookWorld::split(level, self);
             let keep = self.spawn_event(world, id, reason, parent, placer, &mut data);
             self.unadded.pop();
             if !self.finish_spawn_event(id, data, keep) {
                 return false;
             }
         }
-        self.added_fresh(id, reason);
+        if self.added_fresh(id, reason) {
+            self.pair_now(level, id);
+        }
         true
     }
 
@@ -286,81 +290,17 @@ impl Entities {
         }
     }
 
-    /// A projectile just added by `shooter` (`Projectile.spawnProjectile`): the spawn event
-    /// (`crate::hooks::codes::spawn_reason::DEFAULT`), then the launch event
-    /// (`crate::hooks::EventKind::ProjectileLaunch`); `level` as in [`Self::spawned`]. Either
-    /// cancelled removes the projectile again. Returns whether it stays. Without listeners two
-    /// branches.
-    pub fn launched(
-        &mut self,
-        level: Option<&crate::state::Level>,
-        id: EntityId,
-        shooter: Option<EntityId>,
-    ) -> bool {
-        let shooter = shooter
-            .and_then(|s| self.store.get(s))
-            .map_or(0, |e| e.uuid());
-        if !self.spawned(
-            level,
-            id,
-            crate::hooks::codes::spawn_reason::DEFAULT,
-            shooter,
-        ) {
-            return false;
-        }
-        self.launch_event(level, id, shooter)
-    }
-
-    /// Whether `id` is a projectile ([`crate::mob::projectile::is_projectile_kind`]).
-    pub fn is_projectile(&self, id: EntityId) -> bool {
-        self.store
-            .loc(id)
-            .is_some_and(|l| crate::mob::projectile::is_projectile_kind(l.kind))
-    }
-
-    /// The launch event (`crate::hooks::EventKind::ProjectileLaunch`) of the projectile `id`
-    /// just added, shot by the entity with UUID `shooter` (0: none); `level` as in
-    /// [`Self::spawned`]. Cancelled removes the projectile again. Returns whether it stays.
-    pub fn launch_event(
-        &mut self,
-        level: Option<&crate::state::Level>,
-        id: EntityId,
-        shooter: u128,
-    ) -> bool {
-        let Some(hooks) = self.hooks_for(crate::hooks::EventKind::ProjectileLaunch) else {
-            return true;
-        };
-        let Some(e) = self.store.get(id) else {
-            return false;
-        };
-        let mut ev = crate::hooks::Event {
-            entity: e.uuid(),
-            entity_type: e.kind().name().to_owned(),
-            other: shooter,
-            to: crate::hooks::Place::at(e.pos()),
-            ..crate::hooks::Event::new(crate::hooks::EventKind::ProjectileLaunch)
-        };
-        let mut data = self.take_spawn_data(id);
-        self.unadded.push(id);
-        let world = crate::hooks::HookWorld {
-            level,
-            ..crate::hooks::HookWorld::entities(self)
-        };
-        hooks.event_spawn(world, &mut ev, &mut data);
-        self.unadded.pop();
-        self.finish_spawn_event(id, data, !ev.cancelled)
-    }
-
     /// The transform event (`crate::hooks::EventKind::EntityTransform`, `convertTo`) of `id`
     /// about to become an entity of `into` with the UUID `new_uuid`, for a reason of
     /// `crate::hooks::codes::transform_reason`. Returns whether it may (`false`: it stays as it is).
     /// Without listeners one branch.
     pub fn transforming(
         &self,
+        level: Option<&crate::state::Level>,
         id: EntityId,
         into: EntityTypeId,
         new_uuid: u128,
-        reason: u32,
+        cause: impl Into<crate::output::TransformCause>,
     ) -> bool {
         let Some(hooks) = self.hooks_for(crate::hooks::EventKind::EntityTransform) else {
             return true;
@@ -368,15 +308,21 @@ impl Entities {
         let Some(e) = self.store.get(id) else {
             return true;
         };
+        let crate::output::TransformCause { reason, bolt } = cause.into();
+        let thrower = bolt.and_then(|b| self.bolt(b)).and_then(|b| b.cause);
+        let uuid =
+            |id: Option<EntityId>| id.and_then(|i| self.store.get(i)).map_or(0, |e| e.uuid());
         let mut ev = crate::hooks::Event {
             entity: e.uuid(),
             entity_type: e.kind().name().to_owned(),
             key: into.name().to_owned(),
             other: new_uuid,
             cause: reason,
+            source: uuid(bolt),
+            player: uuid(thrower),
             ..crate::hooks::Event::new(crate::hooks::EventKind::EntityTransform)
         };
-        hooks.event(crate::hooks::HookWorld::entities(self), &mut ev);
+        hooks.event(crate::hooks::HookWorld::split(level, self), &mut ev);
         !ev.cancelled
     }
 
@@ -384,12 +330,18 @@ impl Entities {
     /// event as Paper makes it: handlers read and write it, while the plugins' entity queries
     /// leave it out until it is added ([`Entities::unadded`]). The caller removes it unannounced
     /// when this returns `false` ([`Entities::despawn_unspawned`]), or adds it.
-    pub fn transforming_into(&mut self, id: EntityId, new: EntityId, reason: u32) -> bool {
+    pub fn transforming_into(
+        &mut self,
+        level: &crate::state::Level,
+        id: EntityId,
+        new: EntityId,
+        cause: impl Into<crate::output::TransformCause>,
+    ) -> bool {
         let Some((kind, uuid)) = self.store.get(new).map(|e| (e.kind(), e.uuid())) else {
             return true;
         };
         self.unadded.push(new);
-        let go = self.transforming(id, kind, uuid, reason);
+        let go = self.transforming(Some(level), id, kind, uuid, cause);
         self.unadded.pop();
         go
     }
@@ -413,8 +365,11 @@ impl Entities {
         uuid: u128,
         pos: Vec3,
         rot: Rotation,
-        data: PlayerData,
+        mut data: PlayerData,
     ) -> EntityId {
+        let survival = &mut data.survival;
+        survival.effects.modifiers.set_limits(&self.limits);
+        survival.health = survival.health.min(survival.max_health());
         let mut new = NewEntity::new(ids::PLAYER, network_id, uuid, pos);
         new.rot = rot;
         new.flags.set(
@@ -424,48 +379,6 @@ impl Entities {
         let id = self.spawn_with(new, |kinds, id| kinds.players.push(id, data));
         self.by_network_id.insert(network_id.0, id);
         self.players_by_uuid.insert(uuid, id);
-        id
-    }
-
-    /// Adds an item entity (`new ItemEntity`): a random yaw like Vanilla's constructor.
-    pub fn spawn_item(
-        &mut self,
-        network_id: NetworkId,
-        uuid: u128,
-        pos: Vec3,
-        velocity: Vec3,
-        y_rot: f32,
-        data: ItemData,
-    ) -> EntityId {
-        let id = self.make_item(network_id, uuid, pos, velocity, y_rot, data);
-        crate::gameplay_actions::added_to_world(self, id);
-        id
-    }
-
-    /// [`Entities::spawn_item`] before the item is announced as added to the world.
-    pub(crate) fn make_item(
-        &mut self,
-        network_id: NetworkId,
-        uuid: u128,
-        pos: Vec3,
-        velocity: Vec3,
-        y_rot: f32,
-        data: ItemData,
-    ) -> EntityId {
-        let mut new = NewEntity::new(ids::ITEM, network_id, uuid, pos);
-        new.velocity = velocity;
-        new.rot = Rotation {
-            y_rot,
-            x_rot: 0.0,
-            y_head_rot: y_rot,
-        };
-        self.spawn_with(new, |kinds, id| kinds.items.push(id, data))
-    }
-
-    /// Adds a falling block entity.
-    pub fn spawn_falling_block(&mut self, new: NewEntity, data: FallingBlockData) -> EntityId {
-        let id = self.spawn_with(new, |kinds, id| kinds.falling_blocks.push(id, data));
-        crate::gameplay_actions::added_to_world(self, id);
         id
     }
 
@@ -489,65 +402,6 @@ impl Entities {
         self.kinds.falling_blocks.get_mut(row)
     }
 
-    /// Adds a mob.
-    pub fn spawn_mob(&mut self, new: NewEntity, data: MobData) -> EntityId {
-        let network_id = new.network_id.0;
-        let parts = if data.kind == crate::mob::Kind::EnderDragon {
-            8
-        } else {
-            0
-        };
-        let waypoint = crate::effect::living::has_waypoint_range(&data);
-        let id = self.spawn_with(new, |kinds, id| kinds.mobs.push(id, data));
-        if waypoint {
-            self.waypoint_mobs.insert(id);
-        }
-        self.by_network_id.insert(network_id, id);
-        for i in 1..=parts {
-            self.by_network_id.insert(network_id.wrapping_add(i), id);
-        }
-        crate::gameplay_actions::added_to_world(self, id);
-        id
-    }
-
-    /// Adds an arrow.
-    pub fn spawn_arrow(&mut self, new: NewEntity, data: ArrowData) -> EntityId {
-        let id = self.make_arrow(new, data);
-        crate::gameplay_actions::added_to_world(self, id);
-        id
-    }
-
-    /// [`Self::spawn_arrow`] of an arrow whose shot plugins may still stop: the caller announces
-    /// it (`added_to_world`) once it flies.
-    pub(crate) fn make_arrow(&mut self, new: NewEntity, data: ArrowData) -> EntityId {
-        self.spawn_with(new, |kinds, id| kinds.arrows.push(id, data))
-    }
-
-    /// Adds a projectile of the missile store.
-    pub fn spawn_missile(
-        &mut self,
-        new: NewEntity,
-        data: crate::mob::missile::MissileData,
-    ) -> EntityId {
-        let id = self.make_missile(new, data);
-        crate::gameplay_actions::added_to_world(self, id);
-        id
-    }
-
-    /// [`Self::spawn_missile`] of a projectile whose shot plugins may still stop, as
-    /// [`Self::make_arrow`].
-    pub(crate) fn make_missile(
-        &mut self,
-        new: NewEntity,
-        data: crate::mob::missile::MissileData,
-    ) -> EntityId {
-        let network_id = new.network_id.0;
-        let id = self.spawn_with(new, |kinds, id| kinds.missiles.push(id, data));
-        // Players hit fireballs, wind charges and shulker bullets.
-        self.by_network_id.insert(network_id, id);
-        id
-    }
-
     /// The missile data of an entity.
     #[inline]
     pub fn missile(&self, id: EntityId) -> Option<&crate::mob::missile::MissileData> {
@@ -567,16 +421,6 @@ impl Entities {
         }
         let row = loc.kind_row;
         self.kinds.missiles.get_mut(row)
-    }
-
-    /// Adds a special entity (see [`crate::mob::boss::special`]).
-    pub fn spawn_special(&mut self, new: NewEntity, data: SpecialData) -> EntityId {
-        let network_id = new.network_id.0;
-        let id = self.spawn_with(new, |kinds, id| kinds.specials.push(id, data));
-        // End crystals are attacked by players.
-        self.by_network_id.insert(network_id, id);
-        crate::gameplay_actions::added_to_world(self, id);
-        id
     }
 
     /// The special data of an entity.
@@ -607,11 +451,12 @@ impl Entities {
     pub fn add_effect(
         &mut self,
         game_data: Option<&soulshale_gamedata::GameData>,
+        level: Option<&crate::state::Level>,
         id: EntityId,
         effect: soulshale_item::effect::EffectInstance,
         can_be_affected: bool,
     ) -> bool {
-        can_be_affected && crate::effect::living::add_detached(game_data, self, id, effect)
+        can_be_affected && crate::effect::living::add_detached(game_data, level, self, id, effect)
     }
 
     /// The active effects of a living entity (player or mob), mutably (`removeEffect`,
@@ -631,6 +476,11 @@ impl Entities {
             return Some(&m.effects);
         }
         self.player(id).map(|p| &p.survival.effects)
+    }
+
+    /// Whether a living entity has active effects.
+    pub fn has_effects(&self, id: EntityId) -> bool {
+        self.effects(id).is_some_and(|e| !e.is_empty())
     }
 
     /// The mob data of an entity.
@@ -682,22 +532,14 @@ impl Entities {
             .filter(|&id| self.store.contains(id))
     }
 
-    /// Adds a primed TNT entity.
-    pub fn spawn_primed_tnt(&mut self, new: NewEntity, data: PrimedTntData) -> EntityId {
-        let id = self.spawn_with(new, |kinds, id| kinds.primed_tnts.push(id, data));
-        crate::gameplay_actions::added_to_world(self, id);
-        id
-    }
-
-    /// Adds an area effect cloud.
-    pub fn spawn_cloud(
-        &mut self,
-        new: NewEntity,
-        data: crate::effect::cloud::CloudData,
-    ) -> EntityId {
-        let id = self.spawn_with(new, |kinds, id| kinds.clouds.push(id, data));
-        crate::gameplay_actions::added_to_world(self, id);
-        id
+    /// The entity of the world with a network id, whatever it is: those [`Self::by_network_id`]
+    /// does not know (items, arrows, experience orbs) are looked through one by one.
+    pub fn any_by_network_id(&self, network_id: i32) -> Option<EntityId> {
+        self.by_network_id(network_id).or_else(|| {
+            let mut all = self.store.ids().filter_map(|id| self.store.get(id));
+            all.find(|e| e.network_id().0 == network_id && !self.unadded.contains(&e.id()))
+                .map(|e| e.id())
+        })
     }
 
     /// The area effect cloud data of an entity.
@@ -771,6 +613,14 @@ impl Entities {
             kinds.tags.remove(&id);
         } else {
             kinds.tags.insert(id, tags);
+        }
+        self.tags_changed(id);
+    }
+
+    /// The commands of the other worlds see a player's tags in its presence.
+    fn tags_changed(&self, id: EntityId) {
+        if let Some(player) = self.player(id) {
+            player.connection.presence.set_tags(self.tags_of(id));
         }
     }
 
@@ -880,6 +730,7 @@ impl Entities {
             return false;
         }
         tags.push(tag.to_owned());
+        self.tags_changed(id);
         true
     }
 
@@ -897,14 +748,18 @@ impl Entities {
         if tags.is_empty() {
             kinds.tags.remove(&id);
         }
+        if removed {
+            self.tags_changed(id);
+        }
         removed
     }
 
-    /// Adds an experience orb.
-    pub fn spawn_experience_orb(&mut self, new: NewEntity, data: ExperienceOrbData) -> EntityId {
-        let id = self.spawn_with(new, |kinds, id| kinds.experience_orbs.push(id, data));
-        crate::gameplay_actions::added_to_world(self, id);
-        id
+    /// Why and where an entity was added, when known.
+    pub fn spawn_info(&self, id: EntityId) -> Option<crate::state::plugin_state::extra::SpawnInfo> {
+        if self.kinds.spawn_info.is_empty() {
+            return None;
+        }
+        self.kinds_of(id)?.spawn_info.get(&id).copied()
     }
 
     /// The experience orb data of an entity.
@@ -925,15 +780,6 @@ impl Entities {
         }
         let row = loc.kind_row;
         self.kinds.experience_orbs.get_mut(row)
-    }
-
-    /// Adds a decoration entity (players hit and use them by network id).
-    pub fn spawn_decor(&mut self, new: NewEntity, data: crate::decoration::Decor) -> EntityId {
-        let network_id = new.network_id.0;
-        let id = self.spawn_with(new, |kinds, id| kinds.decor.push(id, data));
-        self.by_network_id.insert(network_id, id);
-        crate::gameplay_actions::added_to_world(self, id);
-        id
     }
 
     /// The decoration data of an entity.
@@ -963,15 +809,13 @@ impl Entities {
         kinds::KindStore::of(kind).is_some()
     }
 
-    /// Adds a lightning bolt.
+    /// Adds a lightning bolt; [`crate::gameplay_actions::added_to_world`] is the caller's.
     pub fn spawn_bolt(
         &mut self,
         new: NewEntity,
         data: crate::lightning::LightningData,
     ) -> EntityId {
-        let id = self.spawn_with(new, |kinds, id| kinds.bolts.push(id, data));
-        crate::gameplay_actions::added_to_world(self, id);
-        id
+        self.spawn_with(new, |kinds, id| kinds.bolts.push(id, data))
     }
 
     /// The lightning bolt data of an entity.
@@ -1013,7 +857,7 @@ impl Entities {
         {
             self.destroyed.push(e.uuid());
         }
-        crate::gameplay_actions::removed_from_world(self, level, id, cause);
+        crate::gameplay_actions::removed_from_world(level, self, id, cause);
     }
 
     /// Holds the entity `id` for a plugin event about it (the item a player picks up): a
@@ -1055,7 +899,7 @@ impl Entities {
     }
 
     /// [`Entities::despawn`] of a mob marked removed after its tick: killed (after the death
-    /// animation) at no health, else discarded.
+    /// animation) at no health, else for what removed it ([`crate::state::MobData::remove_for`]).
     pub fn despawn_removed_mob(
         &mut self,
         level: Option<&crate::state::Level>,
@@ -1064,10 +908,11 @@ impl Entities {
         let dead = self.mob(id).is_some_and(|m| m.health <= 0.0 || m.killed);
         let cause = if dead {
             crate::gameplay_actions::remove_cause::DEATH
-        } else if self.mob(id).is_some_and(|m| m.despawned) {
-            crate::gameplay_actions::remove_cause::DESPAWN
         } else {
-            crate::gameplay_actions::remove_cause::DISCARD
+            self.mob(id)
+                .map_or(crate::gameplay_actions::remove_cause::DISCARD, |m| {
+                    u32::from(m.removed_for)
+                })
         };
         self.despawn_in(level, id, cause)
     }
@@ -1080,16 +925,30 @@ impl Entities {
             .unwrap_or(20)
     }
 
-    /// [`Entities::despawn`] of an entity that lives on elsewhere (unloaded into its chunk,
-    /// moved to another world): it keeps its scores.
-    pub fn despawn_kept(&mut self, id: EntityId) -> Option<Removed> {
+    /// [`Entities::despawn`] of an entity that unloads into its chunk: it keeps its scores.
+    pub fn despawn_kept(
+        &mut self,
+        level: Option<&crate::state::Level>,
+        id: EntityId,
+    ) -> Option<Removed> {
         self.note_gone(id);
         crate::gameplay_actions::removed_from_world(
+            level,
             self,
-            None,
             id,
             crate::gameplay_actions::remove_cause::UNLOAD,
         );
+        self.take_out(id)
+    }
+
+    /// [`Entities::despawn_kept`] of an entity that moves to another world.
+    pub fn despawn_moved(
+        &mut self,
+        level: Option<&crate::state::Level>,
+        id: EntityId,
+    ) -> Option<Removed> {
+        self.note_gone(id);
+        crate::gameplay_actions::moved_from_world(level, self, id);
         self.take_out(id)
     }
 
@@ -1321,6 +1180,7 @@ mod tests {
         data.owner_uuid = Some(1);
         data.bobber = Some(Box::default());
         let hook = ents.spawn_missile(
+            None,
             NewEntity::new(data.kind.type_id(), NetworkId(3), 3, Vec3::ZERO),
             data,
         );
@@ -1360,12 +1220,12 @@ mod tests {
                 u128::try_from(n).expect("positive id"),
                 Vec3::ZERO,
             );
-            ents.spawn_missile(new, data)
+            ents.spawn_missile(None, new, data)
         };
         let (killed, unloaded) = (missile(3), missile(4));
         assert!(ents.despawn_player(traveller).is_some());
         assert!(ents.despawn(killed).is_some());
-        assert!(ents.despawn_kept(unloaded).is_some());
+        assert!(ents.despawn_kept(None, unloaded).is_some());
         assert!(ents.despawn(quitter).is_some());
         let mut seen = Vec::new();
         ents.drain_gone_network_ids(|gone| seen.extend_from_slice(gone));
@@ -1437,6 +1297,7 @@ mod tests {
             rocket_hand: Vec3::ZERO,
             network_id: 1,
             lives,
+            luck: 0.0,
         };
         let (mut from, mut to) = (Entities::new(), Entities::new());
         let new = |ents: &mut Entities, n: i32, uuid| {

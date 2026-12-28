@@ -20,7 +20,7 @@ use std::sync::Arc;
 use soulshale_config::{Config, ServerProperties};
 use soulshale_net::ResourcePackInfo;
 use soulshale_net::query::{QueryConfig, QueryPlayers};
-use soulshale_net::rcon::{RconConfig, RconRunner};
+use soulshale_net::rcon::{RconConfig, RconConnect};
 use soulshale_protocol::packets::common::{ServerLink, ServerLinkLabel};
 use soulshale_protocol::text::Component;
 use soulshale_protocol::types::Uuid;
@@ -273,7 +273,7 @@ fn admin_bind(bind: &str, server_ip: &str, port: i32, what: &str) -> Option<Sock
     } else if let Ok(ip) = ip.parse() {
         ip
     } else {
-        log::warn!("Invalid address {ip:?} for {what}; it stays off");
+        log::warn!("The address for {what} is no IP address; it stays off");
         return None;
     };
     match u16::try_from(port) {
@@ -290,6 +290,7 @@ pub(crate) fn start_rcon(
     config: &Config,
     network: &soulshale_net::Network,
     handle: crate::server::ServerHandle,
+    answers: Arc<soulshale_command_exec::answers::Answers>,
 ) {
     let (p, admin) = (&config.properties, &config.server.admin);
     if !p.enable_rcon {
@@ -309,10 +310,14 @@ pub(crate) fn start_rcon(
         );
         return;
     }
-    let runner: RconRunner = Arc::new(move |line, addr, reply| {
-        // Between the ticks with every world at hand, like the console.
-        let address = addr.to_string();
-        handle.run_global(move |server| server.run_rcon_command(line, address, reply));
+    let connect: RconConnect = Arc::new(move |addr| {
+        let (handle, address, id) = (handle.clone(), addr.to_string(), answers.new_id());
+        Box::new(move |line, reply| {
+            // Between the ticks with every world at hand, like the console.
+            let out = crate::commands::RconOutput::new(address.clone(), id);
+            handle.note_stop(&line);
+            handle.run_global(move |server| server.run_remote_command(line, out, reply));
+        })
     });
     let rcon = RconConfig {
         bind,
@@ -321,7 +326,7 @@ pub(crate) fn start_rcon(
         max_failed_logins: admin.rcon_max_failed_logins,
         log_ips: p.log_ips,
     };
-    if let Err(e) = network.start_rcon(rcon, runner) {
+    if let Err(e) = network.start_rcon(rcon, connect) {
         log::warn!("Unable to initialise RCON on {bind}: {e}");
     }
 }

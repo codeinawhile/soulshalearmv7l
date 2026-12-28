@@ -8,23 +8,28 @@ use std::sync::Arc;
 use soulshale_abi::players::{
     BlockChange, EquipmentItem, ResourcePackSpec, SignSpec, equipment_slot, sign_flag,
 };
-use soulshale_abi::{BlockPos as AbiPos, ItemStack as Handle, Items, Text as AbiText};
+use soulshale_abi::{
+    BlockPos as AbiPos, ItemStack as Handle, Items, Location, Text as AbiText, Vec3 as AbiVec3,
+    status,
+};
 use soulshale_base::SectionPos;
 use soulshale_game::block::{DYE_COLORS, Sign, SignText};
 use soulshale_game::level::BlockEntity;
 use soulshale_plugin_host::Text;
 use soulshale_plugin_host::api::{Error, Result};
 use soulshale_protocol::packets::play::clientbound::{
-    BlockEntityData, BlockUpdate, OpenBook, OpenSignEditor, PlayerInfoRemove, PlayerInfoUpdate,
-    ResourcePackPop, ResourcePackPush, SectionBlocksUpdate, SetEquipment, SetPlayerInventory,
-    info_action,
+    BlockEntityData, BlockUpdate, OpenBook, OpenSignEditor, PlayerInfoUpdate, ResourcePackPop,
+    ResourcePackPush, SectionBlocksUpdate, SetDefaultSpawnPosition, SetEquipment,
+    SetPlayerInventory, info_action,
 };
 use soulshale_protocol::packets::play::serverbound::Hand;
 use soulshale_protocol::text::Component;
-use soulshale_protocol::types::{BlockPos as WirePos, Uuid as WireUuid};
+use soulshale_protocol::types::{BlockPos as WirePos, GlobalPos, Identifier, Uuid as WireUuid};
 
-use super::{PluginWorld, ReadWorld, Services, component, field_items, field_str, field_text};
-use crate::player_list::Uuid;
+use super::{
+    PluginWorld, ReadWorld, Services, WorldId, component, field_items, field_str, field_text,
+};
+use crate::player_list::{CompassTarget, Uuid};
 
 /// The most block changes of one `send_block_changes` call.
 const MAX_BLOCK_CHANGES: usize = 4096;
@@ -205,6 +210,90 @@ pub(super) fn pop_resource_pack(s: &Services, player: u128, id: u128, all: bool)
     Ok(())
 }
 
+/// `compass_target`: where the player's client was last told its compass points.
+pub(super) fn compass_target(s: &Services, player: u128) -> Result<Location> {
+    let global = s.live()?;
+    let target = global
+        .parts()
+        .roster
+        .players
+        .with(Uuid(player), |p| p.compass)
+        .flatten()
+        .ok_or_else(|| Error::not_found("the player is not online or still joining"))?;
+    Ok(Location {
+        world: super::owners::handle_of(&*global, u32::from(target.world.0))
+            .ok_or_else(|| Error::not_found("the target's world is not loaded"))?,
+        pos: AbiVec3 {
+            x: f64::from(target.pos.x),
+            y: f64::from(target.pos.y),
+            z: f64::from(target.pos.z),
+        },
+        yaw: target.yaw,
+        pitch: target.pitch,
+    })
+}
+
+/// `set_compass_target`: points the player's compass to the block of `to`.
+pub(super) fn set_compass_target(s: &Services, player: u128, to: &Location) -> Result<()> {
+    let finite = [to.pos.x, to.pos.y, to.pos.z].iter().all(|v| v.is_finite());
+    if !finite || !to.yaw.is_finite() || !to.pitch.is_finite() {
+        return Err(Error::invalid("the location is not finite"));
+    }
+    let world = super::owners::world_of(&*s.live()?, to.world)
+        .ok_or_else(|| Error::invalid("the world is not loaded"))?;
+    let target = CompassTarget {
+        world,
+        pos: WirePos {
+            x: soulshale_base::math::floor(to.pos.x),
+            y: soulshale_base::math::floor(to.pos.y),
+            z: soulshale_base::math::floor(to.pos.z),
+        },
+        yaw: soulshale_base::math::wrap_degrees_f(to.yaw),
+        pitch: to.pitch.clamp(-90.0, 90.0),
+        own: true,
+    };
+    point_compass(s, player, target)
+}
+
+/// `reset_compass_target`: points the player's compass to the server's spawn.
+pub(super) fn reset_compass_target(s: &Services, player: u128) -> Result<()> {
+    let global = s.live()?;
+    let world = &global.parts().world;
+    let spawn = (world.level.spawn())
+        .ok_or_else(|| Error::new(status::WRONG_PHASE, "the world has no spawn yet"))?;
+    let [x, y, z] = spawn.pos;
+    let target = CompassTarget {
+        world: (world.dimensions.world(&spawn.dimension)).unwrap_or(WorldId(0)),
+        pos: WirePos { x, y, z },
+        yaw: spawn.yaw,
+        pitch: spawn.pitch,
+        own: false,
+    };
+    point_compass(s, player, target)
+}
+
+fn point_compass(s: &Services, player: u128, target: CompassTarget) -> Result<()> {
+    let global = s.live()?;
+    let parts = global.parts();
+    let dimension = parts.world.dimensions.name_or_overworld(target.world);
+    let dimension =
+        Identifier::new(dimension).map_err(|_| Error::invalid("the world has no dimension key"))?;
+    let sink = parts
+        .roster
+        .players
+        .set_compass(Uuid(player), target)
+        .ok_or_else(|| Error::not_found("the player is not online"))?;
+    sink.send(&SetDefaultSpawnPosition {
+        pos: GlobalPos {
+            dimension,
+            pos: target.pos,
+        },
+        yaw: target.yaw,
+        pitch: target.pitch,
+    });
+    Ok(())
+}
+
 /// `set_display_name`: the name the player's chat messages show; an empty text clears it.
 pub(super) fn set_chat_name(s: &Services, player: u128, name: Text<'_>) -> Result<()> {
     let global = s.live()?;
@@ -268,33 +357,6 @@ pub(super) fn set_list_entry(
         );
     }
     Ok(())
-}
-
-/// `setEntityHidden` of a player also takes it off the viewer's tab list (Paper's
-/// `hidePlayer`), or puts it back.
-pub(super) fn set_player_listed(w: &PluginWorld<'_>, viewer: u128, other: u128, hidden: bool) {
-    if viewer == other {
-        return;
-    }
-    let Some((sink, entry)) =
-        w.1.parts()
-            .roster
-            .players
-            .set_hidden(Uuid(viewer), other, hidden)
-    else {
-        return;
-    };
-    match (hidden, entry) {
-        (true, Some(_)) => {
-            sink.send(&PlayerInfoRemove {
-                ids: vec![WireUuid(other)],
-            });
-        }
-        (false, Some(entry)) => {
-            sink.send(&soulshale_game::player::player_info_add([&entry]));
-        }
-        _ => {}
-    }
 }
 
 /// The ticks left of a player's item cooldown group.
@@ -398,15 +460,14 @@ pub(super) fn open_sign(
         _ => false,
     };
     let state = level.block(at);
-    let sink = Arc::clone(
-        &level
-            .entities
-            .player(id)
-            .ok_or_else(|| Error::not_found("no such player"))?
-            .connection
-            .sink,
-    );
+    let connection = &mut level
+        .entities
+        .player_mut(id)
+        .ok_or_else(|| Error::not_found("no such player"))?
+        .connection;
+    let sink = Arc::clone(&connection.sink);
     if real {
+        connection.play.sign_editor = Some(at);
         sink.send(&BlockUpdate {
             pos: wire(pos),
             state: i32::from(state.0),

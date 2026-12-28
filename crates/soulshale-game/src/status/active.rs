@@ -13,7 +13,7 @@
 )]
 
 use soulshale_data::names;
-use soulshale_nbt::Tag;
+use soulshale_nbt::{Compound, Tag};
 use soulshale_world::entity::EntityId;
 
 use super::attribute::Attribute;
@@ -97,6 +97,7 @@ pub trait EffectHost {
 
 pub use crate::state::effect::active::{ActiveEffects, EffectEvent};
 use crate::state::effect::active::{ModCount, SyncedDigest};
+use crate::state::mob::entity_nbt::NbtAttributes;
 
 impl PartialEq for SyncedDigest {
     fn eq(&self, _: &SyncedDigest) -> bool {
@@ -273,6 +274,16 @@ impl ActiveEffects {
         }
     }
 
+    /// Keeps `new` behind the active instance when it is weaker and longer; clients hear of it
+    /// only once it shows.
+    fn hide(&mut self, new: &EffectInstance) {
+        if let Ok(i) = self.list.binary_search_by_key(&new.effect, |e| e.effect)
+            && let Some(current) = self.list.get_mut(i)
+        {
+            current.hide(new);
+        }
+    }
+
     /// The plugin cause (`effect_cause`) of the next added or removed effect; it is reset by
     /// that change.
     pub fn set_cause(&mut self, cause: u32) {
@@ -351,8 +362,24 @@ impl ActiveEffects {
         std::mem::take(&mut self.list)
     }
 
-    /// Restores saved effects (`readAdditionalSaveData`): no events, modifiers re-added.
+    /// Restores a player's saved effects without events and adds their modifiers: Vanilla saved
+    /// them with the player's attributes, older player files of this server lack them.
     pub fn load(&mut self, tag: Option<&Tag>) {
+        self.load_list(tag);
+        let list = std::mem::take(&mut self.list);
+        for e in &list {
+            self.add_modifiers(e);
+        }
+        self.list = list;
+    }
+
+    /// Restores saved effects in place of the active ones (`readAdditionalSaveData`): no events,
+    /// and the modifiers stay as they are.
+    pub fn load_list(&mut self, tag: Option<&Tag>) {
+        if !self.list.is_empty() {
+            self.list.clear();
+            self.mods.bump();
+        }
         for e in instance::list_from_nbt(tag) {
             match self.list.binary_search_by_key(&e.effect, |x| x.effect) {
                 Ok(i) => {
@@ -363,17 +390,34 @@ impl ActiveEffects {
                 Err(i) => self.list.insert(i, e),
             }
         }
-        let list = std::mem::take(&mut self.list);
-        for e in &list {
-            self.add_modifiers(e);
-        }
-        self.list = list;
         self.dirty = true;
     }
 
     /// The `active_effects` tag, `None` without effects.
     pub fn save(&self) -> Option<Tag> {
         (!self.list.is_empty()).then(|| instance::list_to_nbt(self.list.iter()))
+    }
+
+    /// Adds the modifiers the entity has from effects to the `attributes` list of `out`: Vanilla's
+    /// are permanent, and it does not add them again for the effects it loads. An effect that NBT
+    /// took away left its modifiers.
+    /// `base` is the entity's base value, `None` for an attribute it does not have.
+    pub fn save_modifiers(&self, out: &mut Compound, base: impl Fn(Attribute) -> Option<f64>) {
+        if self.modifiers.is_empty() {
+            return;
+        }
+        let mut given = NbtAttributes::default();
+        for e in soulshale_item::effect::all() {
+            for t in e.info().modifiers {
+                let mut own = self.modifiers.of(t.attribute);
+                if let Some(x) = own.find(|x| &*x.id == t.id)
+                    && let Some(base) = base(t.attribute)
+                {
+                    given.entry(t.attribute, base).modifiers.push(x.clone());
+                }
+            }
+        }
+        given.save(out);
     }
 
     /// `update_mob_effect` events for every active effect (joining, respawning in another
@@ -494,6 +538,7 @@ pub fn add(host: &mut dyn EffectHost, new: EffectInstance) -> bool {
 /// [`add`] with the entity that applies the effect (`addEffect(newEffect, source)`).
 pub fn add_from(host: &mut dyn EffectHost, new: EffectInstance, source: Option<EntityId>) -> bool {
     let cause = host.effects().take_cause();
+    let mut replace = true;
     if host.wants_effect_changes() {
         let old = host.effects().get(new.effect).cloned();
         let action = if old.is_some() {
@@ -510,13 +555,17 @@ pub fn add_from(host: &mut dyn EffectHost, new: EffectInstance, source: Option<E
         };
         match host.effect_change(change, source) {
             EffectVerdict::Cancelled => return false,
-            EffectVerdict::Go { replace: false } if old.is_some() => return false,
-            EffectVerdict::Go { .. } => {}
+            EffectVerdict::Go { replace: go } => replace = go || old.is_none(),
         }
     }
     let effect = new.effect;
     let amplifier = new.amplifier();
-    let (changed, added) = host.effects().merge(new, source);
+    let (changed, added) = if replace {
+        host.effects().merge(new, source)
+    } else {
+        host.effects().hide(&new);
+        (false, false)
+    };
     if added && let Some(sound) = effect.info().sound_on_added {
         host.play_sound(sound);
     }
@@ -826,11 +875,27 @@ mod tests {
         ticks: i32,
         exhaustion: f32,
         village: bool,
+        /// A plugin listens and changes nothing.
+        heard: bool,
     }
 
     impl EffectHost for Host {
         fn effects(&mut self) -> &mut ActiveEffects {
             &mut self.fx
+        }
+        fn wants_effect_changes(&self) -> bool {
+            self.heard
+        }
+        fn effect_change(
+            &mut self,
+            change: EffectChange<'_>,
+            _source: Option<EntityId>,
+        ) -> EffectVerdict {
+            let replace = match (change.old, change.new) {
+                (Some(old), Some(new)) => old.clone().update(new),
+                _ => change.new.is_none(),
+            };
+            EffectVerdict::Go { replace }
         }
         fn bad_omen_tick(&mut self, amplifier: i32) -> bool {
             if self.village {
@@ -891,6 +956,24 @@ mod tests {
             Some(EffectEvent::Update { blend: true, .. })
         ));
         assert_eq!(events.last(), Some(&EffectEvent::Remove(MobEffect::POISON)));
+    }
+
+    #[test]
+    fn a_weaker_longer_effect_is_hidden_with_a_listener_too() {
+        let kept = [false, true].map(|heard| {
+            let mut host = Host {
+                heard,
+                ..Host::default()
+            };
+            for (duration, amplifier) in [(100, 2), (900, 0), (50, 0), (1200, 0)] {
+                let speed = EffectInstance::new(MobEffect::SPEED, duration, amplifier);
+                add(&mut host, speed);
+            }
+            host.fx.get(MobEffect::SPEED).cloned().unwrap()
+        });
+        let hidden = kept[1].hidden.as_ref().map(|h| (h.duration, h.amplifier()));
+        assert_eq!((kept[1].duration, hidden), (100, Some((1200, 0))));
+        assert_eq!(kept[0], kept[1]);
     }
 
     #[test]

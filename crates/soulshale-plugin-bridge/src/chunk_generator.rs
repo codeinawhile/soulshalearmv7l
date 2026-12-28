@@ -18,28 +18,34 @@
 
 use std::sync::Arc;
 
+use soulshale_abi as abi;
 use soulshale_abi::slots::{GenChunk, gen_step};
-use soulshale_abi::{self as abi, ItemsMut};
 use soulshale_base::{BlockPos, ChunkPos};
-use soulshale_chunk::chunk::Chunk;
 use soulshale_chunk::slots::{
-    BuiltInChanges, CarverRule, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
-    FeatureFactors, FeatureRule, FeatureSteps, Neighbours, PluginDensity, ProtoChunk, TerrainChunk,
-    TerrainStep, TerrainSteps, WorldInfo,
+    Apart, BuiltInChanges, CarverRule, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus,
+    FeatureFactors, FeatureRule, FeatureSteps, LayoutError, Neighbours, PluginDensity, ProtoChunk,
+    StructureLayout, TerrainChunk, TerrainStep, TerrainSteps, WorldInfo,
 };
-use soulshale_chunk::{Biomes, PalettedContainer, SectionBlocks};
 use soulshale_data::block::BlockState;
 use soulshale_nbt::Tag;
 use soulshale_plugin_host::{
-    GeneratorInstance, GeneratorProvider, GeneratorWorld, MissingGeneratorGuard, PluginHost,
+    ForArea, GeneratorInstance, GeneratorProvider, GeneratorWorld, PluginHost,
 };
 
-mod population;
+mod answers;
+mod apart;
+mod area;
+mod missing;
+pub(crate) mod population;
 mod spare;
 
+pub use missing::missing_generator;
+
+use answers::{DensityFromPlugin, FeatureFactorsFromPlugin, PluginBiomes};
+use area::Area;
 use population::{
-    TileChanges, append_entities, block_kind, block_pos, existing_tiles, population_block,
-    population_entity, prepare_tiles, prune_tiles,
+    TileChanges, add_missing_tiles, append_entities, block_kind, block_pos, existing_tiles,
+    population_block, population_entity, prepare_tiles, prune_tiles,
 };
 
 /// The record of a world for a plugin generator: `name` its name and UUID.
@@ -76,11 +82,11 @@ impl std::fmt::Debug for PluginGeneratorProvider {
 
 /// The plugin that fills the `chunk-generator` slot, if any: its id and the provider, which
 /// falls back to `built_in` for worlds the plugin leaves alone.
-pub fn take_chunk_generator(
+pub fn slot_generator(
     host: &PluginHost,
     built_in: impl FnOnce() -> Box<dyn ChunkGeneratorProvider>,
 ) -> Option<(String, PluginGeneratorProvider)> {
-    let generator = host.take_chunk_generator()?;
+    let generator = host.chunk_generator()?;
     Some((
         generator.plugin().to_owned(),
         PluginGeneratorProvider {
@@ -116,6 +122,10 @@ pub fn create_named(
     PluginGenerator::create(instance, world, &generator_world(world, name, id), built_in)
 }
 
+#[deny(
+    clippy::missing_trait_methods,
+    reason = "a wrapper: a default here would hide the built-in provider's answer"
+)]
 impl ChunkGeneratorProvider for PluginGeneratorProvider {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
         let Some(instance) = self
@@ -141,22 +151,16 @@ impl ChunkGeneratorProvider for PluginGeneratorProvider {
             &*self.fallback,
         )
     }
-}
 
-/// A stand-in for the plugin generator `generator` (`<name>:<id>`) of an existing world that is
-/// not there (its plugin did not load, or created none): failed from the start, so the world
-/// loads its saved chunks but generates none, and operators and `/plugins` are told like for a
-/// generator that failed. `what` says why it is missing.
-pub fn missing_generator(
-    host: &PluginHost,
-    world: &WorldInfo,
-    generator: &str,
-    what: String,
-) -> Arc<dyn ChunkGenerator> {
-    Arc::new(MissingGenerator {
-        _failure: host.missing_generator(&world.dimension, generator, what),
-        world: world.clone(),
-    })
+    /// The built-in parts of a named generator's world are the server's, not this plugin's: it
+    /// generates only worlds that choose no generator.
+    fn create_with(
+        &self,
+        world: &WorldInfo,
+        changes: &BuiltInChanges,
+    ) -> Result<Arc<dyn ChunkGenerator>, String> {
+        self.fallback.create_with(world, changes)
+    }
 }
 
 /// The built-in parts of the terrain step.
@@ -225,12 +229,24 @@ fn feature_steps(built_in: u32) -> Option<FeatureSteps> {
     })
 }
 
+/// Whether some of the built-in steps `built_in` write over chunk borders (trees, geodes) or place
+/// what starts in another chunk.
+fn reaches_over(built_in: u32) -> bool {
+    built_in & (gen_step::DECORATIONS | gen_step::STRUCTURES) != 0
+}
+
 /// The generator of one world, created by a plugin.
 struct PluginGenerator {
     inner: Arc<GeneratorInstance>,
     world: WorldInfo,
     /// The world's built-in generator, for the built-in parts.
     built_in: Option<Arc<dyn ChunkGenerator>>,
+    /// What the built-in parts ask the plugin for, if anything.
+    answers: Option<apart::Answers>,
+    /// Set for one [apart](ChunkGenerator::detached) from the world: where its failures go.
+    area: Option<apart::AreaCalls>,
+    /// The seed of the biome zoom (`BiomeManager.obfuscateSeed`).
+    zoom_seed: i64,
 }
 
 impl std::fmt::Debug for PluginGenerator {
@@ -255,6 +271,9 @@ impl PluginGenerator {
             inner: Arc::new(inner),
             world: world.clone(),
             built_in: None,
+            answers: None,
+            area: None,
+            zoom_seed: soulshale_chunk::biome_zoom::obfuscate_seed(world.seed),
         };
         let steps = generator.built_in_steps();
         if steps != 0 {
@@ -263,7 +282,7 @@ impl PluginGenerator {
                 generator.inner.plugin(),
                 world.dimension,
             );
-            let densities: Vec<PluginDensity> = generator
+            let (densities, functions): (Vec<PluginDensity>, Vec<_>) = generator
                 .inner
                 .densities(generator_world)?
                 .into_iter()
@@ -275,7 +294,8 @@ impl PluginGenerator {
                         density.target()
                     );
                     let (min, max) = density.bounds();
-                    PluginDensity {
+                    let density = Arc::new(density);
+                    let replacing = PluginDensity {
                         target: density.target().to_owned(),
                         function: density.function().to_owned(),
                         min,
@@ -283,10 +303,11 @@ impl PluginGenerator {
                         axes: u8::try_from(density.axes()).unwrap_or(0b111),
                         wraps: density.wraps(),
                         key: density.key(),
-                        source: Arc::new(DensityFromPlugin(density)),
-                    }
+                        source: Arc::new(DensityFromPlugin(Arc::clone(&density), None)),
+                    };
+                    (replacing, density)
                 })
-                .collect();
+                .unzip();
             let features: Vec<FeatureRule> = generator
                 .inner
                 .feature_rules()?
@@ -333,7 +354,7 @@ impl PluginGenerator {
                 && (features.iter().any(|rule| rule.factor.is_some())
                     || carvers.iter().any(|rule| rule.factor.is_some())))
             .then(|| {
-                Arc::new(FeatureFactorsFromPlugin(Arc::clone(&generator.inner)))
+                Arc::new(FeatureFactorsFromPlugin(Arc::clone(&generator.inner), None))
                     as Arc<dyn FeatureFactors>
             });
             let changes = BuiltInChanges {
@@ -343,6 +364,7 @@ impl PluginGenerator {
                 carvers,
             };
             generator.built_in = Some(built_in.create_with(world, &changes)?);
+            generator.answers = apart::Answers::new(changes, functions, generator.asks_biomes());
         }
         let generator = Arc::new(generator);
         generator.share_biomes();
@@ -352,7 +374,7 @@ impl PluginGenerator {
     /// As Bukkit's custom biome source: the built-in parts of a generator with its own biomes
     /// (structures, carvers) ask the plugin's biomes, when it can answer for single cells.
     fn share_biomes(self: &Arc<Self>) {
-        if !self.inner.has_biomes_at() || self.plugin_steps() & gen_step::BIOMES == 0 {
+        if !self.asks_biomes() {
             return;
         }
         if let Some(built_in) = &self.built_in {
@@ -360,33 +382,19 @@ impl PluginGenerator {
         }
     }
 
-    /// The plugin's biomes of the cells `quarts` (the world's default biome where it has none
-    /// or failed).
-    fn cell_biomes(&self, quarts: &[[i32; 3]], out: &mut [u16]) {
-        out.fill(self.world.default_biome);
-        let positions: Vec<abi::BlockPos> = quarts
-            .iter()
-            .map(|&[x, y, z]| abi::BlockPos {
-                x: x << 2,
-                y: y << 2,
-                z: z << 2,
-            })
-            .collect();
-        let mut ids = vec![u32::from(self.world.default_biome); positions.len()];
-        if !self.inner.biomes_at(&positions, &mut ids) {
-            return;
-        }
-        let count = self.world.biomes.len();
-        for (o, id) in out.iter_mut().zip(ids) {
-            if let Some(id) = valid_biome(id, count) {
-                *o = id;
-            }
-        }
+    /// Whether the plugin makes the biomes and can answer for single cells.
+    fn asks_biomes(&self) -> bool {
+        self.inner.has_biomes_at() && self.plugin_steps() & gen_step::BIOMES != 0
     }
 
     /// The built-in parts.
     fn built_in_steps(&self) -> u32 {
         self.inner.built_in_steps()
+    }
+
+    /// Where the failures of its steps go, `None`: to the world.
+    fn for_area(&self) -> Option<&ForArea> {
+        self.area.as_ref().map(|calls| &calls.steps)
     }
 
     /// The plugin's parts.
@@ -408,15 +416,25 @@ impl PluginGenerator {
     /// failed before.
     fn run(&self, step: u32, records: &[GenChunk], marks: &mut Vec<(usize, BlockPos)>) -> bool {
         self.inner.run(
+            self.for_area(),
             step,
             records,
             Some(&mut |index, pos| marks.push((index, block_pos(pos)))),
         )
     }
 
+    /// The biomes per block of `targets` from the noise biomes the biome step left, as
+    /// Vanilla's (`ChunkStatusTasks.upscaleBiomes`): the built-in terrain does it itself.
+    fn upscale_biomes(&self, targets: &mut [ProtoChunk], neighbours: &Neighbours<'_>) {
+        for t in targets.iter_mut().filter(|t| t.noise_biomes.is_some()) {
+            let around = |pos| neighbours.get(pos);
+            soulshale_chunk::biome_zoom::upscale(t, self.zoom_seed, around);
+        }
+    }
+
     /// The plugin's terrain without built-in terrain parts: each of `steps` in order, on blocks
-    /// pre-filled with air; blocks, biomes and marks are written back. `structures` holds the
-    /// structure boxes of each target.
+    /// pre-filled with air and the biomes of the biome step; blocks, changed biome cells and
+    /// marks are written back. `structures` holds the structure boxes of each target.
     fn terrain(
         &self,
         targets: &mut [ProtoChunk],
@@ -429,7 +447,11 @@ impl PluginGenerator {
         let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(targets.len());
         for t in targets.iter() {
             let mut q = vec![0; area.biomes_len()];
-            area.read(&t.chunk, 0, 0, None, &mut q);
+            if t.noise_biomes.is_some() {
+                area.read_noise(t, &mut q);
+            } else {
+                area.read(&t.chunk, 0, 0, None, &mut q);
+            }
             blocks.push(vec![air; area.blocks_len()]);
             biomes.push(q);
         }
@@ -450,17 +472,11 @@ impl PluginGenerator {
         }
         drop(records);
         for (t, (b, q)) in targets.iter_mut().zip(blocks.iter().zip(&biomes)) {
-            area.write(
-                &mut t.chunk,
-                0,
-                0,
-                Some(b),
-                q,
-                Some(air),
-                self.world.biomes.len(),
-            );
-        }
-        for t in targets.iter_mut() {
+            let count = self.world.biomes.len();
+            let noise = t.noise_biomes.as_deref();
+            area.write_biomes(&mut t.chunk, (0, 0), q, noise, count);
+            let changed = area.write_blocks(&mut t.chunk, (0, 0), b, Some(air));
+            add_missing_tiles(t, changed);
             t.note_plugin_blocks();
         }
         for (index, pos) in marks {
@@ -517,7 +533,8 @@ impl PluginGenerator {
             .zip(biomes.iter_mut())
             .map(|(t, q)| area.record(t.pos, None, q))
             .collect();
-        if !self.inner.run(gen_step::BIOMES, &records, None) {
+        let area_calls = self.for_area();
+        if !(self.inner).run(area_calls, gen_step::BIOMES, &records, None) {
             return;
         }
         drop(records);
@@ -532,8 +549,20 @@ impl PluginGenerator {
     /// over by the area another target of its call read before; the order of `targets` stays.
     fn populate(&self, targets: &mut [ProtoChunk], neighbours: &mut Neighbours<'_>) {
         let order: Vec<ChunkPos> = targets.iter().map(|t| t.pos).collect();
-        let sizes = arrange_apart(targets, |t| t.pos);
-        let structures: Vec<Vec<abi::BlockBox>> = targets
+        // Chunks the plugin has nothing to do for go to the end, before anything is copied.
+        let mut wanted = targets.len();
+        if self.inner.has_populates() {
+            wanted = 0;
+            for index in 0..targets.len() {
+                let pos = targets[index].pos;
+                if self.inner.populates(self.for_area(), pos.x, pos.z) {
+                    targets.swap(wanted, index);
+                    wanted += 1;
+                }
+            }
+        }
+        let sizes = arrange_apart(&mut targets[..wanted], |t| t.pos);
+        let structures: Vec<Vec<abi::BlockBox>> = targets[..wanted]
             .iter()
             .map(|t| self.structure_boxes(t.pos, 1, targets, neighbours))
             .collect();
@@ -571,6 +600,45 @@ impl PluginGenerator {
             .collect()
     }
 
+    /// Writes what the plugin changed in the arrays of each target's area into the chunks;
+    /// returns the sections with changed blocks of each chunk.
+    fn write_areas(
+        &self,
+        group: &mut [ProtoChunk],
+        neighbours: &mut Neighbours<'_>,
+        area: &Area,
+        blocks: &[Vec<u32>],
+        biomes: &[Vec<u32>],
+    ) -> Vec<(ChunkPos, Vec<usize>)> {
+        let count = self.world.biomes.len();
+        let mut written = Vec::new();
+        for (t, (b, q)) in group.iter_mut().zip(blocks.iter().zip(biomes)) {
+            for (ox, oz, pos) in area.chunks(t.pos) {
+                let chunk = if pos == t.pos {
+                    &mut *t
+                } else if neighbours
+                    .get(pos)
+                    .is_some_and(|n| area.differs(&n.chunk, ox, oz, b, q, count))
+                    && let Some(n) = neighbours.get_mut(pos)
+                {
+                    n
+                } else {
+                    continue;
+                };
+                area.write_biomes(&mut chunk.chunk, (ox, oz), q, None, count);
+                let changed = area.write_blocks(&mut chunk.chunk, (ox, oz), b, None);
+                if self.inner.population_blocks() {
+                    prune_tiles(chunk);
+                }
+                if !changed.is_empty() {
+                    chunk.note_plugin_blocks();
+                    written.push((pos, changed));
+                }
+            }
+        }
+        written
+    }
+
     /// [`Self::populate`] on the runs of `targets` of the lengths `sizes`, one call each;
     /// `structures` holds the structure boxes of each target.
     fn populate_groups(
@@ -582,7 +650,6 @@ impl PluginGenerator {
     ) {
         let area = Area::new(1, &self.world);
         let air = u32::from(self.world.air);
-        let count = self.world.biomes.len();
         let mut structures = structures.iter();
         for group in runs_mut(targets, sizes) {
             let mut blocks: Vec<Vec<u32>> = Vec::with_capacity(group.len());
@@ -624,7 +691,7 @@ impl PluginGenerator {
             let mut mark = |_, pos| marks.push(block_pos(pos));
             if !self
                 .inner
-                .populate(&records, &existing, &mut mark, |bytes| {
+                .populate(self.for_area(), &records, &existing, &mut mark, |bytes| {
                     let Some(mut data) = std::str::from_utf8(bytes)
                         .ok()
                         .and_then(|s| soulshale_nbt::snbt::parse_compound(s).ok())
@@ -653,7 +720,7 @@ impl PluginGenerator {
             drop(records);
             drop(existing);
             let Some(changes) = prepare_tiles(group, neighbours, tiles, &area, &blocks) else {
-                self.inner.fail_population();
+                self.inner.fail_population(self.for_area());
                 return;
             };
             for (pos, added) in entities {
@@ -662,47 +729,25 @@ impl PluginGenerator {
                     .find(|t| t.pos == pos)
                     .or_else(|| neighbours.get_mut(pos));
                 if !chunk.is_some_and(|chunk| append_entities(chunk, added).is_some()) {
-                    self.inner.fail_population();
+                    self.inner.fail_population(self.for_area());
                     return;
                 }
             }
-            for (t, (b, q)) in group.iter_mut().zip(blocks.iter().zip(&biomes)) {
-                for (ox, oz, pos) in area.chunks(t.pos) {
-                    if pos == t.pos {
-                        if area.write(&mut t.chunk, ox, oz, Some(b), q, None, count) {
-                            t.note_plugin_blocks();
-                        }
-                        if self.inner.population_blocks() {
-                            prune_tiles(t);
-                        }
-                    } else if neighbours
-                        .get(pos)
-                        .is_some_and(|n| area.differs(&n.chunk, ox, oz, b, q, count))
-                        && let Some(n) = neighbours.get_mut(pos)
-                    {
-                        if area.write(&mut n.chunk, ox, oz, Some(b), q, None, count) {
-                            n.note_plugin_blocks();
-                        }
-                        if self.inner.population_blocks() {
-                            prune_tiles(n);
-                        }
-                    }
-                }
-            }
+            let written = self.write_areas(group, neighbours, &area, &blocks, &biomes);
             for (pos, added) in changes {
                 let Some(chunk) = group
                     .iter_mut()
                     .find(|t| t.pos == pos)
                     .or_else(|| neighbours.get_mut(pos))
                 else {
-                    self.inner.fail_population();
+                    self.inner.fail_population(self.for_area());
                     return;
                 };
                 if added
                     .values()
                     .any(|tile| block_kind(&chunk.chunk, tile.pos) != tile.kind)
                 {
-                    self.inner.fail_population();
+                    self.inner.fail_population(self.for_area());
                     return;
                 }
                 chunk
@@ -710,6 +755,15 @@ impl PluginGenerator {
                     .retain(|old| !added.contains_key(&old.pos));
                 chunk.block_entities.extend(added.into_values());
                 chunk.note_plugin_blocks();
+            }
+            for (pos, sections) in written {
+                if let Some(chunk) = group
+                    .iter_mut()
+                    .find(|t| t.pos == pos)
+                    .or_else(|| neighbours.get_mut(pos))
+                {
+                    add_missing_tiles(chunk, sections);
+                }
             }
             // Finished neighbours take no marks, as Vanilla's `ImposterProtoChunk`.
             for pos in marks {
@@ -744,6 +798,7 @@ impl PluginGenerator {
                 .collect()
         };
         let Some(built_in) = self.built_in_for(TERRAIN_BUILT_IN) else {
+            self.upscale_biomes(targets, neighbours);
             if !plugin.is_empty() {
                 self.terrain(targets, &plugin, &structures);
             }
@@ -779,6 +834,13 @@ impl PluginGenerator {
                 self.terrain_hook(chunk, ids, boxes);
             }
         });
+        if !plugin.is_empty() {
+            for t in targets.iter_mut() {
+                let sections = 0..t.chunk.section_count();
+                // The heights already follow the hooks' blocks: only the list is new.
+                t.plugin_writes.blocks |= add_missing_tiles(t, sections);
+            }
+        }
     }
 }
 
@@ -852,6 +914,10 @@ impl ChunkGenerator for PluginGenerator {
         }
     }
 
+    fn tables_in_memory(&self) -> bool {
+        self.built_in.as_ref().is_some_and(|g| g.tables_in_memory())
+    }
+
     fn jobs_in_flight(&self) -> (usize, usize) {
         self.built_in
             .as_ref()
@@ -867,6 +933,10 @@ impl ChunkGenerator for PluginGenerator {
         true
     }
 
+    fn chunks_stand_alone(&self) -> bool {
+        self.inner.chunks_stand_alone() && !reaches_over(self.built_in_steps())
+    }
+
     fn spawn_origin(&self) -> Option<BlockPos> {
         self.inner
             .spawn()
@@ -874,7 +944,26 @@ impl ChunkGenerator for PluginGenerator {
     }
 
     fn failed(&self) -> bool {
-        self.inner.failed() || self.built_in.as_ref().is_some_and(|g| g.failed())
+        self.inner.failed()
+            || self.area.as_ref().is_some_and(apart::AreaCalls::failed)
+            || self.built_in.as_ref().is_some_and(|g| g.failed())
+    }
+
+    fn own_tables_apart(&self) -> bool {
+        self.answers.is_some()
+    }
+
+    fn detached(&self, apart: &Apart<'_>) -> Result<Arc<dyn ChunkGenerator>, &'static str> {
+        self.apart(apart)
+    }
+
+    fn lay_out(
+        &self,
+        structure: &str,
+        chunk: ChunkPos,
+        plugin: &str,
+    ) -> Result<StructureLayout, LayoutError> {
+        self.lay_out_apart(structure, chunk, plugin)
     }
 
     fn set_structure_hook(&self, hook: Arc<dyn soulshale_chunk::slots::StructureHook>) {
@@ -897,405 +986,6 @@ impl ChunkGenerator for PluginGenerator {
     }
 }
 
-/// The plugin's biomes for the built-in parts of its world ([`PluginGenerator::share_biomes`]);
-/// weak, as the world's terrain generator (`/locate`) may outlive the plugin's instance.
-struct PluginBiomes(std::sync::Weak<PluginGenerator>);
-
-impl std::fmt::Debug for PluginBiomes {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PluginBiomes")
-    }
-}
-
-impl soulshale_chunk::slots::CustomBiomes for PluginBiomes {
-    fn biomes(&self, quarts: &[[i32; 3]], out: &mut [u16]) {
-        match self.0.upgrade() {
-            Some(generator) => generator.cell_biomes(quarts, out),
-            None => out.fill(0),
-        }
-    }
-}
-
-/// A plugin density function as the built-in generator samples it.
-#[derive(Debug)]
-struct DensityFromPlugin(soulshale_plugin_host::PluginDensity);
-
-impl DensitySource for DensityFromPlugin {
-    fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]) {
-        let count = count.map(|c| u32::try_from(c).unwrap_or(0));
-        let grid = abi::slots::DensityGrid {
-            size: abi::size_of::<abi::slots::DensityGrid>(),
-            min_x: min[0],
-            min_y: min[1],
-            min_z: min[2],
-            step_x: step[0],
-            step_y: step[1],
-            step_z: step[2],
-            count_x: count[0],
-            count_y: count[1],
-            count_z: count[2],
-        };
-        if !self.0.sample(&grid, out) {
-            // The generator failed and its step is dropped: values within the bounds keep
-            // the rest of the step well-defined until then.
-            out.fill(self.0.bounds().0);
-        }
-    }
-
-    fn failed(&self) -> bool {
-        self.0.failed()
-    }
-}
-
-/// The per-chunk factors of a plugin generator's feature rules.
-#[derive(Debug)]
-struct FeatureFactorsFromPlugin(Arc<GeneratorInstance>);
-
-impl FeatureFactors for FeatureFactorsFromPlugin {
-    fn factors(&self, chunk: ChunkPos, out: &mut [f32]) {
-        // A failed generator drops its step: the factors left in `out` are never used.
-        let _ = self.0.feature_factors(chunk.x, chunk.z, out);
-    }
-}
-
-/// [`missing_generator`].
-struct MissingGenerator {
-    /// Clears the failure when the world is gone.
-    _failure: MissingGeneratorGuard,
-    world: WorldInfo,
-}
-
-impl std::fmt::Debug for MissingGenerator {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MissingGenerator")
-            .field("world", &self.world.dimension)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ChunkGenerator for MissingGenerator {
-    fn new_chunk(&self, pos: ChunkPos) -> ProtoChunk {
-        ProtoChunk::empty(pos, &self.world)
-    }
-
-    fn generate(&self, _: ChunkStatus, _: &mut [ProtoChunk], _: &mut Neighbours<'_>) {}
-
-    fn plugins_write_blocks(&self) -> bool {
-        true
-    }
-
-    fn failed(&self) -> bool {
-        true
-    }
-}
-
-/// The geometry of a [`GenChunk`]'s arrays: `w` block columns per side (`2 * radius + 1`
-/// chunks), the world's height.
-#[derive(Clone, Copy, Debug)]
-struct Area {
-    radius: u32,
-    w: usize,
-    min_y: i32,
-    height: usize,
-    default_biome: u16,
-}
-
-impl Area {
-    fn new(radius: u32, world: &WorldInfo) -> Self {
-        Area {
-            radius,
-            w: 16 * (2 * radius as usize + 1),
-            min_y: world.min_y,
-            height: world.height as usize,
-            default_biome: world.default_biome,
-        }
-    }
-
-    fn blocks_len(&self) -> usize {
-        self.w * self.w * self.height
-    }
-
-    fn biomes_len(&self) -> usize {
-        (self.w / 4) * (self.w / 4) * (self.height / 4)
-    }
-
-    /// The chunks of the area around `center`: offset in chunks from its lowest corner, and
-    /// position.
-    #[allow(
-        clippy::cast_possible_wrap,
-        reason = "the area is a few chunks wide (the radius of a generation step)"
-    )]
-    fn chunks(&self, center: ChunkPos) -> impl Iterator<Item = (usize, usize, ChunkPos)> {
-        let side = 2 * self.radius as usize + 1;
-        let r = self.radius as i32;
-        (0..side * side).map(move |i| {
-            let (ox, oz) = (i % side, i / side);
-            (
-                ox,
-                oz,
-                ChunkPos::new(center.x - r + ox as i32, center.z - r + oz as i32),
-            )
-        })
-    }
-
-    /// The record of the chunk at `pos` over the arrays.
-    fn record(&self, pos: ChunkPos, blocks: Option<&mut Vec<u32>>, biomes: &mut [u32]) -> GenChunk {
-        let (ptr, len) = blocks.map_or((std::ptr::null_mut(), 0), |b| (b.as_mut_ptr(), b.len()));
-        GenChunk {
-            size: abi::size_of::<GenChunk>(),
-            x: pos.x,
-            z: pos.z,
-            radius: self.radius,
-            min_y: self.min_y,
-            height: self.height as u32,
-            blocks: ItemsMut { ptr, len },
-            biomes: ItemsMut {
-                ptr: biomes.as_mut_ptr(),
-                len: biomes.len(),
-            },
-            structures: abi::Items::EMPTY,
-        }
-    }
-
-    /// Index of a block of the chunk at offset `ox`, `oz` (local `x`, `z`, section-relative `y`
-    /// of section `s`).
-    fn block_index(&self, ox: usize, oz: usize, s: usize, x: usize, y: usize, z: usize) -> usize {
-        ((s * 16 + y) * self.w + oz * 16 + z) * self.w + ox * 16 + x
-    }
-
-    fn biome_index(&self, ox: usize, oz: usize, s: usize, x: usize, y: usize, z: usize) -> usize {
-        let side = self.w / 4;
-        ((s * 4 + y) * side + oz * 4 + z) * side + ox * 4 + x
-    }
-
-    /// The noise biomes of a chunk at its biomes step (Vanilla's 4³ cells; the default biome
-    /// without them).
-    fn read_noise(&self, chunk: &ProtoChunk, biomes: &mut [u32]) {
-        let Some(noise) = chunk.noise_biomes.as_deref() else {
-            biomes.fill(u32::from(self.default_biome));
-            return;
-        };
-        for (s, cells) in noise.iter().enumerate().take(self.height / 16) {
-            for i in 0u32..64 {
-                let (x, z, y) = (i & 3, (i >> 2) & 3, i >> 4);
-                let index = self.biome_index(0, 0, s, x as usize, y as usize, z as usize);
-                biomes[index] = u32::from(cells.get_at(x, y, z));
-            }
-        }
-    }
-
-    /// Writes the valid entries back into the chunk's noise biomes.
-    fn write_noise(&self, chunk: &mut ProtoChunk, biomes: &[u32], biome_count: usize) {
-        let sections = chunk.chunk.section_count().min(self.height / 16);
-        let mut noise: Vec<PalettedContainer<Biomes>> = chunk.noise_biomes.as_deref().map_or_else(
-            || vec![PalettedContainer::new(self.default_biome); sections],
-            <[_]>::to_vec,
-        );
-        for (s, cells) in noise.iter_mut().enumerate().take(sections) {
-            for i in 0u32..64 {
-                let (x, z, y) = (i & 3, (i >> 2) & 3, i >> 4);
-                let index = self.biome_index(0, 0, s, x as usize, y as usize, z as usize);
-                if let Some(id) = valid_biome(biomes[index], biome_count) {
-                    cells.set_at(x, y, z, id);
-                }
-            }
-        }
-        chunk.noise_biomes = Some(noise.into());
-    }
-
-    /// Visits the contiguous X rows of a section in the wider population buffer.
-    /// Unpack a mixed palette once, and reuse one row for a uniform section.
-    fn block_rows(
-        &self,
-        ox: usize,
-        oz: usize,
-        s: usize,
-        section: SectionBlocks<'_>,
-        mut visit: impl FnMut(usize, [u32; 16]) -> bool,
-    ) -> bool {
-        let start = self.block_index(ox, oz, s, 0, 0, 0);
-        let offset = |row: usize| start + ((row >> 4) * self.w + (row & 15)) * self.w;
-        if let Some(state) = section.single() {
-            let row = [u32::from(state); 16];
-            return (0..256).all(|i| visit(offset(i), row));
-        }
-        let mut states = [0; 4096];
-        section.copy_to(&mut states);
-        states
-            .as_chunks::<16>()
-            .0
-            .iter()
-            .enumerate()
-            .all(|(i, row)| visit(offset(i), row.map(u32::from)))
-    }
-
-    /// Copies the chunk at offset `ox`, `oz` into the arrays; returns the number of sections
-    /// it has there.
-    fn read(
-        &self,
-        chunk: &Chunk,
-        ox: usize,
-        oz: usize,
-        blocks: Option<&mut [u32]>,
-        biomes: &mut [u32],
-    ) -> usize {
-        // While the chunk is generated its blocks are dense: the sections hold only the biomes.
-        let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
-        if let Some(blocks) = blocks {
-            for s in 0..sections.len() {
-                self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
-                    blocks[start..start + 16].copy_from_slice(&row);
-                    true
-                });
-            }
-        }
-        for (s, section) in sections.iter().enumerate() {
-            for y in 0..4 {
-                for z in 0..4 {
-                    for x in 0..4 {
-                        // A cell's biome: its first block's (biomes are kept per block).
-                        biomes[self.biome_index(ox, oz, s, x, y, z)] = u32::from(section.biome(
-                            (x as u32) << 2,
-                            (y as u32) << 2,
-                            (z as u32) << 2,
-                        ));
-                    }
-                }
-            }
-        }
-        sections.len()
-    }
-
-    /// Fills the blocks of the chunk at offset `ox`, `oz` from section `from` up with `state`.
-    fn fill_blocks(&self, ox: usize, oz: usize, from: usize, state: u32, blocks: &mut [u32]) {
-        for s in from..self.height / 16 {
-            for row in 0..256 {
-                let start = self.block_index(ox, oz, s, 0, row >> 4, row & 15);
-                blocks[start..start + 16].fill(state);
-            }
-        }
-    }
-
-    /// Whether the blocks of section `s` of the chunk at offset `ox`, `oz` differ from the
-    /// chunk's (in valid entries).
-    fn section_differs(
-        &self,
-        chunk: &Chunk,
-        ox: usize,
-        oz: usize,
-        s: usize,
-        blocks: &[u32],
-    ) -> bool {
-        !self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
-            let new = &blocks[start..start + 16];
-            new == row
-                || new
-                    .iter()
-                    .zip(row)
-                    .all(|(&state, old)| state == old || valid_state(state).is_none())
-        })
-    }
-
-    /// Whether the arrays differ from the chunk at offset `ox`, `oz` (in valid entries).
-    fn differs(
-        &self,
-        chunk: &Chunk,
-        ox: usize,
-        oz: usize,
-        blocks: &[u32],
-        biomes: &[u32],
-        biome_count: usize,
-    ) -> bool {
-        let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
-        for (s, section) in sections.iter().enumerate() {
-            if self.section_differs(chunk, ox, oz, s, blocks) {
-                return true;
-            }
-            for y in 0..4 {
-                for z in 0..4 {
-                    for x in 0..4 {
-                        let biome = biomes[self.biome_index(ox, oz, s, x, y, z)];
-                        let cell = section.biome((x as u32) << 2, (y as u32) << 2, (z as u32) << 2);
-                        if valid_biome(biome, biome_count).is_some_and(|id| id != cell) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    /// Writes the arrays into the chunk at offset `ox`, `oz`: changed valid entries, blocks
-    /// equal to `skip` left alone. Whether a block changed.
-    #[allow(clippy::too_many_arguments, reason = "hot path: plain inputs")]
-    fn write(
-        &self,
-        chunk: &mut Chunk,
-        ox: usize,
-        oz: usize,
-        blocks: Option<&[u32]>,
-        biomes: &[u32],
-        skip: Option<u32>,
-        biome_count: usize,
-    ) -> bool {
-        let count = chunk.section_count().min(self.height / 16);
-        for s in 0..count {
-            for y in 0..4 {
-                for z in 0..4 {
-                    for x in 0..4 {
-                        let Some(id) =
-                            valid_biome(biomes[self.biome_index(ox, oz, s, x, y, z)], biome_count)
-                        else {
-                            continue;
-                        };
-                        // A cell sets its 4³ blocks.
-                        let (x, y, z) = ((x as u32) << 2, (y as u32) << 2, (z as u32) << 2);
-                        if chunk.biome_sections()[s].biome(x, y, z) != id {
-                            let blocks = chunk.biomes_mut(s);
-                            for (dx, dy, dz) in (0..64u32).map(|j| (j & 3, j >> 4, (j >> 2) & 3)) {
-                                blocks.set_at(x | dx, y | dy, z | dz, id);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let Some(blocks) = blocks else {
-            return false;
-        };
-        // A section at a time, the heightmaps once: as `set_block` on each block in this order.
-        let mut any = false;
-        for s in 0..count {
-            if let Some(skip) = skip
-                && self.radius == 0
-                && blocks[s * 4096..(s + 1) * 4096]
-                    .iter()
-                    .all(|&state| state == skip)
-            {
-                continue;
-            }
-            // A populate area changes few sections: comparing rows is much cheaper than
-            // writing each entry.
-            if skip.is_none() && !self.section_differs(chunk, ox, oz, s, blocks) {
-                continue;
-            }
-            any |= chunk.write_section_blocks(s, |entry| {
-                let (x, z, y) = (entry & 15, (entry >> 4) & 15, entry >> 8);
-                let state = blocks[self.block_index(ox, oz, s, x, y, z)];
-                if Some(state) == skip {
-                    return None;
-                }
-                valid_state(state)
-            });
-        }
-        if any {
-            chunk.prime_live_heightmaps();
-        }
-        any
-    }
-}
-
 /// A plugin's block state id, if it names one.
 fn valid_state(state: u32) -> Option<u16> {
     u16::try_from(state)
@@ -1313,7 +1003,18 @@ fn valid_biome(biome: u32, count: usize) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soulshale_chunk::chunk::Chunk;
     use soulshale_nbt::Compound;
+
+    /// A generator with these parts has no chunks that stand alone, whatever it says.
+    #[test]
+    fn built_in_decorations_and_structures_reach_over_chunk_borders() {
+        use gen_step::{BIOMES, CAVES, DECORATIONS, MOBS, NOISE, STRUCTURES, SURFACE};
+        for step in [DECORATIONS, STRUCTURES] {
+            assert!(reaches_over(step) && reaches_over(step | NOISE), "{step}");
+        }
+        assert!(!reaches_over(NOISE | SURFACE | CAVES | MOBS | BIOMES));
+    }
 
     #[test]
     fn populate_calls_take_targets_whose_areas_do_not_overlap() {
@@ -1377,13 +1078,15 @@ mod tests {
             assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
             blocks[at - 1] = u32::from(chest);
             assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
-            area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
+            area.write_blocks(&mut chunk, (2, 1), &blocks, None);
+            area.write_biomes(&mut chunk, (2, 1), &biomes, None, 2);
             assert_eq!(chunk.block(15, 2, 7), Some(chest));
             assert_eq!(chunk.block(14, 2, 7), Some(chest));
             assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
             biomes[4 * 12 + 8] = 1;
             assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
-            area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
+            area.write_blocks(&mut chunk, (2, 1), &blocks, None);
+            area.write_biomes(&mut chunk, (2, 1), &biomes, None, 2);
             assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
         }
     }

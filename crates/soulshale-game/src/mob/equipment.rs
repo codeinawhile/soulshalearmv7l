@@ -20,7 +20,7 @@ use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::clientbound::TakeItemEntity;
 use soulshale_world::entity::EntityId;
 
-use super::{MobData, Tick};
+use super::{Kind, MobData, Tick};
 use crate::item::{self, EquipmentSlot, ItemStack};
 use crate::output::Effect;
 use crate::rules::{Difficulty, Rule};
@@ -244,14 +244,12 @@ fn approximate(
 }
 
 /// `getAttributeValue(name)` of a mob: `base` with the attribute modifiers of its equipment
-/// (and their enchantments), clamped to `min..=max`.
+/// (and their enchantments), clamped to its range.
 pub fn attribute(
     data: Option<&soulshale_gamedata::GameData>,
     m: &crate::state::MobData,
     name: &str,
     base: f64,
-    min: f64,
-    max: f64,
 ) -> f64 {
     let mut mods = Vec::new();
     for slot in (0..8).filter_map(EquipmentSlot::from_ordinal) {
@@ -266,6 +264,13 @@ pub fn attribute(
     if mods.is_empty() {
         return base;
     }
+    let (min, max) = item::attribute_id(name)
+        .and_then(|id| u8::try_from(id).ok())
+        .map_or((f64::MIN, f64::MAX), |id| {
+            m.effects
+                .modifiers
+                .range(crate::effect::attribute::Attribute(id))
+        });
     item::attribute_value(base, &mods, min, max)
 }
 
@@ -381,28 +386,43 @@ pub fn equip_item_if_possible(
     stack: &ItemStack,
     rules: &PickupRules,
 ) -> ItemStack {
+    match equip_slot(t, stack, rules) {
+        Some((slot, true)) => equip_picked(t, slot, stack),
+        _ => ItemStack::default(),
+    }
+}
+
+/// The slot `equipItemIfPossible` puts `stack` into and whether the mob wants it there; `None`
+/// for a stack this mob cannot wear at all.
+fn equip_slot(
+    t: &Tick<'_, '_>,
+    stack: &ItemStack,
+    rules: &PickupRules,
+) -> Option<(EquipmentSlot, bool)> {
     let mut slot = item::mob_equipment_slot(stack);
     let m = t.mob_ref();
     if !item::is_equippable_in_slot(t.level.game_data(), stack, slot, m.kind.type_id().0) {
-        return ItemStack::default();
+        return None;
     }
-    let mut current = m.equipment.get(slot).clone();
     let mut can_replace = can_replace_current_item(
         t.level.game_data(),
         m,
         stack,
-        &current,
+        m.equipment.get(slot),
         slot,
         rules.preferred_weapon,
     );
     if slot.is_armor() && !can_replace {
         slot = EquipmentSlot::MainHand;
-        current = m.equipment.get(slot).clone();
-        can_replace = current.is_empty();
+        can_replace = m.equipment.get(slot).is_empty();
     }
-    if !can_replace || !(rules.wants)(t.level.game_data(), m, stack) {
-        return ItemStack::default();
-    }
+    let wants = can_replace && (rules.wants)(t.level.game_data(), m, stack);
+    Some((slot, wants))
+}
+
+/// The end of `equipItemIfPossible`: `stack` goes into `slot`, and what was there may drop.
+fn equip_picked(t: &mut Tick<'_, '_>, slot: EquipmentSlot, stack: &ItemStack) -> ItemStack {
+    let current = t.mob_ref().equipment.get(slot).clone();
     let chance = t.mob_ref().equipment.drop_chance(slot);
     if !current.is_empty() && (t.mob().random.next_float() - 0.1).max(0.0) < chance {
         spawn_at_location(t, current, 0.0);
@@ -529,9 +549,77 @@ pub fn spawn_at_location(t: &mut Tick<'_, '_>, stack: ItemStack, y_offset: f64) 
     });
 }
 
+/// What a mob does with an item after [`pickup_event`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickupAnswer {
+    /// Take it: its stack and what the mob holds may be others than before.
+    Take,
+    /// Leave it: cancelled, or the item is gone.
+    Leave,
+    /// The mob was removed and picks up nothing more.
+    Gone,
+}
+
+/// Bukkit's `EntityPickupItemEvent` of the mob for the item `id`; it starts cancelled for an item
+/// the mob does not want (`wanted`), which it takes when a handler allows it. The handlers write
+/// the entities at once, so the caller reads the stack and the mob again.
+pub fn pickup_event(t: &mut Tick<'_, '_>, id: EntityId, wanted: bool) -> PickupAnswer {
+    let Some(hooks) = t.level.hooks_for(crate::hooks::EventKind::EntityPickupItem) else {
+        return if wanted {
+            PickupAnswer::Take
+        } else {
+            PickupAnswer::Leave
+        };
+    };
+    let (Some(me), Some(it), Some(data)) = (
+        t.ents.store.get(t.id),
+        t.ents.store.get(id),
+        t.ents.item(id),
+    ) else {
+        return PickupAnswer::Leave;
+    };
+    let mut ev = crate::hooks::Event {
+        entity: me.uuid(),
+        entity_type: me.kind().name().to_owned(),
+        other: it.uuid(),
+        other_type: it.kind().name().to_owned(),
+        item: crate::hooks::event_item(&data.stack),
+        value: i64::from(takes(t.mob_ref(), &data.stack)),
+        cancelled: !wanted,
+        ..crate::hooks::Event::new(crate::hooks::EventKind::EntityPickupItem)
+    };
+    hooks.event_entities(Some(t.level), t.ents, &mut ev);
+    if ev.cancelled {
+        PickupAnswer::Leave
+    } else if t.mob_ref().removed {
+        PickupAnswer::Gone
+    } else if t.ents.item(id).is_none_or(|d| d.stack.is_empty()) {
+        PickupAnswer::Leave
+    } else {
+        PickupAnswer::Take
+    }
+}
+
+/// How many of `stack` the mob takes, as its `pickUpItem` tells the event: a villager what fits
+/// its inventory (an allay too), a fox and a piglin one (of gold nuggets all), others the whole
+/// stack.
+fn takes(m: &MobData, stack: &ItemStack) -> i32 {
+    match m.kind {
+        Kind::Villager => {
+            let mut inventory = super::inventory(m).unwrap_or_default().to_vec();
+            let rest = super::fam::village::merchant::container_add(&mut inventory, stack.clone());
+            stack.count.saturating_sub(rest.count)
+        }
+        Kind::Allay => super::fam::mount::allay::fits(m, stack),
+        Kind::Fox => 1,
+        Kind::Piglin if item::item_id(stack).name() != names::item::GOLD_NUGGET => 1,
+        _ => stack.count,
+    }
+}
+
 /// `Mob.aiStep`'s looting: picks up the items in reach (`ITEM_PICKUP_REACH` 1, 0, 1) when the
-/// mob can pick up loot and mob griefing is on. `pick_up` is the kind's `pickUpItem`
-/// (`None`: equip it).
+/// mob can pick up loot and mob griefing is on. `pick_up` is the kind's `pickUpItem`, which asks
+/// the plugins ([`pickup_event`]; `None`: [`pick_up_item`]).
 pub fn pick_up_items(
     t: &mut Tick<'_, '_>,
     rules: &PickupRules,
@@ -556,6 +644,9 @@ pub fn pick_up_items(
         if data.stack.is_empty() || data.pickup_delay > 0 || t.cx.discarded.contains(&id) {
             continue;
         }
+        if t.ents.item_waits(id) {
+            continue;
+        }
         // Paper's `canMobPickup`.
         if t.ents.mob_pickup_blocked(id) {
             continue;
@@ -563,47 +654,41 @@ pub fn pick_up_items(
         if !(rules.wants)(t.level.game_data(), t.mob_ref(), &data.stack) {
             continue;
         }
-        // Bukkit's `EntityPickupItemEvent`: cancelled, the mob leaves the item.
-        if let Some(hooks) = t.level.hooks_for(crate::hooks::EventKind::EntityPickupItem) {
-            let (Some(me), Some(it)) = (t.ents.store.get(t.id), t.ents.store.get(id)) else {
-                continue;
-            };
-            let mut ev = crate::hooks::Event {
-                entity: me.uuid(),
-                entity_type: me.kind().name().to_owned(),
-                other: it.uuid(),
-                other_type: it.kind().name().to_owned(),
-                item: crate::hooks::item_snbt(&data.stack),
-                value: i64::from(data.stack.count),
-                ..crate::hooks::Event::new(crate::hooks::EventKind::EntityPickupItem)
-            };
-            hooks.event_entities(Some(t.level), t.ents, &mut ev);
-            if ev.cancelled {
-                continue;
-            }
-            // The handlers write the entities at once: a mob they removed picks up nothing
-            // more, and an item they removed or emptied is not taken.
-            if t.mob_ref().removed {
-                break;
-            }
-            if t.ents.item(id).is_none_or(|d| d.stack.is_empty()) {
-                continue;
-            }
-        }
-        if let Some(f) = pick_up {
-            f(t, id);
-            continue;
-        }
-        let Some(stack) = t.ents.item(id).map(|d| d.stack.clone()) else {
-            continue;
+        match pick_up {
+            Some(f) => f(t, id),
+            None => pick_up_item(t, id, rules),
         };
-        let equipped = equip_item_if_possible(t, &stack, rules);
-        if equipped.is_empty() {
-            continue;
+        // A handler removed the mob: it picks up nothing more.
+        if t.mob_ref().removed {
+            break;
         }
-        take(t, id, equipped.count);
     }
     t.cx.ids = found;
+}
+
+/// The looting of a mob without rules of its own (only with `CanPickUpLoot` set by a command or a
+/// plugin).
+pub fn pick_up_any(t: &mut Tick<'_, '_>) {
+    pick_up_items(t, &PickupRules::default(), None, (1.0, 0.0, 1.0));
+}
+
+/// `Mob.pickUpItem`: equips the item `id` if the mob wants it or a plugin allows it. Whether it
+/// took it.
+pub fn pick_up_item(t: &mut Tick<'_, '_>, id: EntityId, rules: &PickupRules) -> bool {
+    let slot_of = |t: &Tick<'_, '_>| equip_slot(t, &t.ents.item(id)?.stack, rules);
+    let Some((_, wanted)) = slot_of(t) else {
+        return false;
+    };
+    if pickup_event(t, id, wanted) != PickupAnswer::Take {
+        return false;
+    }
+    let (Some((slot, _)), Some(data)) = (slot_of(t), t.ents.item(id)) else {
+        return false;
+    };
+    let stack = data.stack.clone();
+    let equipped = equip_picked(t, slot, &stack);
+    take(t, id, equipped.count);
+    true
 }
 
 /// `onItemPickup`, `take(entity, amount)` and the stack shrinking of `pickUpItem`: the
@@ -649,7 +734,7 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         None => return,
     };
     if empty {
-        t.cx.discarded.push(item);
+        t.cx.discard_for(item, crate::gameplay_actions::remove_cause::PICKUP);
     } else if let Some(mut e) = t.ents.store.get_mut(item) {
         e.mark_data_dirty();
     }
@@ -860,6 +945,7 @@ mod tests {
         let net = level.network_ids().next();
         let item_at = Vec3::new(1.5, -60.0, 0.5);
         let item = level.entities.spawn_item(
+            None,
             net,
             7,
             item_at,

@@ -48,6 +48,7 @@ pub const FRAME_SAMPLES: usize = 960;
 
 /// Where a channel is heard.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum ChannelKind {
     /// Around a fixed point.
     Locational,
@@ -201,12 +202,14 @@ impl Channel {
     /// Opens a channel. [`ErrorCode::Limit`](crate::ErrorCode) past 256 open channels of the
     /// plugin.
     pub fn open(spec: &ChannelSpec) -> Result<Channel> {
-        raw::audio::open(&spec.raw()).map(Channel)
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::audio::open(&spec.raw()) }.map(Channel)
     }
 
     /// Moves the channel, changes its distance or category (its kind and id stay).
     pub fn update(&self, spec: &ChannelSpec) -> Result<()> {
-        raw::audio::update(self.0, &spec.raw())
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::audio::update(self.0, &spec.raw()) }
     }
 
     /// Lets `player` hear a static channel.
@@ -331,13 +334,16 @@ pub struct Category {
 /// disabled.
 pub fn add_category(category: &Category) -> Result<()> {
     let icon: Vec<u8> = category.icon.iter().flat_map(|p| p.to_be_bytes()).collect();
-    raw::audio::category(&AudioCategorySpec {
-        size: abi::size_of::<AudioCategorySpec>(),
-        id: Str::new(&category.id),
-        name: Str::new(&category.name),
-        description: Str::new(&category.description),
-        icon: Bytes::new(&icon),
-    })
+    // SAFETY: every pointer in the record is borrowed for the call.
+    unsafe {
+        raw::audio::category(&AudioCategorySpec {
+            size: abi::size_of::<AudioCategorySpec>(),
+            id: Str::new(&category.id),
+            name: Str::new(&category.name),
+            description: Str::new(&category.description),
+            icon: Bytes::new(&icon),
+        })
+    }
 }
 
 /// Removes this plugin's volume category `id`.
@@ -403,6 +409,7 @@ pub fn voice_state(player: Uuid) -> Result<VoiceState> {
 
 /// A frame for a provider.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum Frame<'a> {
     /// One Opus packet; empty: the end of a sound.
     Opus(&'a [u8]),
@@ -646,7 +653,8 @@ pub fn register_provider(
         category_remove,
         state,
     };
-    let result = raw::audio::provider_register(&spec);
+    // SAFETY: the functions match `user`, which stays valid until the host drops it.
+    let result = unsafe { raw::audio::provider_register(&spec) };
     if result.is_err() {
         // SAFETY: refused: the host never frees it, so it is still this call's.
         drop(unsafe { Box::from_raw(user) });

@@ -228,7 +228,7 @@ pub(crate) fn spawn(
     let mut data = ExperienceOrbData::new(value);
     data.random_state = random_state;
     data.fresh = true;
-    let id = entities.spawn_experience_orb(new, data);
+    let id = entities.spawn_experience_orb(level, new, data);
     entities.record_orb(id);
     entities.spawned(level, id, crate::hooks::codes::spawn_reason::DEFAULT, 0);
     id
@@ -386,7 +386,9 @@ pub fn tick_entity(level: &mut Level, id: EntityId) {
     }
     if data.tick_count % 20 == 1 {
         let radius = level.settings.xp_merge_radius;
-        scan_for_merges(&mut level.entities, id, aabb, radius);
+        level.with_lent_entities(|level, ents| {
+            scan_for_merges(Some(level), ents, id, aabb, radius);
+        });
     }
     let following = follow_nearby_player(level, id, pos, &mut v);
     let needs_sync = following.is_none()
@@ -439,22 +441,17 @@ pub fn tick_entity(level: &mut Level, id: EntityId) {
         stuck,
         water_visited,
         snowflakes,
-    } = walk_inside(level, id, pos, new_pos);
+        honey,
+    } = walk_inside(level, id, pos, new_pos, delta);
     if v.x != 0.0 || v.z != 0.0 {
         Game::snow_particles(level, new_pos, &snowflakes);
     }
     if stuck.is_some() {
         fall_distance = 0.0;
     }
-    for (at, state) in bubbles.into_iter().flatten() {
-        let above = BlockPos::new(at.x, at.y + 1, at.z);
-        let (top, y) = crate::block::bubble::drag(level.block(above), state, v.y);
-        v.y = y;
-        if top {
-            crate::block::bubble::send_particles(level, at);
-        } else {
-            fall_distance = 0.0;
-        }
+    let width = dims.map_or(0.5, |d| d.width);
+    if pushed_inside(level, (new_pos, on_ground, width), bubbles, honey, &mut v) {
+        fall_distance = 0.0;
     }
     // 26.4 `updateFallDistanceAndCheckFallDamage`: the height moved times the fluids'
     // multiplier (water touched ends the fall, lava halves it), then the landing.
@@ -517,8 +514,36 @@ pub fn tick_entity(level: &mut Level, id: EntityId) {
         );
     }
     if expired {
-        level.despawn(id);
+        level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
     }
+}
+
+/// `entityInside` of the bubble columns and honey blocks on the way, which change the motion of
+/// the orb at `pos`; whether one ended its fall.
+#[inline]
+fn pushed_inside(
+    level: &mut Level,
+    (pos, on_ground, width): (Vec3, bool, f32),
+    bubbles: [Option<(BlockPos, soulshale_data::block::BlockState)>; 4],
+    honey: [Option<BlockPos>; 4],
+    v: &mut Vec3,
+) -> bool {
+    let mut fall_ends = false;
+    for (at, state) in bubbles.into_iter().flatten() {
+        let above = BlockPos::new(at.x, at.y + 1, at.z);
+        let (top, y) = crate::block::bubble::drag(level.block(above), state, v.y);
+        v.y = y;
+        if top {
+            crate::block::bubble::send_particles(level, at);
+        } else {
+            fall_ends = true;
+        }
+    }
+    // The slide down the side of a honey block (no slide effects).
+    for at in honey.into_iter().flatten() {
+        fall_ends |= crate::block::contact::honey_slide(at, pos, on_ground, width, v);
+    }
+    fall_ends
 }
 
 /// `checkBelowWorld` and the fire of `baseTick`: whether the orb is still there.
@@ -531,8 +556,8 @@ fn base_tick(
     aabb: Aabb,
 ) -> bool {
     // `checkBelowWorld`.
-    if pos.y < f64::from(level.min_y()) - 64.0 {
-        level.despawn(id);
+    if level.settings.void_damage.reaches(pos.y, level.min_y()) {
+        level.despawn_for(id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
         return false;
     }
     // `baseTick`: a burning orb takes one fire damage every second outside lava.
@@ -542,7 +567,7 @@ fn base_tick(
         if data.fire_ticks % 20 == 0 && !in_lava {
             data.health -= 1;
             if data.health <= 0 {
-                level.despawn(id);
+                level.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
                 return false;
             }
         }
@@ -730,12 +755,13 @@ struct InsideWalk {
     /// `visitedFluidDuringMovement` of water.
     water_visited: bool,
     snowflakes: Vec<i32>,
+    honey: [Option<BlockPos>; 4],
 }
 
 /// `applyEffectsFromBlocks`: the blocks on the way (one walk; bubble columns act at once,
 /// cacti, plates and tripwire after the move is stored).
 #[inline]
-fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideWalk {
+fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3, delta: Vec3) -> InsideWalk {
     let dims = level.entities.store.get(id).map(|e| e.dims());
     let mut snowflakes = Vec::new();
     let mut cacti = 0;
@@ -745,11 +771,16 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
     let mut extinguish = Extinguish::default();
     let mut reacting = Vec::new();
     let mut bubbles = [None; 4];
+    let mut honey = [None; 4];
     // `makeStuckInBlock` of cobweb and powder snow (the last one on the way).
     let mut stuck = None;
     let mut water_visited = false;
     if let Some(dims) = dims {
-        let way = [crate::survival::inside::Movement::plain(pos, new_pos)];
+        let way = [crate::survival::inside::Movement {
+            from: pos,
+            to: new_pos,
+            original: Some(delta),
+        }];
         let view = level.view();
         let walker = crate::survival::inside::Walker {
             blocks: &view,
@@ -801,6 +832,10 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
                         *slot = Some((cell.pos, cell.state));
                         count += 1;
                     }
+                } else if cell.state.block() == soulshale_data::block::ids::HONEY_BLOCK {
+                    if let Some(slot) = honey.iter_mut().find(|h| h.is_none()) {
+                        *slot = Some(cell.pos);
+                    }
                 } else if level.has_entity_inside(cell.state) {
                     reacting.push(cell.pos);
                 }
@@ -819,6 +854,7 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
         stuck,
         water_visited,
         snowflakes,
+        honey,
     }
 }
 
@@ -871,7 +907,7 @@ fn inside_blocks_react(
         };
         d.health -= 1;
         if d.health <= 0 {
-            level.despawn(id);
+            level.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
             return false;
         }
     }
@@ -954,7 +990,7 @@ fn burn_effects(
                 level.destroy_block(snow, false, None);
             }
             if let Some(cauldron) = extinguish.cauldron {
-                crate::block::cauldron::burning_inside(level, cauldron);
+                crate::block::cauldron::burning_inside(level, cauldron, id);
             }
         }
         d.fire_ticks = d.fire_ticks.min(0);
@@ -972,7 +1008,7 @@ fn burn_effects(
         );
     }
     if removed {
-        level.despawn(id);
+        level.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
         return false;
     }
     if d.fire_ticks > 0 {
@@ -1020,7 +1056,13 @@ pub(crate) fn lava_current_scale(level: &Level) -> f64 {
 
 /// `scanForMerges`: orbs of the same value and merge group within `radius` (Vanilla half a
 /// block) join this one.
-fn scan_for_merges(entities: &mut Entities, id: EntityId, aabb: Aabb, radius: f64) {
+fn scan_for_merges(
+    level: Option<&crate::state::Level>,
+    entities: &mut Entities,
+    id: EntityId,
+    aabb: Aabb,
+    radius: f64,
+) {
     let Some(this) = entities.experience_orb(id).copied() else {
         return;
     };
@@ -1036,20 +1078,23 @@ fn scan_for_merges(entities: &mut Entities, id: EntityId, aabb: Aabb, radius: f6
             }
         });
     for other in near {
+        // Paper's `ExperienceOrbMergeEvent`.
+        if !crate::gameplay_events::merge(level, entities, other, id) {
+            continue;
+        }
+        if entities.experience_orb(id).is_none() {
+            return;
+        }
         let Some(that) = entities.experience_orb(other).copied() else {
             continue;
         };
-        // Paper's `ExperienceOrbMergeEvent`.
-        if !crate::gameplay_events::merge(entities, other, id) {
-            continue;
-        }
         if let Some(d) = entities.experience_orb_mut(id) {
             d.count = d.count.saturating_add(that.count);
             d.age = d.age.min(that.age);
         }
         // The other orb's experience moves into this one's record (maybe of another chunk).
         entities.cut_mark(id);
-        entities.despawn(other);
+        entities.despawn_in(level, other, crate::gameplay_actions::remove_cause::MERGE);
     }
 }
 
@@ -1078,6 +1123,7 @@ fn follow_nearby_player(
         // orb is not pulled this tick.
         cancelled = following.is_some()
             && !crate::mob::goals::target_event(
+                &*level,
                 entities,
                 id,
                 old,

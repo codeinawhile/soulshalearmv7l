@@ -561,14 +561,7 @@ impl Lan {
         if !fresh {
             let (motd, players, max_players) = self.shared.status.values();
             let data = ServerData {
-                name: motd
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(64)
-                    .collect(),
+                name: motd,
                 level: self.shared.config.world_name.chars().take(64).collect(),
                 players,
                 max_players,
@@ -621,9 +614,11 @@ impl Lan {
             .candidate(to)
             .ok_or_else(|| (503, "no local address reaches the client".to_owned()))
             .and_then(|candidate| {
-                let lan = is_private(to.ip());
-                let answer =
-                    nethernet::open(sdp, to, candidate, lan, &self.shared, &self.hub, &self.game)?;
+                let signal = nethernet::Signal::Discovery {
+                    private: is_private(to.ip()),
+                };
+                let (shared, hub) = (&self.shared, &self.hub);
+                let answer = nethernet::open(sdp, to, candidate, signal, shared, hub, &self.game)?;
                 Ok((answer, candidate))
             });
         match opened {

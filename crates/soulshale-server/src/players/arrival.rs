@@ -32,6 +32,23 @@ impl Arrival {
             (None, None) => None,
         }
     }
+
+    /// The world of its saved data is not loaded: it lands at `spawn` (position, yaw) of
+    /// `dimension` instead, like on Paper, with the vehicle it rode.
+    pub(crate) fn join_at_spawn(&mut self, dimension: &str, (spawn, yaw): (Vec3, f32)) {
+        let Some(saved) = self.saved.as_mut() else {
+            return;
+        };
+        log::info!(
+            "{} was in {}, which is not loaded: joins at the spawn of {dimension}",
+            self.profile.name,
+            saved.dimension,
+        );
+        dimension.clone_into(&mut saved.dimension);
+        saved.pos = [spawn.x, spawn.y, spawn.z];
+        saved.rotation = [yaw, 0.0];
+        saved.move_vehicle(saved.pos);
+    }
 }
 
 /// `Entity.load`'s `Tags`.

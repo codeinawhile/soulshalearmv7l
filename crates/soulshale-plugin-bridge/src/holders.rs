@@ -7,21 +7,22 @@
 //! copies; no item moves between holders, so no state between two steps can copy or lose one.
 
 use soulshale_abi::inventories::{Holder, MerchantOffer, SlotContent, holder};
-use soulshale_abi::{ItemStack as Handle, Uuid, item_stack};
+use soulshale_abi::{ItemStack as Handle, Uuid, item_stack, status};
 use soulshale_game::block::{ContainerRef, container_items as block_items};
+use soulshale_game::entities::Entities;
+use soulshale_game::inventory::PlayerInventory;
 use soulshale_game::item::ItemStack;
 use soulshale_game::level::Level;
-use soulshale_game::menu;
+use soulshale_game::menu::{self, MenuSlots};
 use soulshale_gamedata::trading::{ItemCost, MerchantOffer as Offer, MerchantOffers};
 use soulshale_plugin_host::api::{Error, Result};
 use soulshale_world::entity::EntityId;
 
 use super::items::Stacks;
-use super::{PluginWorld, ReadWorld, inventories};
+use super::player_slots::PlayerSlots;
+use super::{PluginWorld, ReadWorld, inventories, player_slots};
 use soulshale_command_exec::items::{self as slot_items, EntitySlot};
 
-/// A player's inventory as Vanilla's `Inventory` numbers it: 36 items, 4 armour, the offhand.
-const PLAYER_SLOTS: usize = 41;
 /// The most offers of a merchant a plugin sets.
 const MAX_OFFERS: usize = 1024;
 
@@ -48,43 +49,72 @@ fn block(level: &Level, h: &Holder) -> Result<ContainerRef> {
     found.ok_or_else(|| Error::not_found("no loaded container block there"))
 }
 
+/// The lectern of a `BLOCK_ENTITY` holder, whose book is its one slot: no container for
+/// hoppers, but one for plugins.
+fn lectern(level: &Level, h: &Holder) -> Option<soulshale_base::BlockPos> {
+    let pos = at(h);
+    (h.kind == holder::BLOCK_ENTITY && soulshale_game::block::lectern_book(level, pos).is_some())
+        .then_some(pos)
+}
+
 /// What an `ENTITY` holder names: a player, or an entity with container slots.
 enum EntityHolder {
     Player(EntityId),
     Container(EntityId),
 }
 
-fn entity(level: &Level, uuid: Uuid) -> Result<EntityHolder> {
-    let id = inventories::entity(&level.entities, uuid.to_u128())?;
-    if level.entities.player(id).is_some() {
+fn entity(entities: &Entities, uuid: Uuid) -> Result<EntityHolder> {
+    let id = inventories::entity(entities, uuid.to_u128())?;
+    if entities.player(id).is_some() {
         Ok(EntityHolder::Player(id))
-    } else if level.entities.container_items(id).is_some() {
+    } else if entities.container_items(id).is_some() {
         Ok(EntityHolder::Container(id))
     } else {
         Err(Error::invalid("the entity has no inventory"))
     }
 }
 
-fn player(level: &Level, uuid: Uuid) -> Result<EntityId> {
-    level
-        .entities
+fn player(entities: &Entities, uuid: Uuid) -> Result<EntityId> {
+    entities
         .player_by_uuid(uuid.to_u128())
         .ok_or_else(|| Error::not_found("no such player in this world"))
 }
 
+/// The slots of a container entity.
+fn entity_items(entities: &Entities, id: EntityId) -> &[ItemStack] {
+    entities.container_items(id).unwrap_or_default()
+}
+
 /// The number of slots of a holder.
-pub(super) fn size(level: &Level, stacks: &Stacks, h: &Holder) -> Result<usize> {
+pub(super) fn size(w: &impl ReadWorld, stacks: &Stacks, h: &Holder) -> Result<usize> {
     Ok(match h.kind {
-        holder::ENTITY => match entity(level, h.entity)? {
-            EntityHolder::Player(_) => PLAYER_SLOTS,
-            EntityHolder::Container(id) => ContainerRef::Entity(id).size(level),
-        },
-        holder::BLOCK | holder::BLOCK_ENTITY => block(level, h)?.size(level),
-        holder::CONTAINER => stacks.containers.get(h.container)?.size(),
-        holder::MENU => menu::open_menu_size(level, player(level, h.entity)?)
+        holder::ENTITY => {
+            let entities = w.entities()?;
+            match entity(entities, h.entity)? {
+                EntityHolder::Player(_) => player_slots::INVENTORY,
+                EntityHolder::Container(id) => entity_items(entities, id).len(),
+            }
+        }
+        holder::BLOCK_ENTITY if lectern(w.level()?, h).is_some() => 1,
+        holder::BLOCK | holder::BLOCK_ENTITY => block(w.level()?, h)?.size(w.level()?),
+        holder::CONTAINER => stacks.containers.called(h.container)?.size(),
+        holder::MENU => menu::open_menu_size(w.entities()?, player(w.entities()?, h.entity)?)
             .ok_or_else(|| Error::not_found("no such player in this world"))?,
+        holder::OWN_MENU => own_menu(w.entities()?, h)?.slot_count(),
+        holder::PLAYER => {
+            player_slots::inventory(w.entities()?, h.entity)?;
+            player_slots::SLOTS
+        }
         _ => return Err(Error::invalid("unknown holder kind")),
     })
+}
+
+/// The inventory menu of an `OWN_MENU` holder's player.
+fn own_menu<'a>(entities: &'a Entities, h: &Holder) -> Result<&'a PlayerInventory> {
+    entities
+        .player(player(entities, h.entity)?)
+        .map(|p| &p.inventory)
+        .ok_or_else(|| Error::not_found("no such player in this world"))
 }
 
 /// The slots `first..first + len` of a holder with `size` slots; [`Error::invalid`] beyond it.
@@ -99,43 +129,124 @@ fn range(size: usize, first: u32, len: usize) -> Result<std::ops::Range<usize>> 
 
 /// Copies of the stacks of the slots `first..first + count` of a holder.
 pub(super) fn read(
-    level: &Level,
+    w: &impl ReadWorld,
     stacks: &Stacks,
     h: &Holder,
     first: u32,
     count: usize,
 ) -> Result<Vec<ItemStack>> {
     // The holder's existence first: a missing one is `NOT_FOUND`, not a range error.
-    let slots = range(size(level, stacks, h)?, first, count)?;
+    let slots = range(size(w, stacks, h)?, first, count)?;
     Ok(match h.kind {
-        holder::ENTITY => match entity(level, h.entity)? {
-            EntityHolder::Player(id) => slots
-                .map(|i| slot_items::slot_get(&level.entities, id, EntitySlot::Inventory(i)))
-                .collect(),
-            EntityHolder::Container(id) => slots
-                .map(|i| ContainerRef::Entity(id).get(level, i))
-                .collect(),
-        },
+        holder::ENTITY => {
+            let entities = w.entities()?;
+            match entity(entities, h.entity)? {
+                EntityHolder::Player(id) => slots
+                    .map(|i| slot_items::slot_get(entities, id, EntitySlot::Inventory(i)))
+                    .collect(),
+                EntityHolder::Container(id) => entity_items(entities, id)
+                    .get(slots)
+                    .unwrap_or_default()
+                    .to_vec(),
+            }
+        }
         // One block entity, its slots read at once.
-        holder::BLOCK_ENTITY => block_items(level, at(h))
-            .and_then(|items| items.get(slots))
-            .map(<[ItemStack]>::to_vec)
-            .ok_or_else(|| Error::not_found("no loaded container block there"))?,
+        holder::BLOCK_ENTITY => {
+            let level = w.level()?;
+            block_items(level, at(h))
+                .or_else(|| {
+                    soulshale_game::block::lectern_book(level, at(h)).map(std::slice::from_ref)
+                })
+                .and_then(|items| items.get(slots))
+                .map(<[ItemStack]>::to_vec)
+                .ok_or_else(|| Error::not_found("no loaded container block there"))?
+        }
         holder::BLOCK => {
+            let level = w.level()?;
             let c = block(level, h)?;
             slots.map(|i| c.get(level, i)).collect()
         }
         holder::CONTAINER => {
-            let shared = stacks.containers.get(h.container)?;
+            let shared = stacks.containers.called(h.container)?;
             slots.map(|i| shared.get(i).unwrap_or_default()).collect()
         }
+        holder::OWN_MENU => {
+            let inventory = own_menu(w.entities()?, h)?;
+            slots.map(|i| inventory.item(i).clone()).collect()
+        }
+        holder::PLAYER => {
+            let (_, inventory) = player_slots::inventory(w.entities()?, h.entity)?;
+            PlayerSlots::from(inventory).stacks(slots)?
+        }
         _ => {
-            let id = player(level, h.entity)?;
+            let (level, entities) = (w.level()?, w.entities()?);
+            let id = player(entities, h.entity)?;
             slots
-                .map(|i| menu::open_menu_item(level, id, i).unwrap_or_default())
+                .map(|i| menu::open_menu_item(level, entities, id, i).unwrap_or_default())
                 .collect()
         }
     })
+}
+
+/// The container of a holder, a block's or a container entity's, whose loot table `getItem` of
+/// one of `slots` would roll first.
+fn unrolled(
+    w: &impl ReadWorld,
+    h: &Holder,
+    slots: &std::ops::Range<usize>,
+) -> Result<Option<ContainerRef>> {
+    Ok(match h.kind {
+        holder::BLOCK | holder::BLOCK_ENTITY => {
+            let level = w.level()?;
+            if h.kind == holder::BLOCK_ENTITY && lectern(level, h).is_some() {
+                return Ok(None);
+            }
+            Some(block(level, h)?).filter(|c| c.read_rolls(level, slots))
+        }
+        holder::ENTITY => {
+            let entities = w.entities()?;
+            match entity(entities, h.entity)? {
+                EntityHolder::Container(id)
+                    if !slots.is_empty() && inventories::loot_waits(entities, id) =>
+                {
+                    Some(ContainerRef::Entity(id))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
+/// `WRONG_PHASE` while Vanilla's `getItem` of the slots `first..first + len` would roll a loot
+/// table first.
+pub(super) fn rolled(w: &impl ReadWorld, h: &Holder, first: u32, len: usize) -> Result<()> {
+    let first = first as usize;
+    let slots = first..first.saturating_add(len);
+    match unrolled(w, h, &slots)? {
+        Some(_) => Err(Error::new(
+            status::WRONG_PHASE,
+            "the loot table of the container is not rolled yet",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Rolls the loot tables [`rolled`] finds; whether there was one.
+pub(super) fn roll_loot(
+    w: &mut impl super::LevelWrite,
+    h: &Holder,
+    first: u32,
+    count: u32,
+) -> Result<bool> {
+    let first = first as usize;
+    let slots = first..first.saturating_add(count as usize);
+    let Some(c) = unrolled(w, h, &slots)? else {
+        return Ok(false);
+    };
+    w.stacks().link_inventory(w.world_id());
+    c.roll_read(w.level_mut()?, &slots);
+    Ok(true)
 }
 
 /// Hands copies of stacks to the plugin as new handles; none stays held when one fails.
@@ -238,12 +349,12 @@ pub(super) fn write(
         return write_block(w, h, first, new);
     }
     let stacks = &w.1.plugin().item_stacks;
-    let slots = range(size(w.0.level(), stacks, h)?, first, new.len())?;
+    let slots = range(size(w, stacks, h)?, first, new.len())?;
     if !slots.is_empty() && h.kind == holder::ENTITY {
         w.link_inventory();
     }
     match h.kind {
-        holder::ENTITY => match entity(w.0.level(), h.entity)? {
+        holder::ENTITY => match entity(w.0.entities(), h.entity)? {
             EntityHolder::Player(id) => {
                 let level = w.0.level_mut();
                 for (i, stack) in slots.zip(new) {
@@ -255,10 +366,28 @@ pub(super) fn write(
                 ContainerRef::Entity(id).set_slots(w.0.level_mut(), slots.start, new);
             }
         },
+        holder::PLAYER => player_slots::write(w, h.entity, slots.start, new)?,
         holder::CONTAINER => {
-            let shared = stacks.containers.get(h.container)?;
-            for (i, stack) in slots.zip(new) {
+            let shared = stacks.containers.called(h.container)?;
+            for (i, mut stack) in slots.zip(new) {
+                stack.count = stack.count.min(shared.room_for(&stack));
+                if stack.is_empty() {
+                    stack = ItemStack::EMPTY;
+                }
                 shared.set(i, stack);
+            }
+        }
+        // Under another menu: the client learns its slots once that one closes.
+        holder::OWN_MENU if own_menu(w.0.entities(), h)?.container.is_some() => {
+            let data = super::game_data_of(&*w);
+            let id = player(w.0.entities(), h.entity)?;
+            w.link_inventory();
+            if let Some(player) = w.0.level_mut().entities.player_mut(id) {
+                for (i, stack) in slots.zip(new) {
+                    player
+                        .inventory
+                        .container_set_item(data.as_deref(), i, stack);
+                }
             }
         }
         _ => {
@@ -280,12 +409,43 @@ pub(super) fn write_block(
     new: Vec<ItemStack>,
 ) -> Result<()> {
     let level = w.level()?;
+    if let Some(pos) = lectern(level, h) {
+        range(1, first, new.len())?;
+        for book in new {
+            soulshale_game::block::set_lectern_book(w.level_mut()?, pos, book);
+        }
+        return Ok(());
+    }
     let c = block(level, h)?;
     let slots = range(c.size(level), first, new.len())?;
     if !slots.is_empty() {
         w.stacks().link_inventory(w.world_id());
     }
-    c.set_slots(w.level_mut()?, slots.start, new);
+    c.set_slots(w.container_mut(c)?, slots.start, new);
+    Ok(())
+}
+
+/// The minecart, boat or chested entity `h` names, when `w` sees it.
+pub(super) fn container_entity(w: &impl ReadWorld, h: &Holder) -> Option<EntityId> {
+    match entity(w.entities().ok()?, h.entity) {
+        Ok(EntityHolder::Container(id)) => Some(id),
+        _ => None,
+    }
+}
+
+/// [`write_block`] for the slots of a [`container_entity`].
+pub(super) fn write_container(
+    w: &mut impl super::LevelWrite,
+    id: EntityId,
+    first: u32,
+    new: Vec<ItemStack>,
+) -> Result<()> {
+    let c = ContainerRef::Entity(id);
+    let slots = range(entity_items(w.entities()?, id).len(), first, new.len())?;
+    if !slots.is_empty() {
+        w.stacks().link_inventory(w.world_id());
+    }
+    c.set_slots(w.container_mut(c)?, slots.start, new);
     Ok(())
 }
 
@@ -297,14 +457,14 @@ pub(super) fn offers(w: &impl ReadWorld, h: &Holder) -> Result<MerchantOffers> {
             let entities = w.entities()?;
             let id = inventories::entity(entities, h.entity.to_u128())?;
             let offers = soulshale_game::mob::offers_of(entities, id)
-                .ok_or_else(|| Error::not_found("the entity is no merchant"))?;
+                .ok_or_else(|| Error::has_none("the entity is no merchant"))?;
             Ok(offers.cloned().unwrap_or_default())
         }
         holder::MENU => {
-            let level = w.level()?;
-            soulshale_game::menu::open_offers(level, player(level, h.entity)?)
+            let entities = w.entities()?;
+            menu::open_offers(entities, player(entities, h.entity)?)
                 .cloned()
-                .ok_or_else(|| Error::not_found("the player has no open merchant menu"))
+                .ok_or_else(|| Error::has_none("the player has no open merchant menu"))
         }
         _ => Err(Error::invalid("only entities and menus trade")),
     }
@@ -354,7 +514,10 @@ fn cost(stack: ItemStack) -> Result<ItemCost> {
     Ok(ItemCost {
         item: stack.item,
         count: stack.count,
-        components: stack.patch.map(|p| p.added).unwrap_or_default(),
+        components: stack
+            .patch
+            .map(|p| std::sync::Arc::unwrap_or_clone(p).added)
+            .unwrap_or_default(),
     })
 }
 
@@ -403,11 +566,11 @@ pub(super) fn set_offers(
             if soulshale_game::mob::set_offers_in_level(level, id, offers) {
                 Ok(())
             } else {
-                Err(Error::not_found("the entity is no merchant"))
+                Err(Error::has_none("the entity is no merchant"))
             }
         }
         holder::MENU => {
-            let id = player(level, h.entity)?;
+            let id = player(&level.entities, h.entity)?;
             menu::set_own_offers(level, id, offers)
                 .ok_or_else(|| Error::not_found("the player has no open plugin merchant"))
         }
@@ -424,8 +587,12 @@ fn sized(level: &Level, h: &Holder) -> Result<ContainerRef> {
     }
 }
 
-/// Bukkit's `Inventory.getMaxStackSize` of a container block (`holder_max_stack`).
-pub(super) fn max_stack(level: &Level, h: &Holder) -> Result<u32> {
+/// Bukkit's `Inventory.getMaxStackSize` of a container block or a plugin container
+/// (`holder_max_stack`).
+pub(super) fn max_stack(level: &Level, stacks: &Stacks, h: &Holder) -> Result<u32> {
+    if h.kind == holder::CONTAINER {
+        return Ok(stacks.containers.called(h.container)?.max_stack());
+    }
     sized(level, h)?
         .plugin_max_stack(level)
         .ok_or_else(Error::unsupported)
@@ -485,4 +652,71 @@ fn slot_contents_carry_plain_stacks_without_handles() {
         stack: item_stack::EMPTY,
     };
     assert!(content_stacks(&stacks, &[unknown]).is_err());
+}
+
+#[test]
+fn pick_writes_only_the_pickers_cursor_and_crafting_inputs() {
+    use soulshale_base::Vec3;
+    use soulshale_data::item::ids::{COAL, DIAMOND};
+    use soulshale_game::hooks::{DamageWorld, HookWorld};
+    use soulshale_game::player::PlayerData;
+    use soulshale_plugin_host::api::{InventoriesRead, InventoriesWrite};
+    use soulshale_protocol::text::Component;
+    use soulshale_world::entity::Rotation;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let [_, second] = [1, 2].map(|uuid| {
+        level.entities.spawn_player(
+            &ids,
+            uuid,
+            Vec3::ZERO,
+            Rotation::default(),
+            PlayerData::placeholder(),
+        )
+    });
+    let stacks = Stacks::default();
+    let coal = ItemStack::new(COAL.0, 2);
+    let diamonds = ItemStack::new(DIAMOND.0, 3);
+    let cursor = stacks.insert(coal.clone()).expect("cursor");
+    let input = stacks.insert(diamonds.clone()).expect("input");
+    let picker = Uuid::from_u128(1);
+    let other = Uuid::from_u128(2);
+    {
+        let mut view = crate::LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.damage = Some(DamageWorld::Split(None, &mut *level.entities));
+        view.picker = Some(1);
+        view.set_menu_cursor(picker, cursor).expect("set cursor");
+        view.set_menu_slot(picker, 1, input).expect("set input");
+        assert!(view.set_menu_cursor(other, cursor).is_err());
+        assert!(view.set_menu_slot(other, 1, input).is_err());
+        for slot in [0, 5, 36] {
+            assert!(view.set_menu_slot(picker, slot, input).is_err());
+        }
+        for slot in [
+            "horse.chest",
+            "horse.0",
+            "player.cursor",
+            "player.crafting.0",
+        ] {
+            assert!(view.set_slot(picker, slot, input).is_err());
+        }
+        let held = view.menu_cursor(picker).expect("read cursor");
+        let grid = view.menu_slot(picker, 1).expect("read input");
+        assert_eq!(stacks.get(held).expect("held"), coal);
+        assert_eq!(stacks.get(grid).expect("grid"), diamonds);
+    }
+    menu::open_plugin(
+        &mut level,
+        second,
+        menu::MenuKind::Hopper,
+        Component::text("Test"),
+        vec![],
+    )
+    .expect("open menu");
+    let mut view = crate::LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.damage = Some(DamageWorld::Split(None, &mut *level.entities));
+    view.picker = Some(2);
+    assert!(view.set_menu_cursor(other, cursor).is_err());
+    assert!(view.set_menu_slot(other, 1, input).is_err());
 }

@@ -41,8 +41,9 @@ fn local_offset(secs: u64) -> i32 {
     soulshale_platform::time::local_offset(i64::try_from(secs).unwrap_or(i64::MAX))
 }
 
-/// Unix seconds of `yyyy-MM-dd HH:mm:ss Z` (`BanListEntry.DATE_FORMAT`); `None` for other
-/// text (`forever`) and dates before 1970.
+/// Unix seconds of `yyyy-MM-dd HH:mm:ss Z` (`BanListEntry.DATE_FORMAT`), 0 for dates before
+/// 1970; `None` for other text (`forever`). Like Java's date format it reads years of more than
+/// four digits, which the files hold for ends that are meant as never.
 pub fn parse_date(text: &str) -> Option<u64> {
     let (date, rest) = text.trim().split_once(' ')?;
     let (time, zone) = rest.split_once(' ')?;
@@ -50,7 +51,7 @@ pub fn parse_date(text: &str) -> Option<u64> {
     let (y, mo, day) = (d.next()??, d.next()??, d.next()??);
     let mut t = time.splitn(3, ':').map(|p| p.parse::<i64>().ok());
     let (h, mi, s) = (t.next()??, t.next()??, t.next()??);
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&day) || !(0..=9999).contains(&y) {
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&day) || !(0..=999_999_999).contains(&y) {
         return None;
     }
     let sign = if zone.starts_with('-') { -1 } else { 1 };
@@ -70,7 +71,7 @@ pub fn parse_date(text: &str) -> Option<u64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     let clock = h.clamp(0, 23) * 3600 + mi.clamp(0, 59) * 60 + s.clamp(0, 59);
-    u64::try_from(days * 86_400 + clock - offset).ok()
+    Some(u64::try_from(days * 86_400 + clock - offset).unwrap_or(0))
 }
 
 /// `yyyy-MM-dd HH:mm:ss Z` of Unix time `secs` in the system's time zone, as Vanilla writes
@@ -97,6 +98,10 @@ mod tests {
         assert_eq!(parse_date("1970-01-02 00:00:00 +0000"), Some(86_400));
         assert_eq!(parse_date("1970-01-01 01:00:00 +0100"), Some(0));
         assert_eq!(parse_date("forever"), None);
+        assert_eq!(parse_date("1969-12-31 12:00:00 +0000"), Some(0));
+        // `new Date(Long.MAX_VALUE)`.
+        let last = parse_date("292278994-08-17 07:12:55 +0000");
+        assert_eq!(last, Some(9_223_372_036_854_775));
         let t = parse_date("2026-11-24 13:05:09 +0000").unwrap_or(0);
         assert_eq!(utc(t), (2026, 11, 24, 13, 5, 9));
         assert_eq!(format_date_at(t, 0), "2026-11-24 13:05:09 +0000");

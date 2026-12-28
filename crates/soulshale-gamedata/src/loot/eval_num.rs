@@ -339,14 +339,7 @@ impl<'t> Eval<'t, '_> {
                 amount.calculate(self.ctx.enchantment_param.unwrap_or(0))
             }
             // `EnvironmentAttributeReader.getValue(context, attribute)`.
-            FloatProvider::Environment(a) => {
-                let def = &crate::environment::FLOAT_ATTRIBUTES[usize::from(*a)];
-                match (def.positional, self.ctx.origin, self.ctx.environment) {
-                    (true, None, _) | (_, _, None) => def.default,
-                    (true, origin, Some(f)) => f(*a, origin),
-                    (false, _, Some(f)) => f(*a, None),
-                }
-            }
+            FloatProvider::Environment(a) => self.environment_float(*a),
         })
     }
 
@@ -369,7 +362,10 @@ impl<'t> Eval<'t, '_> {
     /// The score of a `score` provider's holder, if it has one.
     fn score_of(&self, target: &ScoreTarget, objective: &str) -> Option<i32> {
         match target {
-            ScoreTarget::Fixed(name) => (self.ctx.named_score?)(name, objective),
+            ScoreTarget::Fixed(name) => match self.ctx.named_score {
+                Some(score) => score(name, objective),
+                None => self.ctx.world?.named_score(name, objective),
+            },
             ScoreTarget::Entity(target) => {
                 self.entity_score(self.ctx.entity_of(*target)?, objective)
             }
@@ -390,7 +386,10 @@ impl<'t> Eval<'t, '_> {
 
     /// The numeric tag of a storage provider.
     fn stored(&self, at: &StoredNumber) -> Option<soulshale_nbt::Tag> {
-        (self.ctx.storage?)(&at.storage, &at.path)
+        match self.ctx.storage {
+            Some(storage) => storage(&at.storage, &at.path),
+            None => self.ctx.world?.stored_number(&at.storage, &at.path),
+        }
     }
 
     /// `IntRangePredicate.test(context, input)`: the input first, then `min` and `max`.

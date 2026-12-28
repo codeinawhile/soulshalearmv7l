@@ -425,18 +425,36 @@ impl CellZoom {
     }
 }
 
-/// The biomes per block of `chunk` zoomed again from its noise biomes and those around it
-/// (Vanilla's `biomes` step for an upgraded chunk, `MoveNoiseBiomesFix`): a neighbour with
-/// noise biomes gives them, one without gives the biome of each quart's first block, a missing
-/// one (`neighbour` returns `None`) counts as the nearest quarts of `chunk`. Clears
-/// [`ProtoChunk::biome_retrogen`]; the noise biomes stay for the neighbours' retrogen (Vanilla
-/// drops them once the chunk is full).
+/// The biomes per block of `chunk` zoomed again for an upgraded chunk (`MoveNoiseBiomesFix`,
+/// [`upscale`]). Clears [`ProtoChunk::biome_retrogen`]; the noise biomes stay for the
+/// neighbours' retrogen (Vanilla drops them once the chunk is full).
 pub fn retrogen<'a>(
     chunk: &mut ProtoChunk,
     biome_zoom_seed: i64,
     neighbour: impl Fn(ChunkPos) -> Option<&'a ProtoChunk>,
 ) {
+    upscale(chunk, biome_zoom_seed, neighbour);
+    chunk.biome_retrogen = false;
+}
+
+/// The biomes per block of `chunk` zoomed from its noise biomes and those around it (Vanilla's
+/// `biomes` step, `ChunkStatusTasks.upscaleBiomes`): a neighbour with noise biomes gives them,
+/// one without gives the biome of each quart's first block, a missing one (`neighbour` returns
+/// `None`) counts as the nearest quarts of `chunk`.
+pub fn upscale<'a>(
+    chunk: &mut ProtoChunk,
+    biome_zoom_seed: i64,
+    neighbour: impl Fn(ChunkPos) -> Option<&'a ProtoChunk>,
+) {
     let pos = chunk.pos;
+    if let Some(biome) = one_biome(chunk, &neighbour) {
+        for index in 0..chunk.chunk.section_count() {
+            if chunk.chunk.biome_sections()[index].biomes().single() != Some(biome) {
+                *chunk.chunk.biomes_mut(index) = PalettedContainer::new(biome);
+            }
+        }
+        return;
+    }
     let min_section = chunk.chunk.min_section();
     let sections = chunk.chunk.section_count();
     let zoom = ChunkBiomeZoom::new(
@@ -460,7 +478,30 @@ pub fn retrogen<'a>(
     for index in 0..sections {
         *chunk.chunk.biomes_mut(index) = zoom.section(min_section + index as i32);
     }
-    chunk.biome_retrogen = false;
+}
+
+/// The biome of `chunk` and the chunks around it if they are known to hold only one: the zoom
+/// then gives it everywhere.
+fn one_biome<'a>(
+    chunk: &ProtoChunk,
+    neighbour: &impl Fn(ChunkPos) -> Option<&'a ProtoChunk>,
+) -> Option<BiomeId> {
+    let biome = chunk.noise_biomes.as_deref()?.first()?.single()?;
+    let only = |chunk: &ProtoChunk| {
+        let noise = chunk.noise_biomes.as_deref();
+        if let Some(noise) = noise.or(chunk.retrogen_noise_biomes.as_deref()) {
+            return noise.iter().all(|cells| cells.single() == Some(biome));
+        }
+        let mut sections = chunk.chunk.biome_sections().iter();
+        sections.all(|section| section.biomes().single() == Some(biome))
+    };
+    let around = (-1..=1).all(|dz| {
+        (-1..=1).all(|dx| {
+            let at = ChunkPos::new(chunk.pos.x + dx, chunk.pos.z + dz);
+            at == chunk.pos || neighbour(at).is_none_or(only)
+        })
+    });
+    (only(chunk) && around).then_some(biome)
 }
 
 /// Zooms the biomes of a chunk still waiting for [`retrogen`] from its own noise biomes alone,

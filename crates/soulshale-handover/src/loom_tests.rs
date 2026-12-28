@@ -187,6 +187,80 @@ fn loom_a_lock_waiter_hands_its_call_to_the_holder() {
     });
 }
 
+/// A holder opens two worlds; a host call on the one fires an event whose handler has the other
+/// open too. A caller takes it there or around the host call, and the holder's own calls on it
+/// never meet the caller's.
+#[test]
+fn loom_a_caller_takes_the_other_world_of_a_handler_in_a_host_call() {
+    use crate::{away, back};
+    model(|| {
+        let (a, b) = (Slot::<Num>::new("a"), Arc::new(Slot::<Num>::new("b")));
+        let done = Arc::new(AtomicBool::new(false));
+        let holder = waker();
+        let caller = {
+            let (b, done) = (Arc::clone(&b), Arc::clone(&done));
+            loom::thread::spawn(move || {
+                b.call(false, |w, _| *w += 1).expect("taken or lent");
+                end_leases();
+                done.store(true, Ordering::Release);
+                holder.wake();
+            })
+        };
+        let (mut world_a, mut world_b) = (0, 0);
+        a.open(&mut world_a, true, || {
+            b.open(&mut world_b, true, || {
+                away(|| {
+                    let _host_call = back();
+                    a.call(false, |w, _| a.open(w, false, || away(|| ())))
+                        .expect("its own open world");
+                    b.call(false, |w, _| *w += 10).expect("its own open world");
+                });
+            });
+        });
+        b.hold(&mut world_b, true, || {
+            owner_wait(Wait::Receive, || done.load(Ordering::Acquire).then_some(()));
+        });
+        caller.join().expect("caller");
+        assert_eq!(world_b, 11);
+    });
+}
+
+/// A handler inside a host call has the world of that call open: a caller takes the handler's
+/// borrow of it there, the one around the host call, or waits for the holder's next safe point.
+#[test]
+fn loom_a_caller_takes_the_world_of_a_handler_in_a_host_call() {
+    use crate::{away, back};
+    model(|| {
+        let slot = Arc::new(Slot::<Num>::with_key("a", 1));
+        let done = Arc::new(AtomicBool::new(false));
+        let holder = waker();
+        let caller = {
+            let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
+            loom::thread::spawn(move || {
+                slot.call(false, |w, _| *w += 1).expect("taken or lent");
+                end_leases();
+                done.store(true, Ordering::Release);
+                holder.wake();
+            })
+        };
+        // The step the host call lends its handler beside the world itself.
+        let (mut world, mut step) = (0, 0);
+        slot.open(&mut world, true, || {
+            away(|| {
+                let _host_call = back();
+                let opened = crate::open_inside::<Num, _, _>(1, &mut step, || away(|| ()));
+                assert!(opened.is_ok());
+                step += 10;
+            });
+        });
+        slot.hold(&mut world, true, || {
+            owner_wait(Wait::Receive, || done.load(Ordering::Acquire).then_some(()));
+        });
+        caller.join().expect("caller");
+        assert_eq!(world + step, 11);
+    });
+}
+
 /// A holder opens its world and runs plugin code that makes one host call; a caller takes the
 /// open world, or waits for the holder's next safe point when it finds the gate shut.
 #[test]
@@ -217,5 +291,45 @@ fn loom_a_caller_takes_an_open_world_between_host_calls() {
         });
         caller.join().expect("caller");
         assert_eq!(world, 11);
+    });
+}
+
+/// A step of a tick leaves a caller that needs the whole world: the owner's waker, which rings
+/// once for all of them, brings it back after the tick.
+#[test]
+fn loom_a_request_left_by_a_tick_wakes_the_owner_after_it() {
+    model(|| {
+        let slot = Arc::new(Slot::<Num>::new("a"));
+        let mail = Arc::new(Mutex::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let owner = waker();
+        slot.wake_with({
+            let (mail, owner) = (Arc::clone(&mail), owner.clone());
+            move || {
+                *mail.lock().expect("mail") = true;
+                owner.wake();
+            }
+        });
+        let caller = {
+            let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
+            loom::thread::spawn(move || {
+                slot.call(true, |w, _| *w += 1).expect("lent");
+                end_leases();
+                done.store(true, Ordering::Release);
+                owner.wake();
+            })
+        };
+        let mut world = 0;
+        slot.serve_in_tick(&mut world, false);
+        while owner_wait(Wait::Receive, || {
+            if std::mem::take(&mut *mail.lock().expect("mail")) {
+                return Some(true);
+            }
+            done.load(Ordering::Acquire).then_some(false)
+        }) {
+            slot.serve(&mut world, true);
+        }
+        caller.join().expect("caller");
+        assert_eq!(world, 1);
     });
 }

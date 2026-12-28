@@ -1,0 +1,261 @@
+{
+  "description": "Entities that land on the edge of a bed, slime block or soul sand with their middle beside it: the bounce, stepOn and the speed factor take the supporting block (getOnPos with mainSupportingBlockPos), not the block below the middle.",
+  "tier": "fast",
+  "level_rng": true,
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      17,
+      -45,
+      16
+    ]
+  ],
+  "ticks": 60,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -60,
+        3
+      ],
+      "block": "minecraft:red_bed[facing=south,part=foot]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -60,
+        4
+      ],
+      "block": "minecraft:red_bed[facing=south,part=head]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -60,
+        3
+      ],
+      "block": "minecraft:slime_block"
+    },
+    {
+      "op": "set",
+      "pos": [
+        10,
+        -60,
+        3
+      ],
+      "block": "minecraft:slime_block"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -60,
+        3
+      ],
+      "block": "minecraft:red_bed[facing=south,part=foot]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -60,
+        4
+      ],
+      "block": "minecraft:red_bed[facing=south,part=head]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -60,
+        8
+      ],
+      "block": "minecraft:slime_block"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        8
+      ],
+      "block": "minecraft:slime_block"
+    },
+    {
+      "op": "set",
+      "pos": [
+        12,
+        -60,
+        8
+      ],
+      "block": "minecraft:slime_block"
+    },
+    {
+      "op": "set",
+      "pos": [
+        1,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        4,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        9,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        12,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        13,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -60,
+        13
+      ],
+      "block": "minecraft:soul_sand"
+    }
+  ],
+  "actions": [
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:item 3.06 -56 3.5 {Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767s}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:item 7.06 -56 3.5 {Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767s}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:tnt 11.3 -56 3.5 {fuse:200s}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:tnt 15.3 -56 3.6 {fuse:200s}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:oak_boat 3.4 -56 8.5"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:minecart 8.3 -56 8.5"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:falling_block 13.3 -56 8.5 {BlockState:{Name:\"minecraft:sand\"},Time:1}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:tnt 1.6 -59 14.3 {fuse:200s,Motion:[0.3,0.0,0.0]}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:minecart 6.6 -59 14.3 {Motion:[0.3,0.0,0.0]}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:oak_boat 11.6 -59 14.3 {Motion:[0.3,0.0,0.0]}"
+    }
+  ]
+}

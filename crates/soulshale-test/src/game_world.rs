@@ -247,7 +247,7 @@ pub(crate) fn preload_snapshot(
 /// an offline copy) on first use.
 pub(crate) fn vanilla_pack() -> Result<PathBuf, String> {
     let cache = std::env::var_os("SOULSHALE_CACHE").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/vanilla-cache"),
+        || crate::golden::workspace_root().join("target/vanilla-cache"),
         PathBuf::from,
     );
     let jar = std::env::var_os("SOULSHALE_SERVER_JAR").map(PathBuf::from);
@@ -344,7 +344,7 @@ fn command_server() -> &'static (Arc<soulshale_server::Global>, Arc<soulshale_se
         std::fs::write(dir.join("soulshale.toml"), "profile = \"vanilla\"\n")
             .expect("scenario server profile");
         let cache = std::env::var_os("SOULSHALE_CACHE").map_or_else(
-            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/vanilla-cache"),
+            || crate::golden::workspace_root().join("target/vanilla-cache"),
             PathBuf::from,
         );
         let cache = std::fs::canonicalize(&cache).unwrap_or(cache);
@@ -420,7 +420,6 @@ pub struct GameWorld {
 struct Client {
     id: EntityId,
     tx: soulshale_protocol::InboundSender,
-    seq: u64,
     /// The client finished its join (accepted the first teleport, sent `player_loaded`).
     joined: bool,
 }
@@ -626,6 +625,7 @@ impl GameWorld {
                     }
                 },
                 ahead: &[],
+                packet_at: None,
                 lend: None,
             };
             f(level, &mut ents, &mut env, &mut self.mobs)
@@ -749,7 +749,6 @@ impl GameWorld {
             self.clients.push(Client {
                 id,
                 tx,
-                seq: 0,
                 joined: false,
             });
             self.join_client(id)?;

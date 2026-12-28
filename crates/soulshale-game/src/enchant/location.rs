@@ -364,8 +364,6 @@ fn run_player_effect(
                 l.player,
                 names::attribute::BURNING_TIME,
                 1.0,
-                0.0,
-                1024.0,
             );
             let ticks = crate::mob::attack::burning_ticks(ticks, burning);
             let s = &mut l.player.survival;

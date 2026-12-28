@@ -7,6 +7,7 @@ use soulshale_chunk::slots::{DensitySource, PluginDensity};
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
+use soulshale_nbt::json::as_bool;
 
 use crate::Error;
 use crate::biome::climate::{Parameter, parameter_bounds};
@@ -96,8 +97,7 @@ fn list<'v>(json: &'v Value, name: &str) -> Result<&'v [Value], Error> {
 }
 
 fn boolean(json: &Value, name: &str) -> Result<bool, Error> {
-    field(json, name)?
-        .as_bool()
+    as_bool(field(json, name)?)
         .ok_or_else(|| Error::new(format!("noise settings: {name} is not a boolean")))
 }
 
@@ -195,7 +195,7 @@ impl NoiseGeneratorSettings {
             legacy_random_source: boolean(json, "legacy_random_source")?,
             disable_mob_generation: json
                 .get("disable_mob_generation")
-                .and_then(Value::as_bool)
+                .and_then(as_bool)
                 .unwrap_or(false),
             spawn_target,
             replaced: Vec::new(),

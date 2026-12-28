@@ -36,10 +36,12 @@ mod reach;
 mod adding;
 mod generated;
 mod natural;
+mod new_chunks;
 mod rules;
 pub use adding::*;
 pub use generated::GeneratedMobs;
 pub use natural::*;
+pub use new_chunks::{spawn_generation_animals, spawn_generation_animals_of};
 pub use rules::*;
 
 pub use crate::spawn_data::Category;

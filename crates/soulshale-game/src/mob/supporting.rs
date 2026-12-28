@@ -113,7 +113,8 @@ pub fn on_pos(
     let Some(s) = supporting else {
         return BlockPos::new(floor(pos.x), y, floor(pos.z));
     };
-    if offset <= 1.0e-5 {
+    // In the same row it is the supporting block itself, whatever it is.
+    if offset <= 1.0e-5 || s.y == y {
         return s;
     }
     let state = blocks.state(s);

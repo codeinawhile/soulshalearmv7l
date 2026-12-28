@@ -1,0 +1,166 @@
+{
+ "description": "Two pandas in love without bamboo near (PandaBreedGoal.canUse): the unhappy counter with its two sounds, again after 600 ticks, and the look at the nearest player (PandaLookAtPlayerGoal.setTarget), which stays until the look goal starts, also out of its 6 blocks. Bamboo planted at tick 700 starts the breed goal, which ends in a birth (setGeneFromParents draws from the child and both parents).",
+ "tier": "fast",
+ "time": 6000,
+ "dimensions": true,
+ "client_view": true,
+ "client_effects": true,
+ "rules": {
+  "spawn_monsters": "false",
+  "mob_griefing": "false"
+ },
+ "region": [
+  [
+   0,
+   -61,
+   0
+  ],
+  [
+   16,
+   -53,
+   16
+  ]
+ ],
+ "ticks": 1000,
+ "setup": [
+  {
+   "op": "fill",
+   "from": [
+    4,
+    -60,
+    4
+   ],
+   "to": [
+    12,
+    -60,
+    4
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    4,
+    -60,
+    12
+   ],
+   "to": [
+    12,
+    -60,
+    12
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    4,
+    -60,
+    4
+   ],
+   "to": [
+    4,
+    -60,
+    12
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    12,
+    -60,
+    4
+   ],
+   "to": [
+    12,
+    -60,
+    12
+   ],
+   "block": "minecraft:oak_fence"
+  },
+  {
+   "op": "fill",
+   "from": [
+    8,
+    -60,
+    1
+   ],
+   "to": [
+    8,
+    -59,
+    1
+   ],
+   "block": "minecraft:stone"
+  }
+ ],
+ "entities": [
+  {
+   "name": "steve",
+   "type": "minecraft:player",
+   "client": true,
+   "pos": [
+    8.5,
+    -58.0,
+    1.5
+   ],
+   "rot": [
+    0,
+    30
+   ]
+  },
+  {
+   "name": "alex",
+   "type": "minecraft:player",
+   "client": true,
+   "pos": [
+    8.5,
+    -60.0,
+    15.5
+   ],
+   "rot": [
+    180,
+    0
+   ]
+  },
+  {
+   "name": "one",
+   "type": "minecraft:panda",
+   "pos": [
+    6.5,
+    -60.0,
+    7.5
+   ],
+   "seed": 21,
+   "finalize": false
+  },
+  {
+   "name": "two",
+   "type": "minecraft:panda",
+   "pos": [
+    10.5,
+    -60.0,
+    9.5
+   ],
+   "seed": 22,
+   "finalize": false
+  }
+ ],
+ "actions": [
+  {
+   "tick": 1,
+   "op": "command",
+   "command": "execute as @e[type=minecraft:panda] run data merge entity @s {InLove:2000,MainGene:\"normal\",HiddenGene:\"normal\",PersistenceRequired:1b}"
+  },
+  {
+   "tick": 700,
+   "op": "set",
+   "pos": [
+    6,
+    -60,
+    6
+   ],
+   "block": "minecraft:bamboo"
+  }
+ ]
+}

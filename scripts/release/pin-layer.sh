@@ -2,8 +2,9 @@
 # Pins a published layer release for `plugins.<layer>.auto-setup`: downloads the release's
 # SHA256SUMS, verifies its build provenance attestation (made by the layer's release workflow)
 # and writes crates/soulshale-plugin-bridge/<layer>.txt from it. For the Open Bukkit Layer it
-# adds the layer's Java release from the plugin.toml of its Linux x86_64 archive. Creates no tag
-# and no release; commit the changed file like any other change.
+# adds the layer's Java release from the plugin.toml of its Linux x86_64 archive. For the
+# WebAssembly layer the plugin guides get the matching release of its build tool
+# (wasm-tool-tag.sh). Creates no tag and no release; commit the changed files like any other change.
 #
 #   scripts/release/pin-layer.sh openbukkit <version> [<owner/repository>]
 #   scripts/release/pin-layer.sh wasm <version> [<owner/repository>]
@@ -31,7 +32,13 @@ echo "SHA256SUMS of v$version: attestation verified" >&2
 
 sums="$(grep -E "^[0-9a-f]{64}  $layer-${version//./\\.}-[A-Za-z0-9_-]+\.tar\.gz$" "$tmp/SHA256SUMS" || true)"
 [[ -n "$sums" ]] || { echo "SHA256SUMS of v$version names no $layer-$version archive" >&2; exit 1; }
-if [[ "$(grep -c . "$tmp/SHA256SUMS")" != "$(grep -c . <<<"$sums")" ]]; then
+# The Open Bukkit Layer's library for authors of Java plugins lies beside the archives; no server
+# installs it, so it is not pinned.
+others="$(grep . "$tmp/SHA256SUMS" | grep -vxF "$sums" || true)"
+if [[ "$layer" == openbukkit ]]; then
+    others="$(grep -vE "^[0-9a-f]{64}  openbukkit-plugin-apis-${version//./\\.}\.jar$" <<<"$others" || true)"
+fi
+if [[ -n "$others" ]]; then
     echo "SHA256SUMS of v$version has lines that are no archive of this version" >&2
     exit 1
 fi
@@ -62,3 +69,4 @@ fi
 mv "$tmp/pin" "$pin"
 echo "Pinned the $name $version in ${pin#"$root/"}:" >&2
 cat "$pin" >&2
+[[ "$layer" != wasm ]] || "$root/scripts/release/wasm-tool-tag.sh"

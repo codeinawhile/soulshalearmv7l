@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use soulshale_nbt::{Compound, List, Tag};
 
 use super::{Container, ceil_log2, refuse};
-use crate::pre120::{ChunkContext, Fix};
+use crate::pre120::{ChunkContext, Fix, Room, memory};
 use crate::{get_str, int_or, list_of};
 
 /// The heightmaps moved up by 64 blocks.
@@ -84,7 +84,11 @@ const BLOCKS_BEFORE_FEATURE_STATUS: [&str; 34] = [
 ];
 
 /// `ChunkHeightAndBiomeFix` on the `Level` compound.
-pub(super) fn chunk_height_and_biome(level: &mut Compound, context: ChunkContext<'_>) -> Fix {
+pub(super) fn chunk_height_and_biome(
+    level: &mut Compound,
+    context: ChunkContext<'_>,
+    room: &mut Room,
+) -> Fix {
     let overworld = context.dimension == "minecraft:overworld";
     let min_section = if overworld { -4 } else { 0 };
     let (biomes, increased_height) = biome_containers(level, overworld, min_section)?;
@@ -99,8 +103,9 @@ pub(super) fn chunk_height_and_biome(level: &mut Compound, context: ChunkContext
                     return Err(refuse("a section of the chunk is not a compound"));
                 };
                 let y = int_or(section.get("Y"), 0);
-                let states = block_states(section, &mut blocks_in_chunk)?;
+                let states = block_states(section, &mut blocks_in_chunk, room)?;
                 if let Some(container) = biome_index(y, min_section).and_then(|i| biomes.get(i)) {
+                    room.take_copy(container)?;
                     section.insert("biomes", container.clone());
                 }
                 done.insert(y);
@@ -115,7 +120,7 @@ pub(super) fn chunk_height_and_biome(level: &mut Compound, context: ChunkContext
                 section.remove("BlockStates");
             }
             for (index, container) in (0i32..).zip(&biomes) {
-                let y = index + min_section;
+                let y = index.wrapping_add(min_section);
                 if done.insert(y) {
                     let mut section = Compound::new();
                     section.insert("Y", y);
@@ -132,16 +137,16 @@ pub(super) fn chunk_height_and_biome(level: &mut Compound, context: ChunkContext
     }
     level.remove("Biomes");
     if !overworld {
-        return carving_masks(level, 16, 0);
+        return carving_masks(level, 16, 0, room);
     }
     if increased_height {
-        return carving_masks(level, 24, 0);
+        return carving_masks(level, 24, 0, room);
     }
     move_heightmaps(level)?;
     for key in ["LiquidsToBeTicked", "PostProcessing", "ToBeTicked"] {
         pad_entries(level, key)?;
     }
-    carving_masks(level, 24, 4)?;
+    carving_masks(level, 24, 4, room)?;
     shift_upgrade_data(level)?;
     if context.generator == "minecraft:noise" {
         blending(level, bedrock_section.as_ref());
@@ -151,14 +156,22 @@ pub(super) fn chunk_height_and_biome(level: &mut Compound, context: ChunkContext
 
 /// The index of section `y` in the biome containers.
 fn biome_index(y: i32, min_section: i32) -> Option<usize> {
-    usize::try_from(i64::from(y) - i64::from(min_section)).ok()
+    usize::try_from(i64::from(y).saturating_sub(i64::from(min_section))).ok()
 }
 
 /// The `block_states` of a section of `Palette` and `BlockStates`; the palette's names go into
 /// `blocks`.
-fn block_states(section: &Compound, blocks: &mut HashSet<String>) -> Result<Tag, super::Refusal> {
+fn block_states(
+    section: &Compound,
+    blocks: &mut HashSet<String>,
+    room: &mut Room,
+) -> Result<Tag, super::Refusal> {
+    let air_only = |room: &mut Room| {
+        let container = air_container();
+        room.take_copy(&container).map(|()| container)
+    };
     let palette = match section.get("Palette") {
-        None => return Ok(air_container()),
+        None => return air_only(room),
         Some(Tag::List(palette)) => &palette.0,
         Some(_) => return Err(refuse("the Palette of a chunk section is not a list")),
     };
@@ -170,8 +183,8 @@ fn block_states(section: &Compound, blocks: &mut HashSet<String>) -> Result<Tag,
         blocks.insert(name.to_owned());
     }
     match section.get("BlockStates") {
-        None => Ok(air_container()),
-        Some(Tag::LongArray(data)) => Ok(optimized_container(palette, data)),
+        None => air_only(room),
+        Some(Tag::LongArray(data)) => optimized_container(palette, data, room),
         Some(_) => Err(refuse(
             "the BlockStates of a chunk section are not a long array",
         )),
@@ -180,23 +193,38 @@ fn block_states(section: &Compound, blocks: &mut HashSet<String>) -> Result<Tag,
 
 /// `makeOptimizedPalettedContainer`: a single state without data; otherwise the palette padded
 /// with air up to the size the data's bits per block need.
-fn optimized_container(palette: &[Tag], data: &[i64]) -> Tag {
+///
+/// Differs from Vanilla on purpose: data of exactly the length the palette needs gets no padding.
+/// Vanilla takes `longs / 64` for the bits, which is 12 for the 820 longs of 11-bit data (five
+/// blocks to a long). Its padded palette then makes readers take 12 bits from 11-bit data, and
+/// a section of 1,025 to 2,048 states is scrambled (one of 4,097 as well: 13 bits count as 16).
+/// 12-bit data has 820 longs too, but every
+/// version writes the bits of the palette, and `BitStorageAlignFix` relies on it as well.
+fn optimized_container(
+    palette: &[Tag],
+    data: &[i64],
+    room: &mut Room,
+) -> Result<Tag, super::Refusal> {
     if palette.len() == 1 {
-        return container(palette.to_vec(), None);
+        return Ok(container(palette.to_vec(), None));
     }
     let mut palette = palette.to_vec();
-    let estimated_bits = i64::try_from(data.len()).unwrap_or(i64::MAX / 64) * 64 / 4096;
-    let expected_bits = i64::from(ceil_log2(palette.len()));
-    if estimated_bits > expected_bits {
+    let estimated_bits = i64::try_from(data.len() / 64).unwrap_or(i64::MAX);
+    let palette_bits = ceil_log2(palette.len());
+    let exact = 64usize
+        .checked_div(palette_bits as usize)
+        .is_some_and(|per_long| per_long > 0 && data.len() == 4096usize.div_ceil(per_long));
+    if !exact && estimated_bits > i64::from(palette_bits) {
         // Java's int shift (the distance taken modulo 32) and wrapping arithmetic.
-        let shift = u32::try_from((estimated_bits - 1) & 31).unwrap_or(0);
+        let shift = u32::try_from(estimated_bits.wrapping_sub(1) & 31).unwrap_or(0);
         let minimum = 1i32.wrapping_shl(shift).wrapping_add(1);
         let size = i32::try_from(palette.len()).unwrap_or(i32::MAX);
-        for _ in 0..minimum.wrapping_sub(size).max(0) {
-            palette.push(Tag::Compound(air()));
-        }
+        let missing = usize::try_from(minimum.wrapping_sub(size)).unwrap_or(0);
+        let air = Tag::Compound(air());
+        room.take(missing, memory(&air))?;
+        palette.resize(palette.len().saturating_add(missing), air);
     }
-    container(palette, Some(Tag::LongArray(data.to_vec())))
+    Ok(container(palette, Some(Tag::LongArray(data.to_vec()))))
 }
 
 /// `{Name: "minecraft:air"}`.
@@ -242,7 +270,7 @@ fn biome_containers(
     match old.len() {
         1536 if overworld => {
             let containers = (0..24)
-                .map(|s| biome_container(|i| at(s * 64 + i)))
+                .map(|s| biome_container(|i| at((s << 6) | i)))
                 .collect::<Result<_, _>>()?;
             Ok((containers, true))
         }
@@ -250,11 +278,11 @@ fn biome_containers(
             let mut containers = vec![plains_container(); count];
             let first = biome_index(0, min_section).unwrap_or(0);
             for (y, slot) in (0..16).zip(containers.iter_mut().skip(first)) {
-                *slot = biome_container(|i| at(y * 64 + i))?;
+                *slot = biome_container(|i| at((y << 6) | i))?;
             }
             if overworld {
                 let below = biome_container(|i| at(i % 16))?;
-                let above = biome_container(|i| at(i % 16 + 1008))?;
+                let above = biome_container(|i| at((i % 16) | 0x3F0))?;
                 for slot in containers.iter_mut().take(4) {
                     *slot = below.clone();
                 }
@@ -292,19 +320,19 @@ fn biome_container(source: impl Fn(usize) -> i32) -> Result<Tag, super::Refusal>
     if bits == 0 {
         return Ok(container(palette, None));
     }
-    let per_long = 64 / bits;
+    let per_long = 64u32.checked_div(bits).unwrap_or(1).max(1);
     let mut storage = vec![0u64; 64usize.div_ceil(per_long as usize)];
-    let mut cell = 0;
-    let mut bit = 0;
+    let mut cell = 0usize;
+    let mut bit = 0u32;
     for i in 0..64 {
         let id = source(i) & 0xFF;
         let index = ids.iter().position(|&known| known == id).unwrap_or(0) as u64;
         if let Some(word) = storage.get_mut(cell) {
             *word |= index << bit;
         }
-        bit += bits;
-        if bit + bits > 64 {
-            cell += 1;
+        bit = bit.saturating_add(bits);
+        if bit.saturating_add(bits) > 64 {
+            cell = cell.saturating_add(1);
             bit = 0;
         }
     }
@@ -441,7 +469,7 @@ fn predict_status_before_surface(level: &mut Compound, mut blocks: HashSet<Strin
 
 /// `updateCarvingMasks`: the masks (bit sets as byte arrays) become long arrays of
 /// `section_count` sections, `below` sections added at the bottom. The field is always set.
-fn carving_masks(level: &mut Compound, section_count: usize, below: usize) -> Fix {
+fn carving_masks(level: &mut Compound, section_count: usize, below: usize, room: &mut Room) -> Fix {
     let mut masks = match level.remove("CarvingMasks") {
         None => Compound::new(),
         Some(Tag::Compound(masks)) => masks,
@@ -467,9 +495,12 @@ fn carving_masks(level: &mut Compound, section_count: usize, below: usize) -> Fi
         while words.last() == Some(&0) {
             words.pop();
         }
-        let mut new = vec![0i64; 64 * section_count];
+        let length = section_count.saturating_mul(64);
+        room.take(length, size_of::<i64>())?;
+        let mut new = vec![0i64; length];
+        let from = below.saturating_mul(64);
         let target = new
-            .get_mut(64 * below..64 * below + words.len())
+            .get_mut(from..from.saturating_add(words.len()))
             .ok_or_else(|| refuse(format!("the chunk's carving mask {name} is too long")))?;
         target.copy_from_slice(&words);
         *mask = Tag::LongArray(new);
@@ -496,7 +527,11 @@ fn move_heightmaps(level: &mut Compound) -> Fix {
             let mut new = 0i64;
             for bit in (0..=55).step_by(9) {
                 let old = *value >> bit & 511;
-                let height = if old == 0 { 0 } else { (old + 64).min(511) };
+                let height = if old == 0 {
+                    0
+                } else {
+                    old.saturating_add(64).min(511)
+                };
                 new |= height << bit;
             }
             *value = new;
@@ -533,16 +568,16 @@ fn shift_upgrade_data(level: &mut Compound) -> Fix {
     let Tag::Compound(indices) = indices else {
         return Err(refuse("the chunk's UpgradeData.Indices are not a compound"));
     };
-    let mut shifted = Compound::new();
+    let mut shifted = Vec::new();
     for (index, data) in indices.into_entries() {
         let Ok(i) = index.parse::<i32>() else {
             return Err(refuse(format!(
                 "the chunk's UpgradeData has the section index {index:?}"
             )));
         };
-        shifted.insert(i.wrapping_add(4).to_string(), data);
+        shifted.push((i.wrapping_add(4).to_string(), data));
     }
-    upgrade.insert("Indices", shifted);
+    upgrade.insert("Indices", Compound::from_entries(shifted));
     Ok(())
 }
 
@@ -572,7 +607,7 @@ fn blending(level: &mut Compound, bedrock_section: Option<&Tag>) {
                 .and_then(Tag::as_compound)
                 .map(|state| get_str(state, "Name").unwrap_or(""));
             if name == Some("minecraft:air") {
-                let bit = z * 16 + x;
+                let bit = (z << 4) | x;
                 if let Some(word) = missing_bedrock.get_mut(bit / 64) {
                     *word |= 1 << (bit % 64);
                 }

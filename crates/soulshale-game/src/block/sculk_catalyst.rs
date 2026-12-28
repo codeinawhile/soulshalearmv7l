@@ -11,7 +11,6 @@
 //! World generation has its own copy of the spreader (`sculk_patch` in soulshale-worldgen)
 //! with the world generation configuration and no side effects.
 
-use crate::hooks::EventKind;
 use soulshale_base::jcast;
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Direction, Vec3};
@@ -208,11 +207,14 @@ pub fn on_mob_death(level: &mut Level, position: Vec3, experience: i32) -> bool 
     // `SCULK_BLOOM` (Bukkit's `SculkBloomEvent`): cancelled, no charge spreads; a plugin may
     // change the charge.
     let mut experience = experience;
+    // `BlockPos.containing(sourcePosition.relative(UP, 0.5))`.
+    let start = containing(Vec3::new(position.x, position.y + 0.5, position.z));
     if experience > 0
         && let Some(ev) =
             super::hook_events::fire(level, crate::hooks::EventKind::SculkBloom, |base| {
                 crate::hooks::Event {
                     pos,
+                    to: crate::hooks::Place::at(crate::game_events::center(start)),
                     value: i64::from(experience),
                     ..base
                 }
@@ -227,8 +229,6 @@ pub fn on_mob_death(level: &mut Level, position: Vec3, experience: i32) -> bool 
     if experience > 0
         && let Some(BlockEntity::SculkCatalyst(c)) = level.block_entity_mut(pos)
     {
-        // `BlockPos.containing(sourcePosition.relative(UP, 0.5))`.
-        let start = containing(Vec3::new(position.x, position.y + 0.5, position.z));
         c.add_cursors(start, experience);
     }
     bloom(level, pos);
@@ -394,7 +394,15 @@ fn update(level: &mut Level, cursor: &mut ChargeCursor, origin: BlockPos, spread
     }
     let mut current = level.block(cursor.pos);
     let mut behaviour = Behaviour::of(current);
-    if spread_veins && attempt_spread_vein(level, behaviour, cursor.pos, current, cursor.facings) {
+    if spread_veins
+        && attempt_spread_vein(
+            level,
+            behaviour,
+            (origin, cursor.pos),
+            current,
+            cursor.facings,
+        )
+    {
         if behaviour != Behaviour::Sculk {
             current = level.block(cursor.pos);
             behaviour = Behaviour::of(current);
@@ -419,11 +427,12 @@ fn update(level: &mut Level, cursor: &mut ChargeCursor, origin: BlockPos, spread
     cursor.update_delay = 1;
 }
 
-/// `SculkBehaviour.attemptSpreadVein`.
+/// `SculkBehaviour.attemptSpreadVein` at `pos` of the charge of the catalyst at `origin`, which
+/// plugins see as the source of everything it spreads.
 fn attempt_spread_vein(
     level: &mut Level,
     behaviour: Behaviour,
-    pos: BlockPos,
+    (origin, pos): (BlockPos, BlockPos),
     state: BlockState,
     facings: Option<u8>,
 ) -> bool {
@@ -431,7 +440,7 @@ fn attempt_spread_vein(
         match facings {
             None => {
                 let current = level.block(pos);
-                return spread_all(level, true, current, pos) > 0;
+                return spread_all(level, true, current, (origin, pos)) > 0;
             }
             Some(faces) if faces != 0 => {
                 if !state.is_air() && !is_water(state) {
@@ -442,7 +451,7 @@ fn attempt_spread_vein(
             Some(_) => {}
         }
     }
-    spread_all(level, false, state, pos) > 0
+    spread_all(level, false, state, (origin, pos)) > 0
 }
 
 /// `getFluidState().is(Fluids.WATER)`: still (source) water only, not flowing water.
@@ -468,7 +477,7 @@ fn attempt_use_charge(
         }
         Behaviour::Sculk => sculk_use_charge(level, cursor, origin),
         Behaviour::Vein => {
-            if spread_veins && attempt_place_sculk(level, cursor.pos) {
+            if spread_veins && attempt_place_sculk(level, cursor.pos, origin) {
                 cursor.charge - 1
             } else if level.random().next_int_bounded(CHARGE_DECAY_RATE) == 0 {
                 jcast::f2i((jcast::i2f(cursor.charge) * 0.5).floor())
@@ -491,7 +500,7 @@ fn sculk_use_charge(level: &mut Level, cursor: &ChargeCursor, origin: BlockPos) 
         if level.random().next_int_bounded(GROWTH_SPAWN_COST) < charge {
             let growth_pos = pos.offset(0, 1, 0);
             let state = random_growth_state(level, growth_pos);
-            if super::hook_events::allows(level, EventKind::BlockSpread, growth_pos, state) {
+            if super::hook_events::may_spread(level, origin, growth_pos, state) {
                 level.set_block_and_update(growth_pos, state);
                 let sound = if state.is(ids::SCULK_SHRIEKER) {
                     "block.sculk_shrieker.place"
@@ -565,7 +574,7 @@ fn decay_penalty(pos: BlockPos, origin: BlockPos, charge: i32) -> i32 {
 }
 
 /// `SculkVeinBlock.attemptPlaceSculk`: a face on a replaceable block turns it into sculk.
-fn attempt_place_sculk(level: &mut Level, pos: BlockPos) -> bool {
+fn attempt_place_sculk(level: &mut Level, pos: BlockPos, origin: BlockPos) -> bool {
     let state = level.block(pos);
     let replaceable = &tags().blocks.sculk_replaceable;
     for support in shuffled_directions(level) {
@@ -577,7 +586,7 @@ fn attempt_place_sculk(level: &mut Level, pos: BlockPos) -> bool {
             continue;
         }
         let sculk = ids::SCULK.default_state();
-        if !super::hook_events::allows(level, EventKind::BlockSpread, support_pos, sculk) {
+        if !super::hook_events::may_spread(level, origin, support_pos, sculk) {
             return false;
         }
         let old = level.block(support_pos);
@@ -585,7 +594,7 @@ fn attempt_place_sculk(level: &mut Level, pos: BlockPos) -> bool {
         level.set_block_and_update(support_pos, sculk);
         let sound = sound_id("block.sculk.spread");
         level.play_block_sound(None, support_pos, sound, SOUND_BLOCKS, 1.0, 1.0);
-        spread_all(level, false, sculk, support_pos);
+        spread_all(level, false, sculk, (origin, support_pos));
         let skip = support.opposite();
         for direction in Direction::ALL {
             if direction == skip {
@@ -766,7 +775,12 @@ pub(super) fn can_attach_to(level: &Level, pos: BlockPos, direction: Direction) 
 
 /// `MultifaceSpreader.spreadAll(state, level, pos, postProcess = false)` of the vein spreader
 /// (`same_space`: only `SAME_POSITION`).
-fn spread_all(level: &mut Level, same_space: bool, state: BlockState, pos: BlockPos) -> i64 {
+fn spread_all(
+    level: &mut Level,
+    same_space: bool,
+    state: BlockState,
+    (origin, pos): (BlockPos, BlockPos),
+) -> i64 {
     let mut count = 0;
     for face in Direction::ALL {
         if !(!state.is(ids::SCULK_VEIN) || has_face(state, face)) {
@@ -774,7 +788,7 @@ fn spread_all(level: &mut Level, same_space: bool, state: BlockState, pos: Block
         }
         for spread in Direction::ALL {
             if let Some((target, dir)) = spread_pos(level, same_space, state, pos, face, spread)
-                && place_vein(level, target, dir)
+                && place_vein(level, origin, target, dir)
             {
                 count += 1;
             }
@@ -880,7 +894,7 @@ fn is_valid_state_for_placement(
 }
 
 /// `MultifaceSpreader.spreadToFace` with `placeBlock` (`setBlock(pos, state, 2)`).
-fn place_vein(level: &mut Level, pos: BlockPos, face: Direction) -> bool {
+fn place_vein(level: &mut Level, origin: BlockPos, pos: BlockPos, face: Direction) -> bool {
     let old = level.block(pos);
     if !is_valid_state_for_placement(level, old, pos, face) {
         return false;
@@ -896,7 +910,7 @@ fn place_vein(level: &mut Level, pos: BlockPos, face: Direction) -> bool {
     let Some(state) = base.with(direction_property(face), true) else {
         return false;
     };
-    super::hook_events::set_block(level, EventKind::BlockSpread, pos, state, update::CLIENTS)
+    super::hook_events::spread(level, origin, pos, state, update::CLIENTS)
 }
 
 /// `SculkVeinBlock.regrow`.

@@ -66,11 +66,28 @@ pub(crate) fn spawn(opener: &VirtualOpener, count: u8) {
 
 /// A virtual connection as a blocking byte stream of uncompressed frames, for the login and
 /// configuration phases driven by the protocol's test client.
-struct Stream {
+pub(crate) struct Stream {
     conn: VirtualConnection,
     input: Vec<u8>,
     pos: usize,
     output: Vec<u8>,
+}
+
+impl Stream {
+    /// A client's stream over a new connection of `opener`, for a player without properties.
+    pub(crate) fn open(opener: &VirtualOpener, name: &str) -> Stream {
+        let profile = GameProfile {
+            id: Uuid::offline(name),
+            name: name.to_owned(),
+            properties: Vec::new(),
+        };
+        Stream {
+            conn: opener.open(profile, ([127, 0, 0, 1], 0).into()),
+            input: Vec::new(),
+            pos: 0,
+            output: Vec::new(),
+        }
+    }
 }
 
 impl Read for Stream {
@@ -140,21 +157,7 @@ impl Play {
 }
 
 fn run(opener: &VirtualOpener, name: &str, n: f64) -> Result<(), String> {
-    let uuid = Uuid::offline(name);
-    let conn = opener.open(
-        GameProfile {
-            id: uuid,
-            name: name.to_owned(),
-            properties: Vec::new(),
-        },
-        ([127, 0, 0, 1], 0).into(),
-    );
-    let mut client = TestClient::new(Stream {
-        conn,
-        input: Vec::new(),
-        pos: 0,
-        output: Vec::new(),
-    });
+    let mut client = TestClient::new(Stream::open(opener, name));
     client
         .handshake("localhost", 25565, Intent::Login)
         .and_then(|()| client.login(name, None))

@@ -5,7 +5,7 @@
 //! finds the slot of a world by id for the hooks that do not come from the level
 //! ([`crate::Hooks::of`]); a slot of an unloaded world (an older generation) is not found.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
 
 use soulshale_game::hooks::Place;
@@ -26,6 +26,8 @@ pub struct WorldSlot {
     pub writes: WriteBehind,
     /// The threads that wait for the world, lent to them at its safe points (H).
     pub handover: Slot<PluginWorlds>,
+    /// How many events about bulk edits the world fired (`BlocksEditedEvent::number`).
+    pub(crate) edits: AtomicU64,
     /// Set while the world's apply points have work: the level checks it after each step
     /// ([`soulshale_game::level::Level::plugin_safe_point`]).
     due: Arc<AtomicBool>,
@@ -48,15 +50,21 @@ pub struct PublishedTerrain {
     pub heights: (i32, i32),
 }
 
+/// The key of the handover slot of world `index` loaded with `generation`.
+pub(crate) fn key(index: u32, generation: u32) -> u64 {
+    u64::from(index) << 32 | u64::from(generation)
+}
+
 impl WorldSlot {
-    fn new(name: &str, generation: u32) -> WorldSlot {
+    fn new(world: WorldId, name: &str, generation: u32) -> WorldSlot {
         let due = Arc::new(AtomicBool::new(false));
-        let handover = Slot::new(name);
+        let handover = Slot::with_key(name, key(u32::from(world.0), generation));
         handover.raise(Arc::clone(&due));
         WorldSlot {
             generation,
             writes: WriteBehind::new(Arc::clone(&due)),
             handover,
+            edits: AtomicU64::new(0),
             due,
             phase: Arc::new(AtomicBool::new(false)),
             spawn: CheckedMutex::new("world_slot.spawn", None),
@@ -102,20 +110,25 @@ impl WorldSlot {
     /// whole world with its ports (a phase boundary), not only the level of a step; `held` an
     /// entity the step still holds out of the world (its writes wait). The queued writes
     /// apply, then the threads that wait for the world get it in turn, unless the step holds
-    /// an entity out of it: they wait for the next apply point.
+    /// an entity out of it: they wait for the next apply point. So do they while a write waits
+    /// for the whole world, which the level of the step would not show them. Threads that ask
+    /// again and again rest in between ([`Slot::serve_in_tick`]).
     pub fn safe_point(&self, world: &mut dyn World, whole: bool, held: Option<u128>) {
         // Phase boundaries also look for callers that need the whole world: a step's apply
         // point can serve only those its level can answer.
-        let due = self.due.swap(false, Ordering::Relaxed);
+        let due = self.due.swap(false, Ordering::Acquire);
         if !due
             && !(whole && (self.phase.swap(false, Ordering::Relaxed) || self.handover.pending()))
         {
             return;
         }
         self.writes.apply(world, whole, held);
-        if held.is_none() {
-            self.handover.serve(world, whole);
-        } else if self.handover.pending() {
+        let again = if held.is_some() {
+            self.handover.pending()
+        } else {
+            (whole || !self.writes.is_pending()) && self.handover.serve_in_tick(world, whole)
+        };
+        if again {
             self.due.store(true, Ordering::Relaxed);
         }
         // Writes and callers the step could not serve wait for the next phase boundary.
@@ -133,7 +146,7 @@ impl WorldSlots {
     /// The slot of the world `name` that is being loaded with this generation; its hooks own
     /// it.
     pub fn open(&self, world: WorldId, name: &str, generation: u32) -> Arc<WorldSlot> {
-        let slot = Arc::new(WorldSlot::new(name, generation));
+        let slot = Arc::new(WorldSlot::new(world, name, generation));
         let mut slots = self.0.write().unwrap_or_else(PoisonError::into_inner);
         let index = usize::from(world.0);
         if slots.len() <= index {

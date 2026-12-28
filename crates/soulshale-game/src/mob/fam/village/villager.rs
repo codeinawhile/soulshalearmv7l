@@ -189,6 +189,7 @@ impl Default for Villager {
             last_gossip_time: 0,
             last_gossip_decay: 0,
             sleeping_pos: None,
+            loaded_asleep: false,
             brain_baby: false,
             acquire_cache: Default::default(),
             bed_cache: Vec::new(),
@@ -405,6 +406,10 @@ pub fn wants_to_pick_up(
 
 /// `InventoryCarrier.pickUpItem`.
 fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
+    use crate::mob::equipment::{PickupAnswer, pickup_event};
+    if pickup_event(t, item, true) != PickupAnswer::Take {
+        return false;
+    }
     let Some(stack) = t.ents.item(item).map(|d| d.stack.clone()) else {
         return false;
     };
@@ -813,6 +818,7 @@ fn try_spawn_golem(t: &mut Tick<'_, '_>) -> bool {
         let uuid = crate::seeds::new_uuid(&t.level.seeds);
         let y_rot = mob.y_body_rot;
         let id = crate::mob::spawn(
+            Some(t.level),
             t.ents,
             t.level.network_ids(),
             uuid,
@@ -867,11 +873,7 @@ pub fn start_sleeping(t: &mut Tick<'_, '_>, bed: BlockPos) -> bool {
         let id = t.id;
         Game::stop_riding(t.ents, t.env, id);
     }
-    let pos = Vec3::new(
-        f64::from(bed.x) + 0.5,
-        f64::from(bed.y) + h + 0.125,
-        f64::from(bed.z) + 0.5,
-    );
+    let pos = pos_in_bed(bed, h);
     if let Some(occupied) = state.with(OCCUPIED, true) {
         t.cx.actions.push(WorldAction::SetBlock(
             bed,
@@ -889,6 +891,15 @@ pub fn start_sleeping(t: &mut Tick<'_, '_>, bed: BlockPos) -> bool {
     e.set_flags(EntityFlags::HAS_IMPULSE, true);
     e.mark_data_dirty();
     true
+}
+
+/// `LivingEntity.setPosToBed` for a bed of this sleep height.
+pub fn pos_in_bed(bed: BlockPos, height: f64) -> Vec3 {
+    Vec3::new(
+        f64::from(bed.x) + 0.5,
+        f64::from(bed.y) + height + 0.125,
+        f64::from(bed.z) + 0.5,
+    )
 }
 
 /// `LivingEntity.stopSleeping`.
@@ -1061,8 +1072,9 @@ pub fn breed(t: &mut Tick<'_, '_>, partner: EntityId) -> Option<EntityId> {
     if let Some(hooks) = t.ents.hooks_for(crate::hooks::EventKind::EntityBreed)
         && crate::mob::animal::breed_event(
             &*hooks,
+            crate::hooks::HookWorld::split(t.level, t.ents),
             t.ents,
-            (uuid, Kind::Villager),
+            Some((uuid, Kind::Villager)),
             t.id,
             partner,
             0,
@@ -1073,6 +1085,7 @@ pub fn breed(t: &mut Tick<'_, '_>, partner: EntityId) -> Option<EntityId> {
         return None;
     }
     let id = crate::mob::spawn(
+        Some(t.level),
         t.ents,
         t.level.network_ids(),
         uuid,

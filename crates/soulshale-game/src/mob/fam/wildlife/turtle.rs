@@ -143,7 +143,7 @@ pub(super) fn move_control(t: &mut Tick<'_, '_>) {
     let in_water = t.mob_ref().fluids.in_water();
     if in_water {
         let v = t.velocity();
-        t.set_velocity(Vec3::new(v.x, v.y + 0.005, v.z));
+        t.set_velocity(v + Vec3::new(0.0, 0.005, 0.0));
         let home = st(t.mob_ref()).home_pos;
         if !closer_to_center(home, t.pos(), 16.0) {
             let m = t.mob();
@@ -181,7 +181,7 @@ pub(super) fn move_control(t: &mut Tick<'_, '_>) {
     set_speed(m, s);
     let speed = m.speed;
     let v = t.velocity();
-    t.set_velocity(Vec3::new(v.x, v.y + f64::from(speed) * yd * 0.1, v.z));
+    t.set_velocity(v + Vec3::new(0.0, f64::from(speed) * yd * 0.1, 0.0));
 }
 
 /// `Mob.setSpeed`: the speed is also the forward input.
@@ -405,7 +405,10 @@ fn set_laying_egg(t: &mut Tick<'_, '_>, on: bool) {
 }
 
 /// `TurtleBreedGoal.breed`: the turtle carries an egg instead of a baby.
-fn breed(t: &mut Tick<'_, '_>, partner: soulshale_world::entity::EntityId) {
+pub(crate) fn breed(t: &mut Tick<'_, '_>, partner: soulshale_world::entity::EntityId) {
+    let Some(bred) = crate::mob::animal::egg_breeding(t, partner) else {
+        return;
+    };
     // The award comes first (`TurtleBreedGoal.breed`).
     crate::mob::animal::award_breeding(t.level.game_data(), t.ents, t.id, partner, None);
     st_mut(t.mob()).has_egg = true;
@@ -417,11 +420,7 @@ fn breed(t: &mut Tick<'_, '_>, partner: soulshale_world::entity::EntityId) {
         }
     }
     t.core_mut().mark_data_dirty();
-    if t.env.rules.bool(Rule::MOB_DROPS) {
-        let xp = t.mob().random.next_int_bounded(7) + 1;
-        let pos = t.pos();
-        crate::mob::combat::award_experience(t.env, pos, xp);
-    }
+    crate::mob::animal::egg_breeding_orb(t, bred);
 }
 
 pub(super) fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {

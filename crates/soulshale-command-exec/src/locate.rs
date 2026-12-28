@@ -338,7 +338,7 @@ fn spiral<T>(radius: i32, mut f: impl FnMut(i32, i32) -> Option<T>) -> Option<T>
 }
 
 /// `BiomeSource.findClosestBiome3d(origin, radius, horizontal, vertical, allowed, ...)` in a
-/// world from `min_y` to `max_y`.
+/// world from `min_y` to `max_y`; `None` too when the world stops meanwhile.
 fn closest_biome(
     terrain: &TerrainGenerator,
     origin: BlockPos,
@@ -363,7 +363,10 @@ fn closest_biome(
         max_y.saturating_add(1),
         vertical,
     );
-    spiral(radius.div_euclid(horizontal), |sx, sz| {
+    let found = spiral(radius.div_euclid(horizontal), |sx, sz| {
+        if terrain.search_control().stopped() {
+            return Some(None);
+        }
         let x = origin.x.saturating_add(sx.saturating_mul(horizontal));
         let z = origin.z.saturating_add(sz.saturating_mul(horizontal));
         ys.iter().find_map(|&y| {
@@ -374,9 +377,10 @@ fn closest_biome(
                 let biome = resolver.noise_biome(x >> 2, y >> 2, z >> 2);
                 (biome, candidates.contains(&biome))
             };
-            found.then(|| (BlockPos::new(x, y, z), biome))
+            found.then(|| Some((BlockPos::new(x, y, z), biome)))
         })
-    })
+    });
+    found.flatten()
 }
 
 /// The packs and the terrain generator `place` generates with.
@@ -418,6 +422,14 @@ pub fn place(
         |env| &mut *env.level,
         |env| place_in(op, args, source, env),
     )
+}
+
+/// Puts what was generated into the world, with its commands marked for a sandboxed plugin.
+fn apply(mut area: soulshale_game::level::PlaceArea, source: &CommandSource, env: &mut Env<'_>) {
+    if source.sandboxed {
+        area.mark_commands();
+    }
+    area.apply(env.level);
 }
 
 fn place_in(
@@ -466,18 +478,22 @@ fn place_in(
                 (None, Some(json)) => json,
                 (None, None) => return Err(missing("feature")),
             };
-            let feature =
-                wgp::CommandFeature::load(&generator, &packs, &definition).map_err(|e| {
-                    CommandError::new(
-                        "argument.resource_or_id.failed_to_parse",
-                        vec![ErrArg::Str(e.to_string())],
-                    )
-                })?;
+            let feature = soulshale_nbt::json::reading_nbt(|| {
+                wgp::CommandFeature::load(&generator, &packs, &definition)
+            })
+            .map_err(|e| {
+                CommandError::new(
+                    "argument.resource_or_id.failed_to_parse",
+                    vec![ErrArg::Str(e.to_string())],
+                )
+            })?;
             let mut random = placement_random(env);
-            let mut area = PlaceArea::copy(env.level, &generator, around.0, around.1);
-            let placed = area.run(&generator, |region| feature.place(region, &mut random, pos));
+            let mut area = PlaceArea::copy_pieces(env.level, &generator, chunk, chunk);
+            let placed = area.run_pieces(env.level, &generator, |region| {
+                feature.place(region, &mut random, pos)
+            });
             return_random(env, random);
-            area.apply(env.level);
+            apply(area, source, env);
             if !placed {
                 return Err(failed());
             }
@@ -513,17 +529,17 @@ fn place_in(
                         log::warn!("place jigsaw {pool}: {e}");
                         failed()
                     })?;
-            let Some(mut pieces) = pieces else {
+            let Some(pieces) = pieces else {
                 return Err(failed());
             };
             let (min, max) = pieces_chunks(&pieces).unwrap_or((chunk, chunk));
             let mut random = placement_random(env);
-            let mut area = PlaceArea::copy(env.level, &generator, min, max);
-            area.run(&generator, |region| {
-                wgp::place_jigsaw(&generator, &mut pieces, region, &mut random, pos, false);
+            let mut area = PlaceArea::copy_pieces(env.level, &generator, min, max);
+            area.run_pieces(env.level, &generator, |region| {
+                wgp::place_jigsaw(&generator, &pieces, region, &mut random, pos, false);
             });
             return_random(env, random);
-            area.apply(env.level);
+            apply(area, source, env);
             source.send_success(
                 env.global,
                 Component::translatable_args("commands.place.jigsaw.success", coords()),
@@ -553,12 +569,12 @@ fn place_in(
             let max = ChunkPos::new(bb.max_x() >> 4, bb.max_z() >> 4);
             check(env, min, max)?;
             let mut random = placement_random(env);
-            let mut area = PlaceArea::copy(env.level, &generator, min, max);
-            area.run(&generator, |region| {
+            let mut area = PlaceArea::copy_pieces(env.level, &generator, min, max);
+            area.run_pieces(env.level, &generator, |region| {
                 wgp::place_structure(&generator, &start, region, &mut random, (min, max));
             });
             return_random(env, random);
-            area.apply(env.level);
+            apply(area, source, env);
             let mut a = vec![Arg::String(id.clone())];
             a.extend(coords());
             source.send_success(
@@ -608,12 +624,73 @@ pub fn plugin_locate_biome_in(
 }
 
 /// The structure search and biome tags of exploration maps
-/// ([`soulshale_game::map::Explorer`]), with the registry tags of the loaded data packs.
+/// ([`soulshale_game::map::Explorer`]), with the registry tags in use.
 /// Starts are found from the terrain generator; the references maps add are kept in the
 /// world's [`StructureReferences`](soulshale_game::level::StructureReferences).
 #[derive(Debug)]
 pub struct MapExplorer {
-    pub tags: std::sync::Arc<crate::systems::RegistryTags>,
+    pub tags: crate::systems::SharedTags,
+}
+
+/// The structures of `structure` (ids and `#tag`s separated by spaces); `None` without one.
+fn wanted_structures(
+    terrain: &TerrainGenerator,
+    tags: &crate::systems::RegistryTags,
+    structure: &str,
+) -> Option<Vec<StructureId>> {
+    let registry = terrain.structures();
+    let mut wanted: Vec<StructureId> = Vec::new();
+    for entry in structure.split_ascii_whitespace() {
+        match HolderSetRef::parse(entry) {
+            HolderSetRef::Tag(tag) => wanted.extend(
+                tags.get(names::registry::WORLDGEN_STRUCTURE)
+                    .and_then(|t| t.get(&*tag))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| registry.structure_id(n)),
+            ),
+            HolderSetRef::Id(id) => wanted.extend(registry.structure_id(&id)),
+        }
+    }
+    (!wanted.is_empty()).then_some(wanted)
+}
+
+fn plugin_search_height((min_y, max_y): (i32, i32)) -> LevelHeight {
+    LevelHeight {
+        min_y,
+        height: max_y.saturating_sub(min_y).saturating_add(1),
+    }
+}
+
+/// [`plugin_locate`] without `skip_known` and without its event, for a caller that knows that no
+/// plugin hears it. It reads only the world's generator and build heights (lowest and highest y),
+/// so any thread can search without the world. `None` too when the world stops meanwhile
+/// ([`soulshale_worldgen::SharedTerrain::stopped`]).
+pub fn plugin_locate_in(
+    generation: Option<&soulshale_game::level::Generation>,
+    heights: (i32, i32),
+    tags: &crate::systems::RegistryTags,
+    structure: &str,
+    origin: BlockPos,
+    radius: i32,
+) -> Option<(BlockPos, String)> {
+    let g = generation.filter(|g| g.structures)?;
+    let search = Search {
+        wanted: wanted_structures(&g.terrain(), tags, structure)?,
+        origin,
+        radius,
+        find_unexplored: false,
+    };
+    search_with_event(
+        None,
+        HookWorld::default(),
+        g,
+        search,
+        plugin_search_height(heights),
+        &soulshale_game::level::StructureReferences::default(),
+    )
+    .ok()
+    .flatten()
 }
 
 /// Bukkit's `World.locateNearestStructure`: the nearest structure of `structure` (ids and
@@ -632,30 +709,8 @@ pub fn plugin_locate(
 ) -> Option<(BlockPos, String)> {
     let g = level.generation.as_ref().filter(|g| g.structures)?;
     let terrain = g.terrain();
-    let registry = terrain.structures();
-    let mut wanted: Vec<StructureId> = Vec::new();
-    for entry in structure.split_ascii_whitespace() {
-        match HolderSetRef::parse(entry) {
-            HolderSetRef::Tag(tag) => wanted.extend(
-                tags.get(names::registry::WORLDGEN_STRUCTURE)
-                    .and_then(|t| t.get(&*tag))
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|n| registry.structure_id(n)),
-            ),
-            HolderSetRef::Id(id) => wanted.extend(registry.structure_id(&id)),
-        }
-    }
-    if wanted.is_empty() {
-        return None;
-    }
-    let height = LevelHeight {
-        min_y: level.min_y(),
-        height: level
-            .max_y()
-            .saturating_sub(level.min_y())
-            .saturating_add(1),
-    };
+    let wanted = wanted_structures(&terrain, tags, structure)?;
+    let height = plugin_search_height((level.min_y(), level.max_y()));
     let refs = level.structure_refs();
     if skip_known {
         claim_structure_at(&terrain, &wanted, origin, height, refs);
@@ -681,7 +736,8 @@ pub fn plugin_locate(
 impl soulshale_game::map::Explorer for MapExplorer {
     fn structures(&self, terrain: &TerrainGenerator, destination: &[String]) -> Vec<StructureId> {
         // The holder set: structure ids and `#tag`s.
-        let tags = self.tags.get(names::registry::WORLDGEN_STRUCTURE);
+        let tags = self.tags.current();
+        let tags = tags.get(names::registry::WORLDGEN_STRUCTURE);
         let mut wanted: Vec<StructureId> = Vec::new();
         for entry in destination {
             match HolderSetRef::parse(entry) {
@@ -703,8 +759,10 @@ impl soulshale_game::map::Explorer for MapExplorer {
     ) -> Box<dyn FnMut(BlockPos) -> bool + 'a> {
         let watery = self
             .tags
+            .current()
             .get(names::registry::WORLDGEN_BIOME)
-            .and_then(|t| t.get(soulshale_data::tags::biome::WATER_ON_MAP_OUTLINES.name()));
+            .and_then(|t| t.get(soulshale_data::tags::biome::WATER_ON_MAP_OUTLINES.name()))
+            .cloned();
         let mut resolver = terrain
             .biome_source()
             .create_caching_resolver(terrain.program(), terrain.climate());
@@ -713,7 +771,7 @@ impl soulshale_game::map::Explorer for MapExplorer {
                 .custom_biome(pos.x >> 2, pos.y >> 2, pos.z >> 2)
                 .unwrap_or_else(|| resolver.noise_biome(pos.x >> 2, pos.y >> 2, pos.z >> 2));
             let name = &terrain.biomes().get(biome).name;
-            watery.is_some_and(|w| w.iter().any(|n| n == name))
+            watery.as_ref().is_some_and(|w| w.iter().any(|n| n == name))
         })
     }
 }
@@ -722,7 +780,7 @@ impl soulshale_game::map::Explorer for MapExplorer {
 fn pieces_chunks(
     pieces: &[Box<dyn soulshale_worldgen::structure::piece::StructurePiece>],
 ) -> Option<(ChunkPos, ChunkPos)> {
-    let mut boxes = pieces.iter().map(|p| *p.bounding_box());
+    let mut boxes = pieces.iter().map(|p| p.bounding_box());
     let first = boxes.next()?;
     let (mut min, mut max) = (
         (first.min_x(), first.min_z()),
@@ -746,10 +804,8 @@ fn place_template(
     pos: BlockPos,
     strict: bool,
 ) -> Result<i32, CommandError> {
-    use soulshale_game::level::PlaceArea;
-    use soulshale_worldgen::template::{
-        Mirror, Rotation, StructurePlaceSettings, StructureProcessor,
-    };
+    use soulshale_game::block::PlaceSettings;
+    use soulshale_worldgen::template::{Mirror, Rotation};
     let id = args
         .identifier("template")
         .ok_or_else(|| missing("template"))?;
@@ -759,10 +815,11 @@ fn place_template(
             vec![ErrArg::Str(id.clone())],
         )
     };
-    // Without a generator (a world of fixed chunks) the template goes into the loaded chunks.
-    let generator = generation(env).map(|(_, g)| g);
     // `getStructureTemplateManager().get(id)`: the world's `generated/` templates first.
-    let template = env.level.structure_template(id).ok_or_else(invalid)?;
+    let mut template = env.level.structure_template(id).ok_or_else(invalid)?;
+    if source.sandboxed {
+        template = soulshale_game::command_marks::marked_template(&template);
+    }
     let rotation = args
         .string("rotation")
         .and_then(|r| Rotation::from_name(r).ok())
@@ -785,60 +842,16 @@ fn place_template(
     if !loaded {
         return Err(not_loaded());
     }
-    let mut settings = StructurePlaceSettings::new()
-        .with_mirror(mirror)
-        .with_rotation(rotation);
-    settings.known_shape = strict;
-    let rot = [StructureProcessor::BlockRot {
-        rottable_blocks: None,
+    let settings = PlaceSettings {
+        mirror,
+        rotation,
+        ignore_entities: false,
         integrity,
-    }];
-    if integrity < 1.0 {
-        settings.clear_processors();
-        settings.add_processors(&rot);
-        settings = settings.with_placement_random();
-    }
-    // `StructureBlockEntity.createRandom(seed)`: the time for seed 0.
-    let seed = if seed == 0 {
-        soulshale_platform::time::wall()
-            .duration_since(soulshale_platform::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
-    } else {
-        i64::from(seed)
+        seed: i64::from(seed),
+        strict,
+        palette: None,
     };
-    let mut random = soulshale_base::random::LegacyRandom::new(seed);
-    let flags = 2 | if strict { 816 } else { 0 };
-    // The rotated and mirrored template and its neighbour updates may reach past
-    // `pos..pos + size` (Vanilla places into the level itself).
-    let reach = |v: i32| v.saturating_add(1);
-    let (min, max) = (
-        BlockPos::new(
-            pos.x.saturating_sub(reach(size.x)),
-            pos.y,
-            pos.z.saturating_sub(reach(size.z)),
-        )
-        .chunk(),
-        BlockPos::new(
-            pos.x.saturating_add(reach(size.x)),
-            pos.y,
-            pos.z.saturating_add(reach(size.z)),
-        )
-        .chunk(),
-    );
-    let (area, placed) = if let Some(generator) = &generator {
-        let mut area = PlaceArea::copy(env.level, generator, min, max);
-        let placed = area.run(generator, |region| {
-            template.place_in_world(region, pos, pos, &settings, &mut random, flags)
-        });
-        (area, placed)
-    } else {
-        let mut area = PlaceArea::copy_plain(env.level, min, max);
-        let placed = area.run_plain(env.level.seed(), |region| {
-            template.place_in_world(region, pos, pos, &settings, &mut random, flags)
-        });
-        (area, placed)
-    };
-    area.apply(env.level);
+    let placed = env.level.place_structure(&template, pos, &settings);
     if !placed {
         return Err(CommandError::new("commands.place.template.failed", vec![]));
     }

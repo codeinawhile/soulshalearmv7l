@@ -31,6 +31,7 @@ fn spawn(level: &mut Level, kind: Kind, x: f64, z: f64) -> EntityId {
     let uuid = level.new_uuid();
     let ids = std::sync::Arc::clone(level.network_ids_arc());
     crate::mob::spawn(
+        None,
         &mut level.entities,
         &ids,
         uuid,
@@ -81,6 +82,7 @@ fn with_tick<R>(level: &mut Level, id: EntityId, f: impl FnOnce(&mut Tick<'_, '_
             random: &mut random,
             out: &mut out,
             ahead: &[],
+            packet_at: None,
             lend: None,
         };
         let mut t = Tick {

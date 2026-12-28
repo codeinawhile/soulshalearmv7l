@@ -149,6 +149,7 @@ impl MissileData {
             owner_uuid: None,
             left_owner: false,
             life: 0,
+            tick_count: 0,
             fluids: crate::state::motion::FluidTracking::default(),
             fall_distance: 0.0,
             has_been_shot: false,
@@ -175,7 +176,26 @@ impl MissileData {
 }
 
 /// Adds a projectile (`addFreshEntity`).
-pub fn spawn(
+#[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
+pub fn spawn<'a>(
+    level: impl Into<Option<&'a crate::state::Level>>,
+    ents: &mut Entities,
+    network_ids: &NetworkIds,
+    uuid: u128,
+    pos: Vec3,
+    velocity: Vec3,
+    rot: Rotation,
+    data: MissileData,
+) -> EntityId {
+    let level = level.into();
+    let id = make(ents, network_ids, uuid, pos, velocity, rot, data);
+    crate::gameplay_actions::added_to_world(level, ents, id);
+    id
+}
+
+/// [`spawn`] before the projectile is announced as added to the world
+/// ([`crate::state::Level::added`]).
+pub fn make(
     ents: &mut Entities,
     network_ids: &NetworkIds,
     uuid: u128,
@@ -187,7 +207,7 @@ pub fn spawn(
     let mut new = NewEntity::new(data.kind.type_id(), network_ids.next(), uuid, pos);
     new.velocity = velocity;
     new.rot = rot;
-    ents.spawn_missile(new, data)
+    ents.make_missile(new, data)
 }
 
 /// Spawns a projectile from a mob's tick with a random UUID.
@@ -204,8 +224,8 @@ pub fn spawn_from(
 
 /// `ProjectileUtil.computeMargin`: how much the boxes of the entities a projectile may hit
 /// grow, from 0 in its first two ticks to 0.3 after eight.
-pub fn margin(life: i32) -> f64 {
-    let m = ((life - 2) as f32 / 20.0).clamp(0.0, 0.3);
+pub fn margin(tick_count: i32) -> f64 {
+    let m = ((tick_count - 2) as f32 / 20.0).clamp(0.0, 0.3);
     f64::from(m)
 }
 
@@ -252,6 +272,7 @@ fn spawn_owned(
     let fangs = data.kind == MissileKind::EvokerFangs;
     let owner = data.owner;
     let id = spawn(
+        t.level,
         t.ents,
         t.level.network_ids(),
         uuid,
@@ -276,10 +297,11 @@ fn spawn_owned(
 /// draws the spread from its random and adds the source's known movement (its vertical part
 /// only off the ground), then it joins the world at `start`. Its random's state ends in
 /// `data.random_state`; the owner is the source. `None` when a plugin cancelled its spawn or
-/// launch (it is gone again).
+/// launch (it is gone again); `level` as in [`Entities::spawned`].
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn spawn_from_rotation(
     seeds: &crate::seeds::Seeds,
+    level: Option<&Level>,
     ents: &mut Entities,
     network_ids: &NetworkIds,
     source: EntityId,
@@ -287,6 +309,24 @@ pub fn spawn_from_rotation(
     y_offset: f32,
     pow: f32,
     uncertainty: f32,
+    data: MissileData,
+) -> Option<EntityId> {
+    let shot = (y_offset, pow, uncertainty);
+    let id = make_from_rotation(seeds, ents, network_ids, source, start, shot, data)?;
+    crate::gameplay_actions::added_to_world(level, ents, id);
+    // `spawnProjectile` → `addFreshEntity`: the spawn and launch events; cancelled, it is gone.
+    ents.launched(level, id, Some(source)).then_some(id)
+}
+
+/// The projectile of [`spawn_from_rotation`] (`shot`: its offset, power and uncertainty), whose
+/// launch plugins may still stop: the caller announces it.
+pub(crate) fn make_from_rotation(
+    seeds: &crate::seeds::Seeds,
+    ents: &mut Entities,
+    network_ids: &NetworkIds,
+    source: EntityId,
+    start: Vec3,
+    (y_offset, pow, uncertainty): (f32, f32, f32),
     mut data: MissileData,
 ) -> Option<EntityId> {
     let e = ents.store.get(source)?;
@@ -305,23 +345,23 @@ pub fn spawn_from_rotation(
     data.owner = Some(source);
     data.owner_uuid = Some(uuid);
     data.random_state = own.state();
-    let id = spawn(
+    let shot_rot = Rotation {
+        y_head_rot: 0.0,
+        ..shot_rot
+    };
+    let id = make(
         ents,
         network_ids,
         projectile_uuid,
         start,
         velocity,
-        Rotation {
-            y_head_rot: 0.0,
-            ..shot_rot
-        },
+        shot_rot,
         data,
     );
     if let Some(mut e) = ents.store.get_mut(id) {
         e.set_flags(soulshale_world::entity::EntityFlags::HAS_IMPULSE, true);
     }
-    // `spawnProjectile` → `addFreshEntity`: the spawn and launch events; cancelled, it is gone.
-    ents.launched(None, id, Some(source)).then_some(id)
+    Some(id)
 }
 
 /// The direction of `shootFromRotation(xRot, yRot, yOffset)`.
@@ -390,6 +430,17 @@ pub fn tick(
     {
         d.owner = resolved;
     }
+    // `checkBelowWorld` in `baseTick`: the kinds that move first check it after their move
+    // (throwables in their own tick, before they hit).
+    let checks_first = !kind.moves_before_shot() && kind != MissileKind::Trident;
+    if checks_first && lost_below_world(level, ents, cx, id) {
+        if kind == MissileKind::FishingBobber {
+            discard_bobber(ents, id);
+        }
+        discard_removed(cx, id);
+        return;
+    }
+    let fire_from = super::missile_fire::before_tick(ents, id);
     {
         let mut t = MissileTick {
             level,
@@ -426,12 +477,62 @@ pub fn tick(
         }
         if let Some(d) = t.data() {
             d.life += 1;
+            d.tick_count = d.tick_count.wrapping_add(1);
         }
         super::fam::missile_tick(&mut t, kind);
     }
-    if ents.missile(id).is_some_and(|d| d.removed) {
-        cx.discarded.push(id);
+    if !checks_first {
+        lost_below_world(level, ents, cx, id);
     }
+    if let Some(from) = fire_from {
+        super::missile_fire::tick(level, ents, env, cx, id, from);
+    }
+    if ents.missile(id).is_some_and(|d| d.removed) {
+        discard_removed(cx, id);
+    }
+}
+
+/// Removes a fishing bobber and clears the owner's `fishing`.
+pub(crate) fn discard_bobber(ents: &mut Entities, bobber: EntityId) {
+    let owner = ents.missile(bobber).and_then(|d| d.owner);
+    if let Some(m) = ents.missile_mut(bobber) {
+        m.removed = true;
+    }
+    if let Some(p) = owner.and_then(|o| ents.player_mut(o))
+        && p.survival.fishing == Some(bobber)
+    {
+        p.survival.fishing = None;
+    }
+}
+
+/// `Entity.checkBelowWorld` of a projectile that is still there: whether it is lost now.
+fn lost_below_world(level: &Level, ents: &mut Entities, cx: &mut MobContext, id: EntityId) -> bool {
+    let below = ents
+        .store
+        .get(id)
+        .is_some_and(|e| level.below_world(e.pos().y));
+    let Some(d) = ents.missile_mut(id).filter(|d| below && !d.removed) else {
+        return false;
+    };
+    d.removed = true;
+    cx.discard_causes
+        .insert(id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
+    true
+}
+
+/// `AbstractHurtingProjectile.killIfTooHigh`: whether one at `pos` is too far above the build
+/// height.
+pub(crate) fn too_high(level: &Level, pos: Vec3) -> bool {
+    soulshale_base::math::floor(pos.y) > level.max_y() + 30
+}
+
+/// The removal of a projectile that is over: `DESPAWN` for plugins, unless what ended it noted
+/// another cause (a hit, the void).
+pub(crate) fn discard_removed(cx: &mut MobContext, id: EntityId) {
+    cx.discarded.push(id);
+    cx.discard_causes
+        .entry(id)
+        .or_insert(crate::gameplay_actions::remove_cause::DESPAWN);
 }
 
 /// `Projectile.getOwner` (`EntityReference.getEntity`): the entity `owner` while it is still
@@ -551,7 +652,7 @@ pub fn hit_event(
 
 /// The face of the block at `pos` nearest to the point `at` on it (`Direction` 3D data value:
 /// down, up, north, south, west, east).
-fn face_at(pos: soulshale_base::BlockPos, at: Vec3) -> u32 {
+pub(crate) fn face_at(pos: soulshale_base::BlockPos, at: Vec3) -> u32 {
     let (x, y, z) = (
         at.x - f64::from(pos.x),
         at.y - f64::from(pos.y),

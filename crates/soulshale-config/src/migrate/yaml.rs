@@ -1,10 +1,28 @@
 //! The YAML subset of Bukkit, Spigot, Paper and Multiverse configuration files.
 
+/// YAML paths that carry no setting, and those read at every start ([`crate::closed_dimensions`]).
+const IGNORED: &[&str] = &[
+    "_version",
+    "config-version",
+    "verbose",
+    "settings.debug",
+    "settings.allow-end",
+    "misc.enable-end",
+    "misc.enable-nether",
+];
+
+/// Whether the setting at `leaf` is one of [`IGNORED`], in whatever section.
+pub(super) fn is_ignored(leaf: &str) -> bool {
+    IGNORED
+        .iter()
+        .any(|i| leaf == *i || leaf.ends_with(&format!(".{i}")))
+}
+
 /// A YAML document as Bukkit, Spigot, Paper and Multiverse write it (block style): maps,
 /// lists of scalars and scalars. Flow collections other than lists of scalars, block scalars
 /// and anchors are read as empty values.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Yaml {
+pub(crate) enum Yaml {
     Scalar(String),
     List(Vec<String>),
     Map(Vec<(String, Yaml)>),
@@ -17,7 +35,7 @@ struct Line<'a> {
 }
 
 impl Yaml {
-    pub(super) fn parse(text: &str) -> Yaml {
+    pub(crate) fn parse(text: &str) -> Yaml {
         let lines: Vec<Line<'_>> = text
             .lines()
             .filter_map(|raw| {
@@ -177,7 +195,7 @@ impl Yaml {
     }
 
     /// The value at `path`.
-    pub(super) fn at(&self, path: &[&str]) -> Option<&Yaml> {
+    pub(crate) fn at(&self, path: &[&str]) -> Option<&Yaml> {
         let mut node = self;
         for key in path {
             let Yaml::Map(entries) = node else {
@@ -188,7 +206,7 @@ impl Yaml {
         Some(node)
     }
 
-    pub(super) fn text(&self) -> Option<&str> {
+    pub(crate) fn text(&self) -> Option<&str> {
         match self {
             Yaml::Scalar(s) => Some(s),
             _ => None,

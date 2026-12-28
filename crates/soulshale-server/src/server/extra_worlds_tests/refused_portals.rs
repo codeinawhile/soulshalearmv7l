@@ -8,6 +8,9 @@ use super::*;
 use soulshale_data::entity::{EntityTypeId, ids};
 use soulshale_plugin_host::GlobalWorlds as _;
 
+#[path = "closed_dimensions.rs"]
+mod closed_dimensions;
+
 const NETHER: WorldId = WorldId(1);
 
 /// Far from the spawn chunks: nothing has loaded the other side yet.
@@ -17,7 +20,7 @@ const FAR: i32 = 4008;
 const SOON: Duration = Duration::from_secs(25);
 
 /// Ticks until `done`, at most [`SOON`]; whether it got there.
-fn step_until(server: &mut Server, mut done: impl FnMut(&mut Server) -> bool) -> bool {
+pub(super) fn step_until(server: &mut Server, mut done: impl FnMut(&mut Server) -> bool) -> bool {
     let deadline = Instant::now() + SOON;
     while !done(server) {
         if Instant::now() > deadline {
@@ -42,7 +45,7 @@ fn start_again(dir: &Path, parallel: bool, toml: &str, at_once: bool) -> Server 
 }
 
 /// Builds a nether portal around `x`, 200, 8 of `world`, whose chunk stays loaded.
-fn portal(server: &mut Server, world: WorldId, x: i32) {
+pub(super) fn portal(server: &mut Server, world: WorldId, x: i32) {
     let dims = server.global.world.dimensions.clone();
     let name = dims.name(world).unwrap();
     let lines = [
@@ -68,7 +71,7 @@ fn portal(server: &mut Server, world: WorldId, x: i32) {
 
 /// The entities of `kind` in `world`: their stored data and whether they have a portal cooldown
 /// (they went into a portal).
-fn found(
+pub(super) fn found(
     server: &mut Server,
     world: WorldId,
     kind: EntityTypeId,

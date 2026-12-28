@@ -4,7 +4,7 @@
 //! - [`service`] is the storage service (#47): the built-in `chunk-storage` slot
 //!   ([`RegionStore`]) on the disk IO threads ([`IoPool`]), for both world formats.
 //! - [`format`] knows the world formats (#25): Anvil and the own format, the default for new
-//!   worlds ([`vwr`] files, [`OwnCodec`]); it detects them and converts, exports and upgrades
+//!   worlds ([`swr`] files, [`OwnCodec`]); it detects them and converts, exports and upgrades
 //!   worlds; [`upgrade`] maps the ids of records written by older Minecraft versions.
 //! - [`AnvilCodec`] turns chunks into Anvil records and back on the compute pool.
 //! - [`blocking`] waits for store results on the calling thread (tools, tests, import).
@@ -12,7 +12,8 @@
 //! - [`datafix`] (the crate `soulshale-datafix`) upgrades chunks, entity chunks and player data
 //!   of older Minecraft versions (since 1.20) when they load, like Vanilla's data fixers.
 //! - [`level_dat`] reads and writes `level.dat`, [`saved_data`] the files below `data/`.
-//! - [`writer`] writes small files in the background, [`files`] makes every write atomic.
+//! - [`writer`] writes small files in the background, [`files`] makes every write atomic;
+//!   [`new_world`] creates a world without waiting for the disk.
 //! - [`health`] tells when writes fail (a full disk or quota) and when they work again.
 //! - [`backup`] archives a running world; [`trim`] removes barely visited chunks with an undo
 //!   store.
@@ -24,11 +25,14 @@
 //! (SEC-26), and errors are reported per chunk instead of panicking.
 
 #![forbid(unsafe_code)]
+// World files may come from anywhere: every calculation says what happens at the limits.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub mod backup;
 pub mod blocking;
 pub mod chunk_nbt;
 pub mod compression;
+pub mod deleted;
 pub mod entities;
 pub mod files;
 pub mod format;
@@ -36,22 +40,27 @@ pub mod health;
 pub mod journal;
 pub mod layout;
 pub mod level_dat;
+pub mod new_world;
+mod old_chunks;
 pub mod old_world;
 pub mod own_codec;
 pub mod player_data;
 pub mod region;
+pub mod save_points;
 pub mod saved_data;
 pub mod service;
 mod set_aside;
+pub mod stored_heights;
+pub mod swr;
 pub mod trim;
 pub mod unreadable;
 pub mod upgrade;
-pub mod vwr;
 
 pub use soulshale_datafix as datafix;
 
 #[cfg(test)]
 mod datafix_tests;
+pub mod world_copy;
 pub mod world_fix;
 pub mod writer;
 
@@ -69,6 +78,7 @@ pub use crate::compression::Compression;
 pub use crate::format::WorldFormat;
 pub use crate::health::{StorageEvent, StorageHealth};
 pub use crate::layout::WorldLayout;
+pub use crate::old_chunks::OldChunks;
 pub use crate::own_codec::OwnCodec;
 pub use crate::saved_data::{read_saved_data, saved_data_path, write_saved_data};
 pub use crate::service::{IoPool, RegionStore, RegionStoreProvider, StoreSettings, StoreStats};
@@ -110,11 +120,13 @@ pub fn valid_dimension_key(key: &str) -> bool {
 /// A key as lower-case hex, a name that is safe as one path segment.
 pub(crate) fn hex_key(key: &str) -> String {
     use std::fmt::Write as _;
-    key.bytes()
-        .fold(String::with_capacity(key.len() * 2), |mut out, b| {
+    key.bytes().fold(
+        String::with_capacity(key.len().saturating_mul(2)),
+        |mut out, b| {
             let _ = write!(out, "{b:02x}");
             out
-        })
+        },
+    )
 }
 
 /// The Anvil chunk codec: a record is the compression id followed by the compressed chunk NBT,
@@ -132,6 +144,13 @@ impl AnvilCodec {
             codec: Codec::new(world),
             compression,
         }
+    }
+
+    /// What the codec does with chunks from before 1.20 (refused by default).
+    #[must_use]
+    pub fn with_old_chunks(mut self, old_chunks: OldChunks) -> Self {
+        self.codec = self.codec.with_old_chunks(old_chunks);
+        self
     }
 
     /// The chunk NBT codec.
@@ -179,7 +198,7 @@ impl AnvilCodec {
         soulshale_nbt::write::write_named("", root, &mut bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
         let data = self.compression.compress(&bytes)?;
-        let mut record = Vec::with_capacity(data.len() + 1);
+        let mut record = Vec::with_capacity(data.len().saturating_add(1));
         record.push(self.compression.id());
         record.extend_from_slice(&data);
         let meta = RecordMeta {

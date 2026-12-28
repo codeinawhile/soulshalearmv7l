@@ -15,6 +15,7 @@ use soulshale_nbt::{Compound, List, Tag};
 use soulshale_world::entity::EntityId;
 
 use super::entity_gaps::{boolean, flag, int, whole};
+use super::entity_props::survival;
 use super::player_props::any_entity;
 use super::{PluginWorld, ReadWorld};
 
@@ -26,16 +27,20 @@ fn ours(p: u32) -> bool {
 
 /// One of this module's properties, `None` for the others.
 pub(super) fn get(w: &impl ReadWorld, entity: u128, p: u32) -> Option<Result<Value>> {
-    ours(p).then(|| read(w.entities()?, entity, p))
+    ours(p).then(|| read(w, entity, p))
 }
 
-fn read(ents: &Entities, entity: u128, p: u32) -> Result<Value> {
+fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
+    let ents = w.entities()?;
     let id = any_entity(ents, entity)?;
     if p == prop::FRICTION_STATE {
         return Ok(int(ents.friction(id).map_or(-1, i64::from)));
     }
     if p >= prop::COMBAT_IN {
-        let (tracker, tick_count) = tracker(ents, id)?;
+        let (tracker, tick_count) = match survival(w, ents, (id, entity)) {
+            Some(s) => player_tracker(s),
+            None => tracker(ents, id)?,
+        };
         return Ok(match p {
             prop::COMBAT_IN => flag(tracker.in_combat()),
             prop::COMBAT_TAKING_DAMAGE => flag(tracker.taking_damage()),
@@ -43,7 +48,7 @@ fn read(ents: &Entities, entity: u128, p: u32) -> Result<Value> {
             _ => int(i64::from(tracker.last_damage_time())),
         });
     }
-    let s = &ents.player(id).ok_or(status::INVALID_ARGUMENT)?.survival;
+    let s = survival(w, ents, (id, entity)).ok_or(status::INVALID_ARGUMENT)?;
     let warden = &s.warden_spawn_tracker;
     Ok(match p {
         prop::PLAYER_ENCHANTMENT_SEED => int(i64::from(s.xp.seed)),
@@ -54,14 +59,18 @@ fn read(ents: &Entities, entity: u128, p: u32) -> Result<Value> {
     })
 }
 
+/// [`tracker`] of a player.
+fn player_tracker(s: &soulshale_game::survival::Survival) -> (CombatTracker, i32) {
+    let mut t = s.combat.clone();
+    t.recheck_status(s.tick_count, !s.is_dead_or_dying());
+    (t, s.tick_count)
+}
+
 /// The combat tracker of a living entity as `recheckStatus` leaves it now, and its
 /// `tickCount`.
 fn tracker(ents: &Entities, id: EntityId) -> Result<(CombatTracker, i32)> {
     if let Some(p) = ents.player(id) {
-        let s = &p.survival;
-        let mut t = s.combat.clone();
-        t.recheck_status(s.tick_count, !s.is_dead_or_dying());
-        return Ok((t, s.tick_count));
+        return Ok(player_tracker(&p.survival));
     }
     let m = ents.mob(id).ok_or(status::INVALID_ARGUMENT)?;
     let t = soulshale_game::mob::combat_tracker(ents, id).unwrap_or_default();

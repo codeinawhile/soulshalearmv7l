@@ -8,6 +8,8 @@ use crate::level::tests::{flat_level, tick};
 use crate::mob::brain::tests::with_tick;
 use crate::mob::{Kind, MobData};
 
+mod fast_motion;
+
 fn load(level: &mut Level, snbt: &str) -> EntityId {
     let before: Vec<EntityId> = level.entities.store.ids().collect();
     let nbt = soulshale_nbt::snbt::parse_compound(snbt).expect("snbt");
@@ -348,6 +350,12 @@ fn spawn_reason_is_readable_in_the_spawn_event() {
         level.entities.spawn_info(id).map(|i| i.reason),
         Some(plugin)
     );
+    // `/data get entity` shows it at once.
+    let shown = crate::mob::nbt_save_full(None, &level.entities, id).unwrap();
+    assert_eq!(
+        shown.get("Paper.SpawnReason").and_then(|t| t.as_str()),
+        Some("CUSTOM")
+    );
 }
 
 /// An entity a plugin made not persistent (`Entity.setPersistent(false)`) is left out when its
@@ -487,7 +495,14 @@ fn a_death_listener_sees_and_changes_what_the_mob_carries() {
         }
 
         fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
-            assert_eq!(event.item.matches("minecraft:gold_ingot").count(), 1);
+            assert_eq!(
+                event
+                    .item
+                    .iter()
+                    .filter(|s| crate::item::item_id(s).name() == "minecraft:gold_ingot")
+                    .count(),
+                1
+            );
             let id = entities.store.by_uuid(event.entity).expect("dying mob");
             let m = entities.mob_mut(id).expect("mob");
             let held = match crate::mob::inventory_mut(m) {
@@ -497,7 +512,7 @@ fn a_death_listener_sees_and_changes_what_the_mob_carries() {
             assert_eq!(held.count, 3);
             held.count = 64;
             if self.0 {
-                event.item_out = Some("[]".to_owned());
+                event.item_out = Some(Vec::new());
             }
         }
     }
@@ -531,6 +546,86 @@ fn a_death_listener_sees_and_changes_what_the_mob_carries() {
             assert!(crate::mob::inventory(m).is_none_or(|i| i.iter().all(soulshale_item::ItemStack::is_empty)));
             assert!(crate::menu::mount_chest(m, 0).is_none());
         }
+    }
+}
+
+/// A mob whose death a plugin cancels lives on with the event's health and exactly what it had,
+/// whatever the plugin did to the drops: nothing drops, no death is announced.
+#[test]
+fn a_cancelled_death_leaves_the_mob_as_it_was() {
+    use crate::hooks::{Dying, EventKind, GameHooks, HookWorld};
+    use crate::output::Effect;
+    use crate::state::Entities;
+
+    struct Listener;
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            matches!(
+                kind,
+                EventKind::EntityDying | EventKind::EntityDeath | EventKind::EntityDrops
+            )
+        }
+
+        fn entity_dying(&self, _: Option<&Level>, entities: &mut Entities, dying: &mut Dying) {
+            let id = entities.store.by_uuid(dying.entity).expect("dying mob");
+            let kept = |s: &soulshale_item::ItemStack| s.is_empty();
+            let m = entities.mob(id).expect("mob");
+            assert!(!m.equipment.items.iter().all(kept) || !dying.drops.is_empty());
+            dying.drops.clear();
+            dying.drops_changed = true;
+            dying.revive_health = 7.0;
+            dying.cancelled = true;
+        }
+
+        fn entity_death(&self, _: HookWorld<'_>, _: u128, _: &str, _: &str, _: Option<u128>) {
+            panic!("a cancelled death was announced");
+        }
+
+        fn event_entities(&self, _: Option<&Level>, _: &mut Entities, _: &mut crate::hooks::Event) {
+            panic!("a cancelled death dropped items");
+        }
+    }
+
+    let gold = r#"{id:"minecraft:gold_ingot",count:3}"#;
+    let helmet = r#"equipment:{head:{id:"minecraft:iron_helmet",count:1}},drop_chances:{head:2f}"#;
+    for mob in [
+        format!(r#"id:"minecraft:piglin",Inventory:[{gold}]"#),
+        format!(r#"id:"minecraft:allay",Inventory:[{gold}]"#),
+        format!(r#"id:"minecraft:zombie",{helmet}"#),
+        format!(r#"id:"minecraft:fox",equipment:{{mainhand:{gold}}}"#),
+        r#"id:"minecraft:donkey",ChestedHorse:1b,Items:[{Slot:0b,id:"minecraft:gold_ingot",count:3}]"#
+            .to_owned(),
+        r#"id:"minecraft:enderman",carriedBlockState:{Name:"minecraft:dirt"}"#.to_owned(),
+    ] {
+        let mut level = flat_level();
+        let id = load(&mut level, &format!("{{{mob},Pos:[4.5d,0d,4.5d]}}"));
+        let before = level.entities.mob(id).expect("mob").equipment.clone();
+        let carried = |level: &mut Level| {
+            let m = level.entities.mob_mut(id).expect("mob");
+            (
+                crate::mob::inventory(m).map(<[_]>::to_vec),
+                crate::menu::mount_chest(m, 0).cloned(),
+                crate::mob::fam::classic::try_enderman_mut(m).map(|e| *e.carried),
+            )
+        };
+        let had = carried(&mut level);
+        level.set_hooks(std::sync::Arc::new(Listener));
+        with_tick(&mut level, id, 0, |t| {
+            let source = crate::state::damage::DamageSource::of(t.env.types.generic);
+            t.mob().health = 0.0;
+            crate::mob::combat::blame_and_die(t.level, t.ents, t.env, t.cx, id, source);
+            assert!(
+                !t.env.out.iter().any(|e| matches!(
+                    e,
+                    Effect::DropItem { .. } | Effect::Experience { .. } | Effect::Died { .. }
+                )),
+                "{mob}"
+            );
+        });
+        assert_eq!(carried(&mut level), had, "{mob}");
+        let m = level.entities.mob(id).expect("alive");
+        assert!(!m.dead && m.health == 7.0f32.min(m.max_health()), "{mob}");
+        assert_eq!(m.equipment.items, before.items, "{mob}");
     }
 }
 
@@ -874,7 +969,7 @@ fn a_removed_passenger_leaves_its_vehicle_once() {
 fn unloading_a_passenger_fires_no_exit() {
     let (mut level, [_, pig, chicken], exits) = ride_with_exits(OnExit::Cancel);
     for id in [chicken, pig] {
-        level.entities.despawn_kept(id);
+        level.entities.despawn_kept(None, id);
     }
     level.post_dismounts();
     assert!(exits.left.lock().expect("left").is_empty());
@@ -1164,5 +1259,93 @@ fn a_removed_container_drops_its_contents_once() {
                 "{kind}"
             );
         }
+    }
+}
+
+/// `Sittable.setSitting` reaches every mob that sits, and no other.
+#[test]
+fn plugins_let_every_sitting_mob_sit_and_stand_up() {
+    use crate::mob::plugin_state::{set_sitting, sitting};
+    let mut level = flat_level();
+    for kind in ["camel", "panda", "fox", "cat", "wolf", "parrot", "zombie"] {
+        let id = load(
+            &mut level,
+            &format!(r#"{{id:"minecraft:{kind}",Pos:[0.5d,-60.0d,0.5d]}}"#),
+        );
+        let sits = kind != "zombie";
+        for on in [true, false] {
+            let done = with_tick(&mut level, id, 100, |t| set_sitting(t, on));
+            let now = level.entities.mob(id).and_then(sitting);
+            assert_eq!((done, now), (sits, sits.then_some(on)), "{kind} {on}");
+        }
+    }
+}
+
+/// A vehicle a listener of its destruction removes is removed once more, for `DEATH` after the
+/// plugin's removal, as on Paper; it drops nothing on top of it. A TNT minecart that would only
+/// be primed is not.
+#[test]
+fn a_vehicle_removed_in_its_destroy_event_is_removed_again() {
+    use crate::gameplay_actions::remove_cause::{DEATH, PLUGIN};
+    use crate::hooks::{Event, EventKind, GameHooks, HookWorld};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Listener(Mutex<Vec<u32>>);
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            matches!(
+                kind,
+                EventKind::VehicleDestroy | EventKind::EntityWorldChange
+            )
+        }
+
+        fn event(&self, _: HookWorld<'_>, event: &mut Event) {
+            assert_eq!(event.entity, 1);
+            self.0.lock().expect("causes").push(event.cause);
+        }
+
+        fn event_entities(
+            &self,
+            level: Option<&Level>,
+            ents: &mut crate::state::Entities,
+            event: &mut Event,
+        ) {
+            let id = ents.store.by_uuid(event.entity).expect("vehicle");
+            assert!(ents.remove_by_plugin_in(level, id));
+        }
+    }
+
+    let twice = &[PLUGIN, DEATH][..];
+    for (kind, primed, causes) in [
+        ("oak_boat", false, twice),
+        ("minecart", false, twice),
+        ("tnt_minecart", false, twice),
+        ("tnt_minecart", true, &[PLUGIN]),
+    ] {
+        let mut level = flat_level();
+        let motion = i32::from(primed);
+        let nbt = format!(
+            r#"{{id:"minecraft:{kind}",Pos:[4.5d,-60d,4.5d],Motion:[{motion}.0d,0d,0d],UUID:[I;0,0,0,1]}}"#
+        );
+        let id = load(&mut level, &nbt);
+        let listener: &'static Arc<Listener> = Box::leak(Box::default());
+        level.set_hooks(Arc::<Listener>::clone(listener));
+        with_tick(&mut level, id, 0, |t| {
+            t.env.hooks = &**listener;
+            let source = crate::state::damage::DamageSource::of(t.env.types.generic);
+            let hit = if kind == "oak_boat" {
+                crate::vehicle::hurt_boat(t.ents, t.env, t.cx, id, source, 100.0)
+            } else {
+                crate::minecart::hurt(t.ents, t.env, t.cx, id, source, 100.0)
+            };
+            assert!(hit, "{kind}");
+            assert!(t.ents.store.get(id).is_none(), "{kind}");
+            assert!(t.cx.discarded.is_empty(), "{kind}");
+            let drops =
+                |e: &crate::output::Effect| matches!(e, crate::output::Effect::DropItem { .. });
+            assert!(!t.env.out.iter().any(drops), "{kind}");
+        });
+        assert_eq!(*listener.0.lock().expect("causes"), causes, "{kind}");
     }
 }

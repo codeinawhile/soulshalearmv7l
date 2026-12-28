@@ -27,22 +27,32 @@ use std::marker::PhantomData;
 
 use soulshale_abi::{self as abi, EventHeader};
 
+mod batched;
 mod chat;
+mod click;
+mod log_line;
 mod packs;
 #[rustfmt::skip]
 pub mod action;
 #[rustfmt::skip]
 mod kinds;
 #[rustfmt::skip]
+mod kinds_block;
+#[rustfmt::skip]
 mod kinds_world;
 #[rustfmt::skip]
 mod records;
+mod structures;
 
+pub use batched::Batched;
 pub use chat::{ChatRender, ChatRenderFn};
 pub use kinds::*;
+pub use kinds_block::*;
 pub use kinds_world::*;
+pub use log_line::LogLine;
 pub use packs::ResourcePack;
 pub use records::*;
+pub use structures::EntityChange;
 
 /// An event kind: its number and the view of its record.
 pub trait EventKind: 'static {
@@ -119,6 +129,26 @@ impl Lent {
         unsafe { crate::text::str(s) }
     }
 
+    /// A number of the lent record, as the host's calls left it by now.
+    pub(crate) fn number(&self, number: *const u32) -> u32 {
+        let one = abi::Items {
+            ptr: number,
+            len: usize::from(!number.is_null()),
+        };
+        self.items(one).first().copied().unwrap_or_default()
+    }
+
+    /// Writes a number the lent record points to; nothing without one.
+    pub(crate) fn set_number(&mut self, number: *mut u32, value: u32) {
+        let one = abi::ItemsMut {
+            ptr: number,
+            len: usize::from(!number.is_null()),
+        };
+        if let Some(number) = self.items_mut(one).first_mut() {
+            *number = value;
+        }
+    }
+
     /// Bytes of the lent record.
     pub(crate) fn bytes<'a>(&self, bytes: abi::Bytes) -> &'a [u8] {
         // SAFETY: as `str`.
@@ -129,6 +159,15 @@ impl Lent {
     pub(crate) fn items<'a, T>(&self, items: abi::Items<T>) -> &'a [T] {
         // SAFETY: as `str`.
         unsafe { items.as_slice() }
+    }
+
+    /// The console lines of the lent record.
+    pub(crate) fn log_lines<'a>(
+        &self,
+        lines: abi::Items<abi::events::LogLine>,
+    ) -> impl ExactSizeIterator<Item = LogLine<'a>> + use<'a> {
+        // SAFETY: as `str`.
+        unsafe { crate::raw::records(lines) }.map(|line| LogLine::new(&Lent(()), line))
     }
 
     /// A changeable list of the lent record; only the view of the record uses it.

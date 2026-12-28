@@ -72,13 +72,13 @@ impl StoreInner {
         file.busy = false;
         let (region_file, outcome) = match result {
             Ok((region_file, before, after)) => {
-                // Everything the old file held is durable in the new one.
-                file.dirty = false;
+                // Everything the old file held is durable, in the new one or in it.
+                file.synced(true);
                 (region_file, Ok((before, after)))
             }
             Err((region_file, e)) => (region_file, Err(e)),
         };
-        let base = ChunkPos::new(region.0 * 32, region.1 * 32);
+        let base = region::chunk_at(region, 0);
         file.missing = region_file.is_none() && outcome.is_ok();
         file.present = region_file.as_ref().map(|r| Box::new(r.present(base)));
         match (was_open, region_file.is_some()) {
@@ -118,7 +118,7 @@ fn rewrite(
     held: Option<OpenFile>,
     keep_empty: bool,
 ) -> Result<Rewritten, (Option<OpenFile>, io::Error)> {
-    let old = match held {
+    let mut old = match held {
         Some(old) => old,
         None => match OpenFile::open(format, path, false) {
             Ok(Some(old)) => old,
@@ -130,7 +130,12 @@ fn rewrite(
     let records = match read_all(&old, region) {
         Ok(Some(records)) => records,
         // An oversized record: the file stays as it is.
-        Ok(None) => return Ok((Some(old), before, before)),
+        Ok(None) => {
+            return match old.commit(sync) {
+                Ok(()) => Ok((Some(old), before, before)),
+                Err(e) => Err((Some(old), e)),
+            };
+        }
         Err(e) => return Err((Some(old), e)),
     };
     let tmp = crate::files::with_suffix(path, ".compact.tmp");
@@ -176,7 +181,7 @@ type Stored = (ChunkPos, RecordMeta, Vec<u8>);
 
 /// Every record of a file; `None` if one is too long to be kept inline.
 fn read_all(file: &OpenFile, region: (i32, i32)) -> io::Result<Option<Vec<Stored>>> {
-    let base = ChunkPos::new(region.0 * 32, region.1 * 32);
+    let base = region::chunk_at(region, 0);
     let bits = file.present(base);
     let wanted: Vec<usize> = (0..1024)
         .filter(|slot| {
@@ -216,7 +221,7 @@ fn read_all(file: &OpenFile, region: (i32, i32)) -> io::Result<Option<Vec<Stored
 fn slot_pos(base: ChunkPos, slot: usize) -> ChunkPos {
     let x = i32::try_from(slot & 31).unwrap_or(0);
     let z = i32::try_from(slot / 32).unwrap_or(0);
-    ChunkPos::new(base.x + x, base.z + z)
+    ChunkPos::new(base.x.wrapping_add(x), base.z.wrapping_add(z))
 }
 
 /// Writes `records` into a new file at `tmp`, syncs it and checks that it reads back the same.

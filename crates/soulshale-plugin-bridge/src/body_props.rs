@@ -62,11 +62,15 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
     let ents = w.entities()?;
     let id = any_entity(ents, entity)?;
     let paper = ents.paper(id);
+    let stuck = || match super::entity_props::survival(w, ents, (id, entity)) {
+        Some(s) => Ok(s.arrows),
+        None => stuck(ents, id),
+    };
     Ok(match p {
-        prop::ARROWS_IN_BODY => int(i64::from(stuck(ents, id)?.count)),
-        prop::ARROW_REMOVE_TIME => int(i64::from(stuck(ents, id)?.remove_time)),
-        prop::STINGERS_IN_BODY => int(i64::from(stuck(ents, id)?.stingers)),
-        prop::STINGER_REMOVE_TIME => int(i64::from(stuck(ents, id)?.remove_stinger_time)),
+        prop::ARROWS_IN_BODY => int(i64::from(stuck()?.count)),
+        prop::ARROW_REMOVE_TIME => int(i64::from(stuck()?.remove_time)),
+        prop::STINGERS_IN_BODY => int(i64::from(stuck()?.stingers)),
+        prop::STINGER_REMOVE_TIME => int(i64::from(stuck()?.remove_stinger_time)),
         prop::FREEZE_LOCKED => flag(
             ents.store
                 .get(id)

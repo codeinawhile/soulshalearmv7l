@@ -244,17 +244,24 @@ impl AntiXray {
     pub(crate) fn reveal(
         &self,
         chunks: &Chunks,
-        changes: &[BlockPos],
+        changes: impl Iterator<Item = BlockPos>,
         changed: &mut FxHashMap<SectionPos, soulshale_game::level::SectionChanges>,
     ) {
         let mut seen: FxHashSet<BlockPos> = changed
             .values()
             .flat_map(soulshale_game::level::SectionChanges::positions)
-            .copied()
             .collect();
         let r = self.radius;
-        for &center in changes {
+        for center in changes {
             if center.y.saturating_sub(r) >= self.max_y {
+                continue;
+            }
+            // A covered opaque block opens the view on nothing.
+            if chunks
+                .block(center)
+                .is_some_and(|s| BlockState(s).has(flags::SOLID_RENDER))
+                && soulshale_game::level::covered(chunks, center)
+            {
                 continue;
             }
             for dy in -r..=r {
@@ -380,6 +387,13 @@ pub(crate) mod tests {
 
     /// Full classic superflat chunks around the origin (bedrock, two dirt layers, grass).
     pub(crate) fn flat_chunks() -> Chunks {
+        flat_chunks_with(|_| Arc::new(NoLight))
+    }
+
+    /// [`flat_chunks`] with a light engine.
+    pub(crate) fn flat_chunks_with(
+        light: impl FnOnce(&WorldInfo) -> Arc<dyn soulshale_chunk::slots::LightEngine>,
+    ) -> Chunks {
         soulshale_chunk::facts::install_vanilla(&[], &[], 1);
         let info = WorldInfo {
             dimension: "minecraft:overworld".to_owned(),
@@ -396,7 +410,7 @@ pub(crate) mod tests {
             store: Arc::new(NullStore),
             codec: Arc::new(NullCodec),
             generator: Arc::new(FlatGenerator::classic(&info)),
-            light: Arc::new(NoLight),
+            light: light(&info),
             executor: Arc::new(InlineExecutor),
         };
         let settings = ChunkSettings {
@@ -473,6 +487,14 @@ pub(crate) mod tests {
         assert_eq!(block_of(&sent, near), state("minecraft:deepslate"));
         assert_eq!(block_of(&sent, exposed), diamond, "exposed ores stay");
 
+        // A change of a covered block shows nothing around it.
+        changed.clear();
+        let hidden = BlockPos::new(5, -63, 6);
+        let lit = state("minecraft:stone");
+        chunks.set_block(hidden, lit).expect("change");
+        packets.invalidate(&mut chunks, &[], &mut changed);
+        assert!(changed.is_empty());
+
         // Mine the dirt above the covered ore: the ores within the update radius get their real
         // state with the tick's block updates.
         changed.clear();
@@ -482,7 +504,6 @@ pub(crate) mod tests {
         let updates: Vec<BlockPos> = changed
             .values()
             .flat_map(soulshale_game::level::SectionChanges::positions)
-            .copied()
             .collect();
         assert!(updates.contains(&covered));
         assert!(updates.contains(&near));
@@ -509,7 +530,7 @@ pub(crate) mod tests {
             changed
                 .values()
                 .flat_map(soulshale_game::level::SectionChanges::positions)
-                .all(|p| *p == covered)
+                .all(|p| p == covered)
         );
     }
 }

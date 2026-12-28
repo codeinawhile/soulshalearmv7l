@@ -30,11 +30,27 @@ pub(super) fn drops_event(
         entity: entity.as_ref().uuid(),
         entity_type: soulshale_data::entity::ids::PLAYER.name().to_owned(),
         key: env.types.get(source.kind).id.clone(),
-        item: crate::hooks::items_snbt(&take_drops(env.data, &mut copy)),
+        item: crate::hooks::event_items(&take_drops(env.data, &mut copy)),
         to: crate::hooks::Place::at(pos),
         ..crate::hooks::Event::new(crate::hooks::EventKind::EntityDrops)
     };
     Some((event, from))
+}
+
+/// What drops in the order Paper's death event lists it: the inventory's slots, where the offhand
+/// comes after the armor.
+pub(super) fn listed_drops(
+    data: Option<&soulshale_gamedata::GameData>,
+    inventory: &crate::inventory::PlayerInventory,
+) -> Vec<crate::item::ItemStack> {
+    let mut rest = inventory.clone();
+    let offhand = std::mem::replace(&mut rest.offhand, crate::item::ItemStack::EMPTY);
+    let (body, saddle) = (rest.body.clone(), rest.saddle.clone());
+    (rest.body, rest.saddle) = (crate::item::ItemStack::EMPTY, crate::item::ItemStack::EMPTY);
+    let mut drops = take_drops(data, &mut rest);
+    (rest.offhand, rest.body, rest.saddle) = (offhand, body, saddle);
+    drops.extend(take_drops(data, &mut rest));
+    drops
 }
 
 /// `destroyVanishingCursedItems` + `Inventory.dropAll`: the stacks that drop, taken out of the

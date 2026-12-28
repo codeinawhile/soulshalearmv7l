@@ -43,15 +43,15 @@ pub fn ignite_self(t: &mut Tick<'_, '_>, ticks: i32, by: Combuster) {
 
 /// `igniteForTicks` of `id` set by the entity `by` (Bukkit's `EntityCombustByEntityEvent`).
 pub fn ignite_by(
-    data: Option<&soulshale_gamedata::GameData>,
+    level: &crate::state::Level,
     ents: &mut crate::state::Entities,
     id: EntityId,
     ticks: i32,
     by: Option<EntityId>,
 ) {
     let by = Combuster::of(ents, by);
-    if let Some(ticks) = crate::hook_events::combust_of(None, ents, id, ticks, by) {
-        crate::mob::attack::ignite(data, ents, id, ticks);
+    if let Some(ticks) = crate::hook_events::combust_of(Some(level), ents, id, ticks, by) {
+        crate::mob::attack::ignite(level.game_data(), ents, id, ticks);
     }
 }
 

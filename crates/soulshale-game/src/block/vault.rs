@@ -361,7 +361,7 @@ fn cycle_display_item(level: &mut Level, pos: BlockPos, state: VaultState) {
             crate::hooks::Event {
                 pos,
                 state: Some(level.block(pos)),
-                item: crate::hooks::item_snbt(&item),
+                item: crate::hooks::event_item(&item),
                 ..base
             }
         })
@@ -369,7 +369,7 @@ fn cycle_display_item(level: &mut Level, pos: BlockPos, state: VaultState) {
         if ev.cancelled {
             return;
         }
-        if let Some(new) = ev.item_out.as_deref().and_then(crate::hooks::parse_item) {
+        if let Some(new) = ev.new_item() {
             item = new;
         }
     }

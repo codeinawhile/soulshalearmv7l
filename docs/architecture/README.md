@@ -13,6 +13,7 @@ blurring the structure. The pages next to it go into detail:
 - [Journal cut](journal-cut.md): what a commit writes of entities and block entities
 - [Players changing worlds](travel.md): portals, respawns, pearls and teleports in one hand-over step
 - [Worlds: formats, layouts, saving and backups](../worlds.md)
+- [Upgrading old worlds](world-upgrade.md): how data of older versions becomes current
 - [Plugin development](../plugins.md) and [plugin concepts](../plugins-concepts.md)
 
 Soulshale is one Cargo workspace. Crates live in `crates/`, developer tools in `tools/` and
@@ -64,7 +65,7 @@ flowchart TB
     gamedata["Game data: soulshale-gamedata"]
     rules["Rules: soulshale-block, soulshale-item, soulshale-worldgen"]
     data["Data and formats: soulshale-world, soulshale-chunk, soulshale-light, soulshale-storage, soulshale-datafix, soulshale-protocol, soulshale-datapack, soulshale-config, soulshale-data, soulshale-command, soulshale-plugin-host"]
-    base["Foundation: soulshale-base, soulshale-platform, soulshale-macros, soulshale-nbt, soulshale-datagen, soulshale-abi, soulshale-plugin (SDK), soulshale-handover"]
+    base["Foundation: soulshale-base, soulshale-platform, soulshale-macros, soulshale-nbt, soulshale-datagen, soulshale-abi, soulshale-plugin (SDK), soulshale-handover, soulshale-release, soulshale-toml"]
     server --> edge
     server --> game
     game --> gamedata
@@ -103,6 +104,9 @@ These calls use static dispatch on the owning world thread.
 The layer check rejects cycles both between top-level game modules and between domains in
 `state`. It follows explicit production paths and named imports at each graph root.
 Keep those modules in separate files so dependencies have an unambiguous owner.
+It also rejects a call of a method that only a higher layer defines, such as one of an
+`impl Level` in `menu`. The calls from before that rule are listed in `xtask/src/layer_methods.rs`;
+the methods in `entities` do not count yet.
 
 The other crates use `soulshale-game` through its facade: the top-level modules. A top-level
 module keeps its child modules `pub(crate)` and re-exports by name what the other crates use, so
@@ -128,16 +132,18 @@ change.
 |---|---|---|
 | `soulshale-platform` | — | The one place of the core that talks to the operating system: clock, threads, limits, system random, files, sockets, HTTP, environment, the process (its id and program, programs it starts, the descriptors a restart hands over), libraries loaded at run time, fatal fault handlers, stack samples of running threads; the WASI build's allocator. Backends (`native`, `wasi`) chosen at compile time. |
 | `soulshale-handover` | `soulshale-platform` | Hands a world between owner threads without deadlock: the per-world request slot, lending a held world to a waiting caller, and `owner_wait` for every blocking wait of a world owner (with the chain report of long waits). Holds the only `unsafe` of this handover and its soundness argument. |
+| `soulshale-release` | — | Whether the files of a release or a development build are the ones the project's workflow published: the Sigstore signature of `SHA256SUMS`. No I/O. |
 | `soulshale-base` | `soulshale-platform` | Java-exact maths and random generators (`mth_next_int`), positions (`BlockPos`, `ChunkPos`, `SectionPos` with their packed longs; the protocol uses the same types), bounding boxes, slot maps, bit sets, the per-tick arena, ordered work (`order`). No Minecraft data. |
 | `soulshale-macros` | — | `#[derive(Packet)]`, the rule catalogue and behaviour tables. |
 | `soulshale-datagen` | — | Build-time generator: extracts Mojang's data from the server jar pinned in `data/vanilla/version.toml` into a per-machine cache and writes the tables of `soulshale-data`. |
 | `soulshale-data` | `soulshale-base` | Generated tables: block states and their facts, shapes, registries, protocol ids, entity and item facts. Block state properties are read and set through generated typed handles (`block::property::FACING: Property<Direction>`, `BlockState::get/set/with`) resolved through per-block slot tables; access by property name (`*_by_name`) is only for names that come from data (NBT, commands, data packs). Owns the identifier rule (`ident`: `qualify`, `qualify_entry`, `HolderSetRef`, like `Identifier.parse`); no other crate adds `minecraft:` by hand (`cargo xtask lints`). Vanilla's names are generated constants: `names::<registry>::<NAME>` for the entries of every static registry, the built-in entries of the data-driven ones and the registry names, and typed tag handles (`tags::<registry>::<TAG>`, one bit lookup for items, blocks and entity types); a misspelt or removed name does not compile, and `cargo xtask lints` rejects `"minecraft:..."` literals outside a short list of names that are no registry entry. |
 | `soulshale-nbt` | — | NBT and SNBT with a budgeted streaming reader and writer. The one place for NBT conventions: UUIDs as int arrays (`uuid`, `Tag::uuid`), Java's boolean reads (`Tag::as_bool`, `Compound::get_bool`) and JSON → NBT (`json`, feature `json`: `convert` is Vanilla's `JsonOps` conversion for pass-through NBT, `to_nbt` for typed codecs). |
-| `soulshale-config` | `soulshale-data`, `soulshale-platform` | `server.properties`, `soulshale.toml`, profiles and the rule catalogue. |
+| `soulshale-toml` | — | Reads the TOML files people write. Its errors name the line, the column and the reason, never the content: configuration files hold passwords and keys, and logs get shared. `cargo xtask lints` rejects TOML read past it. |
+| `soulshale-config` | `soulshale-data`, `soulshale-platform`, `soulshale-toml` | `server.properties`, `soulshale.toml`, profiles and the rule catalogue. |
 | `soulshale-protocol` | `soulshale-base`, `soulshale-data`, `soulshale-macros`, `soulshale-nbt`, `soulshale-platform` | The Java protocol without I/O: primitives, framing, packets, text components, compression. |
-| `soulshale-chunk` | `soulshale-base`, `soulshale-data` | The in-memory chunk: paletted sections, light, heightmaps, chunk packet encoding; the contracts of the chunk storage, chunk generator and light engine slots. |
+| `soulshale-chunk` | `soulshale-base`, `soulshale-data`, `soulshale-platform` | The in-memory chunk: paletted sections, light, heightmaps, chunk packet encoding; the contracts of the chunk storage, chunk generator and light engine slots. |
 | `soulshale-datapack` | `soulshale-data`, `soulshale-platform` | Data packs: dynamic registries, tags, recipes, loot tables, advancements, world generation settings. Owns the Vanilla pack in the cache and its one-file bundle (`files`: the mount table every data pack reader lists and reads through). |
-| `soulshale-datafix` | `soulshale-data`, `soulshale-nbt` | Data fixers: stored records of older Minecraft versions (chunks, entities, players, saved data, structure templates) upgraded to the current data version. Pure NBT to NBT, no files. |
+| `soulshale-datafix` | `soulshale-data`, `soulshale-nbt`, `soulshale-platform` | Data fixers: stored records of older Minecraft versions (chunks, entities, players, saved data, structure templates) upgraded to the current data version. Pure NBT to NBT, no files. |
 | `soulshale-world` | `soulshale-base`, `soulshale-chunk`, `soulshale-config`, `soulshale-data`, `soulshale-handover`, `soulshale-platform` | World runtime without gameplay: chunk map, tickets, chunk scheduler, block access and updates, scheduled ticks, entity store, the entity tracker slot. |
 | `soulshale-block` | `soulshale-base`, `soulshale-data`, `soulshale-datapack`, `soulshale-nbt` | Block behaviour that world generation and the live world share: survival checks, shape updates, face sturdiness and faces of shapes, post-processing marks, portal shapes, the block and fluid tags it reads (`BlockSet`), the `StateExt`/`DirExt` helpers over typed properties and directions. Reads and schedules through the small `BlockLevel` trait, which the generation region and the game's `Level` implement; holds no state besides the resolved tags. |
 | `soulshale-worldgen` | `soulshale-base`, `soulshale-block`, `soulshale-chunk`, `soulshale-data`, `soulshale-datafix`, `soulshale-datapack`, `soulshale-nbt`, `soulshale-platform` | Vanilla world generation: noise, biomes, surface rules, carvers, features, structures. The built-in chunk generator. |
@@ -147,22 +153,22 @@ change.
 | `soulshale-abi` | — | The plugin and embedding C ABIs v1: `#[repr(C)]` records, function tables, event kinds. Append-only. |
 | `soulshale-keys` | — | Vanilla's registry entry and tag names as typed constants (`Name<registry::Block>`) for plugins, native and WebAssembly alike; no dependencies, `no_std`. Built from `names.txt`, which `cargo xtask keys` writes from the pinned data (removed names stay deprecated until the next ABI major). |
 | `soulshale-plugin` | `soulshale-abi`, `soulshale-keys` | The Rust SDK plugins are written with. |
-| `soulshale-plugin-host` | `soulshale-abi`, `soulshale-handover`, `soulshale-nbt`, `soulshale-platform` | Loads plugins, runs their callbacks on the right owner, isolates crashes and hangs. Knows the ABI, not the game: the server fills its world access. |
+| `soulshale-plugin-host` | `soulshale-abi`, `soulshale-handover`, `soulshale-nbt`, `soulshale-platform`, `soulshale-toml` | Loads plugins, runs their callbacks on the right owner, isolates crashes and hangs. Knows the ABI, not the game: the server fills its world access. |
 | `soulshale-item` | `soulshale-base`, `soulshale-data`, `soulshale-nbt`, `soulshale-protocol` | Items as values: `ItemStack` and its data components, item NBT and names, consumables, status effect and potion data, attribute modifiers, damage types and the typed tags of the data packs (`GameTags`). Reads no level: rules that need the loaded data packs take a `TagSource` (implemented by the game data) as a generic argument. |
 | `soulshale-gamedata` | `soulshale-base`, `soulshale-block`, `soulshale-chunk`, `soulshale-command`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-item`, `soulshale-nbt`, `soulshale-platform`, `soulshale-protocol`, `soulshale-world`, `soulshale-worldgen` | The game data of a server (`GameData`) and its evaluation: typed tag lookups, loot tables, predicates, recipes and the recipe book, enchantment definitions and effects, advancement predicates, trades, environment attributes, statistics, particle options, explosion settings and the other dynamic registries (spawner data, variants, jukebox songs, instruments, banner patterns, int providers). Reads no level: evaluation reaches the world through small traits (`LootWorld`, the predicates' `World`, `AdvancementProgress`, `TagSource`) that the game implements; level-reading methods of its types live in the game as extension traits (`RollLoot`, `BlockTestExt`, `StateProviderExt`, `StatEventsExt`). Feature `test-support`: the Vanilla game data for tests. |
 | `soulshale-game` | `soulshale-base`, `soulshale-block`, `soulshale-chunk`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-gamedata`, `soulshale-item`, `soulshale-macros`, `soulshale-nbt`, `soulshale-platform`, `soulshale-protocol`, `soulshale-world`, `soulshale-worldgen` | Gameplay: the level (`Level`), block behaviours, entities and mob AI, physics, items, inventories, players, the commands' syntax. Game events reach plugins through the `GameHooks` trait, keyed by the game's own event kinds and codes (`hooks::EventKind`, `hooks::codes`); the plugin bridge maps them to the ABI's numbers (`soulshale_plugin_bridge::game_codes`, guarded by a test that they stay equal). Starts no threads and opens no connections. |
-| `soulshale-multiversion` | `soulshale-base`, `soulshale-data`, `soulshale-nbt`, `soulshale-protocol` | Translation of older clients' packets to the server's version and back. |
-| `soulshale-net` | `soulshale-data`, `soulshale-datapack`, `soulshale-multiversion`, `soulshale-nbt`, `soulshale-platform`, `soulshale-protocol` | The network pipeline on its own small async runtime: listener, connection states, authentication, compression, encryption, rate limits; plain HTTP requests on the game port go to the plugins' HTTP handlers (`http`, owner of those connections) and Bedrock's signaling. The game never touches the runtime. |
+| `soulshale-multiversion` | `soulshale-base`, `soulshale-data`, `soulshale-nbt`, `soulshale-protocol`, `soulshale-toml` | Translation of older clients' packets to the server's version and back. |
+| `soulshale-net` | `soulshale-base`, `soulshale-data`, `soulshale-datapack`, `soulshale-multiversion`, `soulshale-nbt`, `soulshale-platform`, `soulshale-protocol`, `soulshale-toml` | The network pipeline on its own small async runtime: listener, connection states, authentication, compression, encryption, rate limits; HTTP requests on the game port, also encrypted ones when the operator set a certificate (`http/tls`), go to the plugins' HTTP handlers (`http`, owner of those connections) and Bedrock's signaling. The game never touches the runtime. |
 | `soulshale-bedrock` | `soulshale-base`, `soulshale-data`, `soulshale-item`, `soulshale-nbt`, `soulshale-net`, `soulshale-platform`, `soulshale-protocol` | The Bedrock frontend: RakNet, Xbox Live login and Bedrock ↔ Java translation over virtual connections. |
 | `soulshale-server-state` | `soulshale-base`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-nbt`, `soulshale-net`, `soulshale-platform`, `soulshale-protocol`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | The parts of the server-wide state without logic dependencies: who is online and may join (`Roster`: player list, operators, bans), the game state all worlds share (`WorldState`: level data, dimensions, game data) and the tick rate (`Ticking`), with `WorldId`. Data and small accessors; the server composes them into its `Global`. |
 | `soulshale-command-exec` | `soulshale-abi`, `soulshale-base`, `soulshale-block`, `soulshale-chunk`, `soulshale-command`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-item`, `soulshale-nbt`, `soulshale-net`, `soulshale-platform`, `soulshale-plugin-host`, `soulshale-protocol`, `soulshale-server-state`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | Command execution: the Vanilla commands of players, the console, RCON, command blocks and functions run against a `Level` and the state parts they may use (`Parts`: roster, world, systems, ticking). Owns `Systems`: the game systems (scoreboard, functions, tags, advancements, game tests, boss bars, command storage), the data packs and the command tree. Reaches the rest of the server only through the `CommandFrame` trait (plugin events, console texts, `/soulshale`, saving, stopping) and a world on its owner through `WorldPorts`. |
-| `soulshale-plugin-bridge` | `soulshale-abi`, `soulshale-base`, `soulshale-bedrock`, `soulshale-block`, `soulshale-chunk`, `soulshale-command`, `soulshale-command-exec`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-handover`, `soulshale-item`, `soulshale-multiversion`, `soulshale-nbt`, `soulshale-net`, `soulshale-platform`, `soulshale-plugin-host`, `soulshale-protocol`, `soulshale-server-state`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | The plugin bridge: fills the plugin host's world, entity, player and server access from the game, fires game events to plugins (`Hooks`, `WorldHooks`, `game_codes`), plugin commands, tasks, client views, the Java plugin runtime. Owns the `plugin` part of `Global` (`PluginParts`) and reaches the rest of the server only through the `PluginFrame` and `PluginPorts` traits. |
-| `soulshale-server` | `soulshale-abi`, `soulshale-base`, `soulshale-bedrock`, `soulshale-block`, `soulshale-chunk`, `soulshale-command`, `soulshale-command-exec`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-handover`, `soulshale-light`, `soulshale-multiversion`, `soulshale-nbt`, `soulshale-net`, `soulshale-platform`, `soulshale-plugin-bridge`, `soulshale-plugin-host`, `soulshale-protocol`, `soulshale-server-state`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | Wires everything: startup, slots (`ServerBuilder`), tick loop, world threads, compute pool, the server's own commands (`/soulshale`), the `CommandFrame` of command execution and the `PluginFrame` of the plugin bridge, autosave, shutdown, watchdog. |
+| `soulshale-plugin-bridge` | `soulshale-abi`, `soulshale-base`, `soulshale-bedrock`, `soulshale-block`, `soulshale-chunk`, `soulshale-command-exec`, `soulshale-command`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-handover`, `soulshale-item`, `soulshale-multiversion`, `soulshale-nbt`, `soulshale-net`, `soulshale-platform`, `soulshale-plugin-host`, `soulshale-protocol`, `soulshale-release`, `soulshale-server-state`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | The plugin bridge: fills the plugin host's world, entity, player and server access from the game, fires game events to plugins (`Hooks`, `WorldHooks`, `game_codes`), plugin commands, tasks, client views, the Java plugin runtime. Owns the `plugin` part of `Global` (`PluginParts`) and reaches the rest of the server only through the `PluginFrame` and `PluginPorts` traits. |
+| `soulshale-server` | `soulshale-abi`, `soulshale-base`, `soulshale-bedrock`, `soulshale-block`, `soulshale-chunk`, `soulshale-command-exec`, `soulshale-command`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-handover`, `soulshale-light`, `soulshale-multiversion`, `soulshale-nbt`, `soulshale-net`, `soulshale-platform`, `soulshale-plugin-bridge`, `soulshale-plugin-host`, `soulshale-protocol`, `soulshale-release`, `soulshale-server-state`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | Wires everything: startup, slots (`ServerBuilder`), tick loop, world threads, compute pool, the server's own commands (`/soulshale`), the `CommandFrame` of command execution and the `PluginFrame` of the plugin bridge, autosave, shutdown, watchdog. |
 | `soulshale` | `soulshale-base`, `soulshale-config`, `soulshale-data`, `soulshale-net`, `soulshale-platform`, `soulshale-plugin-host`, `soulshale-protocol`, `soulshale-server`, `soulshale-storage` | The program shell: command line, logging, terminal, allocator, control socket, update handover. Everything else goes through `soulshale-server`. |
-| `soulshale-proxy` | `soulshale-base`, `soulshale-bedrock`, `soulshale-config`, `soulshale-multiversion`, `soulshale-net`, `soulshale-platform`, `soulshale-protocol` | The proxy program in front of several servers. |
+| `soulshale-proxy` | `soulshale-base`, `soulshale-bedrock`, `soulshale-config`, `soulshale-multiversion`, `soulshale-net`, `soulshale-platform`, `soulshale-protocol`, `soulshale-toml` | The proxy program in front of several servers. |
 | `soulshale-embed` | `soulshale-abi`, `soulshale-net`, `soulshale-platform`, `soulshale-protocol`, `soulshale-server` | The [embedding boundary](embedding.md) owns server and connection handles and translates C calls into server operations. |
 | `soulshale-web` | `soulshale-config`, `soulshale-platform`, `soulshale-server` | The web shell: the server in a browser tab (`wasm32-wasip1-threads`) with its JavaScript host in `web/` (WASI over the tab's private file system, streams to the relay over WebSocket); installs the platform's WASI allocator. |
-| `soulshale-test` | `soulshale-base`, `soulshale-block`, `soulshale-chunk`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-item`, `soulshale-light`, `soulshale-nbt`, `soulshale-protocol`, `soulshale-server`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | Test harness: headless worlds, parity scenarios against Vanilla, goldens. |
+| `soulshale-test` | `soulshale-base`, `soulshale-block`, `soulshale-chunk`, `soulshale-config`, `soulshale-data`, `soulshale-datapack`, `soulshale-game`, `soulshale-gamedata`, `soulshale-item`, `soulshale-light`, `soulshale-nbt`, `soulshale-platform`, `soulshale-protocol`, `soulshale-server`, `soulshale-storage`, `soulshale-world`, `soulshale-worldgen` | Test harness: headless worlds, parity scenarios against Vanilla, goldens. |
 
 ## Who owns what
 
@@ -187,11 +193,14 @@ never split between owning threads.
 | Block entities | The world's owner | `Level::block_entities` | Through the level. |
 | Entities, players included | The world's owner | `Level::entities` (`soulshale_game::entities::Entities` over `soulshale_world::entity`) | Through the level. An entity changing worlds is handed over after the world phase, in world order. `Entities::store` is public: the journal cut's marks are set by the section index and the `Tracked` fields themselves, whatever path writes ([journal cut](journal-cut.md)). |
 | Providers of the standard contracts between plugins (placeholders, economy, groups, protection) | The plugin host | `Services` (`soulshale-plugin-host`, `services.rs`), ordered by priority | A call copies the provider out under a short lock and calls it without one, from any thread; the provider keeps its own data. |
+| The functions plugins offer each other (`soulshale.interop`): the directory of APIs, the identities of the plugins a plugin hosts, the rights of sandboxed plugins, the open calls | The plugin host | `Interop` (`soulshale-plugin-host`, `interop/`): the first three are published snapshots (`ArcSwap`), the open calls a map under one lock | `call` loads the snapshots and runs the function on the caller's thread, without a lock of the host; `call_later` moves its request into the map, and whoever takes the entry out (the answer, the time limit, a plugin that goes away) ends the call, so it ends once. Plugins hold numbers that are never used again, no pointers. |
 | The plugins' translations of their own text keys and the players' locales (`soulshale.translations`) | The plugin host | `Translations` (`soulshale-plugin-host`, `translations.rs`) in its packet listeners: per-plugin patterns under one lock, a published `Catalog` (`ArcSwap`), the locales from `PLAYER_CLIENT_OPTIONS` | Network threads load the catalog and render, after the listeners of a clientbound play packet, the bodies whose `translate` strings name a registered key (decode, render, encode); without patterns the host wants none of these packets. |
+| The console's lines on their way to the plugins (`SERVER_LOG`) | The plugin host | `Feed` (`soulshale-plugin-host`, `server_log.rs`): a bounded queue under one short lock that no plugin code runs under | The logger looks at one flag; while a handler is armed, the thread that logs puts the line in or counts it, and never waits for a plugin. The host's thread `Console lines` takes what has gathered at most every 100 ms and calls the handlers without the lock. |
 | Stored files | The storage service | `soulshale-storage` (`IoPool`, `RegionStore`) | Asynchronous requests from any thread; one owner per region file at a time. |
 | Players without a client (bot plugins' players, `soulshale.fakeplayers`) | Their world's owner, for joining and quitting too | `MemoryConnection` (`soulshale-server/src/players/memory_connection.rs`), a `PacketSink` that drops what is sent and confirms teleports; `ServerWorld::place_fake` and `remove_fake` (`world/fake_players.rs`); the player list entry's `fake` flag marks them | The whole world places and removes them (the normal join and quit paths without login checks): at once for callbacks that hold it, handed over (H) to other threads, as a write queued to the next phase boundary (W) for an event inside its step. The player list entry reserves the UUID (one atomic check and insert) before the saved data is read, so no second player or copy of its data can exist. Their input is client packets through `network.receive`, validated like a client's. |
 | Sockets and connection state | The network runtime | `soulshale-net` | Decoded packets are queued for the player's world; the world writes encoded packets to the connection's sink. |
 | Game data: typed tags, loot tables, enchantments, recipes, trades, mob variants | The server; replaced as a whole on a data pack reload | `GameSlot` in `WorldState::game_data` (`soulshale-server-state`), an `Arc<GameData>` (`soulshale_gamedata::GameData`) | Each world's owner copies the current `Arc` into its level before it handles a world message (`Level::game_data`); code outside a level gets `&GameData` as an argument or in its context (`Env`, `PlayContext`). Tags are resolved once at load into typed handles and bit sets (`GameData::tags`). |
+| The highest attribute values (`AttributeLimits`): Vanilla's, then `[attributes.max]`, then what plugins set | The server, `WorldState::attribute_limits`; `set_max` is the only way to change it | One table behind an `Arc`, each maximum an atomic of its own | Every level has a handle (`LevelSettings::attribute_limits`), and every player and mob gets one in its `Modifiers` before its values are computed: when it is loaded, spawned, respawned or enters a world. Base values are never cut, only results. |
 | Entity, sound and parity seeds | The world's owner | `Level::seeds` (`soulshale_game::seeds::Seeds`) | Through the level and the contexts. Unique seeds come from a lock-free counter; the parity stream of recorded runs is one shared instance the harness hands to all levels of a world. |
 | Configuration | The server | `Config` (`soulshale-config`) | World rules are an `Arc` swapped between ticks on a reload. |
 | Plugin state | Each plugin | `soulshale-plugin-host` | Callbacks run on the owner of their subject with a context ([plugin concepts](../plugins-concepts.md)). |
@@ -249,6 +258,18 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    server thread, or each on its own thread at the same time
    (`performance.tick.parallel-dimensions`). What a world asks of another world is collected
    and runs after the phase, in world order.
+   **Data pack functions** (`server/functions_ahead.rs`): functions share storages and scores and
+   reach every world, so they never run beside a ticking world. When `#minecraft:tick`,
+   `#minecraft:load` or a scheduled function is due and the worlds tick in parallel, every world
+   first handles its input on its own thread (stage 1 below) and lends itself to the server thread
+   (`LentWorlds`). That thread runs the overworld's tick up to the scheduled functions with the
+   other worlds at hand (`IdleWorlds`), as sequential dimensions do. Then the worlds go back and
+   tick, the overworld from there. Commands that wait for another world (`held_commands.rs`) run
+   between the input and the functions; with sequential dimensions the overworld's input comes
+   ahead for them. Without functions due the phase costs one check.
+   A world at rest (`world/rest.rs`: nobody in it, nothing loaded, nothing waiting) only moves
+   its clocks, on the server thread, and takes a whole tick every 20 ticks. New work that a world
+   without players and chunks must do each tick belongs in `at_rest`.
    **Joint input** (`server/input.rs`, `server/joint_input.rs`, run in step 3): when plugins
    listen to the events of player input, the server thread runs every world's network in
    (stage 1 below) with all worlds lent at once (`LentWorlds`), world by world, before the
@@ -258,9 +279,18 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    (`players/joint.rs`). Their events see every world (`EventWorlds::All`), so a handler reads
    and changes other worlds and moves the player to another world at once, as on Paper; the
    request then finishes in the world the player is in. The phase runs only while such
-   listeners exist and, for chat, commands and plugin messages, a request is waiting
-   (`ServerWorld::decide_shared_input`); otherwise the worlds handle their input in their own
-   tick and fire these events with their own world only.
+   input waits (`world/joint_input.rs`, `decide_shared_input`): before the worlds tick, the
+   server thread looks at the packets the players' queues hold, at ended connections and at what
+   an earlier tick left (a join whose event has a listener waits for the phase). A packet counts
+   when it can fire an event with a listener (`player/connection/input_class.rs`,
+   `joint_input::sources`): with a listener for block breaking, a click does and a move does not.
+   All worlds up to the last one with such input take part, so the input of the worlds keeps its
+   order; the others handle theirs as they tick, in parallel. A packet that needs the phase but
+   came after that decision waits for the next tick, with the packets behind it. Damage without
+   an attack (a fall, an explosion) is not looked for: it counts as the world's own, like the
+   damage of its entity phase, and other worlds are reached as from there. The same goes for the
+   chunk and entity load and unload events of a step that enters another chunk: they are those of
+   the chunk source.
 6. **Global post-phase**: console commands first (Vanilla's `handleConsoleInputs` after the
    levels ticked: a command's effects show from the next tick on), then player list and server
    list data, autosave countdown, backups, scheduled operator tasks. RCON and the control socket
@@ -270,7 +300,7 @@ One world tick (`ServerWorld::tick`, the phases in `soulshale-server/src/world/t
 on the world's owner thread:
 
 1. **Network in**: the players' decoded packets are handled; spawns that are ready are placed.
-2. **Level state**: player actions and travel, data pack functions (overworld), time sync, world
+2. **Level state**: player actions and travel, data pack functions (overworld, see step 5), time sync, world
    border, weather, game rules, night skip, scheduled commands, scheduled block and fluid ticks,
    raids.
 3. **Chunk source**: player tickets, ticket timeouts, plugin chunk work, post-processing of new
@@ -284,7 +314,10 @@ on the world's owner thread:
    While plugins listen to events, each world then publishes its players' positions and
    common values (`presence::PlayerValues`, `soulshale_plugin_bridge::player_values`): a
    callback of another world reads those players as their world ended its last tick, as Paper
-   shows a world that ticked before. Writes to them stay `WRONG_OWNER` there.
+   shows a world that ticked before. A plugin's write to a player, its world change by a
+   plugin and a command run between the ticks (`soulshale_command_exec::Changing`) replace what is
+   published at once (`Presence::rewrite_values`): a callback that
+   reads a value and sets it again would else undo the write.
 6. **After the tick**: overload regulator, memory relief, a save round in the time left before
    the next deadline.
 
@@ -321,6 +354,22 @@ On a machine with fewer than two cores, background work and disk writers run bet
    older versions and Bedrock clients get it through their translation layer.
 4. Changed chunks are saved in save rounds after the world tick and on unload, and written by
    the disk I/O threads.
+5. A plugin's `unload` with a save never waits for the disk (`server/persistence/leaving.rs`). One
+   global phase asks the plugins, takes a joint cut of every world and player and detaches the
+   world. Once the cut is on the disk, a "Close world" thread writes what it left out (light, chunks
+   that were not finished) into the world's own files. Until these are free, nobody opens or deletes
+   the folder. A write that fails attaches the world again. A stop, a synchronous load and a backup
+   wait for that thread, which needs nothing from the server thread. Bukkit's `unloadWorld`
+   (`worlds.unload_now`) has to be done when it returns: it takes the same cut, waits until the
+   journal and the files of its own world are on the disk, and leaves the other files to the writer.
+6. What is slow before an extra world is built happens on a preparation thread
+   (`server/world_convert.rs`): its files, if `storage.convert-world` may convert them, then the
+   built-in generator (`MadeAhead`). That thread owns the folder's lock meanwhile and needs
+   nothing from the server thread, so a plugin's `worlds.open` may wait for it. A conversion and the
+   copying of a backup never run at the same time.
+7. The generators of worlds with the same data packs share their parsed features and structures and
+   their biome sources (`soulshale_worldgen::parts::SharedParts`): nothing in them depends on the
+   seed. They live as long as a generator uses them.
 
 ## Extension points
 

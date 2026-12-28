@@ -129,7 +129,7 @@ pub fn set_phase(t: &mut Tick<'_, '_>, phase: Phase) {
     }
     // Bukkit's `EnderDragonChangePhaseEvent`: cancelled, the phase stays; the new phase may
     // change.
-    let phase = match crate::gameplay_actions::fire_split(
+    let phase = match crate::gameplay_actions::fire(
         t.level,
         t.ents,
         crate::gameplay_actions::action::DRAGON_PHASE,

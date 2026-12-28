@@ -4,7 +4,7 @@ use super::{BlockEntity, new_block_entity};
 use crate::block::piston::MovingPiston;
 use soulshale_base::{BlockPos, Direction};
 use soulshale_block::StateExt;
-pub use soulshale_block::read_block_state;
+pub use soulshale_block::{read_block_state, write_state_codec};
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
@@ -82,7 +82,7 @@ pub(super) fn load(
         BlockEntity::Hopper(h) => {
             h.lock = crate::block::lock::load(nbt);
             h.custom_name = crate::block::container::load_name(nbt);
-            (h.loot_table, h.loot_seed) = crate::block::chest_loot::load(nbt);
+            h.loot = crate::state::block::loot::Loot::load(nbt);
             crate::block::container::load_items(nbt, &mut h.items);
             h.cooldown_time = int("TransferCooldown").unwrap_or(-1);
         }
@@ -196,7 +196,7 @@ pub(super) fn save(entity: &BlockEntity, state: BlockState, pos: BlockPos) -> Co
         BlockEntity::Hopper(h) => {
             crate::block::lock::save(&h.lock, &mut nbt);
             crate::block::container::save_name(&h.custom_name, &mut nbt);
-            if crate::block::chest_loot::save(h.loot_table.as_deref(), h.loot_seed, &mut nbt) {
+            if crate::state::block::loot::Loot::save(h.loot.as_deref(), &mut nbt) {
                 crate::block::container::save_items(&h.items, &mut nbt);
             } else {
                 crate::block::container::save_items_always(&h.items, &mut nbt);
@@ -275,21 +275,4 @@ pub fn read_state_codec(tag: &Tag) -> Option<BlockState> {
         },
         _ => None,
     }
-}
-
-/// `BlockState.CODEC` of `state`: the block id for its default state, else
-/// `{id, properties}` with every property.
-pub fn write_state_codec(state: BlockState) -> Tag {
-    let name = state.block().name().to_owned();
-    if state == state.block().default_state() {
-        return Tag::String(name);
-    }
-    let mut c = Compound::new();
-    c.insert("id", Tag::String(name));
-    let mut props = Compound::new();
-    for (key, value) in state.properties() {
-        props.insert(key, Tag::String(value.to_owned()));
-    }
-    c.insert("properties", Tag::Compound(props));
-    Tag::Compound(c)
 }

@@ -21,6 +21,34 @@ use crate::block::{self, fluid};
 use soulshale_data::block::BlockState;
 
 impl Level {
+    /// Whether a tick only advances this level's clocks: nothing is loaded in it, nothing waits
+    /// for a tick, and nothing it reported waits to be sent. A moving world border counts as
+    /// waiting (its end is an event).
+    pub fn at_rest(&self) -> bool {
+        let entities = &*self.entities;
+        entities.store.is_empty()
+            && entities.players_by_uuid.is_empty()
+            && entities.raids.raids.is_empty()
+            && !entities.raids.dirty
+            && entities.remains.is_empty()
+            && entities.gone_network_ids.is_empty()
+            && entities.remote_awards.is_empty()
+            && self.block_entities.chunks.is_empty()
+            && self.block_events.is_empty()
+            && self.poi_changes.is_empty()
+            && self.pending_entity_loads.is_empty()
+            && self.entity_loads_next_tick.is_empty()
+            && self.parked_entities.is_empty()
+            && self.record_cut.round.is_empty()
+            && self.pending_blast.is_none()
+            && self.test_instance_actions.is_empty()
+            && self.timings.is_none()
+            && self.output.is_empty()
+            && self.border.lerp_time() == 0
+            && !self.plugin_phase_due()
+            && self.chunks.at_rest()
+    }
+
     /// `tickTime`: the game time advances.
     pub fn tick_time(&mut self) {
         self.handling_tick = true;
@@ -53,6 +81,7 @@ impl Level {
     }
 
     fn run_scheduled_ticks_with<T: Timer>(&mut self, timer: &mut T) {
+        crate::block::chest_loot::unpack_waiting(self);
         self.chunks
             .collect_block_ticks(self.settings.max_block_ticks);
         while let Some((pos, kind)) = self.chunks.next_block_tick() {
@@ -87,8 +116,9 @@ impl Level {
     pub fn post_process(&mut self) {
         let mut ready = Vec::new();
         self.chunks.take_post_processing(&mut ready);
-        for (_, marks) in ready {
+        for (pos, marks) in ready {
             self.post_process_marks(marks);
+            self.apply_upgrade_data(pos);
         }
     }
 
@@ -102,6 +132,7 @@ impl Level {
         for pos in self.chunks.ticking_starts() {
             let marks = self.chunks.take_post_processing_of(pos);
             self.post_process_marks(marks);
+            self.apply_upgrade_data(pos);
             self.chunks.start_ticking_chunk(pos);
         }
         self.order_new_tickers();

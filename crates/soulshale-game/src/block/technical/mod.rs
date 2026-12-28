@@ -5,11 +5,14 @@
 
 pub mod command_block;
 pub mod jigsaw;
+pub mod placement;
 pub mod structure_block;
 pub mod templates;
 pub mod test_block;
 pub mod test_instance;
 
+#[cfg(test)]
+mod placement_tests;
 #[cfg(test)]
 mod structure_tests;
 
@@ -36,6 +39,8 @@ pub struct Editor<'a> {
     pub permission_level: u8,
     /// The player's connection.
     pub sink: &'a dyn PacketSink,
+    /// The plugins of the player's world.
+    pub hooks: Option<&'a (dyn crate::hooks::GameHooks + Send)>,
 }
 
 impl std::fmt::Debug for Editor<'_> {
@@ -48,6 +53,18 @@ impl std::fmt::Debug for Editor<'_> {
 }
 
 impl Editor<'_> {
+    /// Whether a sandboxed plugin sent `command` in the player's name.
+    pub fn sandboxed(&self, command: &str) -> bool {
+        self.hooks
+            .is_some_and(|hooks| hooks.sent_by_sandboxed(self.uuid, command))
+    }
+
+    /// [`Self::sandboxed`] of a packet that makes the server run or place what it has.
+    pub fn sandboxed_packet(&self, packet: &impl std::fmt::Debug) -> bool {
+        self.hooks
+            .is_some_and(|hooks| hooks.sent_by_sandboxed(self.uuid, &sent_key(packet)))
+    }
+
     /// `sendSystemMessage`.
     pub fn message(&self, message: Component) {
         self.sink.send(&SystemChat {
@@ -55,6 +72,12 @@ impl Editor<'_> {
             overlay: false,
         });
     }
+}
+
+/// What a packet without a command line is known by among the commands sandboxed plugins sent
+/// ([`Editor::sandboxed`]).
+pub fn sent_key(packet: &impl std::fmt::Debug) -> String {
+    format!("{packet:?}")
 }
 
 /// `Player.canUseGameMasterBlocks`.

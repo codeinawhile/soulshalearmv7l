@@ -283,19 +283,25 @@ pub trait LootWorld {
     ) -> bool {
         false
     }
-    /// The value of a discrete environment attribute
-    /// ([`crate::environment::DISCRETE_ATTRIBUTES`]) at a position, or its dimension value.
-    fn environment(
-        &self,
-        _attribute: u16,
-        _at: Option<Vec3>,
-    ) -> Option<crate::environment::Discrete> {
+    /// Reads the environment attributes of the level at a position, or their dimension values:
+    /// runs `read` once with them and what they are sampled with.
+    fn environment(&self, _at: Option<Vec3>, _read: ReadEnvironment<'_>) {}
+    /// The score of a holder name in an objective (`score` providers with a `fixed` name).
+    fn named_score(&self, _holder: &str, _objective: &str) -> Option<i32> {
+        None
+    }
+    /// The one numeric tag a path selects in a command storage (`StoredNumberAccess`).
+    fn stored_number(&self, _id: &str, _path: &NbtPath) -> Option<soulshale_nbt::Tag> {
         None
     }
 }
 
 /// The collected components of a block entity: component type ids with their wire values.
 pub type ComponentList = [(u16, Box<[u8]>)];
+
+/// What [`LootWorld::environment`] runs.
+pub type ReadEnvironment<'a> =
+    &'a mut dyn FnMut(&crate::environment::EnvironmentAttributes, &crate::environment::Sample<'_>);
 
 /// The value of a float environment attribute (see [`LootContext`]).
 pub type EnvironmentFn<'a> = dyn Fn(u16, Option<Vec3>) -> f32 + 'a;
@@ -452,6 +458,7 @@ impl<'a> BlockLootContext<'a> {
             attacking_player: self.entity.and_then(|e| e.ids.attacking_player),
             block_entity_nbt: self.block_entity_nbt,
             world: self.world,
+            luck: self.entity.map_or(0.0, |e| e.ids.attacking_player_luck),
             ..LootContext::empty()
         }
     }
@@ -480,6 +487,8 @@ pub struct LootEntities {
     pub attacker: Option<soulshale_world::entity::EntityId>,
     pub direct_attacker: Option<soulshale_world::entity::EntityId>,
     pub attacking_player: Option<soulshale_world::entity::EntityId>,
+    /// `withLuck(killerPlayer.getLuck())` of that player.
+    pub attacking_player_luck: f32,
 }
 
 impl fmt::Debug for EntityLootContext<'_> {
@@ -688,6 +697,9 @@ enum Cond {
     /// `environment_attribute_check` of a discrete attribute
     /// ([`crate::environment::DISCRETE_ATTRIBUTES`]): its index and value.
     EnvironmentDiscrete(u16, crate::environment::Discrete),
+    /// `environment_attribute_check` of a colour attribute
+    /// ([`crate::environment::COLOR_ATTRIBUTES`]): its index and value.
+    EnvironmentColor(u16, crate::environment::Color),
     /// `match_block` with block entity data (`nbt`, `components`, `predicates`).
     MatchBlockFull(Box<crate::advancements::predicate::BlockPredicate>),
 }
@@ -1289,6 +1301,20 @@ impl LootCondition {
         let c = parser.cond(v);
         note_unsupported(&mut parser, what);
         c.map(LootCondition)
+    }
+
+    /// [`Self::parse_in`] that refuses parts loot would take as false: all of them.
+    pub fn parse_whole(
+        v: &Value,
+        tables: Option<&LootTables>,
+    ) -> Result<LootCondition, Vec<String>> {
+        let mut parser = names_parser(tables);
+        let c = parser.cond(v).map_err(|e| vec![e])?;
+        if parser.unsupported.is_empty() {
+            Ok(LootCondition(c))
+        } else {
+            Err(parser.unsupported)
+        }
     }
 
     /// `test(context)`.

@@ -16,17 +16,19 @@ use soulshale_data::entity::EntityTypeId;
 use soulshale_data::names;
 use soulshale_world::entity::{EntityFlags, EntityId, NetworkIds, NewEntity, Rotation};
 
+use crate::contact_inside::Movement;
 use crate::item::ItemStack;
 use crate::mob::{MobContext, is_water, physics};
 use crate::output::Effect;
 use crate::rules::Rule;
 use crate::state::Entities;
 use crate::state::Level;
+use crate::state::block::loot::Loot;
 use crate::state::context::Env;
 use crate::state::damage::DamageSource;
 
 mod item;
-use crate::minecart::fire;
+use crate::entity_fire as fire;
 pub use item::{apply_stack_entity_data, use_boat_item};
 
 pub use crate::state::vehicle::{BoatData, BoatKind, Status};
@@ -92,7 +94,7 @@ impl BoatData {
             } else {
                 Vec::new()
             }),
-            loot_table: None.into(),
+            loot: None.into(),
             paddle_positions: [0.0; 2],
             random: LegacyRandom::new(seed),
             bubble_time: 0,
@@ -106,6 +108,7 @@ impl BoatData {
             in_lava: false,
             fire_ticks: 0,
             stuck: Vec3::ZERO,
+            supporting: crate::state::motion::SupportingBlock::default(),
             first_tick: true,
             steps: crate::state::motion::StepDistance::default(),
         }
@@ -113,7 +116,7 @@ impl BoatData {
 }
 
 /// Adds a boat (`EntityType.create` + `setInitialPos`).
-pub fn spawn_boat(
+pub fn make_boat(
     ents: &mut Entities,
     network_ids: &NetworkIds,
     uuid: u128,
@@ -130,7 +133,6 @@ pub fn spawn_boat(
     let network_id = new.network_id.0;
     let id = ents.spawn_with(new, |kinds, id| kinds.boats.push(id, data));
     ents.by_network_id.insert(network_id, id);
-    crate::gameplay_actions::added_to_world(ents, id);
     id
 }
 
@@ -413,7 +415,18 @@ pub fn tick_boat(
     if !burn(ents, env, cx, id) {
         return;
     }
+    // `checkBelowWorld`: a chest boat's contents drop (`remove(DISCARDED)`).
+    if ents
+        .store
+        .get(id)
+        .is_some_and(|e| level.below_world(e.pos().y))
+    {
+        ents.spill_contents(id);
+        cx.discard_for(id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
+        return;
+    }
     crate::mob::tame::tick_boat_leash(level, ents, env, id);
+    let mut moved = None;
     if controlled {
         // The rider's client moves the boat.
         if let Some(mut e) = ents.store.get_mut(id) {
@@ -431,7 +444,7 @@ pub fn tick_boat(
         }
         float_boat(level, ents, cx, id);
         let v = ents.store.get(id).map_or(Vec3::ZERO, |e| e.velocity());
-        move_boat(level, ents, env, cx, id, v);
+        moved = move_boat(level, ents, env, cx, id, v);
     }
     if dirty && let Some(mut e) = ents.store.get_mut(id) {
         e.mark_data_dirty();
@@ -448,11 +461,10 @@ pub fn tick_boat(
         };
         if e.flags().contains(EntityFlags::ON_GROUND) {
             let pos = e.pos();
-            let on = BlockPos::new(
-                floor(pos.x),
-                floor(pos.y - f64::from(0.2_f32)),
-                floor(pos.z),
-            );
+            let supporting = ents
+                .boat(id)
+                .map_or_else(Default::default, |b| b.supporting);
+            let on = supporting.on_pos(&level.view(), pos, 0.2);
             let block = level.block(on).block();
             if block == soulshale_data::block::ids::SLIME_BLOCK {
                 let v = e.velocity();
@@ -466,10 +478,7 @@ pub fn tick_boat(
         let Some(e) = ents.store.get(id) else {
             break;
         };
-        let way = [crate::survival::inside::Movement::plain(
-            e.old_pos(),
-            e.pos(),
-        )];
+        let way = [way_of(moved, e.old_pos(), e.pos())];
         let dims = e.dims();
         crate::block::plate::for_each_inside(level, dims, &way, |pos| {
             cx.actions
@@ -512,7 +521,7 @@ pub fn tick_boat(
     // `applyEffectsFromBlocks()` twice (the second time along the whole way of the tick
     // again): the bubble columns, then `tickBubbleColumn`.
     for _ in 0..2 {
-        bubble_columns(level, ents, env, id);
+        bubble_columns(level, ents, env, id, moved);
     }
     tick_bubble_column(ents, env, id);
     paddle_sounds(level, ents, env, id);
@@ -614,14 +623,17 @@ fn paddle_sounds(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
 
 /// `BubbleColumnBlock.entityInside` (precise only) of the columns on the boat's way this tick:
 /// `AbstractBoat.onAboveBubbleColumn` at the top of a column, `onInsideBubbleColumn` below.
-fn bubble_columns(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: EntityId) {
+fn bubble_columns(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    id: EntityId,
+    moved: Option<Movement>,
+) {
     let Some(e) = ents.store.get(id) else {
         return;
     };
-    let way = [crate::survival::inside::Movement::plain(
-        e.old_pos(),
-        e.pos(),
-    )];
+    let way = [way_of(moved, e.old_pos(), e.pos())];
     let view = level.view();
     let walker = crate::survival::inside::Walker {
         blocks: &view,
@@ -772,7 +784,7 @@ fn board_nearby(
     let top = e.aabb().max_y;
     for o in near {
         let Some(m) = ents.mob(o) else {
-            push_vehicle(ents, id, o, bottom, top);
+            push_vehicle(level, ents, id, o, bottom, top);
             continue;
         };
         // `EntitySelector.pushableBy`: pushable mobs.
@@ -793,7 +805,7 @@ fn board_nearby(
             );
         if boards {
             // Bukkit's `VehicleEntityCollisionEvent` before it.
-            if crate::minecart::hooks::may_pick_up(Some(level), ents, id, o) {
+            if crate::minecart::hooks::may_pick_up(level, ents, id, o) {
                 crate::riding::start_riding(ents, env, o, id, false);
             }
         } else if ents.store.get(o).is_some_and(|e| e.aabb().min_y <= bottom)
@@ -801,7 +813,7 @@ fn board_nearby(
         {
             // `AbstractBoat.push(entity)`: only what is not above the boat's bottom, nothing
             // of the same vehicle (`Entity.push`).
-            push_apart(ents, id, o);
+            push_apart(level, ents, id, o);
         }
     }
 }
@@ -833,7 +845,14 @@ pub fn fluid_interaction_box(ents: &Entities, id: EntityId, aabb: Aabb) -> Optio
 /// `AbstractBoat.push(entity)` of the boats and minecarts next to the boat (both always
 /// `isPushable`): another boat when its bottom is below this one's top, a minecart when its
 /// bottom is not above this one's; nothing that carries the boat (`hasPassenger(this)`).
-fn push_vehicle(ents: &mut Entities, id: EntityId, other: EntityId, bottom: f64, top: f64) {
+fn push_vehicle(
+    level: &Level,
+    ents: &mut Entities,
+    id: EntityId,
+    other: EntityId,
+    bottom: f64,
+    top: f64,
+) {
     let boat = ents.boat(other).is_some();
     if !boat && ents.minecart(other).is_none() || ents.vehicle_of(id) == Some(other) {
         return;
@@ -843,15 +862,15 @@ fn push_vehicle(ents: &mut Entities, id: EntityId, other: EntityId, bottom: f64,
     };
     let pushes = if boat { min_y < top } else { min_y <= bottom };
     if pushes && crate::mob::root_vehicle(ents, other) != crate::mob::root_vehicle(ents, id) {
-        push_apart(ents, id, other);
+        push_apart(level, ents, id, other);
     }
 }
 
 /// `Entity.push(entity)` of a boat and a mob: both are pushed apart (5 % of the unit direction
 /// along the larger axis), unless they carry passengers.
-pub(crate) fn push_apart(ents: &mut Entities, boat: EntityId, other: EntityId) {
+pub(crate) fn push_apart(level: &Level, ents: &mut Entities, boat: EntityId, other: EntityId) {
     // Bukkit's `VehicleEntityCollisionEvent` before it.
-    if !crate::minecart::hooks::may_push(None, ents, boat, other) {
+    if !crate::minecart::hooks::may_push(level, ents, boat, other) {
         return;
     }
     let (Some(a), Some(b)) = (ents.store.get(boat), ents.store.get(other)) else {
@@ -958,7 +977,14 @@ fn float_boat(level: &Level, ents: &mut Entities, cx: &mut MobContext, id: Entit
     }
 }
 
-/// `move(MoverType.SELF, delta)` of a boat with `checkFallDamage`.
+/// The boat's way this tick: its own move, walked axis by axis, if nothing else moved it.
+fn way_of(moved: Option<Movement>, old_pos: Vec3, pos: Vec3) -> Movement {
+    moved
+        .filter(|m| m.from == old_pos && m.to == pos)
+        .unwrap_or_else(|| Movement::plain(old_pos, pos))
+}
+
+/// `move(MoverType.SELF, delta)` of a boat with `checkFallDamage`; the movement it records.
 fn move_boat(
     level: &Level,
     ents: &mut Entities,
@@ -966,10 +992,8 @@ fn move_boat(
     cx: &mut MobContext,
     id: EntityId,
     delta: Vec3,
-) {
-    let Some(e) = ents.store.get(id) else {
-        return;
-    };
+) -> Option<Movement> {
+    let e = ents.store.get(id)?;
     let aabb = e.aabb();
     let on_ground = e.flags().contains(EntityFlags::ON_GROUND);
     let pos = e.pos();
@@ -1020,16 +1044,25 @@ fn move_boat(
     } else {
         pos
     };
+    let dims = ents.store.get(id)?.dims();
+    let supporting = {
+        let b = ents.boat_mut(id)?;
+        b.supporting.check(
+            &level.view(),
+            landed,
+            &dims.bounding_box(new_pos),
+            new_pos,
+            Some(movement),
+            physics::SnowCollision::None,
+        );
+        b.supporting
+    };
     let mut bounced = None;
     if delta.y != movement.y {
         // The bounce of slime blocks, beds and shelf mushrooms below (`getBlockBounciness`
         // of a non-living entity) unless the fall is slower than the gravity of 0.04.
         let gravity = if no_gravity { 0.0 } else { 0.04 };
-        let effect_state = level.block(BlockPos::new(
-            soulshale_base::math::floor(new_pos.x),
-            soulshale_base::math::floor(new_pos.y - f64::from(0.2_f32)),
-            soulshale_base::math::floor(new_pos.z),
-        ));
+        let effect_state = level.block(supporting.on_pos(&level.view(), new_pos, 0.2));
         let restitution = if landed
             && -v.y > gravity
             && !crate::block::block_tags()
@@ -1050,6 +1083,14 @@ fn move_boat(
             v.y = (0.0 - v.y) * 0.0;
         }
     }
+    // `getBlockSpeedFactor` (soul sand, honey) slows the horizontal motion.
+    let factor = f64::from(crate::item_entity::block_speed_factor(
+        &level.view(),
+        new_pos,
+        supporting.pos,
+        0.500_001,
+    ));
+    v = v.multiply(factor, 1.0, factor);
     if let Some(mut e) = ents.store.get_mut(id) {
         e.set_pos(new_pos);
         e.set_flags(EntityFlags::ON_GROUND, landed);
@@ -1073,6 +1114,11 @@ fn move_boat(
         );
     }
     crate::mob::steps::boat_steps(level, ents, env, id, (new_pos, movement, landed));
+    Some(Movement {
+        from: pos,
+        to: new_pos,
+        original: Some(delta),
+    })
 }
 
 /// The fall part of the boat's first `applyEffectsFromBlocks()`: the height moved this tick
@@ -1149,7 +1195,9 @@ pub fn hurt_boat(
     let destroy = !creative && b.damage > 40.0;
     // Bukkit's `VehicleDestroyEvent`: cancelled, it stays with the most damage that does not
     // break it at once.
-    if (destroy || creative) && !crate::minecart::hooks::destroy(ents, env, id, &source, amount) {
+    if (destroy || creative)
+        && !crate::minecart::hooks::destroy(ents, env, id, &source, amount, true)
+    {
         if let Some(b) = ents.boat_mut(id) {
             b.damage = 40.0;
         }
@@ -1160,7 +1208,7 @@ pub fn hurt_boat(
         return true;
     }
     let Some(b) = ents.boat_mut(id) else {
-        return false;
+        return true;
     };
     // `AbstractChestBoat.destroy` → `chestVehicleDestroyed`: a player breaking it angers
     // piglins.
@@ -1175,7 +1223,7 @@ pub fn hurt_boat(
         Vec::new()
     };
     let loot = if destroy || creative {
-        b.loot_table.take()
+        b.loot.as_deref_mut().and_then(Loot::take)
     } else {
         None
     };

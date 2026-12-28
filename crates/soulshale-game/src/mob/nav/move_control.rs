@@ -271,7 +271,7 @@ fn tick_smooth_swimming_move_control(
     let in_water = t.mob_ref().fluids.in_water();
     if apply_gravity && in_water {
         let v = t.velocity();
-        t.set_velocity(Vec3::new(v.x, v.y + 0.005, v.z));
+        t.set_velocity(v + Vec3::new(0.0, 0.005, 0.0));
     }
     let ctl = t.mob_ref().move_ctl;
     if ctl.operation != Operation::MoveTo || t.nav_ref().is_done() {

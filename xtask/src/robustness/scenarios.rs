@@ -478,8 +478,9 @@ pub(crate) fn all() -> Vec<Scenario> {
             "world",
             "delete the overworld region file of the spawn area",
             |s| del(s, &marker_region(s)?),
+            // Deleted terrain is generated again; only damaged terrain stays locked.
             Expect {
-                lost: &[Data::BlockedSpawn],
+                lost: &[Data::Overworld],
                 ..OK
             },
         ),

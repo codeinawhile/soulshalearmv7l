@@ -8,7 +8,9 @@
 //! The contracts are passive: nothing runs until a consumer calls, and nothing holds a server
 //! awake. Providers answer from their own data: every provider function may be called from any
 //! thread, also from several at once, and reads no world. A provider that is slow to answer
-//! slows the caller (a tick, when a handler asks): answer from memory.
+//! slows the caller (a tick, when a handler asks): answer from memory. One that must wait for
+//! another thread all the same asks `interop.must_not_wait` first, and answers
+//! [`interop_status::BUSY`](crate::interop::interop_status::BUSY) without having done anything.
 
 use super::prelude::*;
 
@@ -50,6 +52,22 @@ decl! {
             amount: f64,
             result: *mut EconomyResult,
         ) -> Status;
+        /// Since 1.4. Makes the payment with the number [`EconomyPayment::id`] unless it is made
+        /// already, and writes the outcome to `result` (see [`EconomyPaymentsSpec`]).
+        /// [`status::OK`] also for a refused payment; [`status::INVALID_ARGUMENT`] when a payment
+        /// with this number is made and differs, [`status::UNSUPPORTED`] for a kind the provider
+        /// cannot make under a number, [`BUSY`](crate::interop::interop_status::BUSY) when it must
+        /// not wait. These three only when nothing changed. Any other status tells the caller that
+        /// the payment may be made.
+        pub type EconomyPayFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            payment: *const EconomyPayment,
+            result: *mut EconomyResult,
+        ) -> Status;
+        /// Since 1.4. Writes what became of the payment with the number `id`, one of
+        /// [`payment_state`], to `out`.
+        pub type EconomyPaymentStateFn =
+            unsafe extern "C" fn(user: *mut c_void, id: Uuid, out: *mut u32) -> Status;
         /// Writes a text (`kind`, one of [`economy_text`]) to `out`: `amount` is read by
         /// [`economy_text::FORMAT`], `currency` (empty: the default) by every kind but
         /// [`economy_text::NAME`].
@@ -89,6 +107,13 @@ decl! {
             user: *mut c_void,
             query: *const ProtectionQuery,
             out: *mut u32,
+        ) -> Status;
+        /// Since 1.2. Answers a protection query about a box: fills `answer`, whose `answer`
+        /// is [`protection_answer::ABSTAIN`] and whose masks are all 0 at the start.
+        pub type ProtectionAreaFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            query: *const ProtectionAreaQuery,
+            answer: *mut ProtectionAreaAnswer,
         ) -> Status;
     }
     consts {
@@ -147,6 +172,21 @@ decl! {
             LIMIT = 4,
             /// Refused for another reason.
             FAILED = 5,
+            /// Since 1.4. The payment with this number is made already, so nothing changed. Only
+            /// from `economy_change_once`.
+            ALREADY_DONE = 6,
+        }
+        /// Since 1.4. What became of a payment with a number.
+        pub mod payment_state: u32 {
+            /// Nobody can say: the economy is not there, has no numbers or cannot read its data.
+            /// The payment may be made or not.
+            UNKNOWN = 0,
+            /// Not made, for certain: it can be made with this number.
+            NO = 1,
+            /// Made, but not on disk yet: after a kill it may never have been.
+            PENDING = 2,
+            /// Made and on disk, together with the balances: it is still made after a kill.
+            SAVED = 3,
         }
         /// Texts of an economy.
         pub mod economy_text: u32 {
@@ -182,6 +222,10 @@ decl! {
             DAMAGE = 4,
             /// Entering the position.
             ENTER = 5,
+            /// Since 1.2. Changing the blocks of an area: breaking what is there and placing
+            /// something else. Only for `may_area`: `may` refuses it, and providers are asked
+            /// for `BREAK` and `PLACE`.
+            EDIT = 6,
         }
         /// A protection provider's answer.
         pub mod protection_answer: u32 {
@@ -191,6 +235,18 @@ decl! {
             ALLOW = 1,
             /// Denied.
             DENY = 2,
+            /// Since 1.2. Only for areas: not the same for every block, or not known without
+            /// the masks.
+            MIXED = 3,
+        }
+        /// Since 1.2. Limits of `may_area`.
+        pub mod protection_limits: u32 {
+            /// The most blocks of an area asked with a mask: a chunk column 512 blocks high.
+            MAX_MASK_VOLUME = 131_072,
+            /// The most blocks of an area for which providers without area answers are asked
+            /// block by block when there is no mask; above, such a provider makes the answer
+            /// [`protection_answer::MIXED`].
+            MAX_CHECKED_VOLUME = 4096,
         }
     }
     structs {
@@ -242,6 +298,50 @@ decl! {
             /// The balance of `account` afterwards; NaN when unknown.
             pub balance: f64,
         }
+        /// Since 1.4. A payment with a number.
+        pub struct EconomyPayment {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// One of [`economy_change`].
+            pub kind: u32,
+            /// The number, which the payer chose. It counts for one economy, whoever pays there.
+            pub id: Uuid,
+            /// The account.
+            pub account: Uuid,
+            /// Who receives a transfer. For the other kinds the provider gets all zero, whatever
+            /// the caller gave.
+            pub other: Uuid,
+            /// The currency; empty: the default.
+            pub currency: Str,
+            /// The amount. The provider gets only finite ones that are not negative.
+            pub amount: f64,
+        }
+        /// Since 1.4. Payments with a number, of a plugin that is an economy provider
+        /// (`economy_payments_register`). The provider keeps the numbers, the host does not. It
+        /// promises:
+        ///
+        /// - A payment is made once. Finding the number, changing the balances and noting the
+        ///   number are one step, also for two threads with the same number.
+        /// - The number is saved in the same write as the balances: after a kill both are there or
+        ///   neither is.
+        /// - Kind, accounts, currency and amount are kept with the number, for at least 30 days.
+        ///   The same number with others is refused.
+        /// - A refused payment keeps no number, so it can be tried again.
+        /// - A transfer is one step, or [`status::UNSUPPORTED`].
+        /// - A registration that is replaced or removed finishes the payments that run in it: a new
+        ///   one of the same plugin works on the same books.
+        pub struct EconomyPaymentsSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Passed to every function.
+            pub user: *mut c_void,
+            /// Frees `user` when the payments go away; null: nothing to free.
+            pub drop: Option<DropFn>,
+            /// Makes a payment.
+            pub pay: EconomyPayFn,
+            /// What became of a payment.
+            pub state: EconomyPaymentStateFn,
+        }
         /// A groups provider: groups, prefixes, suffixes and meta values of players and groups.
         /// It adds to the permission provider of `soulshale.slots`, which still answers
         /// permission checks.
@@ -282,8 +382,17 @@ decl! {
             pub world: WorldHandle,
             /// The block position.
             pub pos: BlockPos,
-            /// The entity a [`protection_action::DAMAGE`] hits; all zero otherwise.
+            /// The entity a [`protection_action::DAMAGE`] hits. Since 1.3 also the one a
+            /// [`protection_action::INTERACT`] uses, when the caller names it. All zero otherwise.
             pub target: Uuid,
+            /// Since 1.3. The block that is used or broken, or the one to be placed, as the
+            /// caller names it. [`block_state::NONE`] when it does not: the kind is unknown.
+            /// Callers may also leave 0 (air) for that; providers always get `NONE`.
+            pub state: BlockState,
+            /// Since 1.3. The type of the entity that is hit or used (in `target`, when the
+            /// caller knows which one it is); 0 when the caller does not name it: the kind is
+            /// unknown.
+            pub entity_type: Key,
         }
         /// A protection provider.
         pub struct ProtectionSpec {
@@ -297,6 +406,48 @@ decl! {
             pub drop: Option<DropFn>,
             /// Answers a query.
             pub check: ProtectionFn,
+        }
+        /// Since 1.2. A protection query about a box (`may_area`).
+        pub struct ProtectionAreaQuery {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// [`protection_action::PLACE`], [`protection_action::BREAK`] or, only from
+            /// callers of `may_area`, [`protection_action::EDIT`].
+            pub action: u32,
+            /// The player who acts; all zero for none.
+            pub player: Uuid,
+            /// The world.
+            pub world: WorldHandle,
+            /// The box, both corners inclusive.
+            pub area: BlockBox,
+        }
+        /// Since 1.2. A provider's answer about a box.
+        pub struct ProtectionAreaAnswer {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Out: one of [`protection_answer`] for the whole box.
+            pub answer: u32,
+            /// Out, read for [`protection_answer::MIXED`]: the blocks the provider allows, one
+            /// bit per block, lowest bit of the first word first, in the order of block arrays
+            /// over a [`BlockBox`]: block `((y - min.y) * size_z + (z - min.z)) * size_x +
+            /// (x - min.x)`. A block with neither its bit here nor in `deny` is one the
+            /// provider abstains for; one with both is denied. Empty when the caller wants no
+            /// mask.
+            pub allow: ItemsMut<u64>,
+            /// Out: the blocks the provider denies, like `allow` and as long.
+            pub deny: ItemsMut<u64>,
+        }
+        /// Since 1.2. Area answers of a plugin that is a protection provider
+        /// (`protection_area_register`).
+        pub struct ProtectionAreaSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Passed to `check`.
+            pub user: *mut c_void,
+            /// Frees `user` when the area answers go away; null: nothing to free.
+            pub drop: Option<DropFn>,
+            /// Answers a query about a box.
+            pub check: ProtectionAreaFn,
         }
         /// A registered provider (`providers`).
         pub struct ServiceProvider {
@@ -318,7 +469,7 @@ output_by_pointer!(EconomyResult);
 
 interface! {
     /// Standard contracts between plugins: placeholders, economy, groups, protection.
-    pub interface Services = "soulshale.services" (1, 1), export soulshale_services {
+    pub interface Services = "soulshale.services" (1, 4), export soulshale_services {
         /// Registers a placeholder namespace; replaces the plugin's earlier provider of it.
         fn placeholder_register(plugin: PluginId, spec: In<PlaceholderSpec>) [host];
         /// Removes the plugin's provider of a namespace.
@@ -371,9 +522,79 @@ interface! {
         /// Whether the query's action is allowed: the providers are asked by priority until one
         /// allows or denies; allowed when none decides (also without providers). A provider
         /// that fails denies.
+        ///
+        /// Since 1.3 the query can name the block and the type of the entity it is about. The
+        /// host fills in neither, it only hands on what the caller names. Each provider gets a
+        /// full record, also when the caller's is the shorter one of 1.0.
+        ///
+        /// A question reserves nothing: several may be allowed before the first of them is
+        /// acted on. A provider that limits a number (hoppers per chunk) still counts when the
+        /// block is placed.
         fn may(plugin: PluginId, query: In<ProtectionQuery>) -> Bool [host];
         /// The providers of a contract (one of [`contract`]), the one that answers first.
         fn providers(plugin: PluginId, contract: u32) -> Each<ServiceProvider> [host];
+        /// Since 1.2. Adds answers for whole boxes to the plugin's protection provider;
+        /// replaces its earlier ones. `may_area` then asks them instead of the provider's
+        /// per-block check, at the provider's priority, for [`protection_action::PLACE`] and
+        /// [`protection_action::BREAK`], from any thread and several at once. They may be
+        /// stricter than the per-block check (see `may_area`), never more lenient: they deny
+        /// every block it denies and allow only blocks it allows. One exception: for a player
+        /// who holds a permission the administrator gives for editing tools they may abstain
+        /// where the per-block check denies, never allow, so that the providers after it still
+        /// count. They go away with the
+        /// provider, also when `protection_register` replaces it. [`status::DENIED`] without a
+        /// provider of the plugin.
+        fn protection_area_register(plugin: PluginId, spec: In<ProtectionAreaSpec>) [host];
+        /// Since 1.2. Whether the query's action is allowed in the whole box
+        /// ([`protection_answer::ALLOW`]), nowhere in it ([`protection_answer::DENY`]) or in
+        /// parts ([`protection_answer::MIXED`], without a mask also when it is not known).
+        /// Per block the providers are asked by the rule of `may`; [`protection_action::EDIT`] is
+        /// allowed where both `BREAK` and `PLACE` are. A question like `may`: nothing is
+        /// enforced.
+        ///
+        /// The question comes from tools that change many blocks at once for a player (a world
+        /// editor), and a provider may be stricter here than in `may`: it can let a player
+        /// build by hand and still refuse editing tools. With a permission for such tools it
+        /// may also be more lenient (see `protection_area_register`), so a tool that asks here
+        /// does not ask `may` for the same blocks as well.
+        ///
+        /// `denied` is empty, or a mask of one bit per block (rounded up to whole words) that
+        /// gets the denied blocks, ordered like [`ProtectionAreaAnswer::allow`]:
+        /// [`status::LIMIT`] over more than [`protection_limits::MAX_MASK_VOLUME`] blocks,
+        /// [`status::INVALID_ARGUMENT`] for another length, and for a box whose corners are
+        /// not in order.
+        ///
+        /// A provider that fails or gives an unknown answer denies the blocks no provider
+        /// before it decided. One without area answers is asked per block: with a mask up to
+        /// `MAX_MASK_VOLUME` times per action (262,144 calls for `EDIT`), without one up to
+        /// [`protection_limits::MAX_CHECKED_VOLUME`] times. So ask for masks from a background
+        /// thread, never on a tick.
+        fn may_area(plugin: PluginId, query: In<ProtectionAreaQuery>, denied: ItemsMut<u64>) -> u32 [host];
+        /// Since 1.4. Adds payments with a number to the plugin's economy provider; replaces its
+        /// earlier ones. They go away with the provider, also when `economy_register` replaces it.
+        /// [`status::DENIED`] without an economy provider of the plugin.
+        fn economy_payments_register(plugin: PluginId, spec: In<EconomyPaymentsSpec>) [host];
+        /// Since 1.4. `economy_change` with a number the caller chose, which makes the payment at
+        /// most once: again with the same number it changes nothing and is refused with
+        /// [`economy_reason::ALREADY_DONE`]. A refused payment leaves its number free.
+        ///
+        /// `economy` is the id of the plugin whose economy pays, usually the first of `providers`.
+        /// Only this one is asked, for one step, also when another one answers `economy_change` by
+        /// now: another economy does not know the number and would pay again.
+        ///
+        /// - [`status::NOT_FOUND`]: the plugin has no economy now. Nothing changed.
+        /// - [`status::UNSUPPORTED`]: it has no numbers, or not for this kind. Nothing changed; the
+        ///   host never makes a payment without a number instead, nor a transfer in two steps.
+        /// - [`status::INVALID_ARGUMENT`]: a payment with this number is made and has another
+        ///   kind, account, currency or amount. Nothing changed.
+        /// - [`UNCLEAR`](crate::interop::interop_status::UNCLEAR): the economy failed, maybe after
+        ///   the payment. Ask `economy_payment`, or pay again with the same number.
+        fn economy_change_once(plugin: PluginId, economy: Str, payment: In<EconomyPayment>) -> EconomyResult [host];
+        /// Since 1.4. What became of the payment with the number `id` in the economy of the plugin
+        /// `economy` (one of [`payment_state`]). [`payment_state::UNKNOWN`] also when that plugin
+        /// has no economy now, has no numbers or fails. Providers keep numbers for at least 30
+        /// days: do not ask for older ones.
+        fn economy_payment(plugin: PluginId, economy: Str, id: Uuid) -> u32 [host];
     }
 }
 

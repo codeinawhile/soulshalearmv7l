@@ -6,7 +6,15 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
-use soulshale_base::jcast;
+use soulshale_base::SectionPos;
+use soulshale_chunk::SectionWrite;
+use soulshale_chunk::light::{borrowed_layers, unkept_layers};
+use soulshale_chunk::packet::SectionMask;
+
+/// The 3 x 3 chunks around `pos`.
+fn around(pos: ChunkPos) -> impl Iterator<Item = ChunkPos> {
+    (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| ChunkPos::new(pos.x + dx, pos.z + dz)))
+}
 
 impl Chunks {
     /// A full chunk.
@@ -189,16 +197,17 @@ impl Chunks {
     /// changed or the chunk is not loaded. No neighbour or shape updates: those are gameplay.
     pub fn set_block(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
         let chunk_pos = pos.chunk();
-        let (map, carry) = self.holders.map_mut_for_write();
+        let (x, z) = ((pos.x & 15).cast_unsigned(), (pos.z & 15).cast_unsigned());
+        let (map, epoch) = self.holders.map_mut_for_write();
         let holder = map.get_mut(&chunk_pos)?;
         let chunk = holder.chunk.as_mut()?;
+        // The same block again neither copies a chunk a snapshot shares nor ends the epoch.
+        if !chunk.chunk.block_changes(x, pos.y, z, state) {
+            return None;
+        }
+        let carry = epoch.begin();
         let chunk = &mut Arc::make_mut(chunk).chunk;
-        let old = chunk.set_block(
-            (pos.x & 15).cast_unsigned(),
-            pos.y,
-            (pos.z & 15).cast_unsigned(),
-            state,
-        );
+        let old = chunk.replace_block(x, pos.y, z, state);
         if !chunk.is_dense()
             && let Some(section) = usize::try_from((pos.y >> 4) - chunk.min_section())
                 .ok()
@@ -210,78 +219,82 @@ impl Chunks {
         holder.touch(chunk_pos, &mut self.changed);
         self.block_changes.push(pos);
         if self.slots.light.changes_light(old, state) {
-            self.relight.entry(chunk_pos).or_default().push(pos);
+            self.relight.push(chunk_pos, pos);
         }
         Some(old)
     }
 
     /// [`Self::set_block`] for many blocks of one section of a full chunk, with one chunk
     /// lookup (batch edits): `new(index)` gives the state for section index
-    /// `(y * 16 + z) * 16 + x` or `None` to keep the block; `changed(pos, old, new)` follows
-    /// every block that changed. `false` if the chunk is not loaded full.
+    /// `(y * 16 + z) * 16 + x` or `None` to keep the block. `write` holds what changed. The
+    /// number of blocks that changed; `None` if the chunk is not loaded full.
     pub fn set_section_blocks(
         &mut self,
-        pos: ChunkPos,
-        section_y: i32,
-        mut new: impl FnMut(usize) -> Option<BlockStateId>,
-        mut changed: impl FnMut(BlockPos, BlockStateId, BlockStateId),
-    ) -> bool {
-        let Some(holder) = self.holders.map_mut().get_mut(&pos) else {
-            return false;
-        };
-        let Some(chunk) = holder.chunk.as_mut() else {
-            return false;
-        };
-        let chunk = &mut Arc::make_mut(chunk).chunk;
-        let mut any = false;
-        let mut relight = Vec::new();
-        for index in 0..4096usize {
-            let Some(state) = new(index) else {
-                continue;
-            };
-            let (x, y, z) = (
-                (index & 15) as u32,
-                (section_y << 4) | jcast::len(index >> 8),
-                ((index >> 4) & 15) as u32,
-            );
-            let Some(old) = chunk.set_block(x, y, z, state) else {
-                continue;
-            };
-            let block = BlockPos::new(
-                (pos.x << 4) | x.cast_signed(),
-                y,
-                (pos.z << 4) | z.cast_signed(),
-            );
-            self.block_changes.push(block);
-            if self.slots.light.changes_light(old, state) {
-                relight.push(block);
+        section: SectionPos,
+        new: impl FnMut(usize) -> Option<BlockStateId>,
+        write: &mut SectionWrite,
+    ) -> Option<usize> {
+        let pos = section.chunk();
+        let chunk = &self.holders.get(&pos)?.chunk.as_ref()?.chunk;
+        let index = usize::try_from(section.y - chunk.min_section())
+            .ok()
+            .filter(|&index| index < chunk.section_count());
+        // A write that changes nothing leaves the chunk and the epoch as they are.
+        let count = index.map_or(0, |index| chunk.compare_section(index, new, write));
+        if count == 0 {
+            return Some(0);
+        }
+        let holder = self.holders.map_mut().get_mut(&pos)?;
+        Arc::make_mut(holder.chunk.as_mut()?)
+            .chunk
+            .apply_section(write);
+        holder.touch(pos, &mut self.changed);
+        if write.is_bulk() {
+            self.block_changes
+                .push_section(section, write.changed().clone());
+        } else {
+            for block in write.changed().positions(section) {
+                self.block_changes.push(block);
             }
-            changed(block, old, state);
-            any = true;
         }
-        if any {
-            holder.touch(pos, &mut self.changed);
+        // Edits mostly change runs of blocks alike.
+        let mut last = None;
+        let mut relight = write.changed().clone();
+        let mut left = count;
+        for (index, old, new) in write.changes() {
+            let changes_light = match last {
+                Some((states, known)) if states == (old, new) => known,
+                _ => self.slots.light.changes_light(old, new),
+            };
+            last = Some(((old, new), changes_light));
+            if !changes_light {
+                relight.remove(index);
+                left -= 1;
+            }
         }
-        if !relight.is_empty() {
-            self.relight.entry(pos).or_default().append(&mut relight);
-        }
-        true
+        self.relight.add_section(section, &relight, left);
+        Some(count)
     }
 
-    /// How many block changes are recorded since the last [`Self::take_block_changes`].
-    pub fn block_change_count(&self) -> usize {
-        self.block_changes.len()
+    /// The end of the block changes recorded since the last [`Self::take_block_changes`].
+    pub fn block_change_mark(&self) -> BlockChangeMark {
+        self.block_changes.mark()
     }
 
-    /// The block changes recorded after the first `start` (see [`Self::block_change_count`]),
-    /// without taking them.
-    pub fn block_changes_from(&self, start: usize) -> &[BlockPos] {
-        &self.block_changes[start.min(self.block_changes.len())..]
+    /// The block changes recorded after `mark` (see [`Self::block_change_mark`]), without
+    /// taking them.
+    pub fn block_changes_since(
+        &self,
+        mark: BlockChangeMark,
+    ) -> impl Iterator<Item = BlockPos> + '_ {
+        self.block_changes.since(mark)
     }
 
-    /// Blocks changed since the last call, in change order (for block update packets).
-    pub fn take_block_changes(&mut self, out: &mut Vec<BlockPos>) {
-        out.append(&mut self.block_changes);
+    /// Blocks changed since the last call, in change order (for block update packets), in
+    /// place of what `out` holds.
+    pub fn take_block_changes(&mut self, out: &mut BlockChanges) {
+        out.clear();
+        std::mem::swap(out, &mut self.block_changes);
     }
 
     /// Live chunks whose post-processing marks can be handled now, with the marks; the marks
@@ -320,6 +333,14 @@ impl Chunks {
                 index += 1;
                 continue;
             }
+            // `UpgradeData` joins chests with those of the neighbours: their contents must be
+            // live, or a half would keep the wrong ones.
+            if self.meta(pos).is_some_and(|c| c.upgrade_pending)
+                && (0..9).any(|i| !self.is_promoted(at(i)) || self.awaits_block_entities(at(i)))
+            {
+                index += 1;
+                continue;
+            }
             self.post_process.swap_remove(index);
             out.push((pos, self.take_marks(pos)));
         }
@@ -343,7 +364,7 @@ impl Chunks {
             return Vec::new();
         };
         let marks = std::mem::take(&mut Arc::make_mut(chunk).post_processing);
-        holder.touch(pos, &mut self.changed);
+        holder.touch_made_again(pos, &mut self.changed);
         self.ready.changed(pos);
         marks
     }
@@ -358,7 +379,8 @@ impl Chunks {
         let holder = self.holders.map_mut().get_mut(&pos)?;
         let chunk = holder.chunk.as_mut()?;
         let result = f(Arc::make_mut(chunk));
-        holder.dirty = true;
+        // Also queues it for the save rounds: a chunk only marked dirty is never queued again.
+        holder.touch(pos, &mut self.changed);
         // The packet cache drops chunks with block changes.
         self.block_changes
             .push(BlockPos::new(pos.x << 4, self.info.min_y, pos.z << 4));
@@ -374,6 +396,12 @@ impl Chunks {
     /// Full chunks whose light changed since the last call (for light update packets).
     pub fn take_light_changes(&mut self, out: &mut Vec<(ChunkPos, LightChange)>) {
         out.extend(self.light_changes.drain());
+        self.relight.round += 1;
+        if let Some(system) = &mut self.system
+            && !system.just_relit.is_empty()
+        {
+            system.just_relit.clear();
+        }
     }
 
     /// The [`LightChange::stamp`] of a chunk's light change not taken yet, 0 without one: a
@@ -382,6 +410,82 @@ impl Chunks {
         self.light_changes
             .get(&pos)
             .map_or(0, |change| change.stamp)
+    }
+
+    /// Whether a light update still to be computed or applied may change the light of the chunk
+    /// at `pos`.
+    pub fn relight_reaches(&self, pos: ChunkPos) -> bool {
+        self.system
+            .as_ref()
+            .is_some_and(|system| system.relight_reaches(pos, &self.relight))
+    }
+
+    /// How often the light changes were taken ([`Self::take_light_changes`]): the time
+    /// [`Self::relight_since`] counts in.
+    pub fn light_round(&self) -> u64 {
+        self.relight.round
+    }
+
+    /// The [`Self::light_round`] in which the first of the changes was made whose light update
+    /// may still change the light of the chunk at `pos` ([`Self::relight_reaches`]).
+    pub fn relight_since(&self, pos: ChunkPos) -> Option<u64> {
+        let system = self.system.as_ref()?;
+        system.relight_since(pos, &self.relight)
+    }
+
+    /// Whether the blocks of the chunk at `pos` changed and their light is still to be computed
+    /// or applied.
+    pub fn light_queued(&self, pos: ChunkPos) -> bool {
+        self.relight.contains(pos)
+            || self
+                .system
+                .as_ref()
+                .is_some_and(|system| system.relighting.contains_key(&pos))
+    }
+
+    /// Whether light updates of the chunk at `pos` or of a chunk next to it may still come for
+    /// the blocks they have now: the light is still to be computed, or was not taken yet
+    /// ([`Self::take_light_changes`]). The [`Self::light_round`] of the last of these changes.
+    pub fn light_to_come(&self, pos: ChunkPos) -> Option<u64> {
+        let comes = self.relight_reaches(pos)
+            || self.system.as_ref().is_some_and(|system| {
+                !system.just_relit.is_empty()
+                    && around(pos).any(|at| system.just_relit.contains_key(&at))
+            });
+        comes.then_some(self.relight.round)
+    }
+
+    /// The light layers of a full chunk that belong to blocks that are gone, while the light of
+    /// the change is still to come: the blocks of the 3 x 3 chunks as they are now do not keep
+    /// them ([`unkept_layers`]). A client that has the blocks keeps no light there either; it
+    /// would store the old levels and use them once something is built there. None where a
+    /// neighbour is not full.
+    pub fn stale_layers(&self, pos: ChunkPos) -> SectionMask {
+        if !self.relight_reaches(pos) {
+            return SectionMask::default();
+        }
+        let Some(chunk) = self.chunk(pos) else {
+            return SectionMask::default();
+        };
+        let area = std::iter::once(pos).chain(around(pos).filter(|&at| at != pos));
+        unkept_layers(
+            chunk.chunk.light(),
+            area.map(|at| self.chunk(at).map(|c| &c.chunk)),
+        )
+    }
+
+    /// The light layers a chunk packet of a full chunk leaves out while light is still to come:
+    /// the [`Self::stale_layers`] and those only blocks of the chunks around keep
+    /// ([`borrowed_layers`]). The client may not have those chunks yet; if the blocks are gone
+    /// by the time it gets them, nothing tells it to drop the levels it stored.
+    pub fn packet_leaves_out(&self, pos: ChunkPos) -> SectionMask {
+        if !self.relight_reaches(pos) {
+            return SectionMask::default();
+        }
+        let Some(chunk) = self.chunk(pos) else {
+            return SectionMask::default();
+        };
+        borrowed_layers(chunk.chunk.light(), &chunk.chunk).or(&self.stale_layers(pos))
     }
 
     /// Recomputes the light around changed chunks now and applies the results that are done:

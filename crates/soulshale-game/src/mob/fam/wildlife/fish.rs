@@ -262,7 +262,7 @@ pub(super) fn flop(t: &mut Tick<'_, '_>) {
 pub(super) fn move_control(t: &mut Tick<'_, '_>) {
     if t.mob_ref().fluids.eye_in_water {
         let v = t.velocity();
-        t.set_velocity(Vec3::new(v.x, v.y + 0.005, v.z));
+        t.set_velocity(v + Vec3::new(0.0, 0.005, 0.0));
     }
     let ctl = t.mob_ref().move_ctl;
     if ctl.operation == Operation::MoveTo && !t.nav_ref().is_done() {
@@ -629,6 +629,7 @@ pub(super) fn puffer_ai_step(t: &mut Tick<'_, '_>) {
             let me = t.id;
             add_effect(
                 t.level.game_data(),
+                Some(t.level),
                 t.ents,
                 id,
                 MobEffect::POISON,
@@ -755,7 +756,7 @@ pub(super) fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     fill_held_unlimited(ix.ents, ix.env, ix.player, ix.hand, bucket);
     crate::mob::tame::drop_leash(ix.ents, ix.env, ix.target, true);
     if let Some(m) = ix.ents.mob_mut(ix.target) {
-        m.removed = true;
+        m.remove_for(crate::gameplay_actions::remove_cause::PICKUP);
     }
     ix.cx.discarded.push(ix.target);
     Interaction::Success
@@ -841,10 +842,12 @@ mod school_tests {
         let mut ents = crate::state::Entities::default();
         let at = Vec3::new(0.0, 60.0, 0.0);
         let lead = ents.spawn_mob(
+            None,
             NewEntity::new(Kind::Cod.type_id(), NetworkId(1), 0, at),
             first,
         );
         let follow = ents.spawn_mob(
+            None,
             NewEntity::new(Kind::Cod.type_id(), NetworkId(2), 1, at),
             second,
         );

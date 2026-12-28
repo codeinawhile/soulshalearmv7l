@@ -1,5 +1,6 @@
 //! Block state, block, fluid, location and distance predicates.
 
+use super::sub::lenient_nbt;
 use super::{Bounds, IdSet, ItemPredicate, Res, World, object, string};
 use serde_json::{Map, Value};
 use soulshale_base::{BlockPos, Vec3};
@@ -7,6 +8,7 @@ use soulshale_data::block::BlockState;
 use soulshale_data::registry::{self, qualify};
 use soulshale_data::{names, tags};
 use soulshale_item::item::ItemStack;
+use soulshale_nbt::json::flag;
 
 /// A property value matcher of `StatePropertiesPredicate`.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,13 +136,10 @@ impl BlockPredicate {
                 .and_then(Value::as_object)
                 .is_some_and(|m| !m.is_empty())
         };
-        let nbt = match o.get("nbt") {
+        let nbt = match o.get("nbt").map(lenient_nbt).transpose()? {
             None => None,
-            Some(Value::String(s)) => Some(
-                soulshale_nbt::snbt::parse_compound(s)
-                    .map_err(|e| format!("bad nbt {s}: {e:?}"))?,
-            ),
-            Some(other) => return Err(format!("bad nbt {other}")),
+            Some(soulshale_nbt::Tag::Compound(c)) => Some(c),
+            Some(other) => return Err(format!("bad nbt {other:?}")),
         };
         let components = (non_empty("components") || non_empty("predicates"))
             .then(|| {
@@ -339,11 +338,6 @@ impl LocationPredicate {
             }
             None => [Bounds::default(); 3],
         };
-        let flag = |k: &str| {
-            o.get(k)
-                .map(|v| v.as_bool().ok_or_else(|| format!("{k} is not a boolean")))
-                .transpose()
-        };
         Ok(LocationPredicate {
             position,
             biomes: o.get("biomes").map(IdSet::parse).transpose()?,
@@ -357,7 +351,7 @@ impl LocationPredicate {
                 .map(string)
                 .transpose()?
                 .map(|s| qualify(s).into_owned()),
-            smokey: flag("smokey")?,
+            smokey: flag(o, "smokey")?,
             light: o
                 .get("light")
                 .map(|l| object(l).and_then(|l| Bounds::field(l, "light")))
@@ -372,7 +366,7 @@ impl LocationPredicate {
                 .map(FluidPredicate::parse)
                 .transpose()?
                 .map(Box::new),
-            can_see_sky: flag("can_see_sky")?,
+            can_see_sky: flag(o, "can_see_sky")?,
         })
     }
 

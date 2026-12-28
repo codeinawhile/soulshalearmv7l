@@ -60,6 +60,11 @@ struct Fake {
     uuid: u128,
     network_id: i32,
     place: Place,
+    /// Which world has the slot `place` names ([`Dimensions::tenant`]): it is seen in no other
+    /// world that gets the slot later.
+    ///
+    /// [`Dimensions::tenant`]: soulshale_server_state::dimensions::Dimensions::tenant
+    tenant: Option<u32>,
     range_sq: f64,
     /// Its saved data as it was made.
     nbt: Compound,
@@ -200,6 +205,7 @@ pub(super) fn spawn(
             uuid,
             network_id,
             place: spec.place,
+            tenant: tenant(global, spec.place.world),
             range_sq: range * range,
             nbt,
             equipment: Vec::new(),
@@ -207,6 +213,10 @@ pub(super) fn spawn(
         },
     );
     Ok(network_id)
+}
+
+fn tenant(global: &dyn PluginFrame, world: WorldId) -> Option<u32> {
+    global.parts().world.dimensions.tenant(world)
 }
 
 /// The packets that spawn a fake on a client: its spawn with its data and equipment.
@@ -296,9 +306,12 @@ fn positions(global: &dyn PluginFrame) -> Positions {
 /// Spawns the fake for viewers that see it now and removes it for those that no longer do.
 fn sync(stage: &Entities, fake: &mut Fake, global: &dyn PluginFrame, positions: &Positions) {
     let (mut show, mut hide) = (HashSet::new(), HashSet::new());
+    let there = fake.tenant == tenant(global, fake.place.world);
     for (&viewer, spawned) in &mut fake.viewers {
         let sees = positions.get(&viewer).is_some_and(|&(world, pos)| {
-            world == fake.place.world && pos.distance_to_sqr(fake.place.pos) <= fake.range_sq
+            there
+                && world == fake.place.world
+                && pos.distance_to_sqr(fake.place.pos) <= fake.range_sq
         });
         if sees != *spawned {
             *spawned = sees;
@@ -378,7 +391,8 @@ pub(super) fn move_to(
         });
     }
     let seen = spawned(fake);
-    if from.world != to.world {
+    let before = std::mem::replace(&mut fake.tenant, tenant(global, to.world));
+    if from.world != to.world || before != fake.tenant {
         for spawned in fake.viewers.values_mut() {
             *spawned = false;
         }

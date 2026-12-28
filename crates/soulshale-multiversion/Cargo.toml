@@ -18,11 +18,16 @@ soulshale-base.workspace = true
 soulshale-data.workspace = true
 soulshale-nbt.workspace = true
 soulshale-protocol.workspace = true
+soulshale-toml.workspace = true
+flate2.workspace = true
 log.workspace = true
+memchr.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+soulshale-command.workspace = true
+soulshale-command-exec.workspace = true
 soulshale-game.workspace = true
 soulshale-server.workspace = true
 tokio.workspace = true

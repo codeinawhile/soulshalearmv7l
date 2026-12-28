@@ -7,11 +7,10 @@ use soulshale_command::Parsed;
 use soulshale_command::error::CommandError;
 use soulshale_command_exec::syntax::{CommandId, SoulshaleOp};
 use soulshale_net::handover;
-use soulshale_protocol::text::style;
-use soulshale_protocol::text::{ClickEvent, Component};
+use soulshale_protocol::text::{Component, style};
 
-use super::admin_cmd::{on_server, reply};
-use super::soulshale_cmd::{t, value};
+use super::admin_cmd::{on_server, reply, reply_all};
+use super::soulshale_cmd::{hinted, t, value};
 use super::source::CommandSource;
 use crate::operator::restart;
 use crate::server::Server;
@@ -27,11 +26,11 @@ pub(super) fn run(
     let reason = parsed.args.string("reason").cloned().unwrap_or_default();
     match op {
         SoulshaleOp::RestartCancel => on_server(frame, source, |server, source| {
-            let line = match restart::cancel(server.global(), server.frame()) {
+            let line = match restart::cancel(server) {
                 Some(_) => {
-                    style::success(t("restart.cancelled", "The restart was cancelled", vec![]))
+                    style::text(t("restart.cancelled", "The restart was cancelled.", vec![]))
                 }
-                None => style::error(t("restart.none", "No restart is scheduled", vec![])),
+                None => style::error(t("restart.none", "No restart is scheduled.", vec![])),
             };
             reply(source, line);
         }),
@@ -45,13 +44,13 @@ pub(super) fn run(
 /// Schedules the restart and answers; `update`: the version of the checked new program and
 /// whether it takes the players over.
 pub(super) fn schedule(
-    server: &Server,
+    server: &mut Server,
     source: &CommandSource,
     seconds: Option<i32>,
     reason: &str,
     update: Option<&handover::Checked>,
 ) {
-    let config = &server.config().server.restart;
+    let config = server.config().server.restart.clone();
     let seconds = seconds.map_or_else(
         || u64::from(config.countdown),
         |s| u64::try_from(s).unwrap_or(0),
@@ -60,12 +59,12 @@ pub(super) fn schedule(
         Some(checked) if reason.is_empty() => format!("Update to {}", checked.version),
         _ => reason.to_owned(),
     };
-    if !restart::schedule(server.global(), server.frame(), seconds, &reason) {
+    if !restart::schedule(server, seconds, &reason) {
         reply(
             source,
             style::error(t(
                 "restart.prevented",
-                "A plugin prevented the restart",
+                "A plugin prevented the restart.",
                 vec![],
             )),
         );
@@ -80,49 +79,49 @@ pub(super) fn schedule(
         ),
         None => t("restart.scheduled", "The server restarts in %s", vec![time]),
     };
-    let line = style::hover(
-        style::success(head),
-        Component::text(format!("Exit code: {}", config.exit_code)),
-    )
-    .append(Component::text(" "))
-    .append(style::button(
-        Component::text("Cancel"),
-        Component::text("/soulshale restart cancel"),
-        ClickEvent::RunCommand("/soulshale restart cancel".to_owned()),
-    ))
-    .append(Component::text("\n"))
-    .append(players_line(
+    let line = style::joined([
+        style::hover(
+            style::text(head),
+            Component::text(format!("Exit code: {}", config.exit_code)),
+        ),
+        style::fill(
+            Component::text("cancel"),
+            "/soulshale restart cancel",
+            Component::text("Fills in /soulshale restart cancel"),
+        ),
+    ]);
+    let players = players_line(
         config.keep_players,
         &server.global().host,
         update.is_none_or(|c| c.takes_players),
-    ));
-    reply(source, line);
+    );
+    reply_all(source, vec![line, players]);
 }
 
 /// Whether the players stay connected through the restart.
 fn players_line(keep_players: bool, host: &crate::Host, takes_players: bool) -> Component {
     if !keep_players {
-        style::warning(t(
+        style::text(t(
             "restart.players.off",
-            "The players are disconnected (restart.keep-players is off)",
+            "The players are disconnected, restart.keep-players is off.",
             vec![],
         ))
     } else if !host.hands_over() {
-        style::warning(t(
+        style::text(t(
             "restart.players.unsupported",
-            "The players are disconnected: keeping them connected needs Linux",
+            "The players are disconnected, keeping them connected needs Linux.",
             vec![],
         ))
     } else if !takes_players {
-        style::warning(t(
+        style::text(t(
             "restart.players.format",
-            "The players are disconnected and join again: the new version cannot take them over",
+            "The players are disconnected and join again, the new version cannot take them over.",
             vec![],
         ))
     } else {
-        style::success(t(
+        style::text(t(
             "restart.players.kept",
-            "The players stay connected and only see the world reload",
+            "The players stay connected and only see the world reload.",
             vec![],
         ))
     }
@@ -143,12 +142,20 @@ fn update(
         let Some(program) = program else {
             reply(
                 source,
-                style::error(t(
-                    "restart.update.unsupported",
-                    "Updating in place needs Linux and restart.keep-players: replace the \
-                     server program yourself, then use /soulshale restart",
-                    vec![],
-                )),
+                hinted(
+                    t(
+                        "restart.update.unsupported",
+                        "Updating in place needs Linux and restart.keep-players.",
+                        vec![],
+                    ),
+                    t(
+                        "restart.update.unsupported.hint",
+                        "Replace the server program yourself, then type %s.",
+                        vec![super::soulshale_cmd::arg(style::command(
+                            "/soulshale restart",
+                        ))],
+                    ),
+                ),
             );
             return;
         };
@@ -158,7 +165,7 @@ fn update(
             source,
             style::text(t(
                 "restart.update.checking",
-                "Checking %s",
+                "Checking %s.",
                 vec![value(shown.clone())],
             )),
         );
@@ -178,9 +185,16 @@ fn update(
 }
 
 fn failed(why: &str, new: &str) -> Component {
-    style::error(t(
-        "restart.update.failed",
-        "Cannot update: %s. Put the new server program at %s and try again.",
-        vec![value(why), value(new)],
-    ))
+    hinted(
+        t(
+            "restart.update.failed",
+            "The server was not updated: %s.",
+            vec![super::soulshale_cmd::plain(why)],
+        ),
+        t(
+            "restart.update.failed.hint",
+            "Put the new server program at %s and try again.",
+            vec![value(new)],
+        ),
+    )
 }

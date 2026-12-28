@@ -10,8 +10,9 @@ use soulshale_chunk::light::{ChunkLight, LightNibbles};
 use soulshale_chunk::slots::{Decoded, RecordMeta, StoreResult, TooOldRecord};
 use soulshale_chunk::{ChunkStatus, ProtoChunk};
 
-use super::{ChunkSystem, LivePort};
-use crate::chunks::order::{NOT_URGENT, job_priority, urgency};
+use super::{ChunkSystem, LivePort, ProtoHolder};
+use crate::chunks::order::{NOT_URGENT, WANTED, job_priority, urgency};
+use crate::chunks::relight_queue::RelightBlocks;
 use crate::chunks::{LoadedRecords, MAX_LEVEL, finished, guard};
 
 /// A load waiting for the store: the chunk and the entities record.
@@ -50,16 +51,19 @@ pub(in crate::chunks) enum SystemDone {
         targets: Vec<ProtoChunk>,
         neighbours: Vec<Arc<ProtoChunk>>,
     },
-    /// A generation step that was not needed any more when it started: nothing changed.
+    /// A generation step that was not needed any more when it started, or was dropped: nothing
+    /// changed.
     Skipped {
         targets: Vec<ChunkPos>,
         written: Vec<ChunkPos>,
         /// What the job counted against the job budget.
         weight: usize,
+        /// Whether a plugin could not be asked ([`soulshale_chunk::slots::give_up_step`]).
+        given_up: bool,
     },
     /// A light update: the changed blocks per chunk, the chunks it read and the new light.
     Relit {
-        changes: Vec<(ChunkPos, Vec<BlockPos>)>,
+        changes: Vec<(ChunkPos, RelightBlocks)>,
         read: Vec<Arc<ProtoChunk>>,
         light: Vec<(ChunkPos, ChunkLight)>,
         /// How long the light took to compute.
@@ -106,7 +110,7 @@ impl ChunkSystem {
             self.waste.loads_cancelled += 1;
             self.in_flight -= 1;
             if let Some(holder) = self.protos.get_mut(&pos) {
-                holder.busy = false;
+                holder.job_done();
             }
             self.wake(pos, port);
             return;
@@ -122,6 +126,7 @@ impl ChunkSystem {
             return;
         }
         let codec = Arc::clone(&self.slots.codec);
+        let store = Arc::clone(&self.slots.store);
         // Their stored heightmaps may be wrong ([`ChunkGenerator::plugins_write_blocks`]).
         let prime = self.slots.generator.plugins_write_blocks();
         let tx = self.done_tx.clone();
@@ -129,15 +134,22 @@ impl ChunkSystem {
             (job_priority(MAX_LEVEL + NOT_URGENT, MAX_LEVEL, 0), false),
             |h| {
                 let reach = ChunkStatus::Empty.reach();
-                let priority = job_priority(urgency(h.level, reach, h.urgent), h.level, h.rank);
+                let urgency = if self.is_wanted(pos, reach) {
+                    WANTED
+                } else {
+                    urgency(h.level, reach, h.urgent)
+                };
+                let priority = job_priority(urgency, h.level, h.rank);
                 (priority, h.urgent)
             },
         );
-        super::step::spawn_step(
+        let queued = super::job::spawn(
             &self.slots,
+            tx,
             urgent,
             priority,
-            Box::new(move || {
+            super::job::Holds::Load(pos),
+            Box::new(move |_| {
                 let chunk = load_result(chunk).and_then(|record| {
                     guard::decode(pos, || {
                         record
@@ -161,6 +173,12 @@ impl ChunkSystem {
                             .transpose()
                     })
                 });
+                // Entities without terrain: the terrain was deleted, or lost and must not be
+                // replaced.
+                let chunk = match (chunk, &entities) {
+                    (Ok(None), Ok(Some(_))) => store.confirm_missing(pos).map(|()| None),
+                    (chunk, _) => chunk,
+                };
                 let poi = load_result(poi).and_then(|record| {
                     guard::decode(pos, || {
                         record
@@ -168,9 +186,10 @@ impl ChunkSystem {
                             .transpose()
                     })
                 });
-                tx.send(SystemDone::Loaded(pos, chunk, (entities, poi)));
+                Some(SystemDone::Loaded(pos, chunk, (entities, poi)))
             }),
         );
+        self.set_job(&queued);
     }
 
     /// A finished load: the chunk (or a new one) goes into its holder with its stored entities;
@@ -196,17 +215,10 @@ impl ChunkSystem {
             Ok(value) => value.unwrap_or_default(),
             Err(e) => return self.refuse(pos, "POI", &e, port),
         };
-        if result.is_none() && (entities.is_some() || poi.value.is_some()) {
-            return self.refuse(
-                pos,
-                "terrain",
-                &io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "missing terrain with stored entities or POI",
-                ),
-                port,
-            );
-        }
+        // Without terrain the chunk is generated and keeps its stored entities and POI, like
+        // Vanilla: the entities generation adds join them, and the POI are checked against the
+        // blocks when the chunk goes live. Vanilla writes POI alone for chunks at the edge of its
+        // generation whose terrain it never saves (a bee nest on a neighbour's tree).
         let upgraded = result.as_ref().is_some_and(|chunk| chunk.upgraded);
         let mut chunk =
             result.map_or_else(|| self.slots.generator.new_chunk(pos), |chunk| *chunk.value);
@@ -218,34 +230,28 @@ impl ChunkSystem {
         let poi_upgraded = poi.upgraded;
         chunk.poi = poi.value;
         let mut dirty = upgraded || chunk.status == ChunkStatus::Empty;
-        // Stored light that is not trusted is computed again (Vanilla: `isLightOn`): the
-        // chunk runs the light steps again, the holder keeps its stored status.
-        let mut relit_from = None;
-        let retrogen = chunk.biome_retrogen;
-        // So does a chunk whose biomes per block wait for the noise biomes around it (stored
-        // before 26.4): the light step, which has them, zooms its biomes.
-        if chunk.status > ChunkStatus::Features && (!chunk.light_on || chunk.biome_retrogen) {
-            relit_from = Some(chunk.status);
-            chunk.status = ChunkStatus::Features;
-            // Its light is initialised again: the light the lit chunks around carried into it
-            // before it was stored is gone, its light step gathers it.
-            chunk.chunk.light_mut().set_gathers_lit_neighbours(true);
+        let Some(holder) = self.protos.get_mut(&pos) else {
+            return;
+        };
+        holder.retrogen = chunk.biome_retrogen;
+        holder.saved.full_stored = chunk.highest_generated() == ChunkStatus::Full;
+        let relit = ProtoHolder::lights_again(&chunk);
+        if relit {
+            holder.light_again(&mut chunk);
             dirty = true;
+        } else if chunk.retrogen.is_some() {
+            // Its light is made from scratch once its depth is there.
+            chunk.chunk.light_mut().set_gathers_lit_neighbours(true);
         }
         let lit = chunk.status >= ChunkStatus::InitializeLight;
         if lit && self.info.has_sky_light {
             chunk.chunk.light_mut().reset_sky_sources();
         }
         let full = chunk.status == ChunkStatus::Full;
-        let Some(holder) = self.protos.get_mut(&pos) else {
-            return;
-        };
         holder.chunk = Some(Arc::new(chunk));
-        holder.busy = false;
+        holder.job_done();
         holder.saved.entities_stored = entities_stored;
-        holder.relit_from = relit_from;
-        holder.light_read = lit || relit_from.is_some();
-        holder.retrogen = retrogen;
+        holder.light_read = lit || relit;
         if dirty {
             holder.touch(pos, port);
         }
@@ -273,16 +279,15 @@ impl ChunkSystem {
             if let Some(old) = TooOldRecord::of(error) {
                 log::error!(
                     "Chunk {}, {} of the world {} ({}) was last saved by a Minecraft version older \
-                 than 1.20 (data version {}); this server upgrades chunks from 1.20 on. The \
-                 chunk stays unloaded and is neither generated again nor saved. Stop the \
-                 server, open the world once with Vanilla {} (`java -jar server.jar \
-                 --forceUpgrade`) and start again.",
+                     than 1.20 (data version {}), and its {stream} cannot be upgraded: {}. The \
+                     chunk stays unloaded and is neither generated again nor saved; its data on \
+                     disk stays as it is.",
                     pos.x,
                     pos.z,
                     self.info.dir.display(),
                     self.info.dimension,
                     old.data_version,
-                    soulshale_data::version::VERSION_ID
+                    old.reason
                 );
             } else {
                 log::error!(
@@ -297,7 +302,7 @@ impl ChunkSystem {
         let chunk = ProtoChunk::empty(pos, &self.info);
         if let Some(holder) = self.protos.get_mut(&pos) {
             holder.chunk = Some(Arc::new(chunk));
-            holder.busy = false;
+            holder.job_done();
             holder.refused = true;
             self.wake(pos, port);
         }
@@ -350,14 +355,19 @@ impl ChunkSystem {
             } => {
                 self.in_flight -= weight;
                 self.step_jobs -= 1;
-                self.patch_finished(patches, port);
+                if !self.chunks_stand_alone {
+                    self.patch_finished(patches, port);
+                }
                 for mut target in targets {
-                    target.status = status;
+                    target.reach(status);
                     let pos = target.pos;
                     self.count_unneeded(pos);
                     self.put_back(pos, Arc::new(target), port);
+                    if status == ChunkStatus::InitializeLight {
+                        self.gather_light_of_before(pos, port);
+                    }
                     if let Some(holder) = self.protos.get_mut(&pos) {
-                        holder.busy = false;
+                        holder.job_done();
                         holder.unneeded = None;
                     }
                     self.wake(pos, port);
@@ -369,7 +379,7 @@ impl ChunkSystem {
                     }
                     self.put_back(pos, chunk, port);
                     if let Some(holder) = self.protos.get_mut(&pos) {
-                        holder.busy = false;
+                        holder.job_done();
                     }
                     self.wake(pos, port);
                 }
@@ -377,7 +387,7 @@ impl ChunkSystem {
                     // Without light computed from its blocks yet, the light steps to come take
                     // the blocks as they are.
                     if self.protos.get(&pos).is_none_or(|holder| holder.light_read) {
-                        port.relight_queue().entry(pos).or_default().extend(blocks);
+                        port.relight_queue().add(pos, blocks);
                     }
                 }
             }
@@ -412,7 +422,8 @@ impl ChunkSystem {
                             current.noise_biomes.clone_from(&target.noise_biomes);
                         }
                         current.status = ChunkStatus::Light;
-                        holder.busy = false;
+                        holder.stored_light = None;
+                        holder.job_done();
                         holder.touch(pos, port);
                     }
                     self.wake(pos, port);
@@ -432,20 +443,24 @@ impl ChunkSystem {
                 targets,
                 written,
                 weight,
+                given_up,
             } => {
                 self.in_flight -= weight;
                 self.step_jobs -= 1;
                 self.waste.steps_skipped += 1;
                 for &pos in &targets {
+                    if given_up && (self.wanted.is_empty() || self.wanted.contains_key(&pos)) {
+                        self.given_up |= !self.given_up_once.insert(pos);
+                    }
                     if let Some(holder) = self.protos.get_mut(&pos) {
-                        holder.busy = false;
+                        holder.job_done();
                         holder.unneeded = None;
                     }
                     self.wake(pos, port);
                 }
                 for pos in written {
                     if let Some(holder) = self.protos.get_mut(&pos) {
-                        holder.busy = false;
+                        holder.job_done();
                     }
                     self.wake(pos, port);
                 }
@@ -456,7 +471,7 @@ impl ChunkSystem {
                 light,
                 took,
             } => {
-                self.relighting.clear();
+                self.relight_ended(&changes);
                 self.relights.time += took;
                 self.apply_relit(changes, read, light, port);
                 self.start_relights(port);
@@ -530,6 +545,8 @@ impl ChunkSystem {
     /// Blocks a features job wrote into finished chunks: below full (lit again from a stored
     /// full chunk) they go in here, into full chunks through the world. One that another job
     /// holds (its own light steps) gets them when that job is done: the job puts its copy back.
+    /// Not where the chunks stand alone: an unfinished chunk is made there again and again, and
+    /// what it wrote into a finished one would come back over what players did there.
     fn patch_finished(&mut self, patches: Vec<finished::Patch>, port: &mut impl LivePort) {
         for (pos, blocks) in patches {
             let Some(holder) = self.protos.get_mut(&pos) else {
@@ -552,9 +569,7 @@ impl ChunkSystem {
             ) {
                 holder.touch(pos, port);
             }
-            if !relight.is_empty() {
-                port.relight_queue().entry(pos).or_default().extend(relight);
-            }
+            port.relight_queue().add(pos, relight);
         }
     }
 }

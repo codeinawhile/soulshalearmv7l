@@ -1,107 +1,55 @@
-//! How `/world` answers look: a coloured help like the usual server plugins, success in green,
-//! errors in red, names yellow (the shared command style), commands clickable.
+//! The answers of `/world`: the help, the question before a world is deleted, and short forms
+//! for refusals and answers ([`crate::chat`]).
 
-use soulshale_protocol::text::{ClickEvent, Color, Component, HoverEvent, NamedColor};
+use soulshale_protocol::text::{Component, style};
 
 use super::command::Outcome;
+use crate::chat;
+pub(super) use crate::chat::{hinted, note, refusal};
 
-fn named(text: impl Into<String>, color: NamedColor) -> Component {
-    Component::text(text).color(Color::Named(color))
+/// An answer of one line.
+pub(super) fn reply(line: Component) -> Outcome {
+    Outcome::Reply(vec![line])
 }
 
-/// `parts` alternate between plain text (even) and highlighted names (odd).
-fn line(parts: &[&str], base: NamedColor, mark: NamedColor) -> Component {
-    let mut out = named("", base);
-    for (i, part) in parts.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
-        out = out.append(if i % 2 == 1 {
-            named(*part, mark)
-        } else {
-            Component::text(*part)
-        });
-    }
-    out
-}
-
-pub(super) fn reply(c: Component) -> Outcome {
-    Outcome::Reply(Box::new(c))
-}
-
-/// An error line: red, names yellow.
-pub(super) fn bad(parts: &[&str]) -> Component {
-    line(parts, NamedColor::Red, NamedColor::Yellow)
-}
-
-/// A success line: green, names yellow.
-pub(super) fn good(parts: &[&str]) -> Component {
-    line(parts, NamedColor::Green, NamedColor::Yellow)
-}
-
-/// An error: red, names yellow.
+/// A refusal; the odd ones of `parts` are what is wrong.
 pub(super) fn err(parts: &[&str]) -> Outcome {
-    reply(bad(parts))
+    reply(refusal(parts))
 }
 
-/// A success: green, names yellow.
+/// A refusal with the way out behind it.
+pub(super) fn err_hint(parts: &[&str], hint: &[&str]) -> Outcome {
+    reply(hinted(refusal(parts), note(hint)))
+}
+
+/// An answer in grey; the odd ones of `parts` are names and commands.
 pub(super) fn ok(parts: &[&str]) -> Outcome {
-    reply(good(parts))
+    reply(note(parts))
 }
 
-/// The question `/world delete` asks, with `[Confirm]` and `[Cancel]`.
-pub(super) fn delete_question(seconds: u64) -> Component {
-    let button = |label: &str, color: NamedColor, command: &str, what: &str| {
-        named(format!("[{label}]"), color)
-            .click(ClickEvent::RunCommand(command.to_owned()))
-            .hover(HoverEvent::ShowText(named(what, NamedColor::Gray)))
-    };
-    named(
-        "Delete your world for good? Its Overworld, Nether and End are gone forever, \
-         players on it go to the lobby and your invited friends lose access.\n",
-        NamedColor::Red,
-    )
-    .append(button(
-        "Confirm",
-        NamedColor::Red,
-        "/world delete confirm",
-        "Delete your world now",
-    ))
-    .append(Component::text(" "))
-    .append(button(
-        "Cancel",
-        NamedColor::Gray,
-        "/world delete cancel",
-        "Keep your world",
-    ))
-    .append(named(
-        format!(" (within {seconds} seconds)"),
-        NamedColor::DarkGray,
-    ))
+/// A message to another player.
+pub(super) fn told(line: Component) -> crate::Control {
+    crate::Control::Chat(chat::said(line))
 }
 
-/// A note: grey, names yellow (messages to other players, hints).
-pub(super) fn note(parts: &[&str]) -> Component {
-    line(parts, NamedColor::Gray, NamedColor::Yellow)
-}
-
-/// An aqua command that puts itself into the chat input on click.
-pub(super) fn command(text: &str, run: bool) -> Component {
-    let (click, hover) = if run {
-        (ClickEvent::RunCommand(text.to_owned()), "Click to run")
-    } else {
-        (
-            ClickEvent::SuggestCommand(text.to_owned()),
-            "Click to fill in",
+/// The question `/world delete` asks.
+pub(super) fn delete_question(seconds: u64) -> Outcome {
+    let click = |label: &str, command: &str| {
+        style::fill(
+            Component::text(label),
+            command,
+            Component::text(format!("Fills in {command}")),
         )
     };
-    named(text.trim_end(), NamedColor::Aqua)
-        .click(click)
-        .hover(HoverEvent::ShowText(named(hover, NamedColor::Gray)))
-}
-
-/// A header line: `----- title -----`.
-pub(super) fn header(title: &str) -> Component {
-    named("--- ", NamedColor::DarkGray)
-        .append(named(title, NamedColor::Gold))
-        .append(named(" ---", NamedColor::DarkGray))
+    Outcome::Reply(vec![
+        refusal(&["Your Overworld, Nether and End are deleted for good."]),
+        note(&["Players on them go to the lobby and your invited friends lose access."]),
+        style::joined([
+            note(&["Confirm within ", &seconds.to_string(), " seconds"]),
+            click("confirm", "/world delete confirm"),
+            click("cancel", "/world delete cancel"),
+        ]),
+    ])
 }
 
 /// The `/world help` lines: command, argument, description.
@@ -121,30 +69,15 @@ const ADMIN_HELP: (&str, &str, &str) = ("/world follow", "<player>", "watch a pl
 
 /// `/world help`; with the admins' lines for an admin.
 pub(super) fn help(admin: bool) -> Outcome {
-    let mut out = header("Your world");
     let admin = admin.then_some(ADMIN_HELP);
-    for (cmd, arg, what) in HELP.into_iter().chain(admin) {
-        let typed = if arg.is_empty() {
-            cmd.to_owned()
+    let mut lines = vec![style::title(Component::text("Your world"))];
+    lines.extend(HELP.into_iter().chain(admin).map(|(command, arg, what)| {
+        let details = if arg == "<difficulty>" {
+            "peaceful, easy, normal or hard\n"
         } else {
-            format!("{cmd} ")
+            ""
         };
-        out = out
-            .append(Component::text("\n"))
-            .append(command(&typed, false));
-        if !arg.is_empty() {
-            let mut a = named(format!(" {arg}"), NamedColor::Gray);
-            if arg == "<difficulty>" {
-                a = a.hover(HoverEvent::ShowText(named(
-                    "peaceful, easy, normal or hard",
-                    NamedColor::Gray,
-                )));
-            }
-            out = out.append(a);
-        }
-        out = out
-            .append(named(" - ", NamedColor::DarkGray))
-            .append(named(what, NamedColor::White));
-    }
-    reply(out)
+        style::help_entry(command, arg, Component::text(what), details)
+    }));
+    Outcome::Reply(lines)
 }

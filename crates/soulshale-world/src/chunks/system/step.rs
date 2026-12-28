@@ -4,12 +4,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use soulshale_base::ChunkPos;
-use soulshale_chunk::slots::{ChunkGenerator, LightEngine, Neighbours};
+use soulshale_chunk::slots::{ChunkGenerator, LightEngine, Neighbours, StepClaim, commit_step};
 use soulshale_chunk::{ChunkStatus, ProtoChunk};
 
+use super::job::{self, Holds, StepJob};
 use super::{ChunkSystem, LivePort, SystemDone};
-use crate::chunks::order::{job_priority, urgency};
-use crate::chunks::{ChunkSlots, DoneSender, finished, guard};
+use crate::chunks::order::{WANTED, job_priority, urgency};
+use crate::chunks::{finished, guard};
 
 impl ChunkSystem {
     pub(super) fn run_step(
@@ -46,63 +47,75 @@ impl ChunkSystem {
         let (neighbours, written, finished) =
             self.step_neighbours::<false>(&[pos], radius, write, port);
         let tx = self.done_tx.clone();
-        let priority = job_priority(urgency(level, next.reach(), urgent), level, rank);
+        let urgency = if self.is_wanted(pos, next.reach()) {
+            WANTED
+        } else {
+            urgency(level, next.reach(), urgent)
+        };
+        let priority = job_priority(urgency, level, rank);
+        let holds = Holds::Step {
+            targets: vec![pos],
+            written: written.clone(),
+            weight: 1,
+        };
         // Set once nobody needs the step any more: it is skipped if it did not start.
         let unneeded_flag = Arc::new(AtomicBool::new(false));
         if let Some(holder) = self.protos.get_mut(&pos) {
             holder.unneeded = Some(Arc::clone(&unneeded_flag));
         }
         let unneeded = Arc::clone(&unneeded_flag);
-        let skip = move |tx: &DoneSender, written: &mut Vec<ChunkPos>| {
-            let skip = unneeded.load(Ordering::Relaxed);
-            if skip {
-                let written = std::mem::take(written);
-                tx.send(SystemDone::Skipped {
+        let skip = move |written: &mut Vec<ChunkPos>| {
+            unneeded
+                .load(Ordering::Relaxed)
+                .then(|| SystemDone::Skipped {
                     targets: vec![pos],
-                    written,
+                    written: std::mem::take(written),
                     weight: 1,
-                });
-            }
-            skip
+                    given_up: false,
+                })
         };
         if matches!(next, ChunkStatus::InitializeLight | ChunkStatus::Light) {
             self.in_flight += 1;
             self.step_jobs += 1;
         }
         let mut written = written;
-        match next {
+        let queued = match next {
             ChunkStatus::InitializeLight => {
                 let light = Arc::clone(&self.slots.light);
-                spawn_step(
+                job::spawn(
                     &self.slots,
+                    tx,
                     urgent,
                     priority,
-                    Box::new(move || {
-                        if skip(&tx, &mut written) {
-                            return;
+                    holds,
+                    Box::new(move |_| {
+                        if let Some(skipped) = skip(&mut written) {
+                            return Some(skipped);
                         }
                         let mut targets = vec![target];
                         guard::run(pos, next, || light.initialize_light(&mut targets));
-                        tx.send(SystemDone::Stepped {
+                        Some(SystemDone::Stepped {
                             status: next,
                             targets,
                             written: Vec::new(),
                             relight: Vec::new(),
                             patches: Vec::new(),
                             weight: 1,
-                        });
+                        })
                     }),
-                );
+                )
             }
             ChunkStatus::Light => {
                 let light = Arc::clone(&self.slots.light);
-                spawn_step(
+                job::spawn(
                     &self.slots,
+                    tx,
                     urgent,
                     priority,
-                    Box::new(move || {
-                        if skip(&tx, &mut written) {
-                            return;
+                    holds,
+                    Box::new(move |_| {
+                        if let Some(skipped) = skip(&mut written) {
+                            return Some(skipped);
                         }
                         guard::ensure_fp_default();
                         let mut targets = vec![target];
@@ -124,12 +137,12 @@ impl ChunkSystem {
                         for target in &mut targets {
                             target.chunk.pack_blocks();
                         }
-                        tx.send(SystemDone::Lit {
+                        Some(SystemDone::Lit {
                             targets,
                             neighbours,
-                        });
+                        })
                     }),
-                );
+                )
             }
             _ => self.spawn_generation(
                 GenerationJob {
@@ -145,22 +158,34 @@ impl ChunkSystem {
                 urgent,
                 priority,
             ),
-        }
+        };
+        self.set_job(&queued);
     }
 
     /// Queues the job of a generation step (single chunk or group, [`super::group`]).
-    pub(super) fn spawn_generation(&mut self, job: GenerationJob, urgent: bool, priority: u32) {
+    pub(super) fn spawn_generation(
+        &mut self,
+        job: GenerationJob,
+        urgent: bool,
+        priority: u32,
+    ) -> Arc<StepJob> {
         self.in_flight += job.weight;
         self.step_jobs += 1;
-        let tx = self.done_tx.clone();
+        let holds = Holds::Step {
+            targets: job.targets.iter().map(|t| t.pos).collect(),
+            written: job.written.clone(),
+            weight: job.weight,
+        };
         let generator = Arc::clone(&self.slots.generator);
         let light = Arc::clone(&self.slots.light);
-        spawn_step(
+        job::spawn(
             &self.slots,
+            self.done_tx.clone(),
             urgent,
             priority,
-            Box::new(move || job.run(&*generator, &*light, &tx)),
-        );
+            holds,
+            Box::new(move |claim| job.run(&*generator, &*light, claim)),
+        )
     }
 
     /// The last steps (spawn, full): they run on the world thread, without a job. A chunk that
@@ -168,11 +193,18 @@ impl ChunkSystem {
     #[inline]
     fn finish_step(&mut self, pos: ChunkPos, next: ChunkStatus, port: &mut impl LivePort) {
         let mut full = false;
+        // One that stands alone may have marks and still be in no queue until it is full.
+        let queued = self
+            .protos
+            .get(&pos)
+            .is_some_and(super::ProtoHolder::unsaved);
         if let Some(holder) = self.protos.get_mut(&pos)
             && let Some(chunk) = holder.chunk.as_mut()
         {
             let chunk = Arc::make_mut(chunk);
-            chunk.status = next;
+            // The animals around old terrain are there already (`ChunkStatusTasks.generateSpawn`).
+            let upgrading = chunk.retrogen.is_some();
+            chunk.reach(next);
             // A loaded chunk lit again had this step before.
             let stored = holder.relit_from.is_some_and(|status| status >= next);
             if next == ChunkStatus::Full {
@@ -193,8 +225,14 @@ impl ChunkSystem {
                 holder.retrogen = false;
                 full = true;
             }
-            holder.touch(pos, port);
-            if next == ChunkStatus::Spawn && !stored && self.slots.generator.spawns_original_mobs()
+            holder.saved.dirty = true;
+            if !queued && holder.unsaved() {
+                port.note_changed(pos);
+            }
+            if next == ChunkStatus::Spawn
+                && !stored
+                && !upgrading
+                && self.slots.generator.spawns_original_mobs()
             {
                 port.generated(pos);
             }
@@ -374,7 +412,12 @@ pub(super) struct GenerationJob {
 }
 
 impl GenerationJob {
-    fn run(self, generator: &dyn ChunkGenerator, light: &dyn LightEngine, tx: &DoneSender) {
+    fn run(
+        self,
+        generator: &dyn ChunkGenerator,
+        light: &dyn LightEngine,
+        claim: &Arc<StepClaim>,
+    ) -> Option<SystemDone> {
         let GenerationJob {
             next,
             mut targets,
@@ -389,16 +432,14 @@ impl GenerationJob {
         if unneeded.is_some_and(|u| u.load(Ordering::Relaxed)) {
             let targets = positions(&targets);
             let written = std::mem::take(&mut written);
-            tx.send(SystemDone::Skipped {
+            return Some(SystemDone::Skipped {
                 targets,
                 written,
                 weight,
+                given_up: false,
             });
-            return;
         }
-        let Some(first) = targets.first().map(|t| t.pos) else {
-            return;
-        };
+        let first = targets.first()?.pos;
         guard::ensure_fp_default();
         retrogen_biomes(&mut targets, &neighbours, zoom_seed);
         let grouped = targets.len() > 1;
@@ -418,15 +459,21 @@ impl GenerationJob {
             .filter(|n| n.status >= ChunkStatus::InitializeLight && is_written(n.pos))
             .cloned()
             .collect();
-        guard::generate(generator, first, next, &mut targets, &mut neighbours);
-        if generator.failed() {
+        // `generate` catches a panic of the step.
+        let given_up = soulshale_chunk::slots::run_step(claim, || {
+            // A plugin's generator is called once per step.
+            if !generator.runs_plugin_code() || commit_step() {
+                guard::generate(generator, first, next, &mut targets, &mut neighbours);
+            }
+        });
+        if given_up || generator.failed() {
             let targets = positions(&targets);
-            tx.send(SystemDone::Skipped {
+            return Some(SystemDone::Skipped {
                 targets,
                 written,
                 weight,
+                given_up,
             });
-            return;
         }
         let relight = before
             .iter()
@@ -443,14 +490,14 @@ impl GenerationJob {
             .into_iter()
             .filter(|n| is_written(n.pos))
             .collect();
-        tx.send(SystemDone::Stepped {
+        Some(SystemDone::Stepped {
             status: next,
             targets,
             written,
             relight,
             patches,
             weight,
-        });
+        })
     }
 }
 
@@ -469,25 +516,5 @@ fn retrogen_biomes(
         soulshale_chunk::biome_zoom::retrogen(target, seed, |pos| {
             neighbours.iter().find(|n| n.pos == pos).map(|n| &**n)
         });
-    }
-}
-
-/// Queues a step's job: one of a chunk in an urgent area as a job a player waits for
-/// ([`crate::chunks::Executor::spawn_awaited`]). It runs as a job of this world
-/// ([`super::super::jobs_key`]): a synchronous load of the world declines the calls its plugin
-/// generator code makes on it.
-pub(super) fn spawn_step(
-    slots: &ChunkSlots,
-    urgent: bool,
-    priority: u32,
-    job: Box<dyn FnOnce() + Send>,
-) {
-    let key = super::super::jobs_key(slots);
-    let executor = &*slots.executor;
-    let job: Box<dyn FnOnce() + Send> = Box::new(move || soulshale_handover::as_job(key, job));
-    if urgent {
-        executor.spawn_awaited(priority, job);
-    } else {
-        executor.spawn(priority, job);
     }
 }

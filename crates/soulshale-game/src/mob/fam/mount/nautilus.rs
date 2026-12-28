@@ -21,7 +21,6 @@ use crate::mob::{Environment, Kind, MobData, Tick};
 use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
-use crate::state::damage::DamageSource;
 
 /// `DASH_COOLDOWN_TICKS`.
 const DASH_COOLDOWN_TICKS: i32 = 40;
@@ -228,30 +227,11 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
     }
 }
 
-/// `Nautilus.baseTick`'s air: out of water it dries out (2 damage every second once the air is
-/// gone).
-pub fn ai_step(t: &mut Tick<'_, '_>) {
-    if t.mob_ref().no_ai {
-        return;
-    }
-    if t.mob_ref().is_alive() && !t.mob_ref().fluids.in_water() {
-        t.mob().air -= 1;
-        if t.mob_ref().air <= -20 {
-            t.mob().air = 0;
-            let kind = t.env.types.dry_out;
-            let id = t.id;
-            crate::mob::combat::hurt(
-                t.level,
-                t.ents,
-                t.env,
-                t.cx,
-                id,
-                DamageSource::of(kind),
-                2.0,
-            );
-        }
-    } else {
-        t.mob().air = 300;
+/// `Nautilus.baseTick`: out of water it dries out.
+pub fn after_base_tick(t: &mut Tick<'_, '_>, pre_air: i32) {
+    if !t.mob_ref().no_ai {
+        let (wet, damage) = (t.mob_ref().fluids.in_water(), t.env.types.dry_out);
+        crate::mob::living::dry_out(t, pre_air, wet, 300, damage);
     }
 }
 
@@ -405,7 +385,7 @@ fn try_to_tame(ix: &mut Interact<'_, '_>) {
         return;
     };
     let tamed = m.random.next_int_bounded(3) == 0
-        && uuid.is_none_or(|u| crate::mob::tame::tame_event(ix.ents, ix.target, u));
+        && uuid.is_none_or(|u| crate::mob::tame::tame_event(ix.level, ix.ents, ix.target, u));
     if tamed
         && let Some(uuid) = uuid
         && let Some(m) = ix.ents.mob_mut(ix.target)

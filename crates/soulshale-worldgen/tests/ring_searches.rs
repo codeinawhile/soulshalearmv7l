@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::slots::{DensitySource, PluginDensity};
+use soulshale_worldgen::parts::SharedParts;
 use soulshale_worldgen::settings::NoiseGeneratorSettings;
 use soulshale_worldgen::structure::placement::StructurePlacement;
 use soulshale_worldgen::structure::rings::StillSearching;
@@ -81,8 +82,8 @@ fn terrain(densities: Vec<PluginDensity>) -> SharedTerrain {
             height: 384,
             has_sky_light: true,
         };
-        let templates = Arc::new(StructureTemplateManager::new(packs));
-        TerrainGenerator::with_settings(packs, spec, settings, SEED, templates)
+        let parts = SharedParts::new(Arc::new(StructureTemplateManager::new(packs)));
+        TerrainGenerator::with_settings(packs, spec, settings, SEED, &parts)
     })
     .expect("generator")
 }

@@ -24,7 +24,8 @@ pub use blocks::{BlockAccess, BlockFacts};
 pub use clock::{Clock, Clocks, MoveResult, TimeMarker, TimelineInfo};
 pub use combat::{CombatEntry, CombatTracker, FallLocation, SourceNames, fall_location};
 pub use damage::{
-    DamageSource, DamageType, DamageTypes, DeathMessageType, Effects, RemoteCause, Scaling, tag,
+    DamageKind, DamageSource, DamageType, DamageTypes, DeathMessageType, Effects, RemoteCause,
+    Scaling, tag,
 };
 pub use food::MAX_FOOD;
 pub use player::client_travel::{note_vehicle_movement, server_step_solids};
@@ -42,8 +43,8 @@ pub use respawn::{
 };
 pub use rules::{Difficulty, GameRules, RULES, Rule, RuleType};
 pub use sleep::{
-    plugin_sleep, run_block_uses, skip_night, stop_sleep_in_bed, tick_players,
-    update_sleeping_player_list,
+    apply_spawn_change, plugin_sleep, run_block_uses, skip_night, spawn_change, stop_sleep_in_bed,
+    tick_players, update_sleeping_player_list,
 };
 pub use weather::event::{
     IMMEDIATE_RESPAWN, LIMITED_CRAFTING, RAIN_LEVEL_CHANGE, START_RAINING, STOP_RAINING,

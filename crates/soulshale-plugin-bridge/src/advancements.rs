@@ -18,6 +18,18 @@ use soulshale_protocol::types::Identifier;
 use super::{LevelView, PluginWorld, ReadWorld, Services};
 use soulshale_data::registry::qualify;
 
+/// The advancement of a sandboxed plugin with its reward marked: its function runs with that
+/// plugin's limits. `None` without rewards, or when it does not parse.
+fn marked_reward(json: &str) -> Option<String> {
+    let mut advancement: serde_json::Value = serde_json::from_str(json).ok()?;
+    let rewards = advancement.get_mut("rewards")?.as_object_mut()?;
+    rewards.insert(
+        soulshale_game::command_marks::SANDBOXED.to_owned(),
+        true.into(),
+    );
+    Some(advancement.to_string())
+}
+
 impl AdvancementsGlobal for Services {
     fn list(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&Str)) -> Result<()> {
         let set = self.live()?.parts().systems.game.advancements();
@@ -121,9 +133,11 @@ impl AdvancementsGlobal for Services {
         Ok(())
     }
 
-    fn load(&self, _caller: &Caller<'_>, key: &str, json: &str) -> Result<bool> {
+    fn load(&self, caller: &Caller<'_>, key: &str, json: &str) -> Result<bool> {
         let global = self.live()?;
         let id = qualify(key);
+        let own = caller.limited().then(|| marked_reward(json)).flatten();
+        let json = own.as_deref().unwrap_or(json);
         let added = global
             .parts()
             .systems

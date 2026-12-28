@@ -566,18 +566,9 @@ fn record_golden(
     deadline: Option<Instant>,
 ) -> Result<Option<Vec<u64>>, String> {
     std::fs::create_dir_all(snapshots).map_err(|e| format!("{}: {e}", snapshots.display()))?;
-    // A recorder the system kills (out of memory while other runs take the host's memory)
-    // records once more before the scenario counts as failed.
-    match record_sums(scenario, file, java, dir, snapshots, deadline) {
-        Err(e) if e.contains("SIGKILL") => {
-            eprintln!(
-                "{}: the Vanilla recorder was killed, recording again",
-                scenario.name
-            );
-            record_sums(scenario, file, java, dir, snapshots, deadline)
-        }
-        r => r,
-    }
+    record_again(&scenario.name, &dir.join("vanilla.log"), || {
+        record_sums(scenario, file, java, dir, snapshots, deadline)
+    })
     .and_then(|sums| {
         let Some(sums) = sums else {
             return Ok(None);
@@ -588,6 +579,29 @@ fn record_golden(
         std::fs::rename(&tmp, sums_path).map_err(|e| format!("{}: {e}", sums_path.display()))?;
         Ok(Some(sums))
     })
+}
+
+/// Runs `record`, once more when the recorder itself failed: it hung, or the system killed it
+/// (out of memory while other runs take the host's memory). What Vanilla recorded is not
+/// touched by this, and a recorder that fails twice fails the scenario. The first log stays
+/// next to `log` as `<name>.first.log`.
+pub(crate) fn record_again<T>(
+    name: &str,
+    log: &Path,
+    mut record: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    match record() {
+        Err(e) if e.starts_with("the Vanilla recorder ") => {
+            let first = log.with_extension("first.log");
+            let _ = std::fs::rename(log, &first);
+            println!(
+                "{name}: {e}; recording again (first log: {})",
+                first.display()
+            );
+            record()
+        }
+        r => r,
+    }
 }
 
 /// One recording of [`record_golden`]: the checksums, `None` if the deadline ended it.
@@ -671,6 +685,8 @@ pub(crate) fn vanilla_within(
         // A bounded heap: without it the JVM grows towards a quarter of the host's memory, and
         // several recorders side by side (`parity worlds --jobs`) get OOM-killed.
         .arg(format!("-Xmx{}", java.heap))
+        // The thread dump of a hanging recorder goes to the log, not into the trace.
+        .arg("-XX:+DisplayVMOutputToStderr")
         .arg("-cp")
         .arg(&java.classpath)
         .arg("dev.soulshale.extractor.golden.ScenarioRecorder")
@@ -706,6 +722,11 @@ pub(crate) fn vanilla_within(
             let line = match rx.recv_timeout(stall) {
                 Ok(read) => read.map_err(|e| format!("recorder: {e}"))?,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    // SIGQUIT: the JVM writes its thread dump, which names where it hangs.
+                    let _ = Command::new("kill")
+                        .args(["-QUIT", &child.id().to_string()])
+                        .status();
+                    std::thread::sleep(Duration::from_secs(2));
                     return Err(format!(
                         "the Vanilla recorder wrote nothing for {} s and was stopped; see {}",
                         stall.as_secs(),
@@ -771,6 +792,27 @@ mod tests {
         assert!(!report(Verdict::Same).failed());
         assert!(!report(Verdict::Skipped).failed());
         assert!(report(Verdict::Error("recorder".to_owned())).failed());
+    }
+
+    /// A recorder that hung or was killed records once more; anything else fails at once.
+    #[test]
+    fn a_failed_recorder_records_once_more() {
+        let run = |error: &str, fails: u32| {
+            let mut runs = 0;
+            let result = record_again("soak", Path::new("/nonexistent/vanilla.log"), || {
+                runs += 1;
+                if runs <= fails {
+                    Err(error.to_owned())
+                } else {
+                    Ok(())
+                }
+            });
+            (result.is_ok(), runs)
+        };
+        let hung = "the Vanilla recorder wrote nothing for 600 s and was stopped";
+        assert_eq!(run(hung, 1), (true, 2));
+        assert_eq!(run(hung, 9), (false, 2));
+        assert_eq!(run("frame 3 after 1 frames", 1), (false, 1));
     }
 
     /// A recorder that stops writing is stopped instead of hanging the run.

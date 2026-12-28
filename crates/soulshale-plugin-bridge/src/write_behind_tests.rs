@@ -63,6 +63,13 @@ fn apply(level: &mut Level, stacks: &Stacks, behind: &WriteBehind, held: Option<
     behind.apply(&mut view, false, held);
 }
 
+/// [`apply`] on the whole level, which also takes drops.
+fn apply_on_level(level: &mut Level, stacks: &Stacks, behind: &WriteBehind, held: Option<u128>) {
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, stacks);
+    view.damage = Some(DamageWorld::Level(level));
+    behind.apply(&mut view, false, held);
+}
+
 /// No write of a read-only view changes anything before it answers `WRONG_OWNER`: the queue
 /// then makes the whole write once.
 #[test]
@@ -301,6 +308,66 @@ fn slot_write_over_moved_items_is_dropped() {
     assert_eq!(slot(&mut level), None);
 }
 
+/// Stamps of a player's stacks: equal for equal stacks, 0 for a slot a queued write changes.
+#[test]
+fn player_stamps_name_changed_slots() {
+    use soulshale_game::item::ItemStack;
+    let stone = |n| ItemStack::new(soulshale_data::item::ids::STONE.0, n);
+    let mut inventory = soulshale_game::inventory::PlayerInventory::default();
+    let stamps = |inventory: &soulshale_game::inventory::PlayerInventory| {
+        let mut out = [0; crate::player_slots::SLOTS];
+        crate::player_slots::stamp_player(&inventory.into(), &mut out).expect("stamps");
+        out
+    };
+    let empty = stamps(&inventory);
+    assert!(empty.iter().all(|&s| s != 0 && s == empty[0]));
+    *inventory.get_mut(5).expect("slot") = stone(3);
+    *inventory.get_mut(40).expect("off hand") = stone(3);
+    *inventory.carried_mut() = stone(4);
+    inventory.craft[1] = stone(5);
+    inventory.ender_chest[26] = stone(6);
+    let now = stamps(&inventory);
+    let changed: Vec<usize> = (0..now.len()).filter(|&i| now[i] != empty[i]).collect();
+    assert_eq!(changed, [5, 40, 41, 43, 72]);
+    assert_eq!(now[5], now[40]);
+    assert_ne!(now[5], now[41]);
+    let mut long = [0; crate::player_slots::SLOTS + 1];
+    assert!(crate::player_slots::stamp_player(&(&inventory).into(), &mut long).is_err());
+}
+
+/// Different stacks made to share a hash without a key have different stamps.
+#[test]
+fn stamps_tell_crafted_stacks_apart() {
+    use soulshale_base::hash::FxBuildHasher;
+    use soulshale_game::item::ItemStack;
+    use std::hash::BuildHasher;
+    // The first 8 bytes cancel the start value of the Fx hash, which then ignores the next 8.
+    let crafted = |free: u64| {
+        let mut value = 0x243f_6a88_85a3_08d3_u64.to_le_bytes().to_vec();
+        value.extend(free.to_le_bytes());
+        value.extend([0; 16]);
+        let mut stack = ItemStack::new(soulshale_data::item::ids::STONE.0, 1);
+        stack.set_component(1, value.into());
+        stack
+    };
+    let (one, other) = (crafted(1), crafted(2));
+    assert_eq!(FxBuildHasher.hash_one(&one), FxBuildHasher.hash_one(&other));
+    let stamps = |stack: &ItemStack| {
+        let mut inventory = soulshale_game::inventory::PlayerInventory::default();
+        *inventory.get_mut(0).expect("slot") = stack.clone();
+        let mut slot = [0; 1];
+        crate::player_slots::stamp_player(&(&inventory).into(), &mut slot).expect("stamps");
+        (slot, crate::owners::item_stamp(stack))
+    };
+    let seen = stamps(&one);
+    let there = stamps(&other);
+    assert_ne!(seen.0, there.0);
+    assert_ne!(seen.1, there.1);
+    // Every thread uses the same key.
+    let elsewhere = std::thread::scope(|s| s.spawn(|| stamps(&one)).join().expect("thread"));
+    assert_eq!(seen, elsewhere);
+}
+
 /// A queued destroy answers from the fluid the block becomes: a block changes, air and a water
 /// source stay as they are.
 #[test]
@@ -443,7 +510,7 @@ fn block_writes_lose_to_the_step_after_them() {
     let queue = |level: &Level, s: u32| {
         let view = LevelView::new(HookWorld::of(level), 0, 0, &stacks);
         behind
-            .queue(&view, Subject::Block(WORLD, pos), set(s))
+            .queue(&view, Subject::Block(WORLD, pos), "", set(s))
             .expect("queue");
     };
     let apply = |level: &mut Level| {
@@ -505,12 +572,22 @@ fn fire_ticks_writes_lose_to_burning() {
     let burning = fire(&mut level, 50);
     let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
     behind
-        .queue(&view, Subject::Entity(pig), set(burning))
+        .queue(&view, Subject::Entity(pig), "", set(burning))
+        .expect("queue");
+    assert!(!behind.is_pending());
+    // A plugin that writes every number as a float writes the same value.
+    let float = soulshale_abi::Value {
+        tag: soulshale_abi::value_tag::FLOAT,
+        f: 50.0,
+        ..burning
+    };
+    behind
+        .queue(&view, Subject::Entity(pig), "", set(float))
         .expect("queue");
     assert!(!behind.is_pending());
     let more = soulshale_abi::Value { i: 100, ..burning };
     behind
-        .queue(&view, Subject::Entity(pig), set(more))
+        .queue(&view, Subject::Entity(pig), "", set(more))
         .expect("queue");
     assert!(behind.is_pending());
     // The entity burns on within the step.
@@ -555,7 +632,7 @@ fn removal_applies_after_the_step_moved_the_entity() {
     for (entity, write) in writes {
         let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
         behind
-            .queue(&view, Subject::Entity(entity), write)
+            .queue(&view, Subject::Entity(entity), "", write)
             .expect("queue");
     }
     for entity in [PIG, 9] {
@@ -566,4 +643,473 @@ fn removal_applies_after_the_step_moved_the_entity() {
     apply(&mut level, &stacks, &behind, None);
     assert!(level.entities.store.by_uuid(PIG).is_none());
     assert!(level.entities.store.by_uuid(9).is_some());
+}
+
+/// An event that lends the entities writes the fire ticks of an item at once: in
+/// `EntitiesUnloadEvent` the item is saved right after it.
+#[test]
+fn events_that_lend_an_item_write_it_at_once() {
+    use soulshale_abi::entities::prop;
+    use soulshale_plugin_host::api::EntitiesRead;
+    let mut level = level_with(&[(ITEM, names::entity_type::ITEM), (9, "minecraft:arrow")]);
+    let stacks = Stacks::default();
+    for entity in [ITEM, 9].map(Uuid::from_u128) {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.lent_entities = Some(&mut level.entities);
+        let mut value = EntitiesRead::get(&view, entity, prop::FIRE_TICKS).expect("fire ticks");
+        value.i = 60;
+        EntitiesWrite::set(&mut view, entity, prop::FIRE_TICKS, &value).expect("at once");
+        let fire = EntitiesRead::get(&view, entity, prop::FIRE_TICKS).map(|v| v.i);
+        assert_eq!(fire.ok(), Some(60));
+    }
+}
+
+/// A plugin's drop of `item` (SNBT) as the item entity [`DROPPED`].
+fn drop_of(item: &str) -> QueuedWrite {
+    let nbt = format!("{{UUID:[I;0,0,0,{DROPPED}],Item:{{{item}}}}}");
+    Box::new(move |w| {
+        let spec = SpawnSpec {
+            size: soulshale_abi::size_of::<SpawnSpec>(),
+            kind: keys::intern(names::entity_type::ITEM).expect("key"),
+            pos: Vec3 {
+                x: 0.5,
+                y: -59.0,
+                z: 0.5,
+            },
+            yaw: 0.0,
+            pitch: 0.0,
+            nbt: Str::new(&nbt),
+        };
+        EntitiesWrite::spawn(w, WORLD, &spec).map(drop)
+    })
+}
+
+const DROPPED: u128 = 9;
+
+/// The saved item of the item entity `entity`.
+fn lying(level: &Level, entity: u128) -> Option<soulshale_nbt::Compound> {
+    let id = level.entities.store.by_uuid(entity)?;
+    let item = level.entities.item(id)?;
+    Some(crate::items::compound_of(&item.stack))
+}
+
+/// A level with the pig and an item entity of `count` diamonds.
+fn level_with_diamonds(count: i32) -> (Level, soulshale_world::entity::EntityId) {
+    let mut level = level_with(&[
+        (ITEM, names::entity_type::ITEM),
+        (PIG, names::entity_type::PIG),
+    ]);
+    level.set_hooks(Arc::new(NoHooks));
+    let id = level.entities.store.by_uuid(ITEM).expect("item");
+    level.entities.item_mut(id).expect("item").stack.count = count;
+    (level, id)
+}
+
+/// Queues the removal of the item entity as a handler of an event makes it.
+fn queue_removal(level: &Level, stacks: &Stacks, behind: &WriteBehind) {
+    let item = Uuid::from_u128(ITEM);
+    let view = LevelView::new(HookWorld::of(level), 0, 0, stacks);
+    let write: QueuedWrite = Box::new(move |w| w.remove(item));
+    let seen = vec![(Aspect::Location(ITEM), Seen::Removed)];
+    behind
+        .queue(
+            &view,
+            Subject::Entity(item),
+            "",
+            (Some(Take::Entity(item)), seen, write),
+        )
+        .expect("queued");
+}
+
+const DIAMOND: &str = r#"id:"minecraft:diamond",count:"#;
+const NAMED: &str = r#"id:"minecraft:diamond",components:{"minecraft:custom_name":"Kept"},count:"#;
+const BOXED: &str = r#"id:"minecraft:shulker_box",count:1,components:{"minecraft:container":[{slot:0,item:{id:"minecraft:diamond",count:5}}]}"#;
+
+/// What a handler does after it removed the entity of its event, when the game takes the entity
+/// out in the same step: all of it applies where nothing of the entity is left (a hit, an
+/// explosion); where the game made something of it, only the copies of that are dropped, also for
+/// a handler that removed it twice, for writes that wait for a later apply point and for what the
+/// handler dropped before the removal.
+#[test]
+fn writes_after_the_removal_of_a_used_up_entity() {
+    use soulshale_game::gameplay_actions::remove_cause::{DISCARD, EXPLODE, HIT, MERGE, PICKUP};
+    let two = |item: &str| Some(format!("{item}2"));
+    // The cause the game removes two diamonds for, what the plugin drops, what stays of that.
+    for (cause, drops, stays) in [
+        (HIT, format!("{DIAMOND}2"), two(DIAMOND)),
+        (EXPLODE, format!("{DIAMOND}2"), two(DIAMOND)),
+        (PICKUP, format!("{DIAMOND}2"), None),
+        (MERGE, format!("{DIAMOND}1"), None),
+        (DISCARD, format!("{DIAMOND}2"), None),
+        (PICKUP, format!("{DIAMOND}6"), Some(format!("{DIAMOND}4"))),
+        (PICKUP, format!("{NAMED}2"), two(NAMED)),
+        (
+            PICKUP,
+            r#"id:"minecraft:emerald",count:2"#.into(),
+            two(r#"id:"minecraft:emerald",count:"#),
+        ),
+        (
+            PICKUP,
+            BOXED.into(),
+            Some(BOXED.replace("count:5", "count:3")),
+        ),
+    ] {
+        for (held, first) in [
+            (None, false),
+            (Some(PIG), false),
+            (None, true),
+            (Some(PIG), true),
+        ] {
+            let (mut level, id) = level_with_diamonds(2);
+            let stacks = Stacks::default();
+            let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+            let drop = || behind.push(Subject::World(WORLD), None, Vec::new(), drop_of(&drops));
+            if first {
+                drop();
+            }
+            // The second removal takes nothing more.
+            for _ in 0..2 {
+                queue_removal(&level, &stacks, &behind);
+            }
+            behind.push(
+                Subject::Entity(Uuid::from_u128(PIG)),
+                None,
+                Vec::new(),
+                set_velocity(PIG, 1.0),
+            );
+            if !first {
+                drop();
+            }
+            level.entities.despawn_for(id, cause);
+            if held.is_some() {
+                apply_on_level(&mut level, &stacks, &behind, held);
+                assert!(behind.is_pending());
+            }
+            apply_on_level(&mut level, &stacks, &behind, None);
+            assert!(!behind.is_pending());
+            assert_eq!(velocity_of(&level, PIG), Some(1.0), "cause {cause}");
+            let stays = stays.as_ref().map(|item| {
+                let item = parse_snbt(&format!("{{{item}}}")).expect("item");
+                crate::items::compound_of(&crate::items::stack_of(&item).expect("stack"))
+            });
+            assert_eq!(
+                lying(&level, DROPPED),
+                stays,
+                "cause {cause}, {drops}, {first}"
+            );
+        }
+    }
+}
+
+/// A write an event could make at once waits when it hands out what a removal of the same
+/// callback took or may still take of the entity the game is about to take, and only then. What the
+/// game takes of the item until the removal applies (an
+/// almost full hopper takes a part) is dropped from it.
+#[test]
+fn copies_of_a_removed_item_wait_for_what_the_game_takes() {
+    for (taken, lies) in [(0, Some(6)), (5, Some(1)), (6, None)] {
+        let (mut level, id) = level_with_diamonds(6);
+        let stacks = Stacks::default();
+        let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+        let waits = |behind: &WriteBehind, level: &Level, item: &str| {
+            let view = LevelView::new(HookWorld::of(level), 0, 0, &stacks);
+            behind.holds_back(&view, &Subject::World(WORLD), &mut *drop_of(item))
+        };
+        assert!(!waits(&behind, &level, &format!("{DIAMOND}6")));
+        let mut view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+        view.taking = Some(ITEM);
+        for (item, copy) in [(DIAMOND, true), (NAMED, false)] {
+            let mut write = drop_of(&format!("{item}6"));
+            let waits = behind.holds_back(&view, &Subject::World(WORLD), &mut *write);
+            assert_eq!(waits, copy, "{item}");
+        }
+        queue_removal(&level, &stacks, &behind);
+        assert!(waits(&behind, &level, &format!("{DIAMOND}1")));
+        assert!(waits(&behind, &level, BOXED));
+        assert!(!waits(&behind, &level, &format!("{NAMED}6")));
+        assert!(!waits(&behind, &level, r#"id:"minecraft:emerald",count:6"#));
+        behind.push(
+            Subject::World(WORLD),
+            None,
+            Vec::new(),
+            drop_of(&format!("{DIAMOND}6")),
+        );
+        if taken == 6 {
+            let picked = soulshale_game::gameplay_actions::remove_cause::PICKUP;
+            level.entities.despawn_for(id, picked);
+        } else {
+            level.entities.item_mut(id).expect("item").stack.count -= taken;
+        }
+        // The level's own apply point removes a lying item, so the drop does not wait for the phase.
+        apply_on_level(&mut level, &stacks, &behind, None);
+        assert!(!behind.is_pending());
+        assert!(level.entities.store.by_uuid(ITEM).is_none());
+        let left = lying(&level, DROPPED).and_then(|item| item.get("count")?.as_i64());
+        assert_eq!(left, lies, "{taken} taken");
+    }
+}
+
+/// A handler of a player's pickup removes the item at once, and the player gets it all the same:
+/// of what the handler drops, only what the player did not get stays.
+#[test]
+fn copies_of_an_item_removed_at_once_are_what_the_player_took() {
+    for (took, lies) in [(0, Some(6)), (5, Some(1)), (6, None)] {
+        let (mut level, _) = level_with_diamonds(6);
+        let stacks = Stacks::default();
+        let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.behind = Some(&behind);
+        view.lent_entities = Some(&mut level.entities);
+        view.remove(Uuid::from_u128(ITEM)).expect("removed");
+        assert!(level.entities.store.by_uuid(ITEM).is_none());
+        behind.push(
+            Subject::World(WORLD),
+            None,
+            Vec::new(),
+            drop_of(&format!("{DIAMOND}6")),
+        );
+        if took > 0 {
+            level.entities.note_picked_up(ITEM, took);
+        }
+        apply_on_level(&mut level, &stacks, &behind, None);
+        let left = lying(&level, DROPPED).and_then(|item| item.get("count")?.as_i64());
+        assert_eq!(left, lies, "{took} taken");
+    }
+}
+
+/// What an entity is and carries counts wherever it is saved: a falling block's state, which is
+/// only a name for a default state, and what a chest boat holds.
+#[test]
+fn copies_of_what_an_entity_carries_are_found() {
+    let mut level = crate::test_level::flat_level();
+    for (uuid, data) in [
+        (
+            1u128,
+            r#"id:"minecraft:falling_block",BlockState:"minecraft:sand",Time:1"#,
+        ),
+        (
+            2,
+            r#"id:"minecraft:falling_block",BlockState:{id:"minecraft:anvil",properties:{facing:"west"}},Time:1"#,
+        ),
+        (
+            3,
+            r#"id:"minecraft:oak_chest_boat",Items:[{Slot:0b,id:"minecraft:gold_ingot",count:5}]"#,
+        ),
+    ] {
+        let data = parse_snbt(&format!("{{{data},Pos:[0.5d,-50.0d,0.5d]}}"))
+            .expect("entity")
+            .with("UUID", Tag::uuid(uuid));
+        assert!(level.load_entity(data));
+    }
+    let stacks = Stacks::default();
+    let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let copies = |entity: u128, item: &str| {
+        let mut carried = view
+            .carried(&Take::Entity(Uuid::from_u128(entity)))
+            .expect("carried");
+        let data = parse_snbt(&format!(r#"{{id:"{item}",count:1}}"#)).expect("item");
+        let stack = stacks
+            .insert(crate::items::stack_of(&data).expect("stack"))
+            .expect("handle");
+        let mut write: QueuedWrite = Box::new(move |w| w.give(Uuid::from_u128(9), stack));
+        !view.copies(&mut *write, &mut carried).names.is_empty()
+    };
+    let listed = |entity: u128, item: &str| {
+        let mut carried = view
+            .carried(&Take::Entity(Uuid::from_u128(entity)))
+            .expect("carried");
+        let list = parse_snbt(&format!(
+            r#"{{entities:[{{id:"minecraft:hopper_minecart",Pos:[0.5d,-50.0d,0.5d],Items:[{{Slot:0b,id:"{item}",count:1}}]}}]}}"#
+        ))
+        .expect("list");
+        let mut nbt = Vec::new();
+        soulshale_nbt::write::write_named("", &list, &mut nbt).expect("bytes");
+        let none = soulshale_abi::BlockPos { x: 0, y: 0, z: 0 };
+        let mut write: QueuedWrite =
+            Box::new(move |w| w.spawn_list(w.handle(), &nbt, none, 0, &mut |_| {}));
+        !view.copies(&mut *write, &mut carried).names.is_empty()
+    };
+    assert!(listed(3, "minecraft:gold_ingot"));
+    assert!(!listed(3, "minecraft:diamond"));
+    for (entity, item, copy) in [
+        (1, "minecraft:sand", true),
+        (1, "minecraft:diamond", false),
+        (2, "minecraft:anvil", true),
+        (3, "minecraft:gold_ingot", true),
+        (3, "minecraft:oak_chest_boat", true),
+        (3, "minecraft:diamond", false),
+    ] {
+        assert_eq!(copies(entity, item), copy, "{entity}: {item}");
+    }
+}
+
+struct NoHooks;
+impl soulshale_game::hooks::GameHooks for NoHooks {}
+
+/// A listener that cancels every spawn.
+struct NoSpawns;
+impl soulshale_game::hooks::GameHooks for NoSpawns {
+    fn wants(&self, kind: soulshale_game::hooks::EventKind) -> bool {
+        kind == soulshale_game::hooks::EventKind::EntitySpawn
+    }
+
+    fn event(&self, _: HookWorld<'_>, event: &mut soulshale_game::hooks::Event) {
+        event.cancelled = true;
+    }
+}
+
+/// A spawn a listener cancels is told apart from one that fails, which is worth a warning.
+#[test]
+fn a_cancelled_spawn_is_no_failure() {
+    let mut level = level_with(&[]);
+    let stacks = Stacks::default();
+    let spawn = |level: &mut Level| {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.damage = Some(DamageWorld::Level(level));
+        drop_of(r#"id:"minecraft:diamond",count:1"#)(&mut view)
+    };
+    level.set_hooks(Arc::new(NoSpawns));
+    let cancelled = spawn(&mut level).expect_err("cancelled");
+    assert!(cancelled.is_cancelled());
+    assert_eq!(cancelled.code, status::INVALID_ARGUMENT);
+    assert!(lying(&level, DROPPED).is_none());
+
+    level.set_hooks(Arc::new(NoHooks));
+    spawn(&mut level).expect("spawned");
+    let taken = spawn(&mut level).expect_err("the UUID is taken");
+    assert!(!taken.is_cancelled());
+    assert_eq!(taken.code, status::INVALID_ARGUMENT);
+}
+
+/// A handler writes the slot of the item its event wears: the write replaces the worn item, and
+/// what the handler copied before it cleared the slot exists once. The item gone from the slot
+/// in the same step still drops the write.
+#[test]
+fn slot_write_replaces_the_item_that_wore_in_its_event() {
+    use soulshale_plugin_host::api::write_behind::Wearing;
+    let level_with_cart = || level_with(&[(PIG, names::entity_type::CHEST_MINECART)]);
+    let stacks = Stacks::default();
+    let cart = Holder {
+        size: soulshale_abi::size_of::<Holder>(),
+        kind: holder::ENTITY,
+        entity: Uuid::from_u128(PIG),
+        pos: BlockPos { x: 0, y: 0, z: 0 },
+        world: WORLD,
+        container: 0,
+    };
+    let item =
+        |snbt: &str| crate::items::stack_of(&parse_snbt(snbt).expect("item")).expect("stack");
+    let pick = |damage: i32| {
+        item(&format!(
+            r#"{{id:"minecraft:iron_pickaxe",count:1,components:{{"minecraft:damage":{damage}}}}}"#
+        ))
+    };
+    let write = |level: &mut Level, slot: u32, stack| {
+        let handle = stacks.insert(stack).expect("handle");
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.level_mut = Some(level);
+        view.set_slots(&cart, slot, &[handle]).expect("set");
+    };
+    let ids = |level: &mut Level| {
+        let mut out = [item_stack::EMPTY; 2];
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.level_mut = Some(level);
+        view.slots(&cart, 0, &mut out).expect("slots");
+        out.map(|h| {
+            (h != item_stack::EMPTY)
+                .then(|| crate::owners::item_stamp(&stacks.get(h).expect("stack")))
+        })
+    };
+    // What the game leaves in the slot, and what the slots hold after the handler copied the
+    // item to the next slot and cleared its own.
+    let copied = [None, Some(crate::owners::item_stamp(&pick(5)))];
+    for (left, expected) in [
+        (Some(pick(6)), copied),
+        (Some(pick(5)), copied),
+        (None, [None, None]),
+        (
+            Some(item(r#"{id:"minecraft:stone",count:1}"#)),
+            [
+                Some(crate::owners::item_stamp(&item(
+                    r#"{id:"minecraft:stone",count:1}"#,
+                ))),
+                None,
+            ],
+        ),
+    ] {
+        let mut level = level_with_cart();
+        write(&mut level, 0, pick(5));
+        let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+        let outer = behind.begin_wear(Wearing {
+            owner: cart.entity,
+            stamp: crate::owners::item_stamp(&pick(5)),
+        });
+        let copy = stacks.insert(pick(5)).expect("handle");
+        {
+            let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+            let take = Take::Slots(cart, 0, 2);
+            let write: QueuedWrite =
+                Box::new(move |w| w.set_slots(&cart, 0, &[item_stack::EMPTY, copy]));
+            behind
+                .queue(
+                    &view,
+                    Subject::from(&cart),
+                    "",
+                    (Some(take), Vec::new(), write),
+                )
+                .expect("queued");
+            let worn = crate::owners::item_stamp(&pick(6));
+            behind.end_wear(&view, Some([worn, worn]), outer);
+        }
+        write(&mut level, 0, left.unwrap_or_default());
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.level_mut = Some(&mut level);
+        behind.apply(&mut view, false, None);
+        assert_eq!(ids(&mut level), expected);
+    }
+}
+
+/// A plugin's new stack of an item entity that waits is dropped when the game changed the stack
+/// after the event (a merge, a partial pickup), so the stack from before never comes back; later
+/// edits of the entity without its stack still apply. Without a change every write applies.
+#[test]
+fn stack_writes_of_items_lose_to_the_game() {
+    use soulshale_plugin_host::api::EntitiesRead;
+    use soulshale_plugin_host::api::write_behind::{Queued, edits};
+    let stacks = Stacks::default();
+    let item = Uuid::from_u128(ITEM);
+    for merged in [false, true] {
+        let mut level = level_with(&[(ITEM, names::entity_type::ITEM)]);
+        let id = level.entities.store.by_uuid(ITEM).expect("item");
+        let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+        let whole = |count: i32| -> Queued {
+            let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+            let data = EntitiesRead::nbt(&view, item).expect("data");
+            let data = data.replace("count:1", &format!("count:{count}"));
+            let mut nbt = Vec::new();
+            soulshale_nbt::write::write_named("", &parse_snbt(&data).expect("data"), &mut nbt)
+                .expect("NBT");
+            let seen = edits::seen_of_bytes(item, &nbt, true).expect("seen");
+            (None, seen, Box::new(move |w| w.load_nbt_bytes(item, &nbt)))
+        };
+        let tag: Queued = (
+            None,
+            edits::seen_of_merge(item, "{Tags:[\"seen\"]}").expect("seen"),
+            Box::new(move |w| w.merge_nbt(item, "{Tags:[\"seen\"]}")),
+        );
+        let writes = [whole(7), whole(9), tag];
+        for write in writes {
+            let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+            (behind.queue(&view, Subject::Entity(item), "", write)).expect("queue");
+        }
+        assert!(behind.item_waits(ITEM), "it merges with nothing until then");
+        if merged {
+            level.entities.item_mut(id).expect("item").stack.count = 20;
+        }
+        apply(&mut level, &stacks, &behind, None);
+        assert!(!behind.item_waits(ITEM));
+        let count = level.entities.item(id).expect("item").stack.count;
+        assert_eq!(count, if merged { 20 } else { 9 });
+        assert_eq!(level.entities.tags_of(id), ["seen"]);
+    }
 }

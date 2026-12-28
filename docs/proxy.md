@@ -169,12 +169,12 @@ Commands (permissions `world` and `lobby`, everybody by default):
 | Command | What it does |
 |---|---|
 | `/world` | Go to your own world; the first time, it is created |
-| `/world invite <player>` | Allow a player to join your world; an online player gets a message with a join button |
+| `/world invite <player>` | Allow a player to join your world; an online player gets a message with a click that fills in the join |
 | `/world uninvite <player>` | Take the invite back; a player on your world goes to the lobby |
 | `/world join <player>` | Join the world of a player who invited you |
 | `/world list` | Your world (running or sleeping, difficulty, invited players) and the worlds you may join |
 | `/world difficulty <peaceful\|easy\|normal\|hard>` | Change your world's difficulty: at once if it runs (console command `difficulty`), and for every later start |
-| `/world delete` | Delete your world for good, after a confirmation: a click on `[Confirm]` (`/world delete confirm`) within 30 seconds. Players on it go to the lobby, the world server is stopped, then its folder (Overworld, Nether and End) and its invites are removed. `[Cancel]` (`/world delete cancel`) keeps it |
+| `/world delete` | Delete your world for good, after a confirmation: `/world delete confirm` within 30 seconds, a click fills it in. Players on it go to the lobby, the world server is stopped, then its folder (Overworld, Nether and End) and its invites are removed. `/world delete cancel` keeps it |
 | `/world follow <player>` | Admins only (see [Admins](#admins)): go to the player's server and watch as a spectator at their place |
 | `/lobby` | Back to the lobby |
 

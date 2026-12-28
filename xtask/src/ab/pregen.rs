@@ -10,6 +10,8 @@
 //! own (the files of `plugins/openbukkit/`) instead of the released one, for layer changes.
 //! `--generator <name>=<file.soul>` generates the overworld with the generator `plugin:<name>` of
 //! that native plugin on both sides (not with Chunky).
+//! `--profile <name,...>` runs every measurement once with each of these profiles (default: the
+//! server's own default profile).
 //! `--trace` adds each run's memory over time to its line (one sample a second; the samples'
 //! commands cost the server a little, so compare traced runs only with traced runs).
 
@@ -45,12 +47,15 @@ pub(super) struct Args {
     /// `--generator`: the generator's name and its plugin, staged in the run directory by the
     /// caller.
     pub(super) generator: Option<(String, std::path::PathBuf)>,
+    /// `--profile`: the profiles measured one after the other.
+    profiles: Option<String>,
     /// `--trace`: memory samples over time in each run's line.
     trace: bool,
 }
 
 /// Reads `pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
-/// [--chunky-working <n,...>] [--b-layer <dir>] [--generator <name>=<file.soul>] [--trace]`.
+/// [--chunky-working <n,...>] [--b-layer <dir>] [--generator <name>=<file.soul>]
+/// [--profile <name,...>] [--trace]`.
 pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     let mut a = Args {
         workers: "1,4".into(),
@@ -62,6 +67,7 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
         b_layer: None,
         layer_tar: None,
         generator: None,
+        profiles: None,
         trace: false,
     };
     let numbers = |arg: &str, v: &str| -> Result<String> {
@@ -115,6 +121,17 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
                 ))?;
                 a.generator = Some((name.to_owned(), file.into()));
             }
+            "--profile" => {
+                let names = value
+                    .split(',')
+                    .all(|n| ["vanilla", "balanced", "performance"].contains(&n));
+                if !names {
+                    return Err(format!(
+                        "pregen --profile needs vanilla, balanced or performance, got {value:?}"
+                    ));
+                }
+                a.profiles = Some(value.into());
+            }
             "--cpus" => {
                 let list = !value.is_empty()
                     && value
@@ -130,7 +147,7 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
             other => {
                 return Err(format!(
                     "pregen: unknown argument {other} (--workers, --radius, --cpus, --chunky, \
-                     --chunky-working, --b-layer, --generator, --trace)"
+                     --chunky-working, --b-layer, --generator, --profile, --trace)"
                 ));
             }
         }
@@ -229,8 +246,12 @@ pub(super) fn measure(host: &str, a: &Args, label: &str) -> Result<Value> {
     let generator = a.generator.as_ref().map_or(String::new(), |(name, _)| {
         format!("PREGEN_AB_GENERATOR='{name}' ")
     });
+    let profiles = a
+        .profiles
+        .as_ref()
+        .map_or(String::new(), |p| format!("PREGEN_AB_PROFILES='{p}' "));
     let cmd = format!(
-        "cd {REMOTE}/run && {trace}{generator}python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' \
+        "cd {REMOTE}/run && {trace}{generator}{profiles}python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' \
          '{modes}'{layer}",
         a.cpus, a.workers, a.radius
     );
@@ -264,6 +285,9 @@ pub(super) fn metrics(result: &Value) -> Vec<(String, Option<f64>)> {
         let mut n = format!("{} workers r{}", r["threads"], r["radius"]);
         if let Some(mode) = r["mode"].as_str().filter(|&m| m != "builtin") {
             n = format!("{mode} {n}");
+        }
+        if let Some(profile) = r["profile"].as_str() {
+            n = format!("{profile} {n}");
         }
         let m = &r["measured"];
         out.push((format!("{n}: chunks/s"), m["chunks_per_s"].as_f64()));

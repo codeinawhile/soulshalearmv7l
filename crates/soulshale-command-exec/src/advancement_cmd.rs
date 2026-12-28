@@ -118,9 +118,10 @@ fn grant_in(
     hooks: &(dyn soulshale_game::hooks::GameHooks + Send),
 ) -> Option<bool> {
     let uuid = level.entities.store.get(id)?.uuid();
-    let row = level.entities.player_row(id)?;
-    let mut players = level.entities.lend_players();
-    let changed = players.get_mut(row).map(|player| {
+    // The other players stay: the handlers read them.
+    let mut taken = level.entities.take_player(id)?;
+    let changed = {
+        let player = &mut taken.data;
         let soulshale_game::player::PlayerData {
             advancements,
             inventory,
@@ -141,9 +142,9 @@ fn grant_in(
             Some(c) => advancements.award_in(index, c, events),
             None => advancements.perform_in(Grant::Grant, index, events),
         }
-    });
-    level.entities.restore_players(players);
-    changed
+    };
+    level.entities.return_player(taken);
+    Some(changed)
 }
 
 /// `flushDirty` of the player `id`'s progress (`show`: with toasts).
@@ -295,7 +296,7 @@ pub fn advancement(
             count
         } else {
             let (uuid, targets) = (player.uuid, list.clone());
-            env.frame.run_in_world(player.world, move |w| {
+            env.frame.change_in_world(player.world, uuid, move |w| {
                 let world = w.id();
                 let (level, frame) = w.level_and_frame();
                 let global = frame.parts();
@@ -317,7 +318,7 @@ pub fn advancement(
                 i32::try_from(list.len()).unwrap_or(i32::MAX)
             }
         };
-        tracker.track(&player.display(env.global), count);
+        tracker.track_with(|| player.display(env.global), count);
     }
     // The triggers the rewards fired (unlocked recipes) run at once, like Vanilla's.
     let global = env.global;

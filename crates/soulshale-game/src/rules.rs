@@ -174,6 +174,12 @@ impl Rule {
         &RULES[self.0]
     }
 
+    /// Whether a world has this rule (`GameRule.isEnabled`): `max_minecart_speed` only with the
+    /// `minecart_improvements` experiment.
+    pub fn enabled(self, minecart_improvements: bool) -> bool {
+        minecart_improvements || self != Rule::MAX_MINECART_SPEED
+    }
+
     /// `GameRule.serialize`: `true`/`false` or the number.
     pub fn serialize(self, value: i32) -> String {
         match self.info().kind {

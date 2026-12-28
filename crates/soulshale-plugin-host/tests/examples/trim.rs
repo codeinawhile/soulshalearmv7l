@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use soulshale_abi::WorldHandle;
 use soulshale_abi::trim::{
     TrimArea, TrimChunk, TrimRegion, TrimRemoved, TrimRestored, TrimRun, TrimWorld, trim_folder,
     trim_format, trim_keep,
 };
+use soulshale_abi::worlds::{WorldInfo, environment, world_flag};
+use soulshale_abi::{Str, Uuid, WorldHandle};
 use soulshale_plugin_host::api::{self, Caller, Error, Result};
 use soulshale_plugin_host::{
     Arg, ArgValue, CommandNode, NoWorlds, PluginHost, Sender, ServerHost, Settings, WorldTask,
@@ -61,6 +62,7 @@ fn world(handle: WorldHandle) -> Result<()> {
     }
 }
 
+impl api::BackupsGlobal for TrimServer {}
 impl api::TrimGlobal for TrimServer {
     fn world(&self, _: &Caller<'_>, w: WorldHandle) -> Result<TrimWorld> {
         world(w)?;
@@ -260,6 +262,25 @@ impl api::WorldsGlobal for TrimServer {
         out(&WORLD);
         Ok(())
     }
+
+    fn info(&self, _: &Caller<'_>, w: WorldHandle, out: &mut dyn FnMut(&WorldInfo)) -> Result<()> {
+        world(w)?;
+        out(&WorldInfo {
+            size: soulshale_abi::size_of::<WorldInfo>(),
+            world: WORLD,
+            environment: environment::NORMAL,
+            flags: world_flag::LOADED,
+            seed: 0,
+            dimension: Str::new("minecraft:overworld"),
+            folder: Str::new("world"),
+            min_y: -64,
+            height: 384,
+            dimension_type: Str::new("minecraft:overworld"),
+            dimension_dir: Str::EMPTY,
+            uid: Uuid::from_u128(1),
+        });
+        Ok(())
+    }
 }
 
 impl api::WorldHandles for TrimServer {
@@ -287,8 +308,10 @@ impl api::RecipesGlobal for TrimServer {}
 impl api::SchedulerGlobal for TrimServer {}
 impl api::ScoreboardGlobal for TrimServer {}
 impl api::ServerGlobal for TrimServer {}
+impl api::AiGlobal for TrimServer {}
 impl api::EntitiesGlobal for TrimServer {}
 impl api::StructuresGlobal for TrimServer {}
+impl api::TranslationsGlobal for TrimServer {}
 
 impl ServerHost for TrimServer {
     fn spawn_background(&self, job: Box<dyn FnOnce() + Send>) {
@@ -303,7 +326,7 @@ impl ServerHost for TrimServer {
         false
     }
 
-    fn plugin_disabled(&self, _plugin: &str) {}
+    fn plugin_disabled(&self, _plugin: &str, _number: u32) {}
 
     fn is_operator(&self, _player: u128) -> bool {
         true
@@ -315,7 +338,7 @@ impl ServerHost for TrimServer {
 }
 
 /// The command key of `path` (literals and argument names) in the plugin's trees.
-fn command_key(host: &PluginHost, path: &[&str]) -> u32 {
+fn command_key(host: &PluginHost, path: &[&str]) -> u64 {
     let trees = host.command_trees();
     let root = &trees.iter().find(|t| t.root.name == path[0]).unwrap().root;
     let node = path[1..].iter().fold(root, |node: &CommandNode, name| {
@@ -363,15 +386,14 @@ fn trim_plugin_trims_through_the_server() {
     let dir = std::env::temp_dir().join(format!("soulshale-plugin-trim-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = super::target()
-        .join("debug")
-        .join(loader::library_file(&super::library_name(&folder)));
+    let library = super::built().join(loader::library_file(&super::library_name(&folder)));
     let id = super::install(&plugins, &folder, &library);
     let host = PluginHost::load(
         &plugins,
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },

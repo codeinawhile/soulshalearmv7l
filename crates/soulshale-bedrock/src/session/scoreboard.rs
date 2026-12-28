@@ -523,7 +523,18 @@ fn read_attribute(r: &mut JReader<'_>) -> Option<(i32, f64)> {
 }
 
 impl Session {
-    /// `block_entity_data`: signs and banners.
+    /// The `block_actor_data` body of a Java block (with its block entity's data).
+    pub(super) fn block_actor(
+        &self,
+        pos: [i32; 3],
+        state: u32,
+        nbt: Option<&soulshale_nbt::Compound>,
+    ) -> Option<Vec<u8>> {
+        crate::blockentity::translate(pos, state, nbt, self.version, &self.enchantments)
+            .map(|actor| bp::block_actor_data(pos, &actor))
+    }
+
+    /// `block_entity_data`: signs, banners and what blocks hold.
     pub(super) fn java_block_entity(&mut self, r: &mut JReader<'_>) {
         let Ok(d) = pcb::BlockEntityData::decode(r) else {
             return;
@@ -561,10 +572,7 @@ impl Session {
                 None => self.head_gone(pos),
             }
         }
-        if let Some(actor) =
-            crate::blockentity::translate(pos, state, Some(&nbt), self.version.palette)
-        {
-            let body = bp::block_actor_data(pos, &actor);
+        if let Some(body) = self.block_actor(pos, state, Some(&nbt)) {
             self.send(id::BLOCK_ACTOR_DATA, &body);
             self.predictions
                 .remember_actor(crate::chunk::Actor { pos, state, body });

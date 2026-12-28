@@ -459,14 +459,20 @@ impl Session {
         );
     }
 
+    /// The Bedrock window of the open menu, if the client has one (no form, no lectern whose
+    /// book is still to come).
+    pub(super) fn shown_window(&self) -> Option<u8> {
+        let open = self.inv.open.as_ref()?;
+        (!open.form && open.unopened.is_none()).then_some(open.window)
+    }
+
     /// Closes the Bedrock window of the open menu (`server_side`: the server closed it).
     pub(super) fn close_open_window(&mut self, server_side: bool) {
-        if let Some(open) = self.inv.open.take()
-            && !open.form
-        {
+        let shown = self.shown_window();
+        if let (Some(open), Some(window)) = (self.inv.open.take(), shown) {
             self.send(
                 id::CONTAINER_CLOSE,
-                &bp::container_close(open.window, open.container_type, server_side),
+                &bp::container_close(window, open.container_type, server_side),
             );
         }
     }
@@ -980,5 +986,75 @@ mod tests {
         assert!(has_inventory_screen("minecraft:trader_llama"));
         assert!(has_inventory_screen("minecraft:oak_chest_boat"));
         assert!(!has_inventory_screen("minecraft:pig"));
+    }
+
+    /// The windows closed on the client (window, by the server) and the menus closed on Java
+    /// since the last call.
+    fn closed(
+        s: &mut Session,
+        rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>,
+    ) -> (Vec<(u8, bool)>, Vec<i32>) {
+        let bedrock = std::mem::take(&mut s.held)
+            .iter()
+            .filter(|(p, _)| *p == id::CONTAINER_CLOSE)
+            .filter_map(|(_, b)| Some((*b.first()?, *b.get(2)? != 0)))
+            .collect();
+        let mut java = Vec::new();
+        while let Ok(body) = rx.try_recv() {
+            let mut r = JReader::new(&body);
+            if r.varint() == Ok(soulshale_protocol::ids::play::serverbound::CONTAINER_CLOSE) {
+                java.push(r.varint().unwrap());
+            }
+        }
+        (bedrock, java)
+    }
+
+    #[test]
+    fn a_close_reaches_each_side_once() {
+        let mut s = super::super::skins::tests::session();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        s.java_tx = Some(tx);
+        let at = Some(([1, 2, 3], -1));
+        let chest = |s: &mut Session, container| {
+            s.open_window(container, Kind::Chest, 27, ct::CONTAINER, at, String::new());
+            s.next_window
+        };
+
+        // The client closes: Java hears it once, the client gets its answer.
+        let w = chest(&mut s, 5);
+        s.container_close(&[w, 0, 0]).unwrap();
+        assert_eq!(closed(&mut s, &mut rx), (vec![(w, false)], vec![5]));
+
+        // The server closes: the client's answer ends there.
+        let w = chest(&mut s, 6);
+        s.java_menu_closed(6);
+        s.container_close(&[w, 0, 1]).unwrap();
+        assert_eq!(closed(&mut s, &mut rx), (vec![(w, true)], vec![]));
+
+        // Both at once: the client still waits for the answer to its own close.
+        let w = chest(&mut s, 7);
+        s.java_menu_closed(7);
+        s.container_close(&[w, 0, 0]).unwrap();
+        assert_eq!(
+            closed(&mut s, &mut rx),
+            (vec![(w, true), (w, false)], vec![])
+        );
+
+        // A window the client does not show closes on Java too.
+        let w = chest(&mut s, 8);
+        s.container_close(&[255, 0, 0]).unwrap();
+        assert_eq!(closed(&mut s, &mut rx), (vec![(w, false)], vec![8]));
+
+        // A lectern the client has not seen yet closes without a word.
+        s.open_window(9, Kind::Lectern, 1, ct::LECTERN, at, String::new());
+        s.java_menu_closed(9);
+        assert_eq!(closed(&mut s, &mut rx), (vec![], vec![]));
+
+        // A menu left open does not outlive its world.
+        let w = chest(&mut s, 10);
+        let layout = s.world.as_ref().unwrap().layout;
+        s.reset_world(layout, pcb::GameMode::Survival, false);
+        assert!(s.inv.open.is_none());
+        assert_eq!(closed(&mut s, &mut rx), (vec![(w, true)], vec![]));
     }
 }

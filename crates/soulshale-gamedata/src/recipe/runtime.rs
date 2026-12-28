@@ -63,6 +63,12 @@ impl TransmuteResult {
         self.item
     }
 
+    /// Whether it is a plain item: not the input's, and without components of its own.
+    #[inline]
+    pub fn is_plain(&self) -> bool {
+        self.item.is_some() && self.components.is_none()
+    }
+
     /// The count of the result.
     #[inline]
     pub fn count(&self) -> i32 {

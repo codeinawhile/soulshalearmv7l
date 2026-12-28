@@ -627,6 +627,50 @@ fn step_1_21_8_velocity() {
     );
 }
 
+/// The particle of an effect cloud: a trail keeps its duration, a var int, down to 1.21.4.
+#[test]
+fn trail_particle_of_a_cloud() {
+    for (dir, duration) in [
+        ("26.3", true),
+        ("26.1.2", true),
+        ("1.21.11", true),
+        ("1.21.4", true),
+        ("1.21.3", false),
+    ] {
+        let ids = Ids::load(dir);
+        let (_, mut c) = ids.halves();
+        let cloud = ids.new_id("minecraft:entity_type", "minecraft:area_effect_cloud");
+        let mut add = varint(3);
+        add.extend([0x11; 16]);
+        add.extend(varint(cloud));
+        add.extend(f64s([1.0, 2.0, 3.0]));
+        add.extend([0; 5]);
+        cb(&mut c, &ids.new_cb("add_entity", &add)).expect("sent");
+        let mut options = f64s([1.0, 2.0, 3.0]);
+        options.extend(255i32.to_be_bytes());
+        let trail = |id: i32, duration: bool| {
+            let mut out = varint(id);
+            out.extend(&options);
+            if duration {
+                out.extend(varint(300));
+            }
+            out.push(0xff);
+            out
+        };
+        // `DATA_PARTICLE` with the serializer `PARTICLE`.
+        let mut data = vec![3, 10, 16];
+        data.extend(trail(ids.new_id("minecraft:particle_type", "trail"), true));
+        let sent = cb(&mut c, &ids.new_cb("set_entity_data", &data)).expect("sent");
+        let old = trail(ids.old_id("minecraft:particle_type", "trail"), duration);
+        assert!(sent.ends_with(&old), "{dir}: {sent:?}");
+        assert_eq!(
+            sent.len(),
+            ids.old_cb("set_entity_data", &data[..3]).len() + old.len(),
+            "{dir}"
+        );
+    }
+}
+
 /// Steps 1.21.5 ↔ 1.21.6 and down: shift comes as player commands, difficulty as a byte.
 #[test]
 fn step_1_21_5_commands() {
@@ -878,6 +922,21 @@ fn step_1_21_1_positions_and_containers() {
     assert_eq!(
         cb(&mut c, &ids.new_cb("set_cursor_item", &[0])),
         Some(ids.old_cb("container_set_slot", &want))
+    );
+
+    // A minecart of `minecart_improvements` (two steps): a teleport to the last one.
+    let mut track = vec![7, 2];
+    track.extend([0x55; 54]);
+    track.extend(f64s([4.0, 65.0, 6.0]));
+    track.extend(f64s([0.4, 0.0, 0.0]));
+    track.extend([64, 3]);
+    track.extend(1.0f32.to_be_bytes());
+    let mut want = vec![7];
+    want.extend(f64s([4.0, 65.0, 6.0]));
+    want.extend([64, 3, 1]);
+    assert_eq!(
+        cb(&mut c, &ids.new_cb("move_minecart_along_track", &track)),
+        Some(ids.old_cb("teleport_entity", &want))
     );
 
     // Tab list: add player + list order (bit 6) → add player only.

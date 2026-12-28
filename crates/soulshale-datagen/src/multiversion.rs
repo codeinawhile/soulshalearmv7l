@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::keep::ENTITY_FACTS;
 
+mod network_data;
 mod stand_in;
 mod tags;
 use crate::{Result, read, read_json};
@@ -78,6 +79,7 @@ const NAMED: &[(&str, &str)] = &[
     ("minecraft:command_argument_type", "brigadier:double"),
     ("minecraft:command_argument_type", "brigadier:integer"),
     ("minecraft:command_argument_type", "brigadier:long"),
+    ("minecraft:command_argument_type", "brigadier:string"),
     ("minecraft:particle_type", "minecraft:explosion"),
 ];
 
@@ -97,6 +99,8 @@ struct Facts {
     packet_fields: Option<Value>,
     /// `registry_data.json` (before 1.20.5): the built-in data of the synchronised entries.
     registry_data: Option<Value>,
+    /// `network_data.json` (from 1.20.5): the network data of the synchronised entries.
+    network_data: Option<Value>,
     /// `tags.json`: the built-in tags.
     tags: tags::Tags,
 }
@@ -144,26 +148,20 @@ impl Facts {
                     .and_then(|v| usize::try_from(v).ok())
                     .ok_or_else(|| format!("blocks.json: {k} missing"))
             };
-            let properties = b["properties"]
-                .as_array()
-                .map(|ps| {
-                    ps.iter()
-                        .map(|p| {
-                            (
-                                p["name"].as_str().unwrap_or_default().to_owned(),
-                                p["values"]
-                                    .as_array()
-                                    .map(|vs| {
-                                        vs.iter()
-                                            .map(|v| v.as_str().unwrap_or_default().to_owned())
-                                            .collect()
-                                    })
-                                    .unwrap_or_default(),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let properties = b["properties"].as_array().map_or_default(|ps| {
+                ps.iter()
+                    .map(|p| {
+                        (
+                            p["name"].as_str().unwrap_or_default().to_owned(),
+                            p["values"].as_array().map_or_default(|vs| {
+                                vs.iter()
+                                    .map(|v| v.as_str().unwrap_or_default().to_owned())
+                                    .collect()
+                            }),
+                        )
+                    })
+                    .collect()
+            });
             blocks.push(Block {
                 name: b["name"].as_str().unwrap_or_default().to_owned(),
                 first_state: usize_of("first_state")?,
@@ -193,6 +191,7 @@ impl Facts {
         let entity_data = optional("entity_data.json")?;
         let packet_fields = optional("packet_fields.json")?;
         let registry_data = optional("registry_data.json")?;
+        let network_data = optional("network_data.json")?;
         let synchronized = dir
             .join("synchronized.json")
             .exists()
@@ -216,6 +215,7 @@ impl Facts {
             entity_data,
             packet_fields,
             registry_data,
+            network_data,
             tags: tags::parse(&read_json(&dir.join("tags.json"))?)?,
         })
     }
@@ -223,12 +223,11 @@ impl Facts {
     fn entries(&self, registry: &str) -> Vec<String> {
         self.registries[registry]["entries"]
             .as_array()
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .map(|e| e.as_str().unwrap_or_default().to_owned())
                     .collect()
             })
-            .unwrap_or_default()
     }
 }
 
@@ -294,6 +293,8 @@ pub fn generate(current: &Path, kept_dirs: &[PathBuf]) -> Result<Vec<(String, St
         }
         module.push_str("}\n");
     }
+    module.push_str("pub mod network_data;\n");
+    files.push(("network_data.rs".to_owned(), network_data::table(&kept)?));
     files.push(("mod.rs".to_owned(), module));
     Ok(files)
 }
@@ -414,7 +415,7 @@ fn step(
          \x20   packets: [&LOGIN_CLIENTBOUND, &LOGIN_SERVERBOUND, &CONFIGURATION_CLIENTBOUND, &CONFIGURATION_SERVERBOUND, &PLAY_CLIENTBOUND, &PLAY_SERVERBOUND],\n\
          \x20   changed: [LOGIN_CLIENTBOUND_CHANGED, LOGIN_SERVERBOUND_CHANGED, CONFIGURATION_CLIENTBOUND_CHANGED, CONFIGURATION_SERVERBOUND_CHANGED, PLAY_CLIENTBOUND_CHANGED, PLAY_SERVERBOUND_CHANGED],\n\
          {kinds}\
-         \x20   remap,\n    block_state: &BLOCK_STATE,\n    synchronized: SYNCHRONIZED,\n    static_registries: STATIC_REGISTRIES,\n\
+         \x20   old_only: OLD_ONLY,\n    remap,\n    block_state: &BLOCK_STATE,\n    synchronized: SYNCHRONIZED,\n    static_registries: STATIC_REGISTRIES,\n\
          \x20   new_particle_types: NEW_PARTICLE_TYPES,\n    new_command_argument_types: NEW_COMMAND_ARGUMENT_TYPES,\n\
          \x20   new_stat_types: NEW_STAT_TYPES,\n    new_entity_types: NEW_ENTITY_TYPES,\n\
          \x20   new_data_component_types: NEW_DATA_COMPONENT_TYPES,\n\
@@ -423,7 +424,7 @@ fn step(
          \x20   old_enchantments: OLD_ENCHANTMENTS,\n\
          \x20   old_environment_attributes: OLD_ENVIRONMENT_ATTRIBUTES,\n\
          \x20   old_static_synchronized: OLD_STATIC_SYNCHRONIZED,\n\
-         \x20   old_string_parser: OLD_STRING_PARSER,\n\
+         \x20   old_command_argument_types: OLD_COMMAND_ARGUMENT_TYPES,\n\
          \x20   old_intentionally_empty: OLD_SOUND_EVENT_INTENTIONALLY_EMPTY,\n\
          \x20   old_tags: OLD_TAGS,\n    merge_excluded: MERGE_EXCLUDED,\n\
          \x20   old_bed_block_entity: OLD_BED_BLOCK_ENTITY,\n    old_bed_states: OLD_BED_STATES,\n\
@@ -466,14 +467,11 @@ fn packet_tables(o: &mut String, old: &Facts, new: &Facts) {
         ("play", "serverbound"),
     ] {
         let names = |f: &Facts| -> Vec<String> {
-            f.packets[state][dir]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|e| e.as_str().unwrap_or_default().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default()
+            f.packets[state][dir].as_array().map_or_default(|a| {
+                a.iter()
+                    .map(|e| e.as_str().unwrap_or_default().to_owned())
+                    .collect()
+            })
         };
         let (o_names, n_names) = (names(old), names(new));
         let remap = remap_by_name(&o_names, &n_names, |_| None);
@@ -686,6 +684,23 @@ fn named_entries(o: &mut String, old: &Facts, new: &Facts) {
         }
         o.push_str("];\n");
     }
+    // Names a text of the server is translated to for a client of the older version.
+    o.push_str(
+        "\n/// Items and entity types of the older version whose names the newer one lacks:\n\
+         /// (registry, (older id, name)).\n\
+         pub static OLD_ONLY: &[(&str, &[(u16, &str)])] = &[\n",
+    );
+    for registry in ["minecraft:item", "minecraft:entity_type"] {
+        let kept = new.entries(registry);
+        let gone: Vec<(usize, String)> = old
+            .entries(registry)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, name)| !kept.contains(name))
+            .collect();
+        let _ = writeln!(o, "    ({registry:?}, &{gone:?}),");
+    }
+    o.push_str("];\n");
     // Single entries the hand-written step code refers to, by name on both sides (-1: absent).
     for (registry, name) in NAMED {
         let id = |f: &Facts| {
@@ -704,15 +719,11 @@ fn named_entries(o: &mut String, old: &Facts, new: &Facts) {
             id(new)
         );
     }
-    let old_string = old
-        .entries("minecraft:command_argument_type")
-        .iter()
-        .position(|e| e == "brigadier:string")
-        .unwrap_or(0);
     let _ = writeln!(
         o,
-        "\n/// Id of `brigadier:string` in the older version (stands in for unknown parsers).\n\
-         pub const OLD_STRING_PARSER: i32 = {old_string};"
+        "\n/// The older version's argument parsers by id (some stand in for newer ones).\n\
+         pub static OLD_COMMAND_ARGUMENT_TYPES: &[&str] = &{:?};",
+        old.entries("minecraft:command_argument_type")
     );
 
     // Enchantments were a static registry before 1.21.
@@ -922,14 +933,11 @@ fn entity_data(
         return false;
     };
     let names = |v: &Value| -> Vec<String> {
-        v["serializers"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .map(|s| s.as_str().unwrap_or_default().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default()
+        v["serializers"].as_array().map_or_default(|a| {
+            a.iter()
+                .map(|s| s.as_str().unwrap_or_default().to_owned())
+                .collect()
+        })
     };
     let (os, ns) = (names(od), names(nd));
     for (side, list) in [("OLD", &os), ("NEW", &ns)] {
@@ -954,23 +962,20 @@ fn entity_data(
             None => ot.iter().find(|n| *n == name),
         };
         let items = |d: &Value, t: &str| -> Vec<(u64, String, String)> {
-            d["types"][t]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|it| {
-                            (
-                                it[0].as_u64().unwrap_or(0),
-                                it[1].as_str().unwrap_or_default().to_owned(),
-                                it[2].as_str().unwrap_or_default().to_owned(),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
+            d["types"][t].as_array().map_or_default(|a| {
+                a.iter()
+                    .map(|it| {
+                        (
+                            it[0].as_u64().unwrap_or(0),
+                            it[1].as_str().unwrap_or_default().to_owned(),
+                            it[2].as_str().unwrap_or_default().to_owned(),
+                        )
+                    })
+                    .collect()
+            })
         };
         let new_items = items(nd, name);
-        let old_items = old_type.map(|t| items(od, t)).unwrap_or_default();
+        let old_items = old_type.map_or_default(|t| items(od, t));
         let len = new_items.iter().map(|it| it.0 + 1).max().unwrap_or(0);
         let mut map = vec!["u16::MAX".to_owned(); usize::try_from(len).unwrap_or(0)];
         for (index, serializer, field) in &new_items {

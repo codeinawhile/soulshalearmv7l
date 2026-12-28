@@ -39,6 +39,7 @@ use crate::Result;
 pub(crate) use bukkit::Bukkit;
 pub(crate) use load::{load_sample, load_window};
 pub(crate) use lock::{LOCK_HELD, Lock, overview as lock_overview};
+use plugins::{library_file, package_name, stage_plugin};
 use target_run::{prepare_and_ramp, run_settings, stop_target};
 pub(crate) use validity::{BOTS_SATURATED_PERCENT, max_players_under, step_invalid};
 
@@ -50,6 +51,7 @@ mod load;
 mod lock;
 mod monitor;
 mod mspt;
+mod plugins;
 mod target_run;
 mod validity;
 #[allow(
@@ -300,16 +302,46 @@ fn parse(args: &[&str]) -> Result<Options> {
     Ok(o)
 }
 
-/// `cargo xtask loadtest [options]`.
-pub fn run(root: &Path, args: &[&str]) -> Result<()> {
-    if let ["report", files @ ..] = args {
-        return report(files);
-    }
-    let o = parse(args)?;
-    let host = bench_host()?;
-    let mut build = vec!["build", "--locked", "--profile", o.profile, "-p", "loadbot"];
+/// The cargo arguments of the server every measurement runs: with the allocator of the published
+/// builds, so that its memory and tick times are those of the server users run.
+pub(crate) const SERVER_BUILD: [&str; 4] = [
+    "-p",
+    "soulshale",
+    "--features",
+    "soulshale/release-allocator",
+];
+
+/// Where the server under test is on the benchmark machine.
+pub(crate) const SERVER_FILE: &str = "/opt/soulshale/30901/soulshale";
+
+/// The allocator built into a program on the benchmark machine, told by its messages: `system`
+/// when it brings none, `unknown` when the program cannot be read.
+pub(crate) fn allocator(host: &str, file: &str) -> String {
+    let out = command_output(Command::new("ssh").args([
+        host,
+        &format!(
+            "if grep -qaF '<jemalloc>' {file}; then echo jemalloc; \
+             elif grep -qaF 'mimalloc: ' {file}; then echo mimalloc; \
+             elif [ -r {file} ]; then echo system; else echo unknown; fi"
+        ),
+    ]));
+    out.map_or_else(|_| "unknown".to_owned(), |name| name.trim().to_owned())
+}
+
+/// The allocator recorded with a result or a history entry; those from before it was recorded
+/// measured builds with the system's.
+pub(crate) fn recorded_allocator(allocator: &Value) -> &str {
+    allocator.as_str().unwrap_or("system")
+}
+
+/// Builds the load bot, the server unless one is given, and the plugins that are crates; returns
+/// where they are.
+fn build_all(root: &Path, o: &Options) -> Result<PathBuf> {
+    let mut build = vec!["-p", "loadbot"];
+    let mut programs = vec!["loadbot".to_owned()];
     if o.deploy && o.binary.is_none() && o.targets.contains(&Target::Soulshale) {
-        build.extend(["-p", "soulshale"]);
+        build.extend(SERVER_BUILD);
+        programs.push("soulshale".to_owned());
     }
     let packages = o
         .plugins
@@ -317,8 +349,21 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         .map(|p| package_name(&p.dir))
         .collect::<Result<Vec<_>>>()?;
     build.extend(packages.iter().flatten().flat_map(|p| ["-p", p.as_str()]));
-    crate::devenv::run(crate::devenv::cargo(root).args(&build))?;
-    let bin_dir = crate::target_dir(root).join(o.profile);
+    for (plugin, _) in o.plugins.iter().zip(&packages).filter(|(_, p)| p.is_some()) {
+        programs.push(library_file(&plugin.dir)?);
+    }
+    let programs: Vec<_> = programs.iter().map(String::as_str).collect();
+    crate::devenv::build_programs(root, o.profile, &build, &programs)
+}
+
+/// `cargo xtask loadtest [options]`.
+pub fn run(root: &Path, args: &[&str]) -> Result<()> {
+    if let ["report", files @ ..] = args {
+        return report(files);
+    }
+    let o = parse(args)?;
+    let host = bench_host()?;
+    let bin_dir = build_all(root, &o)?;
     let mut specs = o.movements.clone();
     specs.dedup();
     for spec in &specs {
@@ -331,7 +376,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let commit = git(root, &["rev-parse", "--short=12", "HEAD"])?;
     let dirty = !git(root, &["status", "--porcelain", "--untracked-files=no"])?.is_empty();
     let stamp = command_output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
-    let out_dir = root.join("target/loadtest").join(&stamp);
+    let out_dir = crate::run_dirs::result_dir(&root.join("target/loadtest"), &stamp)?;
     let plugins = o
         .plugins
         .iter()
@@ -397,6 +442,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             "max_players_under_50ms": max_players_under(&steps, 50.0, hw["bots"]["cpus"].as_f64()),
             "steps": steps,
         });
+        if target == Target::Soulshale {
+            run["allocator"] = json!(allocator(&host, SERVER_FILE));
+        }
         if load["unreliable"] == true {
             println!(
                 "   host overloaded during the run (load {} on {} CPUs): unreliable",
@@ -517,77 +565,18 @@ impl Collected {
             _ => None,
         })
     }
-}
 
-/// The package of a plugin folder that is a crate (`Cargo.toml` in it), to build its library.
-fn package_name(dir: &Path) -> Result<Option<String>> {
-    let manifest = dir.join("Cargo.toml");
-    if !manifest.is_file() {
-        return Ok(None);
+    /// The RSS sample nearest to time `at` in MiB.
+    fn rss_mib_at(&self, at: f64) -> Option<f64> {
+        self.server
+            .iter()
+            .filter_map(|s| match s {
+                Sample::Stats(t, v) if v[0] > 0 => Some(((t - at).abs(), v[0] as f64 / 1024.0)),
+                _ => None,
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, rss)| rss)
     }
-    let text =
-        std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    let value: toml::Table = text
-        .parse()
-        .map_err(|e| format!("{}: {e}", manifest.display()))?;
-    value
-        .get("package")
-        .and_then(|p| p.get("name"))
-        .and_then(toml::Value::as_str)
-        .map(|name| Some(name.to_owned()))
-        .ok_or_else(|| format!("{}: no package name", manifest.display()))
-}
-
-/// Copies a plugin's files into `<out>/<folder name>`: `plugin.toml`, the library it names
-/// (from the folder, else from `bin_dir` where cargo built it) and `config.toml` (if any)
-/// with the `--plugin-set` lines set.
-fn stage_plugin(spec: &PluginSpec, bin_dir: &Path, out: &Path) -> Result<StagedPlugin> {
-    let dir = &spec.dir;
-    let name = dir
-        .canonicalize()
-        .ok()
-        .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .filter(|n| !n.is_empty() && !n.starts_with('.'))
-        .ok_or_else(|| format!("--plugin {}: not a plugin folder", dir.display()))?;
-    let manifest_path = dir.join("plugin.toml");
-    let manifest = std::fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    let library = manifest
-        .parse::<toml::Table>()
-        .map_err(|e| format!("{}: {e}", manifest_path.display()))?
-        .get("library")
-        .and_then(toml::Value::as_str)
-        .ok_or_else(|| format!("{}: no library", manifest_path.display()))?
-        .to_owned();
-    let file = format!("lib{library}.so");
-    let source = [dir.join(&file), bin_dir.join(&file)]
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| format!("--plugin {}: no {file} (build the plugin)", dir.display()))?;
-    let staged = out.join(&name);
-    let _ = std::fs::remove_dir_all(&staged);
-    std::fs::create_dir_all(&staged).map_err(|e| format!("{}: {e}", staged.display()))?;
-    let copy = |from: &Path, to: &str| {
-        std::fs::copy(from, staged.join(to))
-            .map(|_| ())
-            .map_err(|e| format!("{}: {e}", from.display()))
-    };
-    copy(&manifest_path, "plugin.toml")?;
-    copy(&source, &file)?;
-    let config = std::fs::read_to_string(dir.join("config.toml")).unwrap_or_default();
-    let config = spec
-        .set
-        .iter()
-        .fold(config, |config, line| set_key(&config, line));
-    if !config.is_empty() {
-        crate::write(&staged.join("config.toml"), &config)?;
-    }
-    println!("plugin {name}: {}", source.display());
-    Ok(StagedPlugin {
-        info: json!({ "name": name, "set": spec.set }),
-        name,
-        dir: staged,
-    })
 }
 
 /// `config` with its first uncommented `key = ...` line replaced by `line` (`key = value`), or
@@ -827,13 +816,13 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
         let ramp_complete = session.wait_online(n)?;
         let ramp_end = session.now();
         std::thread::sleep(o.settle);
-        let work_start = chunk_work::now(&session.host, session.target);
+        let chunks_start = chunk_work::now(&session.host, session.target, session.now());
         let plugin_start = bukkit::session_stats(o, session);
         let hold_start = session.now();
         std::thread::sleep(o.hold);
         let hold_end = session.now();
         let plugin_end = bukkit::session_stats(o, session);
-        let work_end = chunk_work::now(&session.host, session.target);
+        let chunks_end = chunk_work::now(&session.host, session.target, session.now());
         let mut step = {
             let d = session.data.lock().map_err(|_| "poisoned")?;
             let step = aggregate(&d, session.target, n, ramp_start, hold_start, hold_end);
@@ -844,8 +833,10 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
             }
             step
         };
-        if let (Some(a), Some(b)) = (work_start, work_end) {
-            step["server"]["chunk_work"] = chunk_work::step(&a, &b);
+        if let (Some(a), Some(b)) = (&chunks_start, &chunks_end) {
+            step["server"]["chunk_work"] = chunk_work::step(a, b);
+            let d = session.data.lock().map_err(|_| "poisoned")?;
+            step["server"]["loaded"] = chunk_work::loaded([a, b], |t| d.rss_mib_at(t));
         }
         if let (Some(a), Some(b)) = (&plugin_start, &plugin_end) {
             step["plugin"] = bukkit::step(a, b);
@@ -1236,6 +1227,7 @@ fn gate(host: &str, run: &Value, planned: &[(u64, String)]) -> Result<Vec<String
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter(|h| h["settings"] == run["settings"])
+        .filter(|h| recorded_allocator(&h["allocator"]) == recorded_allocator(&run["allocator"]))
         // Only runs on the same hardware with the same limits, measured on a quiet host.
         .filter(|h| {
             h["hardware"]["baseline"] == run["hardware"]["baseline"]
@@ -1249,7 +1241,7 @@ fn gate(host: &str, run: &Value, planned: &[(u64, String)]) -> Result<Vec<String
     }
     if history.is_empty() {
         return Err(format!(
-            "no earlier reliable {server} run with these settings, hardware and limits to \
+            "no earlier reliable {server} run with these settings, hardware, limits and allocator to \
              compare with (a clean run is kept as the baseline for the next one)"
         ));
     }

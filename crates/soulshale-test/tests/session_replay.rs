@@ -260,7 +260,7 @@ fn own_format_session_is_recorded_as_anvil_and_replays() {
     assert!(
         files(
             &dir.join("world/dimensions/minecraft/overworld/region"),
-            "vwr"
+            "swr"
         ) > 0,
         "the world is not in the own format"
     );
@@ -273,7 +273,7 @@ fn own_format_session_is_recorded_as_anvil_and_replays() {
     assert!(!session.join("world-own").exists());
     let region = session.join("world/region");
     assert!(files(&region, "mca") > 0, "no Anvil region files");
-    assert_eq!(files(&region, "vwr"), 0);
+    assert_eq!(files(&region, "swr"), 0);
     // The player's chunk is in the snapshot.
     let (cx, cz) = (
         jcast::d2i(pos.x.floor()) >> 4,

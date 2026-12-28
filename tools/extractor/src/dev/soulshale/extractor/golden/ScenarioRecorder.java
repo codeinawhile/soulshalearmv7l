@@ -955,6 +955,21 @@ public final class ScenarioRecorder {
         }
       }
       return trace.finish();
+    } catch (Exception | AssertionError e) {
+      if (stream == null) {
+        throw e;
+      }
+      // Stopping a server that failed halfway can wait forever for chunks that never finish,
+      // and the cause would never be printed: a streaming recorder ends here instead.
+      e.printStackTrace();
+      stream.flush();
+      try {
+        deleteTree(dir);
+      } catch (IOException | java.io.UncheckedIOException left) {
+        System.err.println("cannot delete " + dir + ": " + left);
+      }
+      Runtime.getRuntime().halt(1);
+      throw e;
     } finally {
       ParityHooks.pinEntityLoads(false);
       if (entities != null) {

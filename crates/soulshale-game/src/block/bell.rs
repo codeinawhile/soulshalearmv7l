@@ -300,16 +300,19 @@ fn make_raiders_glow(level: &mut Level, pos: BlockPos, nearby: &[EntityId]) {
             .as_ref()
             .is_none_or(|r| r.contains(&crate::block::hook_events::uuid(level, Some(id))));
         if allowed && is_raider_near(level, pos, id, 48.0) {
-            Game::add_detached(
-                level_data.as_deref(),
-                &mut level.entities,
-                id,
-                soulshale_item::effect::EffectInstance::new(
-                    soulshale_item::effect::MobEffect::GLOWING,
-                    60,
-                    0,
-                ),
-            );
+            level.with_lent_entities(|level, ents| {
+                Game::add_detached(
+                    level_data.as_deref(),
+                    Some(level),
+                    ents,
+                    id,
+                    soulshale_item::effect::EffectInstance::new(
+                        soulshale_item::effect::MobEffect::GLOWING,
+                        60,
+                        0,
+                    ),
+                )
+            });
         }
     }
 }

@@ -358,7 +358,7 @@ pub fn use_on(
         DecorData::Painting(p) => rotation_of(kind, p.attached.direction),
         _ => Rotation::default(),
     };
-    let id = super::spawn(
+    let id = super::make(
         level_data.as_deref(),
         &mut level.entities,
         &network_ids,
@@ -368,6 +368,7 @@ pub fn use_on(
         rot,
         decor,
     );
+    level.added(id);
     super::stand::apply_entity_data_component(
         level_data.as_deref(),
         &mut level.entities,
@@ -816,7 +817,7 @@ fn frame_change_event(
         player: uuid(player),
         entity: uuid(id),
         cause: action,
-        item: crate::hooks::item_snbt(item),
+        item: crate::hooks::event_item(item),
         ..crate::hooks::Event::new(kind)
     };
     let world = crate::hooks::HookWorld {
@@ -824,7 +825,6 @@ fn frame_change_event(
         entities: Some(ents),
         player: None,
         attributes: None,
-        held: None,
     };
     hooks.event(world, &mut ev);
     if ev.cancelled {
@@ -833,11 +833,8 @@ fn frame_change_event(
     if action == crate::hooks::codes::item_frame_action::ROTATE {
         return Some(item.clone());
     }
-    let out = ev.item_out.as_deref().and_then(crate::hooks::parse_items);
-    Some(match out {
-        Some(mut list) => list.pop().map_or(ItemStack::EMPTY, |s| s.with_count(1)),
-        None => item.clone(),
-    })
+    let out = ev.new_item();
+    Some(out.map_or_else(|| item.clone(), |s| s.with_count(1)))
 }
 
 /// `ItemFrame.interact`: puts the held item in, or turns the framed item.

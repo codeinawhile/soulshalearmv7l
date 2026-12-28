@@ -23,6 +23,8 @@ pub struct State {
     pub o_flap_time: f32,
     pub in_wall: bool,
     pub death_time: i32,
+    /// The experience of its death when plugins were asked about it.
+    pub death_experience: Option<i32>,
     pub y_rot_a: f32,
     pub nearest_crystal: Option<EntityId>,
     /// `fightOrigin`.
@@ -80,9 +82,92 @@ pub(crate) mod crystal {
 }
 
 pub(crate) mod fight {
+    use crate::boss_bar::BossBar;
     use crate::state::damage::DamageSource;
     use soulshale_base::BlockPos;
+    use soulshale_world::chunks::TicketId;
     use soulshale_world::entity::EntityId;
+
+    /// `DragonRespawnStage`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum RespawnStage {
+        Start,
+        PreparingToSummonPillars,
+        SummoningPillars,
+        SummoningDragon,
+        End,
+    }
+
+    /// The fight of an End world.
+    #[derive(Debug)]
+    pub struct DragonFight {
+        // Saved.
+        pub needs_state_scanning: bool,
+        pub dragon_killed: bool,
+        pub previously_killed: bool,
+        pub respawn_stage: Option<RespawnStage>,
+        pub respawn_time: i32,
+        pub dragon_uuid: Option<u128>,
+        pub exit_portal: Option<BlockPos>,
+        pub gateways: Vec<i32>,
+        pub respawn_crystals: Vec<u128>,
+        // Runtime.
+        pub(crate) origin: BlockPos,
+        pub(crate) seed: i64,
+        pub(crate) bar: BossBar,
+        pub(crate) ticks_since_dragon_seen: i32,
+        pub(crate) alive_crystals: i32,
+        pub(crate) ticks_since_crystals_scanned: i32,
+        pub(crate) ticks_since_last_player_scan: i32,
+        /// The `DRAGON` ticket: a loading and a simulation ticket.
+        pub(crate) ticket: Option<[TicketId; 2]>,
+        pub(crate) dirty: bool,
+    }
+
+    /// The place of the dragon fight in its level ([`crate::state::Level::dragon_fight`]).
+    #[derive(Debug, Default)]
+    pub enum FightSlot {
+        /// The dimension has no fight (`hasEnderDragonFight`).
+        #[default]
+        None,
+        /// The fight.
+        Here(Box<DragonFight>),
+        /// The fight changes the level now ([`FightSlot::lend`]).
+        Lent,
+    }
+
+    impl FightSlot {
+        /// The fight; `None` also while it is lent.
+        pub fn get(&self) -> Option<&DragonFight> {
+            match self {
+                FightSlot::Here(fight) => Some(fight),
+                FightSlot::None | FightSlot::Lent => None,
+            }
+        }
+
+        /// [`Self::get`], to change.
+        pub fn get_mut(&mut self) -> Option<&mut DragonFight> {
+            match self {
+                FightSlot::Here(fight) => Some(fight),
+                FightSlot::None | FightSlot::Lent => None,
+            }
+        }
+
+        /// Takes the fight out, to change the level with it; it goes back as
+        /// [`FightSlot::Here`].
+        pub fn lend(&mut self) -> Option<Box<DragonFight>> {
+            match std::mem::take(self) {
+                FightSlot::Here(fight) => {
+                    *self = FightSlot::Lent;
+                    Some(fight)
+                }
+                other => {
+                    *self = other;
+                    None
+                }
+            }
+        }
+    }
 
     /// What the dragon reads of its fight.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

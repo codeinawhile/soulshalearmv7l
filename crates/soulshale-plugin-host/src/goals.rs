@@ -224,9 +224,11 @@ impl PluginGoal {
         self.notify(world, mob, true);
     }
 
-    /// It stops.
+    /// It stops. Not told when the plugin itself removes it: its call cannot nest, and it knows.
     pub fn stop(&self, world: Option<&mut dyn api::World>, mob: &abi::GoalMob) {
-        self.notify(world, mob, false);
+        if !self.plugin.runs_here() {
+            self.notify(world, mob, false);
+        }
     }
 
     /// One tick: what the mob does (`actions` 0 when the call failed).

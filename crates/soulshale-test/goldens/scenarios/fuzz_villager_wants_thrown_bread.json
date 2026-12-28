@@ -1,0 +1,9 @@
+{"format":1,
+"region":[[0,-62,0],[15,-36,15]],
+"palette":[
+"minecraft:dirt",
+"minecraft:grass_block[snowy=false]",
+"minecraft:air"],
+"frames":[
+{"tick":0,"blocks":[256,0,256,1,6400,2],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4624352392379367424,-4589730970243956736,4616752568008179712,0,0,0,{"name":"p","inv":[[0,"minecraft:iron_chestplate",1],[1,"minecraft:snowball",16],[12,"minecraft:bread",8],[35,"minecraft:bone_meal",8]],"food":[18,1084227584],"rot":[1132920832,0,1132920832],"hp":1101004800}],["minecraft:villager",4624915342332788736,-4589730970243956736,4620130267728707584,0,0,0,{"name":"m0","rot":[1127481344,0,1127481344,1127481344],"hp":1101004800,"rng":164582199521046,"goals":[],"targets":[]}]],"level_rng":25214903917},
+{"tick":1,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:item",4624522603490002518,-4589924750674760827,4616747845401827181,4599009440451311080,4588195952827950551,-4651982784681962647,{"item":"minecraft:bread","count":8}],["minecraft:player",4624352392379367424,-4589730970243956736,4616752568008179712,0,0,0,{"name":"p","inv":[[0,"minecraft:iron_chestplate",1],[1,"minecraft:snowball",16],[35,"minecraft:bone_meal",8]],"food":[18,1084227584],"rot":[-1028390912,0,-1028390912],"hp":1101004800}],["minecraft:villager",4624915342332788736,-4589730970243956736,4620130267728707584,0,-4633058300709086167,0,{"name":"m0","rot":[1127481344,0,1127481344,1127481344],"hp":1101004800,"rng":119643573324718,"goals":[],"targets":[]}]],"level_rng":86990003003491}]}

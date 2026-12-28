@@ -266,11 +266,71 @@ fn interact_listeners_set_mob_states_of_each_group() {
     assert_eq!(read(prop::CUBE_WANDER, 24).i, 1);
 }
 
+/// `/item` has no slot for an allay's inventory (Vanilla), plugins read and write it.
+#[test]
+fn only_plugins_reach_the_inventory_of_an_allay() {
+    let mut level = crate::test_level::flat_level();
+    load_mob(&mut level, names::entity_type::ALLAY, 21);
+    let id = level.entities.store.by_uuid(21).expect("allay");
+    assert!(soulshale_command_exec::items::entity_slot(&level.entities, id, 300).is_none());
+    let slot = |name: &str| super::inventories::entity_slot(&level.entities, id, name);
+    assert!(slot("mob.inventory.0").is_ok());
+    assert!(slot("mob.inventory.1").is_err());
+}
+
+/// Keys other servers add to an entity's data (Paper's looting records of a chest minecart) stay
+/// on it when a plugin merges them, next to those it had.
+#[test]
+fn merged_keys_of_other_servers_stay_on_the_entity() {
+    let mut level = crate::test_level::flat_level();
+    let cart = r#"{id:"minecraft:chest_minecart",Pos:[0.5d,-59.0d,0.5d],Paper.Origin:1b}"#;
+    assert!(level.load_entity(parse_snbt(cart).expect("cart").with("UUID", Tag::uuid(31))));
+    let id = level.entities.store.by_uuid(31).expect("cart");
+    let seeds = soulshale_game::seeds::Seeds::default();
+    for looted in [1, 2] {
+        let merge = parse_snbt(&format!("{{Bukkit.Looted:{{n:{looted}}}}}")).expect("merge");
+        super::entity_ops::merge_nbt_into(None, &mut level.entities, id, &seeds, None, &merge)
+            .expect("merged");
+        let now = level.entities.foreign_data(id).expect("kept keys");
+        assert_eq!(now.get("Bukkit.Looted"), merge.get("Bukkit.Looted"));
+    }
+}
+
+/// The pickup delay a handler of a pickup sets counts for that pickup; other entities have none.
+#[test]
+fn pickup_listeners_set_the_delay_of_the_item() {
+    let mut level = crate::test_level::flat_level();
+    let item =
+        r#"{id:"minecraft:item",Pos:[0.5d,-59.0d,0.5d],Item:{id:"minecraft:stone",count:3}}"#;
+    let item = parse_snbt(item).expect("item").with("UUID", Tag::uuid(41));
+    assert!(level.load_entity(item));
+    load_mob(&mut level, names::entity_type::PIG, 42);
+    let id = level.entities.store.by_uuid(41).expect("item");
+    let stacks = crate::items::Stacks::default();
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.lent_entities = Some(&mut level.entities);
+    let mut set = |entity| view.merge_nbt(Uuid::from_u128(entity), "{PickupDelay:2000s}");
+    set(41).expect("the delay of the item");
+    assert!(set(42).is_err());
+    let item = level.entities.item(id).expect("item");
+    assert_eq!((item.pickup_delay, item.stack.count), (2000, 3));
+
+    // `Item.setItemStack` with no item empties the entity at once; no other entity is one.
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.lent_entities = Some(&mut level.entities);
+    let mut empty = |entity| view.merge_nbt(Uuid::from_u128(entity), "{Item:{}}");
+    empty(41).expect("the item is emptied");
+    assert!(empty(42).is_err());
+    let item = level.entities.item(id).expect("still there");
+    assert!(item.stack.is_empty());
+}
+
 /// The player whose own action the event is (a `PlayerInteractEntityEvent` of its packets),
 /// with its data out of the level: `setKiller` on it waits for the world's next apply point
-/// (`WRONG_OWNER` queues it) instead of being refused, then applies once.
+/// (`WRONG_OWNER` queues it) instead of being refused, then applies once. So does its teleport
+/// in an event that cannot move it at once.
 #[test]
-fn acting_player_sets_its_killer_at_the_next_apply_point() {
+fn acting_player_is_changed_at_the_next_apply_point() {
     use soulshale_abi::entities::prop;
     use soulshale_game::hooks::{DamageWorld, LentPlay, Place};
     use soulshale_game::inventory::PlayerInventory;
@@ -316,8 +376,9 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
             f(&self.level.entities, self.survival);
             true
         }
-        fn teleport(&mut self, _: Place) -> bool {
-            false
+        // As in the events that do not lend the packet's movement.
+        fn teleport(&mut self, _: Place) -> Option<bool> {
+            None
         }
         fn discover(&mut self, _: &str, _: bool) -> Option<bool> {
             None
@@ -346,6 +407,19 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
         false,
     )));
     let killer = || super::entity_gaps::uuid(2);
+    let to = soulshale_abi::Location {
+        pos: soulshale_abi::Vec3 {
+            x: 5.5,
+            y: -60.0,
+            z: 6.5,
+        },
+        yaw: 90.0,
+        pitch: 0.0,
+        world: soulshale_abi::WorldHandle {
+            index: 0,
+            generation: 0,
+        },
+    };
     {
         let row = level.entities.player_row(me).expect("row");
         let mut players = level.entities.lend_players();
@@ -370,6 +444,17 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
             Vec::new(),
             Box::new(move |w| EntitiesWrite::set(w, Uuid::from_u128(1), prop::KILLER, &killer())),
         );
+        let refused = view.teleport(Uuid::from_u128(1), &to);
+        assert_eq!(
+            refused.map_err(|e| e.code),
+            Err(soulshale_abi::status::WRONG_OWNER)
+        );
+        behind.push(
+            Subject::Entity(Uuid::from_u128(1)),
+            None,
+            Vec::new(),
+            Box::new(move |w| EntitiesWrite::teleport(w, Uuid::from_u128(1), &to)),
+        );
         let level = acting.level;
         level.entities.restore_players(players);
     }
@@ -381,6 +466,63 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
     let survival = &level.entities.player(me).expect("player").survival;
     assert_eq!(survival.last_hurt_by_player_uuid, 2);
     assert!(survival.last_hurt_by_player.is_some());
+    let at = |level: &Level| level.entities.store.get(me).expect("player").pos();
+    assert_eq!(at(&level), soulshale_base::Vec3::new(5.5, -60.0, 6.5));
+    // Only once: the next apply point leaves the player where it went since.
+    let since = soulshale_base::Vec3::new(1.5, -60.0, 1.5);
+    let entity = level.entities.store.get_mut(me);
+    entity.expect("player").set_pos(since);
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.damage = Some(DamageWorld::Level(&mut level));
+    behind.apply(&mut view, false, None);
+    assert_eq!(at(&level), since);
+}
+
+/// An event that lends the level (a hopper minecart's pickup or move) takes writes into the slots
+/// of a container entity at once; one that lends nothing leaves them to the world's queue.
+#[test]
+fn a_lent_level_takes_writes_into_a_minecarts_slots() {
+    use soulshale_abi::inventories::{Holder, SlotContent, holder};
+    use soulshale_game::hooks::{DamageWorld, HookWorld};
+    use soulshale_plugin_host::api::InventoriesWrite;
+
+    let mut level = crate::test_level::flat_level();
+    let cart = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d]}}"#,
+        names::entity_type::HOPPER_MINECART
+    ))
+    .expect("cart")
+    .with("UUID", Tag::uuid(7));
+    assert!(level.load_entity(cart));
+    let id = level.entities.store.by_uuid(7).expect("cart");
+    let slots = Holder {
+        size: soulshale_abi::size_of::<Holder>(),
+        kind: holder::ENTITY,
+        entity: Uuid::from_u128(7),
+        pos: soulshale_abi::BlockPos { x: 0, y: 0, z: 0 },
+        world: soulshale_abi::WorldHandle {
+            index: 0,
+            generation: 0,
+        },
+        container: 0,
+    };
+    let stone = [SlotContent {
+        item: u32::from(soulshale_data::item::ids::STONE.0),
+        count: 3,
+        stack: soulshale_abi::item_stack::EMPTY,
+    }];
+    let stacks = crate::items::Stacks::default();
+    let mut read_only = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let refused = read_only.set_slot_contents(&slots, 1, &stone);
+    assert_eq!(
+        refused.map_err(|e| e.code),
+        Err(soulshale_abi::status::WRONG_OWNER)
+    );
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.damage = Some(DamageWorld::Level(&mut level));
+    view.set_slot_contents(&slots, 1, &stone).expect("lent");
+    let items = level.entities.container_items(id).expect("slots");
+    assert_eq!((items[0].count, items[1].count), (0, 3));
 }
 
 /// `PlayerDeathEvent` lends the world as the damage event does: one handler's `setKiller`
@@ -478,4 +620,143 @@ fn loaded_data_replaces_the_entitys() {
     assert_eq!(read(&level), (false, true, false, Some(4.5)));
     assert_eq!(level.entities.store.by_uuid(7), Some(id));
     assert_eq!(level.entities.store.by_uuid(8), None);
+}
+
+/// The slots of a chest minecart in an event that lends the entities (it is about to break):
+/// what a handler takes out is gone from it at once. Loot not rolled yet stays untouched.
+#[test]
+fn slots_of_a_lent_minecart_change_at_once() {
+    use soulshale_abi::inventories::{Holder, SlotContent, holder};
+    use soulshale_plugin_host::api::{InventoriesRead, InventoriesWrite};
+
+    let mut level = crate::test_level::flat_level();
+    for (uuid, data) in [
+        (31, r#"Items:[{Slot:0b,id:"minecraft:stone",count:3}]"#),
+        (32, r#"LootTable:"minecraft:chests/simple_dungeon""#),
+    ] {
+        let kind = names::entity_type::CHEST_MINECART;
+        let cart = parse_snbt(&format!(r#"{{id:"{kind}",Pos:[0.5d,-59.0d,0.5d],{data}}}"#))
+            .expect("cart")
+            .with("UUID", Tag::uuid(uuid));
+        assert!(level.load_entity(cart));
+    }
+    let slots = |uuid| Holder {
+        size: u32::try_from(size_of::<Holder>()).expect("size"),
+        kind: holder::ENTITY,
+        entity: Uuid::from_u128(uuid),
+        pos: soulshale_abi::BlockPos { x: 0, y: 0, z: 0 },
+        world: soulshale_abi::WorldHandle {
+            index: 0,
+            generation: 0,
+        },
+        container: 0,
+    };
+    let nothing = SlotContent {
+        item: 0,
+        count: 0,
+        stack: soulshale_abi::item_stack::EMPTY,
+    };
+    let stacks = crate::items::Stacks::default();
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.lent_entities = Some(&mut level.entities);
+    let mut out = [nothing];
+    view.rolled_slot_contents(&slots(31), 0, &mut out)
+        .expect("read");
+    assert_eq!(out[0].count, 3);
+    view.set_slot_contents(&slots(31), 0, &[nothing])
+        .expect("write");
+    view.rolled_slot_contents(&slots(31), 0, &mut out)
+        .expect("read");
+    assert_eq!(out[0].count, 0);
+    assert!(view.set_slot_contents(&slots(31), 27, &[nothing]).is_err());
+    assert!(view.set_slot_contents(&slots(32), 0, &[nothing]).is_err());
+}
+
+/// Every property a handler sets on an entity its event lends reads back at once, and none is
+/// refused: the entity is there, its level is not.
+#[test]
+fn flags_of_a_lent_entity_read_back_at_once() {
+    use soulshale_abi::entities::prop;
+    use soulshale_abi::{Str, Value, value_tag};
+    use soulshale_plugin_host::api::EntitiesRead;
+
+    let mut level = crate::test_level::flat_level();
+    let pig = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d]}}"#,
+        names::entity_type::PIG
+    ))
+    .expect("pig")
+    .with("UUID", Tag::uuid(7));
+    assert!(level.load_entity(pig));
+    let stacks = crate::items::Stacks::default();
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.lent_entities = Some(&mut level.entities);
+    let pig = Uuid::from_u128(7);
+    let flag = Value {
+        tag: value_tag::BOOL,
+        i: 1,
+        f: 0.0,
+        v: Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        uuid: Uuid::NIL,
+        key: soulshale_abi::key::NONE,
+        text: Str::new(""),
+    };
+    for p in [
+        prop::NO_GRAVITY,
+        prop::INVISIBLE,
+        prop::CUSTOM_NAME_VISIBLE,
+        prop::PERSISTENT,
+        prop::SILENT,
+        prop::GLOWING,
+        prop::INVULNERABLE,
+    ] {
+        view.set(pig, p, &flag)
+            .unwrap_or_else(|e| panic!("{p}: {e:?}"));
+        let read = view.get(pig, p).unwrap_or_else(|e| panic!("{p}: {e:?}"));
+        assert_eq!(read.i, 1, "property {p}");
+    }
+    view.set_name(pig, soulshale_plugin_host::Text::Plain("Named"))
+        .expect("name");
+    let name = view.name(pig).expect("a name");
+    assert!(name.contains("Named"), "{name}");
+}
+
+/// A plugin's motion above 10 blocks per tick is taken as on Paper, also as the `Motion` of what
+/// it spawns; an extreme one is bounded instead of refused.
+#[test]
+fn plugins_set_motions_above_ten() {
+    let mut level = crate::test_level::flat_level();
+    let stand = |uuid: u128, motion: &str| {
+        parse_snbt(&format!("{{Motion:{motion}}}"))
+            .expect("data")
+            .with("UUID", Tag::uuid(uuid))
+    };
+    let kind = soulshale_data::entity::ids::ARMOR_STAND;
+    let at = [0.5, -59.0, 0.5];
+    let nbt = stand(7, "[25.0d,0.5d,-1.0e9d]");
+    crate::entity_ops::spawn_in_play(&mut level, kind, at, &nbt).expect("spawn");
+    let velocity = |level: &soulshale_game::level::Level| {
+        let id = level.entities.store.by_uuid(7).expect("stand");
+        let v = level.entities.store.get(id).expect("stand").velocity();
+        [v.x, v.y, v.z]
+    };
+    assert_eq!(velocity(&level), [25.0, 0.5, -1024.0]);
+    let stacks = crate::items::Stacks::default();
+    for (x, taken) in [
+        (-40.0, Some(-40.0)),
+        (1.0e9, Some(1024.0)),
+        (f64::NAN, None),
+    ] {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.lent_entities = Some(&mut level.entities);
+        let set = view.set_velocity(Uuid::from_u128(7), Vec3 { x, y: 0.0, z: 0.0 });
+        assert_eq!(set.is_ok(), taken.is_some());
+        if let Some(x) = taken {
+            assert_eq!(velocity(&level), [x, 0.0, 0.0]);
+        }
+    }
 }

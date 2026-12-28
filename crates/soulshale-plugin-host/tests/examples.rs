@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 #[path = "examples/translations.rs"]
 mod translations;
@@ -20,9 +21,10 @@ mod translations;
 mod trim;
 
 use soulshale_abi::events::respawn_reason;
+
 use soulshale_plugin_host::{
-    ConfiguringPlayer, EventWorlds, Location, NewText, NoWorlds, OfferedPack, PacketInterest,
-    PacketProtocol, PluginHost, Protocol, RespawnPlace, Settings, loader,
+    Arg, ArgValue, ConfiguringPlayer, EventWorlds, Location, NewText, NoWorlds, OfferedPack,
+    PacketInterest, PacketProtocol, PluginHost, Protocol, RespawnPlace, Sender, Settings, loader,
 };
 
 /// A protocol with a few play packets, for the packet listeners of the examples.
@@ -41,7 +43,7 @@ impl PacketProtocol for TestProtocol {
 }
 
 /// The Rust examples: (folder, package, library).
-const EXAMPLES: [&str; 10] = [
+const EXAMPLES: [&str; 12] = [
     "hello",
     "commands",
     "protect",
@@ -52,6 +54,8 @@ const EXAMPLES: [&str; 10] = [
     "packets",
     "anticheat",
     "service",
+    "shop-api",
+    "shop-client",
 ];
 
 fn root() -> PathBuf {
@@ -62,6 +66,15 @@ fn target() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR")
         .map_or_else(|| root().join("target"), PathBuf::from)
         .join("plugin-tests")
+}
+
+/// Where cargo puts the libraries it builds there: below the target's name when one is set for
+/// every cargo (the sanitizer run of the nightly does).
+fn built() -> PathBuf {
+    match std::env::var_os("CARGO_BUILD_TARGET") {
+        Some(triple) => target().join(triple).join("debug"),
+        None => target().join("debug"),
+    }
 }
 
 /// Builds packages in their own target directory (the outer cargo holds the workspace's).
@@ -201,6 +214,84 @@ fn respawns_move(host: &PluginHost) {
     );
 }
 
+/// The `protect` example takes the blocks inside its region (up to x 16) out of a growing tree.
+fn trees_stop_at_a_border(host: &PluginHost) {
+    let at = |x| soulshale_abi::BlockPos { x, y: 70, z: 0 };
+    let mut planned = soulshale_plugin_host::PlannedBlocks {
+        blocks: vec![at(16), at(17), at(18)],
+        states: vec![10, 11, 12],
+        keep: vec![1; 3],
+    };
+    let mut e = soulshale_plugin_host::GameEvent {
+        kind: soulshale_abi::events::event::GROWTH_BLOCKS,
+        blocks: Some(&mut planned),
+        ..Default::default()
+    };
+    host.game_event(None, &mut e);
+    assert!(!e.cancelled);
+    assert_eq!(planned.states, [10, 11, 12]);
+    assert_eq!(planned.keep, [0, 1, 1]);
+}
+
+/// What the plugins of this test binary log.
+static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct KeepLog;
+
+impl log::Log for KeepLog {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        LOG.lock().unwrap().push(record.args().to_string());
+    }
+
+    fn flush(&self) {}
+}
+
+fn logged(text: &str) -> bool {
+    LOG.lock().unwrap().iter().any(|line| line.contains(text))
+}
+
+/// `shop-client` calls the functions of `shop-api`: at once, with a change, and
+/// with a later answer. A change by somebody else tells it with an event.
+fn plugins_call_each_other(host: &PluginHost) {
+    let run = |name: &str, args: &[(&str, ArgValue)]| {
+        let trees = host.command_trees();
+        let tree = trees.iter().find(|t| t.root.name == name).expect(name);
+        let mut node = &tree.root;
+        let args: Vec<Arg> = args
+            .iter()
+            .map(|(name, value)| {
+                node = node.children.iter().find(|n| n.name == *name).expect(name);
+                Arg {
+                    name: (*name).to_owned(),
+                    value: value.clone(),
+                }
+            })
+            .collect();
+        let command = node.executes.expect("it can be run");
+        host.execute_command(command, &Sender::default(), name, &args, None)
+    };
+    let item = |item: &str| ("item", ArgValue::Text(item.to_owned()));
+    assert_eq!(run("price", &[item("diamond")]), Some(1));
+    assert_eq!(run("price", &[item("gold")]), Some(0), "no price yet");
+    let set = [item("gold"), ("price", ArgValue::Double(3.5))];
+    assert_eq!(run("price", &set), Some(1));
+    assert_eq!(run("price", &[item("gold")]), Some(1));
+    let set = [item("coal"), ("price", ArgValue::Double(0.5))];
+    assert_eq!(run("setprice", &set), Some(1));
+    assert!(logged("coal costs 0.5 now"), "the event arrives");
+    assert_eq!(run("pricelog", &[]), Some(1));
+    let line = "gold: 3.5, set by shop-client";
+    assert!(!logged(line), "the answer comes later");
+    for tick in 1..=3 {
+        host.run_global_tasks(tick, &mut NoWorlds);
+    }
+    assert!(logged(line), "the answer came: {:?}", LOG.lock().unwrap());
+}
+
 #[test]
 fn examples_and_conformance_load_through_the_abi() {
     let mut packages: Vec<String> = EXAMPLES
@@ -216,15 +307,11 @@ fn examples_and_conformance_load_through_the_abi() {
     let mut ids = Vec::new();
     for example in EXAMPLES {
         let folder = root().join("examples").join(example);
-        let library = target()
-            .join("debug")
-            .join(loader::library_file(&library_name(&folder)));
+        let library = built().join(loader::library_file(&library_name(&folder)));
         ids.push(install(&plugins, &folder, &library));
     }
     let conformance = root().join("crates/soulshale-plugin-host/tests/plugins/conformance");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&conformance)));
+    let library = built().join(loader::library_file(&library_name(&conformance)));
     ids.push(install(&plugins, &conformance, &library));
     std::fs::create_dir_all(&dir).unwrap();
     if let Some(library) = build_c(&dir) {
@@ -235,6 +322,8 @@ fn examples_and_conformance_load_through_the_abi() {
         ));
     }
     let results = dir.join("conformance.txt");
+    let _ = log::set_logger(&KeepLog);
+    log::set_max_level(log::LevelFilter::Info);
     // SAFETY: no other thread of this test binary reads or writes the environment.
     unsafe { std::env::set_var("SOULSHALE_CONFORMANCE_OUT", &results) };
 
@@ -243,6 +332,7 @@ fn examples_and_conformance_load_through_the_abi() {
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             development: false,
             pins: String::new(),
             skip: Vec::new(),
@@ -283,7 +373,8 @@ fn examples_and_conformance_load_through_the_abi() {
     );
 
     // A handler the conformance plugin added in `enable` (events 1.14) gets the event.
-    host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi", &[1]);
+    let unsigned = soulshale_plugin_host::ChatSignature::default();
+    host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi", unsigned, &[1]);
 
     // The resource pack it offers a client in configuration (events 1.44).
     let packs = host.player_configure(&ConfiguringPlayer {
@@ -307,6 +398,8 @@ fn examples_and_conformance_load_through_the_abi() {
     );
 
     respawns_move(&host);
+    trees_stop_at_a_border(&host);
+    plugins_call_each_other(&host);
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {
@@ -370,9 +463,7 @@ fn voice_plugin_runs_without_interventions() {
     let dir = std::env::temp_dir().join(format!("soulshale-plugin-voice-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&folder)));
+    let library = built().join(loader::library_file(&library_name(&folder)));
     let id = install(&plugins, &folder, &library);
     // Any free port on the loopback address, not the default one of a real server.
     std::fs::write(
@@ -385,6 +476,7 @@ fn voice_plugin_runs_without_interventions() {
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },
@@ -415,15 +507,14 @@ fn tablist_plugin_runs_without_interventions() {
     let dir = std::env::temp_dir().join(format!("soulshale-plugin-tablist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&folder)));
+    let library = built().join(loader::library_file(&library_name(&folder)));
     let id = install(&plugins, &folder, &library);
     let host = PluginHost::load(
         &plugins,
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },
@@ -446,15 +537,14 @@ fn distant_plugin_runs_without_interventions() {
     let dir = std::env::temp_dir().join(format!("soulshale-plugin-distant-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&folder)));
+    let library = built().join(loader::library_file(&library_name(&folder)));
     let id = install(&plugins, &folder, &library);
     let host = PluginHost::load(
         &plugins,
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },

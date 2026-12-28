@@ -1,4 +1,4 @@
-//! A world's bosses: the dragon fight's saved state and the boss bars plugins read and
+//! A world's bosses: the dragon fight's saved state and the other bosses' bars plugins read and
 //! change (`Boss.getBossBar`).
 
 use soulshale_game::boss_bar::BossBar;
@@ -28,8 +28,8 @@ impl WorldMobs {
     }
 
     /// Hands the fight's changed state to its saved data.
-    pub(super) fn store_fight(&mut self) {
-        if let (Some(fight), Some(data)) = (&mut self.fight, &self.fight_data)
+    pub(super) fn store_fight(&self, fight: &mut mob::DragonFight) {
+        if let Some(data) = &self.fight_data
             && fight.take_dirty()
         {
             *data
@@ -39,49 +39,18 @@ impl WorldMobs {
         }
     }
 
-    /// The boss bar an entity has now: the fight's for its dragon, else a wither's once it
-    /// ticked.
-    pub(crate) fn boss_bar(&self, id: EntityId, uuid: u128) -> Option<&BossBar> {
-        if let Some(fight) = &self.fight
-            && fight.dragon_uuid == Some(uuid)
-        {
-            return Some(fight.bar());
-        }
+    /// The boss bar of a boss that is not the fight's dragon, once it ticked.
+    pub(crate) fn boss_bar(&self, id: EntityId) -> Option<&BossBar> {
         self.cx.boss_bars.get(&id)
     }
 
-    /// The boss bar of an entity for plugins: the fight's for its dragon, else a wither's
-    /// (`seed` from `wither::bar_seed`, made as its first tick makes it).
+    /// [`Self::boss_bar`], to change: a wither's from `seed` (`wither::bar_seed`), made as its
+    /// first tick makes it.
     pub(crate) fn boss_bar_mut(
         &mut self,
         id: EntityId,
-        uuid: u128,
         seed: Option<(u128, i32)>,
     ) -> Option<&mut BossBar> {
-        if let Some(fight) = &mut self.fight
-            && fight.dragon_uuid == Some(uuid)
-        {
-            return Some(fight.bar_mut());
-        }
         seed.map(|seed| mob::plugin_bar(&mut self.cx, id, seed))
-    }
-}
-
-impl WorldMobs {
-    /// The world's dragon fight, for plugins (Bukkit's `DragonBattle`).
-    pub(crate) fn fight(&self) -> Option<&soulshale_game::mob::DragonFight> {
-        self.fight.as_ref()
-    }
-
-    /// Runs a plugin's change on the world's dragon fight with the level (the fight is taken
-    /// out of the world meanwhile); `None` without a fight.
-    pub(crate) fn with_fight<R>(
-        world: &mut crate::world::ServerWorld,
-        f: impl FnOnce(&mut soulshale_game::mob::DragonFight, &mut soulshale_game::level::Level) -> R,
-    ) -> Option<R> {
-        let mut fight = world.mobs.fight.take()?;
-        let r = f(&mut fight, world.level_mut());
-        world.mobs.fight = Some(fight);
-        Some(r)
     }
 }

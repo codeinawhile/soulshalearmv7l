@@ -1,4 +1,4 @@
-abi 1.25
+abi 1.38
 const prop::HEALTH: u32 = 1
 const prop::MAX_HEALTH: u32 = 2
 const prop::ABSORPTION: u32 = 3
@@ -235,6 +235,16 @@ const prop::CLEAR_POTION_COLOR: u32 = 286
 const prop::CLEAR_BASE_POTION: u32 = 287
 const prop::FORGET_MEMORY: u32 = 288
 const prop::CREEPER_IGNITER: u32 = 289
+const prop::SITTING: u32 = 290
+const prop::LOOT_SEED: u32 = 291
+const prop::LOOT_LAST_FILLED: u32 = 292
+const prop::LOOT_NEXT_REFILL: u32 = 293
+const prop::VEX_LIMITED_LIFE: u32 = 294
+const prop::VEX_LIFE_TICKS: u32 = 295
+const prop::VILLAGER_CURE_TICKS: u32 = 296
+const prop::BULLET_TARGET: u32 = 297
+const prop::OWNER: u32 = 298
+const prop::LEASH_HOLDER: u32 = 299
 const xp_orb_reason::UNKNOWN: u32 = 0
 const xp_orb_reason::PLAYER_DEATH: u32 = 1
 const xp_orb_reason::ENTITY_DEATH: u32 = 2
@@ -308,6 +318,7 @@ const entity_action::PROJECTILE_HIT: u32 = 94
 const entity_action::PROJECTILE_CAN_HIT: u32 = 95
 const entity_action::HOOK_RESET: u32 = 96
 const entity_action::HOOK_RETRIEVE: u32 = 97
+const entity_action::COMMAND_BLOCK_NAME: u32 = 98
 const entity_action::COMBAT_ENTRIES: u32 = 80
 const entity_action::COMBAT_DEATH_MESSAGE: u32 = 81
 const entity_action::COMBAT_FALL_LOCATION: u32 = 82
@@ -327,6 +338,16 @@ const teleport_flag::VELOCITY_Z: u32 = 128
 const teleport_flag::VELOCITY_ROTATION: u32 = 256
 const teleport_flag::VEHICLE: u32 = 512
 const entity_limits::MAX_BOX_SIDE: u32 = 2048
+const entity_limits::MAX_LIST_ENTITIES: u32 = 4096
+const entity_limits::MAX_LIST_BYTES: u32 = 16777216
+const entity_limits::MAX_LIST_MEMORY: u32 = 268435456
+const spawn_list_flag::KEEP_UUIDS: u32 = 1
+const remove_list_flag::DISCARD_CONTENTS: u32 = 1
+const spawn_result::SPAWNED: u32 = 0
+const spawn_result::EXISTS: u32 = 1
+const spawn_result::CANCELLED: u32 = 2
+const spawn_result::NOT_LOADED: u32 = 3
+const spawn_result::REFUSED: u32 = 4
 struct DamageSpec size=72 align=8
   size: u32 @0
   kind: Key @4
@@ -347,6 +368,10 @@ struct EntityInfo size=56 align=8
   yaw: f32 @40
   pitch: f32 @44
   kind: Key @48
+struct SpawnedEntity size=24 align=8
+  entry: u32 @0
+  result: u32 @4
+  uuid: Uuid @8
 struct AttributeValue size=16 align=8
   base: f64 @0
   value: f64 @8
@@ -360,6 +385,13 @@ struct EffectSpec size=20 align=4
   duration_ticks: i32 @8
   amplifier: i32 @12
   flags: u32 @16
+struct ActiveEffect size=24 align=4
+  size: u32 @0
+  effect: Key @4
+  duration_ticks: i32 @8
+  amplifier: i32 @12
+  flags: u32 @16
+  hidden: u32 @20
 struct ActionSpec size=64 align=8
   size: u32 @0
   action: u32 @4
@@ -367,7 +399,7 @@ struct ActionSpec size=64 align=8
   target: Uuid @16
   pos: BlockPos @32
   data: Str @48
-struct Entities size=456 align=8
+struct Entities size=568 align=8
   location(ctx:Ctx,entity:Uuid)->Location [read(entity)] @8
   kind(ctx:Ctx,entity:Uuid)->Key [read(entity)] @16
   teleport(ctx:Ctx,entity:Uuid,to:In<Location>) [write(entity)] @24
@@ -424,3 +456,17 @@ struct Entities size=456 align=8
   teleport_with(ctx:Ctx,entity:Uuid,to:In<Location>,flags:u32) [write(entity)] @432
   move_now(ctx:Ctx,entity:Uuid,to:In<Location>,flags:u32) [host] @440
   load_nbt_bytes(ctx:Ctx,entity:Uuid,nbt:Bytes) [write(entity)] @448
+  read_box(ctx:Ctx,world:WorldHandle,area:Aabb,max:u32)->Bytes [read(world)] @456
+  spawn_list(ctx:Ctx,world:WorldHandle,entities:Bytes,offset:BlockPos,flags:u32)->Each<SpawnedEntity> [write(world)] @464
+  remove_list(ctx:Ctx,world:WorldHandle,entities:Items<Uuid>,flags:u32)->u32 [write(world)] @472
+  by_network_id(ctx:Ctx,world:WorldHandle,id:i32)->Uuid [read(world)] @480
+  add_transient_modifier(ctx:Ctx,entity:Uuid,attribute:Key,modifier:In<AttributeModifier>) [write(entity)] @488
+  prepared_modifiers(plugin:PluginId,draft:u64,attribute:Key)->Each<AttributeModifier> [global] @496
+  add_prepared_modifier(plugin:PluginId,draft:u64,attribute:Key,modifier:In<AttributeModifier>,saved:Bool) [global] @504
+  remove_prepared_modifier(plugin:PluginId,draft:u64,attribute:Key,id:Str) [global] @512
+  effects(ctx:Ctx,entity:Uuid)->Each<ActiveEffect> [read(entity)] @520
+  is_unloaded(ctx:Ctx,world:WorldHandle,entity:Uuid)->Bool [read(world)] @528
+  remove_unloaded(ctx:Ctx,world:WorldHandle,entity:Uuid)->Bool [write(world)] @536
+  open_unloaded(ctx:Ctx,world:WorldHandle,entity:Uuid)->Bool [write(world)] @544
+  close_unloaded(ctx:Ctx,world:WorldHandle,entity:Uuid) [write(world)] @552
+  move_to(ctx:Ctx,entity:Uuid,to:In<Location>,flags:u32) [write(entity)] @560

@@ -16,16 +16,14 @@ pub(crate) trait FireworkActions {
     fn crossbow_rocket(
         seeds: &Seeds,
         ents: &mut Entities,
-        level: Option<&crate::state::Level>,
         network_ids: &NetworkIds,
         owner: EntityId,
         pos: Vec3,
-        weapon: &ItemStack,
         stack: &ItemStack,
         dir: Vec3,
         power: f32,
         uncertainty: f32,
-    ) -> crate::hook_events::Shot;
+    ) -> EntityId;
     fn firework_encode(w: &mut DataWriter<'_>, d: &MissileData);
     fn firework_forced_hit(t: &mut MissileTick<'_, '_>, target: EntityId, at: Vec3) -> bool;
     fn firework_load(d: &mut MissileData, tag: &Compound);
@@ -34,7 +32,7 @@ pub(crate) trait FireworkActions {
         clippy::too_many_arguments,
         reason = "mirror the split borrows of world state in the gameplay function"
     )]
-    fn spawn_rocket(
+    fn make_rocket(
         seeds: &Seeds,
         ents: &mut Entities,
         network_ids: &NetworkIds,

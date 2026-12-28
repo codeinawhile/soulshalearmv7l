@@ -1,5 +1,7 @@
 //! Asks a world's store how far its chunks are generated, for work that skips finished chunks
-//! without loading them (pregeneration, plugin requests without generation).
+//! without loading them (pregeneration, plugin requests without generation). A chunk whose
+//! finished state the store may not have yet (its save is still being encoded) is answered from
+//! memory ([`Chunks::is_full_in_memory`]).
 //!
 //! A store that keeps the status next to its records answers from that ([`StoreOp::Meta`]).
 //! For one that does not ([`RecordMeta::STATUS_UNKNOWN`]: Anvil), the records are read, at most
@@ -31,8 +33,8 @@ const MAX_RECORDS: usize = 256;
 /// Records whose status one job reads (about 0.1 ms each).
 const RECORDS_PER_JOB: usize = 8;
 
-/// What the store holds of a chunk: the status up to which it is generated, `None` if it was
-/// never saved, the error if its record cannot be read.
+/// How far a chunk is generated, saved or about to be: its status, `None` if it was never saved,
+/// the error if its record cannot be read.
 pub type StoredStatus = io::Result<Option<ChunkStatus>>;
 
 /// A looked up chunk with the caller's number for it.
@@ -55,6 +57,8 @@ pub struct StoredStatuses {
     judged_tx: mailbox::Sender<(u64, StoredStatus)>,
     judged: mailbox::Receiver<(u64, StoredStatus)>,
     waker: InboxWaker,
+    /// Chunks that are finished in memory, answered by the next [`StoredStatuses::poll`].
+    in_memory: Vec<u64>,
     next_token: u64,
     /// The batches at the store: their chunks and how many are unanswered.
     batches: FxHashMap<u64, (Vec<Asked>, usize)>,
@@ -94,6 +98,7 @@ impl StoredStatuses {
             judged_tx,
             judged,
             waker,
+            in_memory: Vec::new(),
             next_token: 0,
             batches: FxHashMap::default(),
             reads: false,
@@ -102,19 +107,33 @@ impl StoredStatuses {
         }
     }
 
-    /// Looks up chunks, each with a number of the caller's that comes back with its answer in
-    /// [`StoredStatuses::poll`].
-    pub fn look_up(&mut self, chunks: Vec<(u64, ChunkPos)>) {
+    /// Looks up chunks of `chunks`, each with a number of the caller's that comes back with its
+    /// answer in [`StoredStatuses::poll`].
+    pub fn look_up(&mut self, chunks: &Chunks, mut asked: Vec<(u64, ChunkPos)>) {
+        let before = self.in_memory.len();
+        asked.retain(|&(number, pos)| {
+            let full = chunks.is_full_in_memory(pos);
+            if full {
+                self.in_memory.push(number);
+            }
+            !full
+        });
+        if self.in_memory.len() > before {
+            (self.waker)();
+        }
         if self.reads {
-            self.to_read.extend(chunks);
+            self.to_read.extend(asked);
             self.read_records();
         } else {
-            self.submit(chunks, StoreOp::Meta);
+            self.submit(asked, StoreOp::Meta);
         }
     }
 
     /// Hands the answers since the last call to `answer`; every chunk gets exactly one.
     pub fn poll(&mut self, mut answer: impl FnMut(u64, StoredStatus)) {
+        for number in self.in_memory.drain(..) {
+            answer(number, Ok(Some(ChunkStatus::Full)));
+        }
         let mut unjudged: Vec<Unjudged> = Vec::new();
         while let Ok(completion) = self.results.try_recv() {
             let Completion::Op {

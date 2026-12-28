@@ -7,16 +7,17 @@ use std::path::{Path, PathBuf};
 use soulshale_command::Parsed;
 use soulshale_command::error::CommandError;
 use soulshale_command_exec::syntax::{CommandId, SoulshaleOp};
+use soulshale_protocol::text::Component;
 use soulshale_protocol::text::style;
-use soulshale_protocol::text::{ClickEvent, Component, HoverEvent};
 use soulshale_storage::backup::{self as storage, BackupEntry, Format};
 
 use super::admin_cmd::{
-    PER_PAGE, age_text, file, on_server, page, readable_duration, reply, took_text,
+    PER_PAGE, age_text, file, on_server, page, readable_duration, reply, reply_all, took_text,
 };
-use super::soulshale_cmd::{arg, name, plain, t, value};
+use super::soulshale_cmd::{arg, copied, plain, t, value};
 use super::source::CommandSource;
 use crate::server::Server;
+use crate::server::backup::{Began, NotStarted};
 
 const CMD: &str = "/soulshale backup";
 
@@ -50,14 +51,14 @@ pub(super) fn run(
             let line = match storage::cancel_pending(server.frame().operator.dir()) {
                 Ok(true) => {
                     log::info!("{} cancelled the scheduled restore", source.text_name());
-                    style::success(t(
+                    style::text(t(
                         "backup.restore.cancelled",
-                        "The scheduled restore is cancelled",
+                        "The scheduled restore is cancelled.",
                         vec![],
                     ))
                 }
                 Ok(false) => {
-                    style::text(t("backup.restore.none", "No restore is scheduled", vec![]))
+                    style::text(t("backup.restore.none", "No restore is scheduled.", vec![]))
                 }
                 Err(e) => style::error(Component::text(e.to_string())),
             };
@@ -104,8 +105,8 @@ fn in_background(
             source,
             style::error(t(
                 "backup.thread",
-                "Could not start the work in the background: %s",
-                vec![value(e.to_string())],
+                "The work in the background did not start: %s",
+                vec![plain(e.to_string())],
             )),
         );
     }
@@ -135,17 +136,17 @@ pub(crate) fn names(frame: &std::sync::Arc<crate::frame::Frame>) -> Vec<String> 
 /// A backup by stamp and label: its file path on hover, a click copies it.
 fn entry_name(entry: &BackupEntry) -> Component {
     let path = entry.path.display().to_string();
-    let mut line = style::name(entry.stamp.clone());
-    if let Some(label) = &entry.label {
-        line = line.append(Component::text(" ")).append(style::hover(
-            style::value(format!("[{label}]")),
-            Component::text("Named: kept, not deleted by backup.keep"),
-        ));
+    let stamp = copied(&entry.stamp, &path);
+    match &entry.label {
+        None => stamp,
+        Some(label) => style::joined([
+            stamp,
+            style::hover(
+                style::value(label.clone()),
+                Component::text("Named: kept, not deleted by backup.keep"),
+            ),
+        ]),
     }
-    line.hover(HoverEvent::ShowText(Component::text(format!(
-        "{path}\nClick to copy the path"
-    ))))
-    .click(ClickEvent::CopyToClipboard(path))
 }
 
 /// The answer when `wanted` names no backup.
@@ -154,20 +155,27 @@ fn not_found(source: &CommandSource, wanted: &str) {
         source,
         style::error(t(
             "backup.missing",
-            "No backup %s; see the list",
-            vec![name(wanted)],
+            "There is no backup %s.",
+            vec![arg(style::faulty(wanted))],
         ))
-        .append(Component::text(" "))
-        .append(list_button()),
+        .append(see_list()),
     );
 }
 
-fn list_button() -> Component {
-    style::button(
-        Component::text("List"),
-        Component::text(format!("{CMD} list")),
-        ClickEvent::RunCommand(format!("{CMD} list")),
-    )
+/// ` Type /soulshale backup list to see them.`
+fn see_list() -> Component {
+    let list = format!("{CMD} list");
+    Component::empty()
+        .append(Component::text(" "))
+        .append(style::text(t(
+            "backup.see_list",
+            "%s shows them.",
+            vec![arg(style::run(
+                Component::text(list.clone()),
+                &list,
+                Component::text("Click to show the backups"),
+            ))],
+        )))
 }
 
 /// `soulshale backup [now] [<name>]`: a backup at once; a named one is kept out of the
@@ -187,7 +195,7 @@ fn backup_now(
     {
         let rule = t(
             "backup.name",
-            "A backup name has 1 to %s letters, digits, - and _",
+            "A backup name has 1 to %s letters, digits, - and _.",
             vec![plain(storage::MAX_LABEL.to_string())],
         );
         return Err(CommandError::new(
@@ -199,28 +207,46 @@ fn backup_now(
         if label.is_some() && server.backup_running() {
             let line = t(
                 "backup.busy",
-                "A backup is running; start the named one when it is written",
+                "A backup is running, start the named one when it is written.",
                 vec![],
             );
             reply(source, style::error(line));
             return;
         }
         let line = if server.backup_running() {
-            style::text(t(
+            t(
                 "backup.running",
-                "A backup is running; you are told when it is written",
+                "A backup is running, you are told when it is written.",
                 vec![],
-            ))
-        } else if server.start_backup(label) {
-            style::success(t(
-                "backup.started",
-                "Backup started; you are told when it is written",
-                vec![],
-            ))
+            )
         } else {
-            let line = t("backup.prevented", "A plugin prevented the backup", vec![]);
-            reply(source, style::error(line));
-            return;
+            match server.start_backup(label) {
+                Ok(Began::Now) => t(
+                    "backup.started",
+                    "Backup started, you are told when it is written.",
+                    vec![],
+                ),
+                Ok(Began::Waits) => t(
+                    "backup.waits",
+                    "The backup starts when the worlds being opened or unloaded are done, you are \
+                     told when it is written.",
+                    vec![],
+                ),
+                Err(why) => {
+                    let line = match why {
+                        NotStarted::Cancelled => {
+                            t("backup.prevented", "A plugin prevented the backup.", vec![])
+                        }
+                        why => t(
+                            "backup.not_started",
+                            "The backup did not start: %s",
+                            vec![plain(why.to_string())],
+                        ),
+                    };
+                    reply(source, style::error(line));
+                    return;
+                }
+            }
         };
         // Only now: a prevented backup would otherwise answer with the next one's result. The
         // backup ends after a save that needs ticks, so it cannot end before this.
@@ -230,7 +256,7 @@ fn backup_now(
             .operator
             .backups
             .wait(Box::new(move |result| backup_result(&waiter, result)));
-        reply(source, line);
+        reply(source, style::text(line));
     })
 }
 
@@ -243,49 +269,50 @@ fn backup_status(
         let backups = &server.frame().operator.backups;
         let (running, last) = backups.status();
         let rules = &server.config().server.backup;
-        reply(source, style::header(t("backup", "Backups", vec![])));
+        let mut lines = vec![style::title(t("backup", "Backups", vec![]))];
         if let Some(since) = running {
-            reply(
-                source,
-                style::field(
-                    t("backup.since", "Running since", vec![]),
-                    style::value(age_text(since)),
-                ),
-            );
+            lines.push(style::field(
+                t("backup.since", "Running since", vec![]),
+                style::value(age_text(since)),
+            ));
         }
         if let Some(last) = last {
-            let text = match &last.archive {
-                Ok(path) => file(path).append(style::text(Component::text(format!(
-                    " ({}, {})",
-                    age_text(last.at),
-                    took_text(last.took)
-                )))),
-                Err(e) => style::hover(
-                    style::error(Component::text("failed")),
-                    Component::text(e.clone()),
-                )
-                .append(style::text(Component::text(format!(
-                    " ({})",
-                    age_text(last.at)
-                )))),
+            let state = match &last.archive {
+                Ok(path) => style::joined([
+                    file(path),
+                    style::value(age_text(last.at)),
+                    style::text(t(
+                        "backup.took",
+                        "took %s",
+                        vec![value(took_text(last.took))],
+                    )),
+                ]),
+                Err(e) => style::joined([
+                    style::hover(style::measured("failed", true), Component::text(e.clone())),
+                    style::value(age_text(last.at)),
+                ]),
             };
-            reply(source, style::field(t("backup.last", "Last", vec![]), text));
+            lines.push(style::field(t("backup.last", "Last", vec![]), state));
         }
         let auto = match (rules.interval.get(), server.next_backup_in()) {
-            (Some(minutes), Some(next)) => style::value(format!(
-                "every {}, next in {}",
-                readable_duration(u64::from(minutes) * 60),
-                readable_duration(next.as_secs())
-            )),
+            (Some(minutes), Some(next)) => style::joined([
+                style::text(t(
+                    "backup.every",
+                    "every %s",
+                    vec![value(readable_duration(u64::from(minutes) * 60))],
+                )),
+                style::text(t(
+                    "backup.next",
+                    "next in %s",
+                    vec![value(readable_duration(next.as_secs()))],
+                )),
+            ]),
             _ => style::hover(
-                style::warning(Component::text("off")),
+                style::value("off"),
                 Component::text("backup.interval in soulshale.toml"),
             ),
         };
-        reply(
-            source,
-            style::field(t("backup.auto", "Automatic", vec![]), auto),
-        );
+        lines.push(style::field(t("backup.auto", "Automatic", vec![]), auto));
         let format = match rules.format {
             soulshale_config::BackupFormat::Incremental => style::hover(
                 style::value("incremental"),
@@ -293,24 +320,24 @@ fn backup_status(
             ),
             soulshale_config::BackupFormat::Zip => style::value("zip"),
         };
-        reply(
-            source,
-            style::field(t("backup.format", "Format", vec![]), format),
-        );
-        reply(source, remote_field(server));
+        lines.push(style::field(t("backup.format", "Format", vec![]), format));
+        lines.push(remote_field(server));
         if let Some(pending) = storage::pending(server.frame().operator.dir()) {
-            reply(source, pending_line(&pending));
+            lines.push(pending_line(&pending));
         }
-        reply(
-            source,
-            style::button(
-                Component::text("Back up now"),
-                Component::text(format!("{CMD} [<name>]")),
-                ClickEvent::SuggestCommand(format!("{CMD} ")),
-            )
-            .append(Component::text(" "))
-            .append(list_button()),
-        );
+        lines.push(style::joined([
+            style::fill(
+                Component::text("back up now"),
+                CMD,
+                Component::text(format!("Fills in {CMD}")),
+            ),
+            style::run(
+                Component::text("list"),
+                &format!("{CMD} list"),
+                Component::text("Click to show the backups"),
+            ),
+        ]));
+        reply_all(source, lines);
     })
 }
 
@@ -321,7 +348,7 @@ fn remote_field(server: &Server) -> Component {
         return style::field(
             label,
             style::hover(
-                style::text(Component::text("off")),
+                style::value("off"),
                 Component::text("backup.remote.endpoint in soulshale.toml"),
             ),
         );
@@ -330,56 +357,60 @@ fn remote_field(server: &Server) -> Component {
     let (uploading, last) = server.frame().operator.backups.upload_status();
     let state = match (uploading, last) {
         (Some(since), _) => style::value(format!("uploading since {}", age_text(since))),
-        (None, Some((at, Ok(done)))) => {
-            style::success(Component::text(format!("{done}, {}", age_text(at))))
-        }
+        (None, Some((at, Ok(done)))) => style::value(format!("{done}, {}", age_text(at))),
         (None, Some((at, Err(e)))) => style::hover(
-            style::error(Component::text(format!("failed {}", age_text(at)))),
+            style::measured(format!("failed {}", age_text(at)), true),
             Component::text(e),
         ),
         (None, None) => style::text(Component::text("after the next backup")),
     };
-    let check = remote.check().err();
-    let state = match check {
+    let state = match remote.check().err() {
         Some(problem) => style::hover(
-            style::warning(Component::text("incomplete")),
+            style::measured("incomplete", true),
             Component::text(problem),
         ),
         None => state,
     };
     style::field(
         label,
-        style::hover(style::name(remote.bucket.clone()), Component::text(target))
-            .append(style::separator())
-            .append(state),
+        style::joined([
+            style::hover(style::value(remote.bucket.clone()), Component::text(target)),
+            state,
+        ]),
     )
 }
 
-/// The line of a scheduled restore, with a button to cancel it.
+/// The line of a scheduled restore, with a click to cancel it.
 fn pending_line(backup: &str) -> Component {
-    style::warning(t(
-        "backup.restore.pending",
-        "Restores %s at the next start",
-        vec![name(backup)],
-    ))
-    .append(Component::text(" "))
-    .append(style::button(
-        Component::text("Cancel"),
-        Component::text(format!("{CMD} restore cancel")),
-        ClickEvent::RunCommand(format!("{CMD} restore cancel")),
-    ))
+    style::joined([
+        style::text(t(
+            "backup.restore.pending",
+            "Restores %s at the next start",
+            vec![value(backup)],
+        )),
+        cancel_restore(),
+    ])
+}
+
+fn cancel_restore() -> Component {
+    let command = format!("{CMD} restore cancel");
+    style::fill(
+        Component::text("cancel"),
+        &command,
+        Component::text(format!("Fills in {command}")),
+    )
 }
 
 fn backup_result(source: &CommandSource, result: &crate::operator::BackupResult) {
     let line = match &result.archive {
-        Ok(path) => style::success(t(
+        Ok(path) => style::text(t(
             "backup.done",
-            "Backup written: %s (%s)",
-            vec![arg(file(path)), plain(took_text(result.took))],
+            "Backup written in %s: %s",
+            vec![value(took_text(result.took)), arg(file(path))],
         )),
         Err(e) => style::error(t(
             "backup.failed",
-            "The backup failed: %s",
+            "The backup was not written: %s",
             vec![plain(e.clone())],
         )),
     };
@@ -391,69 +422,52 @@ fn backup_list(source: &CommandSource, dir: &Path, level: &str, page: usize) {
     let backups = storage::list(dir, level);
     let total = storage::folder_size(dir);
     let (entries, page, pages) = style::page(&backups, page, PER_PAGE);
-    reply(
-        source,
-        style::hover(
-            style::header_page(
-                t(
-                    "backup.list",
-                    "Backups: %s, %s stored",
-                    vec![
-                        plain(backups.len().to_string()),
-                        plain(crate::diagnostics::bytes(total)),
-                    ],
-                ),
-                page,
-                pages,
+    let mut lines = vec![style::hover(
+        style::title_page(
+            t(
+                "backup.list",
+                "Backups: %s, %s stored",
+                vec![
+                    plain(backups.len().to_string()),
+                    plain(crate::diagnostics::bytes(total)),
+                ],
             ),
-            Component::text(dir.display().to_string()),
+            page,
+            pages,
         ),
-    );
+        Component::text(dir.display().to_string()),
+    )];
     if backups.is_empty() {
-        reply(
-            source,
-            style::text(t("backup.none", "No backups yet", vec![])),
-        );
+        lines.push(style::text(t("backup.none", "No backups yet.", vec![])));
     }
     for entry in entries {
         let age = entry.modified.map(age_text).unwrap_or_default();
         // An incremental backup shows the size of the world it holds; the hover tells what it
         // added to the folder.
-        let size = match entry.format {
-            Format::Zip => style::hover(
-                style::value(crate::diagnostics::bytes(entry.size)),
-                Component::text("Zip archive"),
-            ),
-            Format::Incremental => style::hover(
-                style::value(crate::diagnostics::bytes(entry.size)),
-                Component::text(format!(
+        let size = style::hover(
+            style::value(crate::diagnostics::bytes(entry.size)),
+            match entry.format {
+                Format::Zip => Component::text("Zip archive"),
+                Format::Incremental => Component::text(format!(
                     "World size; {} stored new with this backup",
                     crate::diagnostics::bytes(entry.added)
                 )),
-            ),
-        };
-        let id = entry.label.clone().unwrap_or_else(|| entry.stamp.clone());
-        let restore = format!("{CMD} restore {}", entry.stamp);
-        reply(
-            source,
-            style::item(
-                entry_name(entry)
-                    .append(style::separator())
-                    .append(size)
-                    .append(style::separator())
-                    .append(style::colored(age, style::TEXT))
-                    .append(Component::text(" "))
-                    .append(style::button(
-                        Component::text("Restore"),
-                        Component::text(format!("Restore {id} at the next start")),
-                        ClickEvent::SuggestCommand(restore),
-                    )),
-            ),
+            },
         );
+        let id = entry.label.clone().unwrap_or_else(|| entry.stamp.clone());
+        lines.push(style::joined([
+            entry_name(entry),
+            size,
+            style::value(age),
+            style::fill(
+                Component::text("restore"),
+                &format!("{CMD} restore {}", entry.stamp),
+                Component::text(format!("Fills in the restore of {id} at the next start")),
+            ),
+        ]));
     }
-    if let Some(pager) = style::pager(&format!("{CMD} list"), page, pages) {
-        reply(source, pager);
-    }
+    lines.extend(style::pager(&format!("{CMD} list"), page, pages));
+    reply_all(source, lines);
 }
 
 /// `soulshale backup restore`: the scheduled restore, or how to schedule one.
@@ -462,9 +476,12 @@ fn restore_status(server: &Server, source: &CommandSource) {
         Some(pending) => reply(source, pending_line(&pending)),
         None => reply(
             source,
-            style::usage(&format!("{CMD} restore"), "<backup>")
-                .append(Component::text(" "))
-                .append(list_button()),
+            style::field(
+                t("usage", "Usage", vec![]),
+                style::usage(&format!("{CMD} restore"), "<backup>"),
+            )
+            .append(Component::text("."))
+            .append(see_list()),
         ),
     }
 }
@@ -503,38 +520,35 @@ fn restore(server: &Server, source: &CommandSource, wanted: String, confirm: boo
             .collect::<Vec<_>>()
             .join(", ");
         if !confirm {
-            reply(
-                source,
-                style::header(t(
-                    "backup.restore",
-                    "Restore %s?",
-                    vec![name(entry.display())],
-                )),
-            );
-            reply(
-                source,
-                style::field(
-                    t("backup.restore.replaces", "Replaces", vec![]),
-                    style::value(folders),
-                ),
-            );
-            reply(
-                source,
-                style::text(t(
-                    "backup.restore.how",
-                    "At the next start, before the worlds load. The worlds are kept as backup \
-                     \"%s\" first; nothing changes while the server runs.",
-                    vec![plain(storage::BEFORE_RESTORE)],
-                )),
-            );
             let confirm = format!("{CMD} restore {file_name} confirm");
-            reply(
+            reply_all(
                 source,
-                style::button(
-                    Component::text("Confirm"),
-                    Component::text("Restore at the next start"),
-                    ClickEvent::RunCommand(confirm),
-                ),
+                vec![
+                    style::title(t(
+                        "backup.restore",
+                        "Restore of %s",
+                        vec![value(entry.display())],
+                    )),
+                    style::field(
+                        t("backup.restore.replaces", "Replaces", vec![]),
+                        style::value(folders),
+                    ),
+                    style::text(t(
+                        "backup.restore.when",
+                        "It happens at the next start, nothing changes while the server runs.",
+                        vec![],
+                    )),
+                    style::text(t(
+                        "backup.restore.kept",
+                        "The worlds of now are kept as backup %s.",
+                        vec![value(storage::BEFORE_RESTORE)],
+                    )),
+                    style::text(t(
+                        "backup.restore.confirm",
+                        "Type %s to restore it.",
+                        vec![arg(style::command(&confirm))],
+                    )),
+                ],
             );
             return;
         }
@@ -548,23 +562,22 @@ fn restore(server: &Server, source: &CommandSource, wanted: String, confirm: boo
         );
         reply(
             source,
-            style::success(t(
-                "backup.restore.scheduled",
-                "%s is restored at the next start (%s)",
-                vec![name(entry.display()), value(folders)],
-            ))
-            .append(Component::text(" "))
-            .append(style::button(
-                Component::text("Restart"),
-                Component::text("/soulshale restart [<seconds>]"),
-                ClickEvent::SuggestCommand("/soulshale restart 60".to_owned()),
-            ))
-            .append(Component::text(" "))
-            .append(style::button(
-                Component::text("Cancel"),
-                Component::text(format!("{CMD} restore cancel")),
-                ClickEvent::RunCommand(format!("{CMD} restore cancel")),
-            )),
+            style::joined([
+                style::hover(
+                    style::text(t(
+                        "backup.restore.scheduled",
+                        "%s is restored at the next start",
+                        vec![value(entry.display())],
+                    )),
+                    Component::text(format!("Replaces {folders}")),
+                ),
+                style::fill(
+                    Component::text("restart"),
+                    "/soulshale restart 60",
+                    Component::text("Fills in /soulshale restart 60"),
+                ),
+                cancel_restore(),
+            ]),
         );
     });
 }
@@ -582,7 +595,7 @@ fn export(source: &CommandSource, dir: &Path, level: &str, wanted: &str, compres
             style::text(t(
                 "backup.export.zip",
                 "%s is a zip archive already: %s",
-                vec![name(entry.display()), arg(file(&entry.path))],
+                vec![value(entry.display()), arg(file(&entry.path))],
             )),
         );
         return;
@@ -597,26 +610,26 @@ fn export(source: &CommandSource, dir: &Path, level: &str, wanted: &str, compres
         source,
         style::text(t(
             "backup.export.started",
-            "Exporting %s; you are told when the archive is written",
-            vec![name(entry.display())],
+            "Exporting %s, you are told when the archive is written.",
+            vec![value(entry.display())],
         )),
     );
     let started = soulshale_platform::time::now();
     let line = match storage::export(&entry.path, &out, compression) {
-        Ok(len) => style::success(t(
+        Ok(len) => style::text(t(
             "backup.export.done",
-            "Exported: %s (%s, %s)",
+            "Exported %s in %s: %s",
             vec![
+                value(crate::diagnostics::bytes(len)),
+                value(took_text(started.elapsed())),
                 arg(file(&out)),
-                plain(crate::diagnostics::bytes(len)),
-                plain(took_text(started.elapsed())),
             ],
         )),
         Err(e) => {
             log::error!("Export of the backup {} failed: {e}", entry.path.display());
             style::error(t(
                 "backup.export.failed",
-                "The export failed: %s",
+                "The backup was not exported: %s",
                 vec![plain(e.to_string())],
             ))
         }

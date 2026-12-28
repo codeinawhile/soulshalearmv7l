@@ -1,0 +1,173 @@
+{
+  "description": "Random parity scenario (#132), seed 51935, shrunk: p (minecraft:player): hp.",
+  "tier": "fast",
+  "time": 18000,
+  "difficulty": "easy",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 40,
+  "setup": [
+    {
+      "op": "place",
+      "pos": [
+        10,
+        -61,
+        4
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "place",
+      "pos": [
+        10,
+        -61,
+        5
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "place",
+      "pos": [
+        10,
+        -61,
+        6
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "place",
+      "pos": [
+        11,
+        -61,
+        4
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "place",
+      "pos": [
+        11,
+        -61,
+        5
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "place",
+      "pos": [
+        11,
+        -61,
+        6
+      ],
+      "block": "minecraft:water"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -60.0,
+        7.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:oak_planks",
+          16
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:spider",
+      "pos": [
+        8.5,
+        -60,
+        7.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 966639
+    },
+    {
+      "name": "cart",
+      "type": "minecraft:minecart",
+      "pos": [
+        10.0,
+        -60.0,
+        7.5
+      ],
+      "seed": 1
+    }
+  ],
+  "actions": [
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022b851eb851eb8c04d95dd3281a4b4401a8f5c28f5c29000",
+      "what": "MovePlayerPos { x: 9.36, y: -59.1708129056, z: 6.640000000000001, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 8,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4023947ae147ae14c04d9f228300ffac4018d70a3d70a3d800",
+      "what": "MovePlayerPos { x: 9.79, y: -59.243240714538246, z: 6.210000000000001, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 9,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4024028f5c28f5c2c04db2a23b2953084017fae147ae147c00",
+      "what": "MovePlayerPos { x: 10.004999999999999, y: -59.39557590024748, z: 5.995000000000001, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 12,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40254cccccccccccc04e263be752246b401566666666666800",
+      "what": "MovePlayerPos { x: 10.649999999999999, y: -60.29870311270573, z: 5.350000000000001, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 15,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40259dd8adab9f55c04e8000000000004014c44ea4a8c15601",
+      "what": "MovePlayerPos { x: 10.808293749999999, y: -61.0, z: 5.191706250000001, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 40,
+      "op": "packet",
+      "entity": "p",
+      "packet": "interact",
+      "data": "0000f9ff7fff4cc900",
+      "what": "Interact { entity_id: 0, hand: MainHand, location: LpVec3(Vec3 { x: 0.0, y: 0.3, z: 0.0 }), using_secondary_action: false }",
+      "target": "cart"
+    }
+  ]
+}

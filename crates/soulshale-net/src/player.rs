@@ -1,14 +1,17 @@
 //! What the server receives from a connection: the login to decide on, then the player that
 //! finished configuration and enters play.
 
+use crate::limits::Via;
+use crate::mods::ClientMods;
 use crate::outbound::Outbound;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use tokio::sync::{Notify, oneshot};
 
+use soulshale_protocol::State;
 use soulshale_protocol::packets::common::ClientInfo;
 use soulshale_protocol::packets::handshake::{plain_host, sent_host};
 use soulshale_protocol::text::Component;
@@ -177,6 +180,8 @@ impl Injector {
 pub struct ClientDetails {
     protocol: AtomicI32,
     brand: OnceLock<String>,
+    /// [`ClientDetails::mods`].
+    mods: Mutex<Option<Box<ClientMods>>>,
     /// The plain `host:port` and the one the client sent ([`ClientDetails::handshake_host`]).
     virtual_host: OnceLock<(String, String)>,
     resumed: OnceLock<std::time::Duration>,
@@ -184,22 +189,46 @@ pub struct ClientDetails {
     sent: Arc<crate::sent_log::SentLog>,
     /// [`ClientDetails::set_rate_exempt`].
     rate_exempt: AtomicBool,
+    /// The connection's state ([`ClientDetails::state`]), as its place in [`STATES`].
+    state: AtomicU8,
     /// The tunnel connection the client came through ([`ClientDetails::tunnel`]).
     tunnel: AtomicU32,
 }
+
+const STATES: [State; 5] = [
+    State::Handshake,
+    State::Status,
+    State::Login,
+    State::Configuration,
+    State::Play,
+];
 
 impl ClientDetails {
     pub(crate) fn new(sent: Arc<crate::sent_log::SentLog>) -> Self {
         ClientDetails {
             protocol: AtomicI32::new(soulshale_protocol::PROTOCOL_VERSION),
             brand: OnceLock::new(),
+            mods: Mutex::new(None),
             virtual_host: OnceLock::new(),
             resumed: OnceLock::new(),
             received: AtomicU64::new(0),
             sent,
             rate_exempt: AtomicBool::new(false),
+            state: AtomicU8::new(0),
             tunnel: AtomicU32::new(0),
         }
+    }
+
+    pub(crate) fn set_state(&self, state: State) {
+        let at = STATES.iter().position(|s| *s == state);
+        let at = at.and_then(|at| u8::try_from(at).ok()).unwrap_or(0);
+        self.state.store(at, Ordering::Release);
+    }
+
+    /// The state the connection is in.
+    pub(crate) fn state(&self) -> State {
+        let at = usize::from(self.state.load(Ordering::Acquire));
+        STATES.get(at).copied().unwrap_or(State::Handshake)
     }
 
     pub(crate) fn set_tunnel(&self, connection: u32) {
@@ -210,6 +239,11 @@ impl ClientDetails {
     /// tunnel): a move to another relay transfers the players of the old one.
     pub fn tunnel(&self) -> u32 {
         self.tunnel.load(Ordering::Relaxed)
+    }
+
+    /// How the client's address is known.
+    pub(crate) fn via(&self) -> Via {
+        crate::via(self.tunnel())
     }
 
     /// The game marks an operator (Vanilla's spam throttle exempts them too): chat, command
@@ -253,6 +287,24 @@ impl ClientDetails {
     /// The brand the client sent in configuration (`minecraft:brand`).
     pub fn brand(&self) -> Option<&str> {
         self.brand.get().map(String::as_str)
+    }
+
+    /// The mods the client sent (`minecraft:mod_list`); `None` when it sent no list.
+    pub fn mods(&self) -> Option<ClientMods> {
+        let mods = self.mods.lock().unwrap_or_else(PoisonError::into_inner);
+        mods.as_deref().cloned()
+    }
+
+    /// Adds a `minecraft:mod_list` payload of the client.
+    pub(crate) fn append_mods(&self, payload: &[u8]) -> soulshale_protocol::Result<()> {
+        let mut mods = self.mods.lock().unwrap_or_else(PoisonError::into_inner);
+        mods.get_or_insert_default().append(payload)
+    }
+
+    /// The list a previous server process handed over.
+    pub(crate) fn set_mods(&self, list: ClientMods) {
+        let mut mods = self.mods.lock().unwrap_or_else(PoisonError::into_inner);
+        *mods = Some(Box::new(list));
     }
 
     /// The `host:port` the client connected to, from its handshake ([`plain_host`]).

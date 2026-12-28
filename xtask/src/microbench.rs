@@ -107,6 +107,8 @@ fn parse(args: &[&str]) -> Result<Options> {
 
 fn ab(root: &Path, o: &Options) -> Result<()> {
     let out = crate::target_dir(root).join("microbench");
+    // The worktrees, and the binaries in them, are in use until the last round.
+    let _worktrees = crate::run_dirs::lock_worktrees(&out)?;
     let mut a = prepare(root, &out, "A", &o.sides[0], 0)?;
     build(&mut a, o)?;
     // The same revision twice (an A/A run: the noise of the machine) builds once.
@@ -136,7 +138,7 @@ fn ab(root: &Path, o: &Options) -> Result<()> {
         let _ = writeln!(table, "\nFailed: {failure}");
     }
     let stamp = command_output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
-    let file = out.join("runs").join(stamp).join("summary.md");
+    let file = crate::run_dirs::fresh(&out.join("runs"), &stamp)?.join("summary.md");
     crate::write(&file, &table)?;
     println!("\n{table}\nwrote {}", file.display());
     Ok(())

@@ -13,7 +13,7 @@
     reason = "statistics, timings and test data: counts and durations stay far below 2^52 and the target ranges"
 )]
 
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -167,6 +167,9 @@ pub struct WatchState {
     pub early_warning: AtomicU64,
     /// Nanoseconds between further warnings.
     pub warning_interval: AtomicU64,
+    /// A plugin's `disable` runs on the server's thread. It has a limit of its own, after which
+    /// the server saves and ends ([`soulshale_plugin_host::StuckDisable`]): no hard limit here.
+    pub plugin_disable: AtomicBool,
     heartbeats: Mutex<Vec<Arc<Heartbeat>>>,
     worlds: Mutex<Vec<(String, Arc<WorldPhase>)>>,
 }
@@ -178,6 +181,7 @@ impl WatchState {
             progress: AtomicU64::new(0),
             early_warning: AtomicU64::new(0),
             warning_interval: AtomicU64::new(0),
+            plugin_disable: AtomicBool::new(false),
             heartbeats: Mutex::new(Vec::new()),
             worlds: Mutex::new(Vec::new()),
         };
@@ -356,6 +360,7 @@ fn check(
     let behind = now - progress;
     if let Some(limit) = hard_limit
         && behind > limit
+        && !state.plugin_disable.load(Ordering::Acquire)
     {
         let headline = format!(
             "A single server tick took {:.2} seconds (should be max {:.2})",
@@ -428,8 +433,6 @@ fn check(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-
     use super::*;
 
     #[inline(never)]

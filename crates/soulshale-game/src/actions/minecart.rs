@@ -13,13 +13,8 @@ use soulshale_world::entity::{EntityId, NetworkIds, Rotation};
 pub(crate) trait MinecartActions {
     fn container_signal(m: &MinecartData) -> i32;
     fn destroy_with_loot(level: &mut Level, d: LootVehicleDrop);
-    fn dispense(
-        level: &mut Level,
-        kind: MinecartKind,
-        dispenser: BlockPos,
-        facing: Direction,
-        stack: &mut ItemStack,
-    ) -> bool;
+    fn dispense_place(level: &Level, dispenser: BlockPos, facing: Direction) -> Option<Vec3>;
+    fn dispense(level: &mut Level, kind: MinecartKind, at: Vec3, stack: &mut ItemStack);
     fn block_collision(
         hooks: &dyn GameHooks,
         level: &Level,
@@ -47,7 +42,7 @@ pub(crate) trait MinecartActions {
         hand: Hand,
         sneaking: bool,
     ) -> Interaction;
-    fn push_by(ents: &mut Entities, cart: EntityId, other: EntityId);
+    fn push_by(level: &Level, ents: &mut Entities, cart: EntityId, other: EntityId);
     fn open_container(
         ents: &mut Entities,
         env: &mut Env<'_>,
@@ -56,7 +51,7 @@ pub(crate) trait MinecartActions {
         target: EntityId,
     );
     fn passenger_height(ents: &Entities, passenger: EntityId) -> f64;
-    fn minecart_spawn(
+    fn make_minecart(
         ents: &mut Entities,
         network_ids: &NetworkIds,
         uuid: u128,

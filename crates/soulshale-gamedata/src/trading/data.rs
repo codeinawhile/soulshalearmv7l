@@ -377,7 +377,7 @@ fn additional_trade_cost_type() -> Option<u16> {
 
 /// `ItemStack.remove(type)` of a patched component.
 fn remove_component(stack: &mut ItemStack, t: u16) {
-    if let Some(patch) = stack.patch.as_deref_mut() {
+    if let Some(patch) = stack.patch.as_mut().map(std::sync::Arc::make_mut) {
         patch.added.retain(|(id, _)| *id != t);
         if patch.is_empty() {
             stack.patch = None;

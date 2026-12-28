@@ -1,87 +1,193 @@
-//! The look of Soulshale's own commands, shared by the server and the proxy so that every
-//! command answers the same way (`docs/commands.md`, "How the commands look"):
+//! The look of what Soulshale says in the chat, one for the server, the proxy and Soulshale's
+//! own plugins (`docs/commands.md`, "How the commands look"):
 //!
-//! - a header `--- Title ---` (dashes dark grey, title gold), with pages `--- Title (1/3) ---`;
-//! - help entries `/command <argument> - description`: the command aqua (a click puts it into
-//!   the chat input), arguments grey, the dash dark grey, the description white;
-//! - fields `Label: value`: label grey, value white, names (players, worlds, plugins) yellow;
-//! - success green, errors red, warnings gold; ratings green, yellow or red;
-//! - actions as `[Action]` buttons, details that do not fit one line on hover;
-//! - lines short enough for the default chat width ([`MAX_LINE`]), long lists in pages.
+//! - `Soulshale » ` in front of a message, once for an answer of several lines ([`Look`]);
+//! - text grey, values white, refusals and mistakes red with the faulty word underlined;
+//! - the gold of the name only where a click or typing it as it stands does something;
+//! - an answer of several lines starts with its title in white; the lines below are indented by
+//!   two spaces, their parts separated by ` · `;
+//! - `‹ previous page · next page ›` below a list of several pages.
 //!
-//! The console gets the same components: the logger shows the colours or strips them. Log
-//! lines mark what matters with the same colours through [`console`]: success green, names
-//! yellow, values white, titles gold, warnings gold.
+//! The commands build their lines with the functions here, in the default colours; [`Look`] puts
+//! the name in front and changes the colours to the configured ones when a line goes out. The
+//! console and RCON get the same lines without colours ([`colorless`]).
+//!
+//! Log lines mark what matters with colours of their own through [`console`].
 
 use std::fmt;
 
-use super::{ClickEvent, Color, Component, HoverEvent, NamedColor};
+use super::{Arg, ClickEvent, Color, Component, Content, HoverEvent, NamedColor, Style};
 
-/// Titles of headers and sections.
+/// The name in front, and everything that can be clicked or typed.
+pub const ACCENT: Color = Color::Rgb(0xE6_B0_4A);
+/// `»`, `·`, `‹` and `›`.
+pub const MARKS: Color = Color::Named(NamedColor::DarkGray);
+/// Text.
+pub const TEXT: Color = Color::Named(NamedColor::Gray);
+/// Values (numbers, names, places) and titles.
+pub const VALUE: Color = Color::Named(NamedColor::White);
+/// Refusals and mistakes, and values that are a problem.
+pub const ERROR: Color = Color::Named(NamedColor::Red);
+
+/// Titles in log lines ([`console`]).
 pub const TITLE: NamedColor = NamedColor::Gold;
-/// Header dashes, separators, brackets, what is unavailable.
-pub const DECOR: NamedColor = NamedColor::DarkGray;
-/// Commands one can click.
-pub const COMMAND: NamedColor = NamedColor::Aqua;
-/// Arguments of a command.
-pub const ARGUMENT: NamedColor = NamedColor::Gray;
-/// Labels and plain text.
-pub const TEXT: NamedColor = NamedColor::Gray;
-/// Descriptions of help entries.
-pub const DESCRIPTION: NamedColor = NamedColor::White;
-/// Values: numbers, sizes, times.
-pub const VALUE: NamedColor = NamedColor::White;
-/// Names: players, worlds, plugins, files, keys.
+/// Names in log lines ([`console`]).
 pub const NAME: NamedColor = NamedColor::Yellow;
-/// Something worked.
+/// Commands and settings in log lines ([`console`]).
+pub const COMMAND: NamedColor = NamedColor::Aqua;
+/// What worked, in log lines ([`console`]).
 pub const SUCCESS: NamedColor = NamedColor::Green;
-/// Something failed.
-pub const ERROR: NamedColor = NamedColor::Red;
-/// Something needs attention.
+/// What needs attention, in log lines ([`console`]).
 pub const WARNING: NamedColor = NamedColor::Gold;
 
 /// Characters that fit one line of the chat at its default width (320 pixels): longer lines
 /// wrap, so what does not fit goes into a hover text.
 pub const MAX_LINE: usize = 53;
 
+/// Who speaks and in which colours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look {
+    /// The name in front of a message; none is shown when it is empty.
+    pub name: String,
+    /// Instead of [`ACCENT`].
+    pub accent: Color,
+    /// Instead of [`MARKS`].
+    pub marks: Color,
+    /// Instead of [`TEXT`].
+    pub text: Color,
+    /// Instead of [`VALUE`].
+    pub values: Color,
+    /// Instead of [`ERROR`].
+    pub errors: Color,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            name: "Soulshale".to_owned(),
+            accent: ACCENT,
+            marks: MARKS,
+            text: TEXT,
+            values: VALUE,
+            errors: ERROR,
+        }
+    }
+}
+
+impl Look {
+    /// A message of one line: the name in front of it.
+    #[must_use]
+    pub fn message(&self, line: Component) -> Component {
+        let line = if self.name.is_empty() {
+            line
+        } else {
+            Component::empty()
+                .append(colored(self.name.as_str(), ACCENT))
+                .append(colored(" » ", MARKS))
+                .append(line)
+        };
+        self.short(line)
+    }
+
+    /// An answer: the name in front of the first line, the others indented.
+    pub fn answer(&self, lines: impl IntoIterator<Item = Component>) -> Vec<Component> {
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| {
+                if i == 0 {
+                    self.message(line)
+                } else {
+                    self.short(Component::text("  ").append(line))
+                }
+            })
+            .collect()
+    }
+
+    /// A text above the hotbar: only the colours.
+    #[must_use]
+    pub fn short(&self, mut line: Component) -> Component {
+        let colors = [
+            (ACCENT, self.accent),
+            (MARKS, self.marks),
+            (TEXT, self.text),
+            (VALUE, self.values),
+            (ERROR, self.errors),
+        ];
+        if colors.iter().any(|(from, to)| from != to) {
+            restyle(&mut line, &|style| {
+                if let Some(color) = &mut style.color
+                    && let Some((_, to)) = colors.iter().find(|(from, _)| from == color)
+                {
+                    *color = *to;
+                }
+            });
+        }
+        line
+    }
+}
+
+/// Changes the style of every part of `c`, its arguments and hover texts included.
+fn restyle(c: &mut Component, change: &dyn Fn(&mut Style)) {
+    change(&mut c.style);
+    if let Some(HoverEvent::ShowText(text)) = c.style.hover_event.as_deref_mut() {
+        restyle(text, change);
+    }
+    if let Content::Translatable { args, .. } = &mut c.content {
+        for arg in args {
+            if let Arg::Component(arg) = arg {
+                restyle(arg, change);
+            }
+        }
+    }
+    for part in &mut c.extra {
+        restyle(part, change);
+    }
+}
+
+/// The same text without colours and underlines, for the console and RCON.
+#[must_use]
+pub fn colorless(mut c: Component) -> Component {
+    restyle(&mut c, &|style| {
+        style.color = None;
+        style.underlined = None;
+    });
+    c
+}
+
 /// Text in a colour.
-pub fn colored(text: impl Into<String>, color: NamedColor) -> Component {
-    Component::text(text).color(Color::Named(color))
+pub fn colored(text: impl Into<String>, color: Color) -> Component {
+    Component::text(text).color(color)
 }
 
-/// A component (a translatable text, say) in a colour.
-pub fn paint(c: Component, color: NamedColor) -> Component {
-    c.color(Color::Named(color))
-}
-
-/// Plain text: grey.
+/// Plain text.
 pub fn text(c: Component) -> Component {
-    paint(c, TEXT)
+    c.color(TEXT)
 }
 
-/// A value: white.
+/// A value: a number, a name, a place.
 pub fn value(text: impl Into<String>) -> Component {
     colored(text, VALUE)
 }
 
-/// A name: yellow.
-pub fn name(text: impl Into<String>) -> Component {
-    colored(text, NAME)
+/// A value that is red when it is a problem.
+pub fn measured(text: impl Into<String>, problem: bool) -> Component {
+    colored(text, if problem { ERROR } else { VALUE })
 }
 
-/// A success: green.
-pub fn success(c: Component) -> Component {
-    paint(c, SUCCESS)
+/// The title of an answer or of a part of it.
+pub fn title(c: Component) -> Component {
+    c.color(VALUE)
 }
 
-/// A failure: red.
+/// A refusal or a mistake; the way out goes behind it as [`text`].
 pub fn error(c: Component) -> Component {
-    paint(c, ERROR)
+    c.color(ERROR)
 }
 
-/// A warning: gold.
-pub fn warning(c: Component) -> Component {
-    paint(c, WARNING)
+/// The faulty word of a mistake.
+pub fn faulty(word: impl Into<String>) -> Component {
+    colored(word, ERROR).underlined(true)
 }
 
 /// Part of a log line in a colour of the palette, as `§` codes: the console shows them as
@@ -101,123 +207,127 @@ impl<T: fmt::Display> fmt::Display for Console<T> {
     }
 }
 
-/// How good a value is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rating {
-    /// Green.
-    Good,
-    /// Yellow.
-    Fair,
-    /// Red.
-    Bad,
-}
-
-/// A value coloured by how good it is.
-pub fn rated(text: impl Into<String>, rating: Rating) -> Component {
-    colored(
-        text,
-        match rating {
-            Rating::Good => NamedColor::Green,
-            Rating::Fair => NamedColor::Yellow,
-            Rating::Bad => NamedColor::Red,
-        },
-    )
-}
-
 /// ` · ` between parts of a line.
 pub fn separator() -> Component {
-    colored(" · ", DECOR)
+    colored(" · ", MARKS)
 }
 
-/// `--- Title ---`.
-pub fn header(title: Component) -> Component {
-    colored("--- ", DECOR)
-        .append(paint(title, TITLE))
-        .append(colored(" ---", DECOR))
-}
-
-/// `--- Title (page/pages) ---`; a single page shows no numbers.
-pub fn header_page(title: Component, page: usize, pages: usize) -> Component {
-    if pages <= 1 {
-        return header(title);
+/// `parts` with ` · ` between them.
+pub fn joined(parts: impl IntoIterator<Item = Component>) -> Component {
+    let mut line = Component::empty();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            line = line.append(separator());
+        }
+        line = line.append(part);
     }
-    colored("--- ", DECOR)
-        .append(paint(title, TITLE))
-        .append(colored(format!(" ({page}/{pages})"), TITLE))
-        .append(colored(" ---", DECOR))
+    line
 }
 
-/// A section title within an answer: gold.
-pub fn section(title: Component) -> Component {
-    paint(title, TITLE)
+/// `Title · page 1 of 3`; a single page shows no numbers.
+pub fn title_page(c: Component, page: usize, pages: usize) -> Component {
+    if pages <= 1 {
+        return title(c);
+    }
+    joined([
+        title(c),
+        colored("page ", TEXT)
+            .append(value(page.to_string()))
+            .append(Component::text(" of "))
+            .append(value(pages.to_string())),
+    ])
 }
 
-/// `Label: value`, the label grey.
+/// `Label: value`.
 pub fn field(label: Component, value: Component) -> Component {
-    paint(Component::empty(), TEXT)
+    Component::empty()
+        .color(TEXT)
         .append(label)
         .append(Component::text(": "))
         .append(value)
 }
 
-/// An entry of a list: ` • ` and the entry.
-pub fn item(entry: Component) -> Component {
-    colored(" • ", DECOR).append(entry)
+/// Details of a component when one points at it, in grey.
+pub fn hover(c: Component, details: Component) -> Component {
+    c.hover(HoverEvent::ShowText(text(details)))
 }
 
-/// Hover text on a component.
-pub fn hover(c: Component, text: Component) -> Component {
-    c.hover(HoverEvent::ShowText(text))
+/// `label` as something to click, with `what` the click does.
+pub fn click(label: Component, what: Component, event: ClickEvent) -> Component {
+    hover(label.color(ACCENT).click(event), what)
 }
 
-/// `/command <arguments>`: the command aqua, the arguments grey; a click puts the command
-/// into the chat input.
-pub fn usage(command: &str, arguments: &str) -> Component {
-    let mut line = colored(command, COMMAND);
-    if !arguments.is_empty() {
-        line = line.append(colored(format!(" {arguments}"), ARGUMENT));
+/// `label` runs `command`: only for commands that show something or turn a page.
+pub fn run(label: Component, command: &str, what: Component) -> Component {
+    click(label, what, ClickEvent::RunCommand(command.to_owned()))
+}
+
+/// `label` puts `command` into the chat field as it stands: for everything that changes
+/// something.
+pub fn fill(label: Component, command: &str, what: Component) -> Component {
+    click(label, what, ClickEvent::SuggestCommand(command.to_owned()))
+}
+
+/// A command to type as it stands; a click puts it into the chat field.
+pub fn command(command: &str) -> Component {
+    fill(
+        Component::text(command),
+        command,
+        Component::text("Click to put it into the chat field"),
+    )
+}
+
+/// `name` with the leading words of `arguments` that are typed as they stand, and the rest, which
+/// one fills in (`<value>`, `[optional]`, `one|other`).
+fn as_typed<'a>(name: &str, arguments: &'a str) -> (String, &'a str) {
+    let mut command = name.to_owned();
+    let mut rest = arguments;
+    while !rest.is_empty() {
+        let (word, after) = rest.split_once(' ').unwrap_or((rest, ""));
+        if word.contains(['<', '[', '|']) {
+            break;
+        }
+        command.push(' ');
+        command.push_str(word);
+        rest = after;
     }
-    suggest(line, command)
+    (command, rest)
 }
 
-/// A click that puts `command` (and a space) into the chat input, with a hover saying so.
-pub fn suggest(c: Component, command: &str) -> Component {
-    c.click(ClickEvent::SuggestCommand(format!("{command} ")))
-        .hover(HoverEvent::ShowText(Component::text("Click to fill in")))
-}
-
-/// A click that runs `command`, with `what` it does on hover.
-pub fn run(c: Component, command: &str, what: Component) -> Component {
-    c.click(ClickEvent::RunCommand(command.to_owned()))
-        .hover(HoverEvent::ShowText(what))
-}
-
-/// `/command <arguments> - description` of a help list; `details` (the full usage, the
-/// permission) on hover over the command.
-pub fn help_entry(
-    command: &str,
-    arguments: &str,
-    description: Component,
-    details: Option<Component>,
-) -> Component {
-    let mut entry = usage(command, arguments);
-    if let Some(details) = details {
-        entry = entry.hover(HoverEvent::ShowText(
-            details.append(colored("\nClick to fill in", DECOR)),
-        ));
+/// `/command <arguments>`: the command to type with `hover`, then what it takes.
+fn typed(name: &str, arguments: &str, hover: Component) -> Component {
+    let (command, rest) = as_typed(name, arguments);
+    if rest.is_empty() {
+        return fill(Component::text(command.as_str()), &command, hover);
     }
-    entry
-        .append(colored(" - ", DECOR))
-        .append(paint(description, DESCRIPTION))
+    let entry = fill(
+        Component::text(command.as_str()),
+        &format!("{command} "),
+        hover,
+    );
+    Component::empty()
+        .append(entry)
+        .append(colored(format!(" {rest}"), TEXT))
 }
 
-/// `[label]` in green that does `click`, with `what` it does on hover.
-pub fn button(label: Component, what: Component, click: ClickEvent) -> Component {
-    colored("[", SUCCESS)
-        .append(label)
-        .append(Component::text("]"))
-        .click(click)
-        .hover(HoverEvent::ShowText(what))
+/// `/command <arguments>`: the command to type, then what it takes.
+pub fn usage(name: &str, arguments: &str) -> Component {
+    typed(
+        name,
+        arguments,
+        Component::text("Click to put it into the chat field"),
+    )
+}
+
+/// `/command · description` of a help list; `details` (the full usage, the permission) when one
+/// points at the command.
+pub fn help_entry(name: &str, arguments: &str, description: Component, details: &str) -> Component {
+    let entry = typed(
+        name,
+        arguments,
+        Component::text(format!("{details}Click to put it into the chat field")),
+    );
+    joined([entry, text(description)])
 }
 
 /// The page `page` (from 1) of `items` with `per_page` each: the items, the page (clamped to
@@ -231,27 +341,25 @@ pub fn page<T>(items: &[T], page: usize, per_page: usize) -> (&[T], usize, usize
     (items.get(start..end).unwrap_or(&[]), page, pages)
 }
 
-/// `« Page 1/3 »` below a list of several pages: the arrows run `<command> <page>` for the
-/// page before and after; `None` for a single page.
+/// `‹ previous page · next page ›` below a list of several pages, only with what exists: a click
+/// runs `<command> <page>`. `None` for a single page.
 pub fn pager(command: &str, page: usize, pages: usize) -> Option<Component> {
     if pages <= 1 {
         return None;
     }
-    let arrow = |symbol: &str, to: usize, active: bool| {
-        if active {
-            run(
-                colored(symbol, COMMAND),
-                &format!("{command} {to}"),
-                Component::text(format!("Page {to}")),
-            )
-        } else {
-            colored(symbol, DECOR)
-        }
+    let turn = |label: &str, to: usize| {
+        run(
+            Component::text(label),
+            &format!("{command} {to}"),
+            Component::text(format!("Shows page {to}")),
+        )
     };
+    let before = (page > 1).then(|| turn("previous page", page.saturating_sub(1)));
+    let after = (page < pages).then(|| turn("next page", page.saturating_add(1)));
     Some(
-        arrow("«", page.saturating_sub(1), page > 1)
-            .append(colored(format!(" Page {page}/{pages} "), TEXT))
-            .append(arrow("»", page.saturating_add(1), page < pages)),
+        colored("‹ ", MARKS)
+            .append(joined(before.into_iter().chain(after)))
+            .append(Component::text(" ›")),
     )
 }
 
@@ -281,33 +389,106 @@ mod tests {
     }
 
     #[test]
-    fn header_help_and_pager_read_well() {
-        assert_eq!(
-            header(Component::text("Soulshale")).plain(),
-            "--- Soulshale ---"
-        );
-        assert_eq!(
-            header_page(Component::text("Help"), 2, 3).plain(),
-            "--- Help (2/3) ---"
-        );
-        let entry = help_entry(
-            "/soulshale ping",
-            "[<player>]",
-            Component::text("Ping"),
-            None,
-        );
-        assert_eq!(entry.plain(), "/soulshale ping [<player>] - Ping");
-        let json = entry.to_json_string();
-        assert!(json.contains("/soulshale ping "), "{json}");
-        assert!(json.contains("aqua") && json.contains("gray"), "{json}");
-        assert_eq!(pager("/x help", 1, 1), None);
-        let pager = pager("/x help", 1, 3)
-            .map(|p| p.to_json_string())
+    fn words_typed_as_they_stand_belong_to_the_command() {
+        assert_eq!(as_typed("/a", "b c"), ("/a b c".to_owned(), ""));
+        assert_eq!(as_typed("/a", "b <c> d"), ("/a b".to_owned(), "<c> d"));
+        assert_eq!(as_typed("/a", "on|off"), ("/a".to_owned(), "on|off"));
+    }
+
+    #[test]
+    fn only_the_first_line_has_the_name() {
+        let lines = Look::default().answer([
+            title(Component::text("Worlds")),
+            field(Component::text("Players"), value("3")),
+        ]);
+        let shown: Vec<String> = lines.iter().map(Component::plain).collect();
+        assert_eq!(shown, ["Soulshale » Worlds", "  Players: 3"]);
+        let first = lines
+            .first()
+            .map(Component::to_json_string)
             .unwrap_or_default();
         assert!(
-            pager.contains("/x help 2") && !pager.contains("/x help 0"),
-            "{pager}"
+            first.contains(r##""text":"Soulshale","color":"#E6B04A""##),
+            "{first}"
         );
+        assert!(
+            first.contains(r#""text":" » ","color":"dark_gray""#),
+            "{first}"
+        );
+    }
+
+    #[test]
+    fn a_mistake_is_red_and_its_way_out_grey() {
+        let line = error(Component::text("There is no block "))
+            .append(faulty("stoen"))
+            .append(Component::text("."))
+            .append(text(Component::text(" Did you mean ")).append(command("stone")));
+        let json = line.to_json_string();
+        for part in [
+            r#""text":"stoen","color":"red","underlined":true"#,
+            r#""color":"gray"}],"color":"red"}"#,
+            r##""text":"stone","color":"#E6B04A""##,
+        ] {
+            assert!(json.contains(part), "{part} in {json}");
+        }
+    }
+
+    #[test]
+    fn configured_colours_reach_every_part_and_the_console_has_none() {
+        let look = Look {
+            name: "Castle".to_owned(),
+            accent: Color::Named(NamedColor::Aqua),
+            ..Look::default()
+        };
+        let line = text(Component::translatable_args(
+            "a",
+            vec![command("/x").into(), value("1").into()],
+        ));
+        let line = look.message(line.fallback("%s %s"));
+        assert_eq!(line.plain().split(' ').next(), Some("Castle"));
+        let json = line.to_json_string();
+        assert!(
+            !json.contains("#E6B04A") && json.contains(r#""text":"/x","color":"aqua""#),
+            "{json}"
+        );
+        assert!(!colorless(line).to_json_string().contains("color"));
+        let unnamed = Look {
+            name: String::new(),
+            ..Look::default()
+        };
+        assert_eq!(unnamed.message(Component::text("a")).plain(), "a");
+    }
+
+    #[test]
+    fn titles_and_pagers_show_only_the_pages_there_are() {
+        let title = |page, pages| title_page(Component::text("Help"), page, pages).plain();
+        assert_eq!(title(1, 1), "Help");
+        assert_eq!(title(2, 3), "Help · page 2 of 3");
+        let shown = |page, pages| pager("/x", page, pages).map(|p| p.plain());
+        assert_eq!(shown(1, 1), None);
+        assert_eq!(shown(1, 3).as_deref(), Some("‹ next page ›"));
+        assert_eq!(
+            shown(2, 3).as_deref(),
+            Some("‹ previous page · next page ›")
+        );
+        assert_eq!(shown(3, 3).as_deref(), Some("‹ previous page ›"));
+        let json = pager("/x", 2, 3)
+            .map(|p| p.to_json_string())
+            .unwrap_or_default();
+        assert!(json.contains("/x 1") && json.contains("/x 3"), "{json}");
+    }
+
+    #[test]
+    fn help_entries_read_well() {
+        let entry = help_entry(
+            "/soulshale debug",
+            "<player>",
+            Component::text("Connection"),
+            "",
+        );
+        assert_eq!(entry.plain(), "/soulshale debug <player> · Connection");
+        let entry = help_entry("/soulshale ping", "", Component::text("Latency"), "");
+        assert_eq!(entry.plain(), "/soulshale ping · Latency");
     }
 
     #[test]

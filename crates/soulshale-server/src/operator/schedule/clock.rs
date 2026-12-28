@@ -6,6 +6,9 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, TimeZone};
 use soulshale_config::schedule::When;
+use std::sync::Mutex;
+
+use crate::operator::lock;
 
 /// Days looked ahead for a next run; a `when` without one in this time never runs.
 const SEARCH_DAYS: u32 = 8 * 366;
@@ -24,6 +27,28 @@ pub(crate) fn zone(name: &str) -> (TimeZone, Option<String>) {
                 "schedule.timezone {name:?} is unknown ({e}); using the system's time zone"
             )),
         ),
+    }
+}
+
+/// The server's time zone as plugins read it from any thread; a config reload sets it anew.
+#[derive(Debug)]
+pub(crate) struct ServerZone(Mutex<TimeZone>);
+
+impl ServerZone {
+    /// The zone of `schedule.timezone` (the schedule itself warns of an unknown name).
+    pub(crate) fn new(name: &str) -> ServerZone {
+        ServerZone(Mutex::new(zone(name).0))
+    }
+
+    pub(crate) fn set(&self, name: &str) {
+        let zone = zone(name).0;
+        *lock(&self.0) = zone;
+    }
+
+    /// Seconds east of UTC at `unix_ms`; `None` for a time out of range.
+    pub(crate) fn utc_offset(&self, unix_ms: i64) -> Option<i32> {
+        let at = Timestamp::from_millisecond(unix_ms).ok()?;
+        Some(lock(&self.0).to_offset(at).seconds())
     }
 }
 

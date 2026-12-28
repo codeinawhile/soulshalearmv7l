@@ -27,8 +27,8 @@ use crate::link::{self, Rx, Tx};
 pub(crate) struct Backend {
     /// Server name from the configuration.
     pub(crate) name: Arc<str>,
-    pub(crate) rx: Rx,
-    pub(crate) tx: Tx,
+    pub(crate) rx: Box<Rx>,
+    pub(crate) tx: Box<Tx>,
     /// Trusted link with the client's threshold: compressed frames are relayed unchanged.
     pub(crate) passthrough: bool,
 }

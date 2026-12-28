@@ -13,6 +13,7 @@ use soulshale_base::{BlockPos, Vec3};
 use soulshale_game::entities::Entities;
 use soulshale_game::hooks::{GoalAction, GoalMob, HookWorld, PluginGoal as GamePluginGoal};
 use soulshale_game::mob::{Family, Kind, Tick, plugin_goals as plugin};
+use soulshale_game::survival::Difficulty;
 use soulshale_plugin_host::PluginGoal;
 use soulshale_world::entity::EntityId;
 
@@ -30,11 +31,15 @@ fn mob_id(entities: &Entities, uuid: u128) -> Result<EntityId> {
     }
 }
 
-/// `Mob.getTarget` (the attack target memory of brain mobs).
+/// `Mob.getTarget` (the attack target memory of brain mobs), none while it is no valid target.
 pub(super) fn mob_target(w: &impl ReadWorld, mob: u128) -> Result<Option<u128>> {
     let entities = w.entities()?;
     let id = mob_id(entities, mob)?;
-    Ok(plugin::target_of(entities.mob(id))
+    // A hook site that does not lend the level still answers for every other rule.
+    let difficulty = w
+        .level()
+        .map_or(Difficulty::Normal, |l| l.values.difficulty());
+    Ok(plugin::readable_target_of(entities, difficulty, id)
         .and_then(|t| entities.store.get(t))
         .map(|e| e.uuid()))
 }
@@ -62,17 +67,17 @@ pub(super) fn set_mob_target(
         return Ok(());
     }
     let hooks = level.hooks_for(soulshale_game::hooks::EventKind::EntityTarget);
-    if plugin::change_target(
-        hooks.as_deref(),
-        &mut level.entities,
-        id,
-        target,
-        abi::events::target_reason::PLUGIN,
-    ) {
-        Ok(())
-    } else {
-        Err(status::ERROR)
-    }
+    let changed = level.with_lent_entities(|level, entities| {
+        plugin::change_target(
+            hooks.as_deref(),
+            Some(level),
+            entities,
+            id,
+            target,
+            abi::events::target_reason::PLUGIN,
+        )
+    });
+    if changed { Ok(()) } else { Err(status::ERROR) }
 }
 
 /// `PathNavigation.moveTo(x, y, z, speed)` of the mob's own navigation; a speed of 0 or less
@@ -317,7 +322,8 @@ pub(super) fn add_goal(w: &mut PluginWorld<'_>, mob: u128, goal: PluginGoal) -> 
         .unwrap_or("soulshale:plugin");
     let entities = w.0.entities_mut();
     let checked = mob_id(entities, mob).and_then(|id| {
-        if entities.mob(id).is_some_and(|m| runs_goals(m.kind)) {
+        // An NPC runs goals whatever its kind (a player NPC is a mannequin).
+        if entities.npc(id).is_some() || entities.mob(id).is_some_and(|m| runs_goals(m.kind)) {
             Ok(id)
         } else {
             Err(status::UNSUPPORTED)
@@ -353,41 +359,70 @@ pub(super) fn remove_goal(w: &mut PluginWorld<'_>, mob: u128, goal: u64) -> Resu
     })
 }
 
-/// `GoalSelector.removeAllGoals` of the mob's Vanilla goals (`goal_clear` bits), done with its
-/// next AI tick. Brain mobs (villagers, piglins, ...) act through their brain, not goals:
-/// `UNSUPPORTED`.
+/// `GoalSelector.removeAllGoals` of the mob's Vanilla goals (`goal_clear` bits). `UNSUPPORTED`
+/// for a mob without a goal selector.
 pub(super) fn clear_goals(w: &mut PluginWorld<'_>, mob: u128, which: u32) -> Result<()> {
     let entities = w.0.entities_mut();
     let id = mob_id(entities, mob)?;
     let m = entities.mob(id).ok_or(status::NOT_FOUND)?;
-    if m.brain.is_some() || !runs_goals(m.kind) {
+    if !runs_goals(m.kind) {
         return Err(status::UNSUPPORTED);
     }
-    if plugin::request_clear(entities, id, which) {
+    if plugin::clear_vanilla(entities, id, which) {
         Ok(())
     } else {
         Err(status::NOT_FOUND)
     }
 }
 
-/// `MobGoals.removeGoal(mob, key)` of the mob's Vanilla goals, done with its next AI tick.
-pub(super) fn remove_vanilla_goals(w: &mut PluginWorld<'_>, mob: u128, key: &str) -> Result<()> {
+/// `MobGoals.removeGoal(mob, key)` of the mob's Vanilla goals, or of the first with the key
+/// (`removeGoal(mob, goal)`).
+pub(super) fn remove_vanilla_goals(
+    w: &mut PluginWorld<'_>,
+    mob: u128,
+    key: &str,
+    only_first: bool,
+) -> Result<()> {
     let entities = w.0.entities_mut();
     let id = mob_id(entities, mob)?;
-    if plugin::request_remove(entities, id, key) {
+    if plugin::remove_vanilla(entities, id, key, only_first) {
         Ok(())
     } else {
         Err(status::NOT_FOUND)
     }
 }
 
-/// `MobGoals.getAllGoals`: `UNSUPPORTED` for brain mobs.
+/// `MobGoals.removeGoal(mob, goal)` of the Vanilla goal with a number.
+pub(super) fn take_vanilla_goal(w: &mut PluginWorld<'_>, mob: u128, number: u32) -> Result<()> {
+    let entities = w.0.entities_mut();
+    let id = mob_id(entities, mob)?;
+    if plugin::take_vanilla(entities, id, number) {
+        Ok(())
+    } else {
+        Err(status::NOT_FOUND)
+    }
+}
+
+/// `MobGoals.addGoal(mob, priority, goal)` of a Vanilla goal of the mob a plugin removed.
+pub(super) fn add_vanilla_goal(
+    w: &mut PluginWorld<'_>,
+    mob: u128,
+    number: u32,
+    priority: i32,
+) -> Result<()> {
+    let entities = w.0.entities_mut();
+    let id = mob_id(entities, mob)?;
+    if plugin::add_vanilla(entities, id, number, priority) {
+        Ok(())
+    } else {
+        Err(status::NOT_FOUND)
+    }
+}
+
+/// `MobGoals.getAllGoals`.
 pub(super) fn goals(w: &impl ReadWorld, mob: u128) -> Result<Vec<plugin::GoalEntry>> {
     let entities = w.entities()?;
     let id = mob_id(entities, mob)?;
-    if entities.mob(id).is_some_and(|m| m.brain.is_some()) {
-        return Err(status::UNSUPPORTED);
-    }
     plugin::list(entities, id).ok_or(status::NOT_FOUND)
 }
 
@@ -505,6 +540,7 @@ pub(super) fn set_target_in_goal(
             .hooks_for(soulshale_game::hooks::EventKind::EntityTarget);
         if plugin::change_target(
             hooks.as_deref(),
+            Some(t.level),
             t.ents,
             t.id,
             target,

@@ -1,18 +1,17 @@
 //! `soulshale pregen`: chunk pregeneration ([`crate::operator::pregen`]). `start` shows the
 //! area, its chunks and the disk space it may take and waits for `confirm`; `status` shows the
-//! progress with buttons to pause, continue and cancel.
+//! progress with clicks to pause, continue and cancel.
 
 use soulshale_data::names;
-use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 
 use soulshale_command::Parsed;
 use soulshale_command::error::CommandError;
 use soulshale_command_exec::syntax::{CommandId, SoulshaleOp};
-use soulshale_protocol::text::style;
-use soulshale_protocol::text::{ClickEvent, Component};
+use soulshale_protocol::text::{Component, style};
 
-use super::soulshale_cmd::{count, err, name, short, t, value, world_arg};
+use super::admin_cmd::{reply, reply_all};
+use super::soulshale_cmd::{arg, count, err, err_hint, short, t, value, world_arg};
 use super::source::{CommandSource, SourceKind};
 use crate::global::Global;
 use crate::operator::pregen::{self, Area, Shape, Spec};
@@ -20,10 +19,6 @@ use crate::world::WorldId;
 
 /// Radius in blocks of `start` without one.
 const DEFAULT_RADIUS: i32 = 1000;
-
-fn reply(source: &CommandSource, line: Component) {
-    source.send_system(&source.global(), line);
-}
 
 /// Runs a `soulshale pregen` subcommand.
 pub(super) fn run(
@@ -35,7 +30,7 @@ pub(super) fn run(
 ) -> Result<i32, CommandError> {
     let world = world_arg(parsed, global)?;
     let jobs = &frame.operator.pregen;
-    let none = || style::text(t("pregen.none", "No pregeneration is running", vec![]));
+    let none = || style::text(t("pregen.none", "No pregeneration is running.", vec![]));
     let n = match op {
         SoulshaleOp::PregenStart => return start(parsed, source, global, frame, world),
         SoulshaleOp::PregenConfirm => return confirm(source, frame),
@@ -46,15 +41,15 @@ pub(super) fn run(
             let line = if n == 0 {
                 none()
             } else if pause {
-                style::success(t(
+                style::text(t(
                     "pregen.paused",
-                    "Paused %s pregenerations",
+                    "Paused %s pregenerations.",
                     vec![value(n.to_string())],
                 ))
             } else {
-                style::success(t(
+                style::text(t(
                     "pregen.resumed",
-                    "Continued %s pregenerations",
+                    "Continued %s pregenerations.",
                     vec![value(n.to_string())],
                 ))
             };
@@ -66,9 +61,9 @@ pub(super) fn run(
             let line = if n == 0 {
                 none()
             } else {
-                style::success(t(
+                style::text(t(
                     "pregen.cancelling",
-                    "Cancelling %s pregenerations",
+                    "Cancelling %s pregenerations.",
                     vec![value(n.to_string())],
                 ))
             };
@@ -77,52 +72,41 @@ pub(super) fn run(
         }
         _ => {
             let list = jobs.list();
-            reply(source, style::header(t("pregen", "Pregeneration", vec![])));
+            let mut lines = vec![style::title(t("pregen", "Pregeneration", vec![]))];
             if list.is_empty() {
-                reply(source, none());
+                lines.push(none());
             }
-            for job in &list {
-                for line in status_lines(job) {
-                    reply(source, line);
-                }
-            }
+            lines.extend(list.iter().flat_map(|job| status_lines(job)));
+            reply_all(source, lines);
             list.len()
         }
     };
     Ok(i32::try_from(n).unwrap_or(i32::MAX))
 }
 
-/// A running pregeneration: world, percent and chunks; rate, time left and disk space; buttons.
-fn status_lines(job: &pregen::Job) -> [Component; 3] {
+/// A running pregeneration: world, percent and chunks; rate, time left, disk space and what
+/// can be done with it.
+fn status_lines(job: &pregen::Job) -> [Component; 2] {
     let done = job.done.load(Ordering::Relaxed).min(job.total);
     let permille = done.saturating_mul(1000) / job.total.max(1);
     let paused = job.paused.load(Ordering::Relaxed);
-    let world = short(&job.dimension);
-    let mut line = style::item(
-        style::name(world)
-            .append(style::colored(": ", style::TEXT))
-            .append(style::value(format!(
-                "{}.{}%",
-                permille / 10,
-                permille % 10
-            )))
-            .append(style::colored(
-                format!(
-                    " ({}/{} chunks)",
-                    style::number(done),
-                    style::number(job.total)
-                ),
-                style::TEXT,
-            )),
-    );
+    let mut parts = vec![
+        style::value(short(&job.dimension)),
+        style::value(format!("{}.{}%", permille / 10, permille % 10)),
+        style::text(t(
+            "pregen.progress",
+            "%s of %s chunks",
+            vec![count(done), count(job.total)],
+        )),
+    ];
     if paused {
-        line = line.append(style::colored(" paused", style::WARNING));
+        parts.push(style::text(Component::text("paused")));
     }
     if job.idle {
-        line = line.append(style::colored(" idle", style::TEXT));
+        parts.push(style::text(Component::text("idle")));
     }
     let line = style::hover(
-        line,
+        style::joined(parts),
         Component::text(format!(
             "{} of radius {} chunks around chunk {} {}\n{} chunks existed already\n{} chunks \
              could not be loaded",
@@ -134,37 +118,22 @@ fn status_lines(job: &pregen::Job) -> [Component; 3] {
             style::number(job.failed.load(Ordering::Relaxed)),
         )),
     );
-    let mut details = format!("   {:.1} chunks/s", job.rate());
-    if let Some(secs) = job.seconds_left().filter(|_| !paused) {
-        let _ = write!(
-            details,
-            ", {} left",
-            crate::operator::restart::duration_text(secs)
-        );
-    }
-    let _ = write!(
-        details,
-        ", {} on disk",
-        crate::diagnostics::bytes(job.disk_used())
-    );
-    let button = |label: &str, sub: &str| {
+    let mut details = pregen::rate_parts(job, !paused);
+    let click = |label: &str, sub: &str| {
         let command = format!("/soulshale pregen {sub} {}", job.dimension);
-        style::button(
+        style::fill(
             Component::text(label),
-            Component::text(command.clone()),
-            ClickEvent::RunCommand(command),
+            &command,
+            Component::text(format!("Fills in {command}")),
         )
     };
-    let toggle = if paused {
-        button("Continue", "continue")
+    details.push(if paused {
+        click("continue", "continue")
     } else {
-        button("Pause", "pause")
-    };
-    let buttons = Component::text("   ")
-        .append(toggle)
-        .append(Component::text(" "))
-        .append(button("Cancel", "cancel"));
-    [line, style::colored(details, style::TEXT), buttons]
+        click("pause", "pause")
+    });
+    details.push(click("cancel", "cancel"));
+    [line, style::joined(details)]
 }
 
 /// The words of the command line after the world (or after `start`): the literal options.
@@ -197,7 +166,7 @@ fn start(
     if frame.operator.pregen.of(world).is_some() {
         return Err(err(
             "pregen.running",
-            "This world is being pregenerated already",
+            "This world is being pregenerated already.",
         ));
     }
     let words = option_words(parsed);
@@ -276,9 +245,10 @@ fn start(
         };
         w.frame().operator.pregen.ask(who, spec);
         let anvil = pregen::is_anvil(&w.data.dir().join("region"));
-        for line in estimate_lines(&w.frame().global, &spec, center, anvil) {
-            reply(&source, line);
-        }
+        reply_all(
+            &source,
+            estimate_lines(&w.frame().global, &spec, center, anvil),
+        );
     });
     if !queued {
         return Err(super::soulshale_cmd::not_running());
@@ -300,10 +270,10 @@ fn estimate_lines(global: &Global, spec: &Spec, center: (i32, i32), anvil: bool)
     );
     let confirm = "/soulshale pregen confirm";
     vec![
-        style::header(t("pregen", "Pregeneration", vec![])),
+        style::title(t("pregen", "Pregeneration", vec![])),
         style::field(
             t("pregen.world", "World", vec![]),
-            style::name(short(dimension)),
+            style::value(short(dimension)),
         ),
         style::field(t("pregen.area", "Area", vec![]), style::value(area)),
         style::field(
@@ -316,18 +286,14 @@ fn estimate_lines(global: &Global, spec: &Spec, center: (i32, i32), anvil: bool)
                 style::value(format!("about {}", crate::diagnostics::bytes(bytes))),
             ),
             Component::text(
-                "An estimate for new chunks: chunks that exist already are skipped and take no \
+                "An estimate for new chunks, chunks that exist already are skipped and take no \
                  new space",
             ),
         ),
-        style::button(
-            t("pregen.start", "Start", vec![]),
-            Component::text(confirm),
-            ClickEvent::RunCommand(confirm.to_owned()),
-        )
-        .append(style::colored(
-            format!(" or {confirm} within 60 seconds"),
-            style::TEXT,
+        style::text(t(
+            "pregen.confirm",
+            "Type %s within 60 seconds to start it.",
+            vec![arg(style::command(confirm))],
         )),
     ]
 }
@@ -342,9 +308,17 @@ fn confirm(
         _ => None,
     };
     let spec = frame.operator.pregen.confirm(who).ok_or_else(|| {
-        err(
-            "pregen.unconfirmed",
-            "Nothing to confirm: run /soulshale pregen start first",
+        err_hint(
+            t(
+                "pregen.unconfirmed",
+                "There is no pregeneration to confirm.",
+                vec![],
+            ),
+            t(
+                "pregen.unconfirmed.hint",
+                "Type %s first.",
+                vec![arg(style::command("/soulshale pregen start"))],
+            ),
         )
     })?;
     let source = source.clone();
@@ -355,23 +329,23 @@ fn confirm(
     handle.run_global(move |server| {
         let line = match pregen::start(server, spec, Some(source.clone())) {
             Ok(job) => style::hover(
-                style::success(t(
+                style::text(t(
                     "pregen.started",
-                    "Pregenerating %s chunks of %s",
-                    vec![count(job.total), name(short(&job.dimension))],
+                    "Pregenerating %s chunks of %s.",
+                    vec![count(job.total), value(short(&job.dimension))],
                 )),
                 Component::text(
-                    "Progress every 30 seconds; /soulshale pregen status shows it at any time",
+                    "Progress every 30 seconds, /soulshale pregen status shows it at any time",
                 ),
             ),
             Err(pregen::StartError::Running) => style::error(t(
                 "pregen.running",
-                "This world is being pregenerated already",
+                "This world is being pregenerated already.",
                 vec![],
             )),
             Err(pregen::StartError::Cancelled) => style::error(t(
                 "pregen.prevented",
-                "A plugin prevented the pregeneration",
+                "A plugin prevented the pregeneration.",
                 vec![],
             )),
         };

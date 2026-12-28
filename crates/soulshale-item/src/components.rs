@@ -30,7 +30,7 @@ pub fn charged(stack: &ItemStack) -> Vec<ItemStack> {
 /// Sets `charged_projectiles`; no projectiles is the crossbow's default (empty) value.
 pub fn set_charged(stack: &mut ItemStack, projectiles: &[ItemStack]) {
     if projectiles.is_empty() {
-        if let Some(p) = stack.patch.as_deref_mut() {
+        if let Some(p) = stack.patch.as_mut().map(std::sync::Arc::make_mut) {
             p.unset(ids::CHARGED_PROJECTILES);
             if p.is_empty() {
                 stack.patch = None;

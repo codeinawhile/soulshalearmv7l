@@ -7,14 +7,14 @@ use super::{
     not_holding_loved_in_off_hand, not_nearest_valid_target, p, player_holding_loved,
     wants_to_stop_fleeing, wants_to_stop_riding,
 };
-use crate::mob::brain::behavior::{self as bh, Spec};
+use crate::mob::brain::behavior::{self as bh, LookFilter, Spec};
 use crate::mob::brain::{Activity, ActivitySpec, BrainSpec, MemoryType as M, SensorKind};
 
 fn look_behaviors() -> Vec<(Spec, i32)> {
     vec![
-        (Spec::look_at_entity(Some(is_player), 8.0), 1),
-        (Spec::look_at_entity(Some(is_piglin), 8.0), 1),
-        (Spec::look_at_entity(None, 8.0), 1),
+        (Spec::look_at_entity(LookFilter::Player, 8.0), 1),
+        (Spec::look_at_entity(LookFilter::Where(is_piglin), 8.0), 1),
+        (Spec::look_at_entity(LookFilter::Any, 8.0), 1),
     ]
 }
 
@@ -90,7 +90,7 @@ fn piglin_celebrate() -> ActivitySpec {
         10,
         vec![
             Spec::walk_away_from(M::NearestRepellent, 1.0, 8, false),
-            Spec::look_at_entity(Some(player_holding_loved), 14.0),
+            Spec::look_at_entity(LookFilter::Where(player_holding_loved), 14.0),
             Spec::start_attacking(Some(is_adult), find_attack_target),
             Spec::trigger_if(
                 not_dancing,
@@ -109,7 +109,7 @@ fn piglin_celebrate() -> ActivitySpec {
                 }),
             ),
             Spec::run_one(vec![
-                (Spec::look_at_entity(Some(is_piglin), 8.0), 1),
+                (Spec::look_at_entity(LookFilter::Where(is_piglin), 8.0), 1),
                 (
                     Spec::stroll_mode(0.6, 2, 1, bh::StrollMode::Land { from_water: true }),
                     1,
@@ -150,7 +150,7 @@ pub(crate) fn piglin_brain() -> BrainSpec {
         Activity::Idle,
         10,
         vec![
-            Spec::look_at_entity(Some(player_holding_loved), 14.0),
+            Spec::look_at_entity(LookFilter::Where(player_holding_loved), 14.0),
             Spec::start_attacking(Some(is_adult), find_attack_target),
             Spec::trigger_if(can_hunt, p(Behavior::StartHuntingHoglin)),
             Spec::walk_away_from(M::NearestRepellent, 1.0, 8, false),
@@ -196,7 +196,7 @@ pub(crate) fn piglin_brain() -> BrainSpec {
         10,
         vec![
             Spec::of(bh::Behavior::Mount { speed: 0.8 }),
-            Spec::look_at_entity(Some(player_holding_loved), 8.0),
+            Spec::look_at_entity(LookFilter::Where(player_holding_loved), 8.0),
             Spec::sequence(
                 Spec::of(bh::Behavior::Check(is_passenger)),
                 Spec::trigger_one_shuffled(ride_look),
@@ -249,10 +249,10 @@ pub(crate) fn brute_brain() -> BrainSpec {
         vec![
             Spec::start_attacking(None, brute_attack_target),
             Spec::run_one(vec![
-                (Spec::look_at_entity(Some(is_player), 8.0), 1),
-                (Spec::look_at_entity(Some(is_piglin), 8.0), 1),
-                (Spec::look_at_entity(Some(is_brute), 8.0), 1),
-                (Spec::look_at_entity(None, 8.0), 1),
+                (Spec::look_at_entity(LookFilter::Player, 8.0), 1),
+                (Spec::look_at_entity(LookFilter::Where(is_piglin), 8.0), 1),
+                (Spec::look_at_entity(LookFilter::Where(is_brute), 8.0), 1),
+                (Spec::look_at_entity(LookFilter::Any, 8.0), 1),
                 (Spec::do_nothing(30, 60), 1),
             ]),
             Spec::run_one(vec![

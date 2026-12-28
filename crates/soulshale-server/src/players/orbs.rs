@@ -4,24 +4,19 @@
 use super::*;
 use soulshale_data::names;
 
-/// `ExperienceOrb.playerTouch` of the orb `Util.getRandom` picks among those `reach`
-/// touches: with `takeXpDelay` over, one orb of its stack repairs with Mending and gives the
+/// `ExperienceOrb.playerTouch` of the orb `Util.getRandom` picks among those `near` the
+/// player (it touches them): with `takeXpDelay` over, one orb of its stack repairs with Mending and gives the
 /// rest as experience points.
 pub(super) fn touch_orb(
     level: &mut Level,
     id: EntityId,
     player: &mut soulshale_game::player::PlayerData,
-    reach: &soulshale_base::Aabb,
+    near: &[EntityId],
     global: &Global,
     taken: &mut Vec<(EntityId, EntityId)>,
 ) {
     use soulshale_base::random::RandomSource;
     use soulshale_game::experience_orb as orbs;
-    let mut near = Vec::new();
-    orbs::touching(&level.entities, reach, &mut near);
-    if near.is_empty() {
-        return;
-    }
     let n = i32::try_from(near.len()).unwrap_or(i32::MAX);
     // `Util.getRandom(orbs, player.getRandom())`.
     let pick = player.survival.random.next_int_bounded(n);
@@ -35,6 +30,7 @@ pub(super) fn touch_orb(
     // (`PlayerExpCooldownChangeEvent`, which a plugin may change).
     let fired = player.lend_to(level, id, |level| {
         soulshale_game::gameplay_actions::fire(
+            &*level,
             &level.entities,
             soulshale_game::gameplay_actions::action::PICKUP_EXPERIENCE,
             id,

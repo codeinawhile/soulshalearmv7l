@@ -1,5 +1,12 @@
 use super::*;
 
+#[path = "items_across_worlds.rs"]
+mod items_across_worlds;
+#[path = "later_replies.rs"]
+mod later_replies;
+#[path = "log_lines.rs"]
+mod log_lines;
+
 /// Vanilla runs console input after the levels ticked (`tickConnection`): the tick ends with the
 /// rain time `weather rain` gave, the weather cycle counts it down only from the next tick on.
 #[test]
@@ -75,8 +82,7 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
             _: &str,
             amount: f32,
             _: &soulshale_game::hooks::DamageReductions,
-            _: Option<u128>,
-            _: Option<u128>,
+            _: &soulshale_game::hooks::DamagedBy,
         ) -> Option<f32> {
             let time = world
                 .read()
@@ -135,8 +141,7 @@ fn a_hit_within_the_cooldown_fires_no_damage_event() {
             _: &str,
             amount: f32,
             _: &soulshale_game::hooks::DamageReductions,
-            _: Option<u128>,
-            _: Option<u128>,
+            _: &soulshale_game::hooks::DamagedBy,
         ) -> Option<f32> {
             self.0.lock().unwrap().push(amount);
             Some(amount)
@@ -222,9 +227,9 @@ fn rcon_sees_commands_in_other_dimensions() {
         let rcon = |server: &mut Server, line: &str| {
             let out = Arc::new(Mutex::new(None));
             let sink = Arc::clone(&out);
-            server.run_rcon_command(
+            server.run_remote_command(
                 line.to_owned(),
-                "127.0.0.1:25575".to_owned(),
+                crate::commands::RconOutput::new("127.0.0.1:25575".to_owned(), 0),
                 Box::new(move |text| *sink.lock().unwrap() = Some(text)),
             );
             let text = out.lock().unwrap().take();
@@ -272,7 +277,177 @@ fn rcon_sees_commands_in_other_dimensions() {
             "execute as Traveller at @s run data get entity @s Pos",
         );
         assert!(at.contains("commands.data.entity.query"), "{name}: {at}");
+        let dimension = rcon(
+            &mut server,
+            "execute if data entity Traveller {Dimension:\"minecraft:the_nether\"}",
+        );
+        assert!(
+            dimension.contains("commands.execute.conditional.pass"),
+            "{name}: {dimension}"
+        );
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// `soulshale.commands` 1.9: a plugin's line for a remote console and its own text join that
+/// client's answer. A plugin built before 1.9 sends the shorter sender record, whose line runs
+/// as the console whatever comes after the record. `commands.blocked` holds for it too.
+#[test]
+fn plugin_commands_answer_the_remote_console() {
+    use crate::plugins::PluginWorld;
+    use soulshale_abi::commands::{Sender, sender};
+    use soulshale_plugin_host::GlobalWorlds;
+    use soulshale_plugin_host::api::{CommandsGlobal, CommandsWrite};
+
+    let (dir, mut server) = start("plugin-answers", "[commands]\nblocked = [\"weather\"]\n");
+    let answers = Arc::clone(&server.global.systems.answers);
+    let output = || {
+        let address = "127.0.0.1:25575".to_owned();
+        let out = Arc::new(crate::commands::RconOutput::new(address, answers.new_id()));
+        answers.start(&out);
+        out
+    };
+    let (out, other) = (output(), output());
+    let services = server.services();
+    let frame = server.frame.clone();
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    let mut world = PluginWorld(worlds.world(0).unwrap(), &*frame);
+    let mut from = Sender {
+        size: std::mem::offset_of!(Sender, answer).try_into().unwrap(),
+        kind: sender::CONSOLE,
+        entity: Uuid::from_u128(0),
+        world: soulshale_abi::WorldHandle::NONE,
+        pos: soulshale_abi::Vec3 {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+        },
+        answer: out.id(),
+        typed: soulshale_abi::commands::typed::UNKNOWN,
+    };
+    let line = "time query gametime";
+    let ran = world.run(from.world, &from, line).unwrap();
+    assert_eq!((ran.successes, out.text()), (1, String::new()));
+    from.size = soulshale_abi::size_of::<Sender>();
+    let ran = world.run(from.world, &from, line).unwrap();
+    assert_eq!(ran.successes, 1);
+    assert!(out.text().contains("commands.time.query"), "{}", out.text());
+    let blocked = [
+        "weather rain",
+        "minecraft:weather rain",
+        "execute run weather rain",
+    ];
+    for line in blocked {
+        let ran = world.run(from.world, &from, line).unwrap();
+        assert_eq!((ran.parsed, ran.successes), (0, 0), "{line}");
+    }
+    // A program is no console, nor is a sender of a later version.
+    for (kind, answer) in [(sender::CONSOLE, 1 << 62 | 1), (99, 0)] {
+        let from = Sender {
+            kind,
+            answer,
+            ..from
+        };
+        let refused = world.run(from.world, &from, line).unwrap_err();
+        assert_eq!(refused.code, status::INVALID_ARGUMENT);
+    }
+    let caller = Caller::server();
+    services.answer(&caller, out.id(), "Done\n").unwrap();
+    assert!(out.text().ends_with("Done\n"), "{}", out.text());
+    answers.finish(&out);
+    assert!(services.answer(&caller, out.id(), "late\n").is_err());
+    assert_eq!(other.text(), "");
+    drop(worlds);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A scheduled task runs as the console, but whoever may add one does not get at the settings
+/// only the console changes; `commands.blocked` binds the console and restart tasks too.
+#[test]
+fn a_scheduled_task_does_not_change_console_only_settings() {
+    let (dir, mut server) = start(
+        "scheduled-config",
+        "[commands]\nblocked = [\"soulshale restart\"]\n",
+    );
+    let endpoint = |server: &Server| server.config().server.backup_remote.endpoint.clone();
+    let set = "soulshale config set backup.remote.endpoint https://backup.example";
+    for line in [
+        set.to_owned(),
+        format!("soulshale schedule add t command \"daily 04:00\" {set}"),
+        "soulshale schedule run t".to_owned(),
+        "soulshale schedule add r restart daily 04:00".to_owned(),
+    ] {
+        let out = crate::commands::RconOutput::new("127.0.0.1:25575".to_owned(), 0);
+        server.run_remote_command(line, out, Box::new(|_| {}));
+        server.step_once();
+        server.step_once();
+    }
+    let schedule = Arc::clone(&server.config().schedule);
+    assert!(schedule.task("t").is_some(), "the task is there");
+    assert!(schedule.task("r").is_none(), "restarts are blocked");
+    assert_eq!(endpoint(&server), "");
+    server.run_console_command("soulshale config set commands.blocked []");
+    server.run_console_command(set);
+    server.step_once();
+    assert_eq!(endpoint(&server), "https://backup.example");
+    let text = fs::read_to_string(dir.join("soulshale.toml")).expect("settings");
+    assert!(text.contains("soulshale restart"), "{text}");
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// What a console command changes of a player is what callbacks of the other worlds read of it
+/// from then on, not only once its world ended the next tick: one that reads a value and sets
+/// it again must not undo the command.
+#[test]
+fn what_commands_change_of_a_player_is_read_from_other_worlds_at_once() {
+    use soulshale_game::presence::PlayerValues;
+
+    let (dir, mut server) = start("command-values", "");
+    let uuid = 0x1234;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    server.step_once();
+    // What its world would publish now, and what the other worlds read.
+    let values = |server: &mut Server, publish: bool| -> (PlayerValues, Option<PlayerValues>) {
+        let Worlds::Sequential(worlds) = &mut server.worlds else {
+            unreachable!("sequential test server")
+        };
+        let entities = &mut worlds[0].as_mut().unwrap().level_mut().entities;
+        let id = entities.player_by_uuid(uuid).unwrap();
+        let player = entities.player_mut(id).unwrap();
+        player.connection.movement.mark_client_loaded();
+        let now = soulshale_plugin_bridge::player_values(entities, id, 0, 0).unwrap();
+        let presence = &entities.player(id).unwrap().connection.presence;
+        if publish {
+            presence.publish_joined_values(now);
+        }
+        (now, presence.read_values(u64::MAX))
+    };
+    for line in [
+        "experience set Traveller 7 levels",
+        "experience add Traveller 3 points",
+        "gamemode adventure Traveller",
+        "attribute Traveller max_health base set 30",
+        "effect give Traveller absorption 30 1",
+        "damage Traveller 2",
+        "tp Traveller 1.5 150 1.5",
+        "execute as @a run experience add @s 1 levels",
+        "kill @a",
+    ] {
+        let (before, _) = values(&mut server, true);
+        server.run_console_command(line);
+        let (now, read) = values(&mut server, false);
+        assert_ne!((now.pos, now.props), (before.pos, before.props), "{line}");
+        assert_eq!(
+            read.map(|r| (r.pos, r.props)),
+            Some((now.pos, now.props)),
+            "{line}"
+        );
+    }
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
 }

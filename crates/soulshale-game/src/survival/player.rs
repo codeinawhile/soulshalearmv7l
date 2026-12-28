@@ -11,6 +11,7 @@ use crate::actions::{Game, MobActions};
 use soulshale_data::names;
 
 use crate::hook_events::Combuster;
+use crate::hooks::LevelFate;
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_config::GameMode;
@@ -32,6 +33,7 @@ use crate::item::EquipmentSlot;
 use crate::scoreboard::CriteriaKind;
 use crate::state::PlayerData;
 use crate::stats::custom;
+use soulshale_item::effect::limits::AttributeLimits;
 
 use crate::advancements::tracking::reset_fall_distance;
 
@@ -50,6 +52,9 @@ const FIRE_IMMUNE_TICKS: i32 = 20;
 /// The player data key of [`Survival::keep_inventory_override`] (not Vanilla's: Vanilla has no
 /// such choice, and it ignores the key).
 const KEEP_INVENTORY_TAG: &str = "soulshale:keep_inventory";
+/// The player data key of [`Survival::death_levels`]: empty for keeping them, else the level, the
+/// total experience and the points of the respawn.
+const DEATH_LEVELS_TAG: &str = "soulshale:death_levels";
 /// `Attributes.SAFE_FALL_DISTANCE`.
 const SAFE_FALL_DISTANCE: f64 = 3.0;
 /// `getEyeHeight()` of the player in `pose` with its `minecraft:scale`.
@@ -90,11 +95,14 @@ mod totem;
 pub mod velocity;
 use hurt::{HurtStage, HurtTail, is_invulnerable_to};
 pub use hurt::{
-    KillCredit, PlayerHurt, hurt, hurt_with, kill_credit, kill_credit_at, kill_credit_name,
-    wants_attackers,
+    KillCredit, PlayerHurt, hurt, hurt_shown_by, hurt_with, kill_credit, kill_credit_at,
+    kill_credit_name, wants_attackers,
 };
 mod death;
-use death::{DeathDrops, DeathStart, combat_packets, die_drops, die_end, die_start};
+use death::{
+    DeathDrops, HitBody, body_at_hit, combat_packets, die_drops, die_end, die_start, place, revive,
+    take_back_moves,
+};
 mod tick;
 pub use tick::{
     TickResult, base_tick_after_portal, do_tick_ai, do_tick_base, do_tick_end, main_hand_changed,
@@ -392,6 +400,7 @@ impl Env<'_> {
             display_name: self.display_name,
             entity_team: self.entity_team,
             ahead: self.ahead,
+            packet_at: self.packet_at,
         }
     }
 }
@@ -458,9 +467,6 @@ impl Survival {
 
     /// `getMaxHealth`: the base maximum with the effect modifiers (Health Boost).
     pub fn max_health(&self) -> f32 {
-        if self.effects.modifiers.is_empty() {
-            return MAX_HEALTH;
-        }
         self.effects.attribute(
             crate::status::attribute::Attribute::MAX_HEALTH,
             f64::from(MAX_HEALTH),
@@ -473,12 +479,14 @@ impl Survival {
             .attribute(crate::status::attribute::Attribute::MAX_ABSORPTION, 0.0) as f32
     }
 
-    /// Reads the survival fields of a player data file.
-    pub fn load(data: &Compound) -> Survival {
+    /// Reads the survival fields of a player data file, with the server's highest attribute
+    /// values.
+    pub fn load(data: &Compound, limits: &AttributeLimits) -> Survival {
         let mut s = Survival {
             food: FoodData::load(data),
             ..Survival::default()
         };
+        s.effects.modifiers.set_limits(limits);
         // The effects (with their modifiers) first: Health Boost raises the maximum.
         s.effects.load(data.get("active_effects"));
         s.effects.resend_all();
@@ -543,8 +551,23 @@ impl Survival {
             s.sleep_timer = 0;
         }
         s.shoulders = super::shoulder::Shoulders::load(data);
-        if let Some(Tag::Byte(keep)) = data.get(KEEP_INVENTORY_TAG) {
-            s.keep_inventory_override = Some(*keep != 0);
+        // The choices of a death count until its respawn: files of earlier versions kept them for
+        // players who live again.
+        if s.health <= 0.0 {
+            if let Some(Tag::Byte(keep)) = data.get(KEEP_INVENTORY_TAG) {
+                s.keep_inventory_override = Some(*keep != 0);
+            }
+            s.death_levels = match data.get(DEATH_LEVELS_TAG) {
+                Some(Tag::IntArray(v)) => match v[..] {
+                    [level, total, points] => LevelFate::Reset {
+                        level,
+                        total,
+                        points,
+                    },
+                    _ => LevelFate::Keep,
+                },
+                _ => LevelFate::WithInventory,
+            };
         }
         s.invulnerable = data.get_bool_or("Invulnerable", false);
         s.silent = data.get_bool_or("Silent", false);
@@ -555,8 +578,8 @@ impl Survival {
     /// an online player, Paper's `Player.loadData`): what [`Survival::load`] reads replaces
     /// the live value, the rest (cooldowns, the item in use, what clients were last sent, ...)
     /// stays. The equipment's attribute modifiers count as not applied, as after a join.
-    pub fn reload(&mut self, data: &Compound) {
-        let l = Survival::load(data);
+    pub fn reload(&mut self, data: &Compound, limits: &AttributeLimits) {
+        let l = Survival::load(data, limits);
         self.food = l.food;
         self.effects = l.effects;
         self.attributes = l.attributes;
@@ -585,6 +608,7 @@ impl Survival {
         self.sleep_timer = l.sleep_timer;
         self.shoulders = l.shoulders;
         self.keep_inventory_override = l.keep_inventory_override;
+        self.death_levels = l.death_levels;
         self.invulnerable = l.invulnerable;
         self.silent = l.silent;
     }
@@ -628,6 +652,10 @@ impl Survival {
             }
         }
         out.insert("attributes", self.attributes.to_list());
+        self.effects.save_modifiers(out, |a| {
+            let own = self.effects.modifiers.base(a);
+            Some(own.unwrap_or_else(|| a.base_of(soulshale_data::entity::ids::PLAYER)))
+        });
         self.portal.save(out);
         self.tracking.save(out);
         self.food.save(out);
@@ -664,6 +692,19 @@ impl Survival {
         if let Some(keep) = self.keep_inventory_override {
             out.insert(KEEP_INVENTORY_TAG, Tag::Byte(i8::from(keep)));
         }
+        out.remove(DEATH_LEVELS_TAG);
+        let levels = match self.death_levels {
+            LevelFate::WithInventory => None,
+            LevelFate::Keep => Some(Vec::new()),
+            LevelFate::Reset {
+                level,
+                total,
+                points,
+            } => Some(vec![level, total, points]),
+        };
+        if let Some(levels) = levels {
+            out.insert(DEATH_LEVELS_TAG, Tag::IntArray(levels));
+        }
         // `Entity.saveWithoutId`: `Invulnerable` always, `Silent` when set.
         out.insert("Invulnerable", Tag::Byte(i8::from(self.invulnerable)));
         if self.silent {
@@ -673,9 +714,10 @@ impl Survival {
 
     /// `restoreFrom` for a respawn after death: health, food and air start over; experience,
     /// score and the death location survive only as Vanilla keeps them.
-    /// `keep_inventory` is the game rule or a spectator dying.
+    /// `keep_inventory` is the game rule or a spectator dying. With `keep_modifiers` the player
+    /// keeps its attribute modifiers, as on Paper, whose dead player goes on as the same one.
     #[must_use]
-    pub fn respawned(&self, keep_inventory: bool) -> Survival {
+    pub fn respawned(&self, keep_inventory: bool, keep_modifiers: bool) -> Survival {
         // `restoreFrom`: the portal state and the credits carry over.
         let mut s = Survival {
             last_death: self.last_death.clone(),
@@ -694,22 +736,50 @@ impl Survival {
             invulnerable: self.invulnerable,
             silent: self.silent,
             origin: self.origin,
+            // The level change event of the respawned player tells the level it died with.
+            old_level: self.old_level,
             ..Survival::default()
         };
-        if keep_inventory {
-            s.xp = self.xp;
-            s.score = self.score;
+        match self.death_levels {
+            LevelFate::WithInventory if !keep_inventory => {}
+            LevelFate::WithInventory | LevelFate::Keep => {
+                s.xp = self.xp;
+                s.score = self.score;
+            }
+            // Paper's `ServerPlayer.reset`, which goes on with the same player.
+            LevelFate::Reset {
+                level,
+                total,
+                points,
+            } => {
+                s.score = self.score.wrapping_add(points);
+                s.xp.level = level.max(0);
+                s.xp.total = total.max(0);
+                s.xp.give_points(points);
+            }
         }
         s.xp.seed = self.xp.seed;
-        // `assignBaseValues`: the base values carry over, the permanent modifiers do not.
+        s.effects.modifiers.share_limits(&self.effects.modifiers);
         s.attributes = self.attributes.clone();
-        for a in &mut s.attributes.0 {
-            a.modifiers.clear();
+        if keep_modifiers {
+            let mut effects = self.effects.clone();
+            effects.take_all();
+            s.effects.modifiers = effects.modifiers;
+            // The new client player has none of them yet.
+            let kept: Vec<_> = s.effects.modifiers.iter().map(|m| m.attribute).collect();
+            for a in kept {
+                s.effects.modifiers.touch(a);
+            }
+        } else {
+            // `assignBaseValues`: the base values carry over, the permanent modifiers do not.
+            for a in &mut s.attributes.0 {
+                a.modifiers.clear();
+            }
+            for (a, v) in self.effects.modifiers.bases() {
+                s.effects.modifiers.set_base(a, v);
+            }
+            s.effects.modifiers.take_dirty();
         }
-        for (a, v) in self.effects.modifiers.bases() {
-            s.effects.modifiers.set_base(a, v);
-        }
-        s.effects.modifiers.take_dirty();
         s.health = s.max_health();
         s
     }
@@ -729,7 +799,7 @@ impl Survival {
         use crate::status::attribute::Attribute;
         use soulshale_data::entity::ids;
         let a = Attribute::MOVEMENT_SPEED;
-        let base = a.sanitize(f64::from(speed));
+        let base = self.effects.modifiers.sanitize(a, f64::from(speed));
         let default = base.to_bits() == a.base_of(ids::PLAYER).to_bits();
         if default {
             self.effects.modifiers.clear_base(a);
@@ -748,7 +818,7 @@ impl Survival {
     fn load_attributes(&mut self, tag: Option<&Tag>) {
         use soulshale_data::entity::ids;
         for a in Game::entity_nbt_read_attributes(ids::PLAYER, tag) {
-            let base = a.attribute.sanitize(a.base);
+            let base = a.finite_base(&self.effects.modifiers);
             if base.to_bits() != a.attribute.base_of(ids::PLAYER).to_bits() {
                 self.effects.modifiers.set_base(a.attribute, base);
             }
@@ -857,6 +927,11 @@ impl Survival {
                 out.push((kind, value));
             }
         }
+    }
+
+    /// `sendHealthUpdate`: the next [`Self::sync`] sends health and food even if unchanged.
+    pub fn resend_health(&mut self) {
+        self.sent.saturation_zero = self.food.saturation != 0.0;
     }
 
     /// `doTick`'s packets: `set_health` and `set_experience` when they changed.

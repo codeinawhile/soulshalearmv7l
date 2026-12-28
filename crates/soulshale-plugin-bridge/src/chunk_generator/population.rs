@@ -6,7 +6,7 @@ use soulshale_abi as abi;
 use soulshale_abi::slots::{GenBlockEntity, GenChunk};
 use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::chunk::Chunk;
-use soulshale_chunk::slots::{Neighbours, ProtoChunk};
+use soulshale_chunk::slots::{ChunkStatus, Neighbours, ProtoChunk};
 use soulshale_data::block::BlockState;
 use soulshale_nbt::{Compound, List, Tag};
 
@@ -107,6 +107,81 @@ pub(super) fn prune_tiles(chunk: &mut ProtoChunk) {
     chunk
         .block_entities
         .retain(|tile| tile.kind.is_none() || block_kind(&chunk.chunk, tile.pos) == tile.kind);
+}
+
+/// Gives the blocks of `sections` that have a block entity but no data of it in the chunk a new
+/// one of its type, as Vanilla's generation (`WorldGenRegion.setBlock`) and Bukkit's chunk data
+/// do. Whether any was missing. A finished chunk keeps its list: it may be live, and its blocks
+/// alone are taken over.
+pub(crate) fn add_missing_tiles(
+    chunk: &mut ProtoChunk,
+    sections: impl IntoIterator<Item = usize>,
+) -> bool {
+    // A moving piston gets its block entity only from the piston that moves it.
+    let kind = |state: u16| {
+        let block = BlockState(state).block();
+        let kind = block.info().block_entity;
+        (kind != u16::MAX && block != soulshale_data::block::ids::MOVING_PISTON).then_some(kind)
+    };
+    if chunk.status >= ChunkStatus::Full {
+        return false;
+    }
+    let min = BlockPos::new(chunk.pos.x << 4, chunk.chunk.min_y(), chunk.pos.z << 4);
+    let mut needed = std::collections::BTreeMap::new();
+    for index in sections {
+        let blocks = chunk.chunk.section_blocks(index);
+        if !blocks.may_contain(|state| kind(state).is_some()) {
+            continue;
+        }
+        let mut states = [0; 4096];
+        blocks.copy_to(&mut states);
+        let mut plain = None;
+        for (i, &state) in (0_i32..).zip(&states) {
+            if plain == Some(state) {
+                continue;
+            }
+            match kind(state) {
+                Some(kind) => {
+                    let y = soulshale_base::jcast::len(index) * 16 + (i >> 8);
+                    needed.insert(min.offset(i & 15, y, (i >> 4) & 15), kind);
+                }
+                None => plain = Some(state),
+            }
+        }
+    }
+    if needed.is_empty() {
+        return false;
+    }
+    chunk
+        .block_entities
+        .retain(|tile| match (needed.get(&tile.pos), tile.kind) {
+            (Some(&kind), Some(old)) if kind == old => {
+                needed.remove(&tile.pos);
+                true
+            }
+            (needs, _) => needs.is_none(),
+        });
+    for (&pos, &kind) in &needed {
+        let Some(id) = soulshale_data::registry::BLOCK_ENTITY_TYPE.name(kind) else {
+            continue;
+        };
+        let data = Compound::new()
+            .with("id", id)
+            .with("x", pos.x)
+            .with("y", pos.y)
+            .with("z", pos.z);
+        let mut nbt = Vec::new();
+        if soulshale_nbt::write::write_network_compound(&data, &mut nbt).is_ok() {
+            chunk
+                .block_entities
+                .push(soulshale_chunk::slots::BlockEntityData {
+                    pos,
+                    kind: Some(kind),
+                    nbt: nbt.into(),
+                });
+        }
+    }
+    !needed.is_empty()
 }
 
 pub(super) type TileChanges = std::collections::BTreeMap<BlockPos, (u16, Compound)>;

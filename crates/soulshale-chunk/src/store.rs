@@ -44,6 +44,11 @@ pub enum Stream {
     Poi = 2,
 }
 
+impl Stream {
+    /// Every stream.
+    pub const ALL: [Stream; 3] = [Stream::Chunk, Stream::Entities, Stream::Poi];
+}
+
 /// The key of a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RecordKey {
@@ -267,6 +272,14 @@ pub trait ChunkStore: Send + Sync {
     /// [`StoreResult::Cancelled`]. Ops that started finish normally.
     fn cancel(&self, token: Token);
 
+    /// Whether the terrain of `pos` is really absent. Asked on a worker when a chunk has stored
+    /// entities but its terrain read as [`StoreResult::Missing`]: `Ok` generates it again, an
+    /// error keeps it unloaded and unsaved. A store that can lose a record without noticing
+    /// reports its doubts here. Default: `Missing` is certain.
+    fn confirm_missing(&self, _pos: ChunkPos) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Makes every `Put` submitted before the call durable as round `round`. Default: reports
     /// success at once; durability is then the provider's own (a database's transactions, an
     /// in-memory store).
@@ -284,6 +297,22 @@ pub trait ChunkStore: Send + Sync {
     /// limit, so RAM stays bounded.
     fn backlog(&self) -> usize {
         0
+    }
+
+    /// The oldest batch with a `Put` or `Delete` of the chunk's records that is not on the disk:
+    /// it waits, failed or is not committed. A kill of the process keeps what every batch with a
+    /// lower token wrote of the chunk, or something newer; `None`: all submitted so far. A
+    /// submitter's tokens grow for as long as the store lives, also across a reopened world; the
+    /// built-in stores are made anew for each opening. Asked on a tick: answers at once, never
+    /// waits for IO. Default: token 0, the provider does not tell.
+    fn unsaved_since(&self, _pos: ChunkPos) -> Option<Token> {
+        Some(Token(0))
+    }
+
+    /// Whether every `Put` and `Delete` of the chunk's records submitted so far is on the disk
+    /// ([`Self::unsaved_since`]).
+    fn on_disk(&self, pos: ChunkPos) -> bool {
+        self.unsaved_since(pos).is_none()
     }
 
     /// Gives back what the store keeps for speed (open files, records read ahead); nobody
@@ -353,18 +382,17 @@ impl Decoded<ProtoChunk> {
     }
 }
 
-/// The error of a chunk record that a codec refuses because it is too old to upgrade (written
-/// by a Minecraft version before the oldest one the codec upgrades). Unlike an unreadable
-/// record, its chunk is never generated again and never saved over it: the world keeps it
-/// unloaded until the world is upgraded by a Minecraft version that can.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The error of an old chunk record that a codec does not upgrade (from a Minecraft version it
+/// does not cover, or with content it cannot convert safely). Its chunk is never generated
+/// again and never saved over it: the world keeps it unloaded, the record stays as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TooOldRecord {
     /// The record's chunk.
     pub pos: ChunkPos,
     /// The record's `DataVersion` (0 if missing).
     pub data_version: i64,
-    /// The oldest data version the codec upgrades.
-    pub oldest: i32,
+    /// Why it is not upgraded.
+    pub reason: String,
 }
 
 impl TooOldRecord {
@@ -383,8 +411,8 @@ impl std::fmt::Display for TooOldRecord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "chunk {}, {} has data version {}, older than {} (the oldest this server upgrades)",
-            self.pos.x, self.pos.z, self.data_version, self.oldest
+            "chunk {}, {} has data version {} and is not upgraded: {}",
+            self.pos.x, self.pos.z, self.data_version, self.reason
         )
     }
 }
@@ -393,7 +421,7 @@ impl std::error::Error for TooOldRecord {}
 
 /// Turns chunk records into chunks and back (one per world format). Runs on the compute pool;
 /// version upgrades live here: a decoded record says whether it was upgraded ([`Decoded`]).
-/// Records too old to upgrade fail with a [`TooOldRecord`] error.
+/// Old records that are not upgraded fail with a [`TooOldRecord`] error.
 pub trait ChunkCodec: Send + Sync {
     /// Decodes a chunk record.
     fn decode(

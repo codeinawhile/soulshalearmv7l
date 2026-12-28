@@ -21,7 +21,8 @@ impl WorldPlayers {
         uuid: u128,
     ) {
         let dimension = self.level.dimension.as_str().to_owned();
-        let pearls = mob::take_owned(&mut level.entities, uuid, &dimension);
+        let pearls = level
+            .with_lent_entities(|level, ents| mob::take_owned(Some(level), ents, uuid, &dimension));
         self.store.update(uuid, move |data| {
             if pearls.is_empty() {
                 data.other.remove(PEARLS_TAG);
@@ -50,7 +51,8 @@ impl WorldPlayers {
     /// file.
     pub(crate) fn add_pearls(&self, level: &mut Level, uuid: u128) {
         let dimension = self.level.dimension.as_str();
-        let pearls = mob::take_owned(&mut level.entities, uuid, dimension);
+        let pearls = level
+            .with_lent_entities(|level, ents| mob::take_owned(Some(level), ents, uuid, dimension));
         if pearls.is_empty() {
             return;
         }

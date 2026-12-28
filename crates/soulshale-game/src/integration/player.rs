@@ -1,11 +1,12 @@
 use crate::actions::{Game, PlayerActions, PlayerUse};
+use crate::effect::attribute::Modifiers;
 use crate::event::Place;
 use crate::item::ItemStack;
 use crate::mob_kind::Kind;
 use crate::physics::Blocks;
 use crate::state::context::{Env, MobContext};
 use crate::state::hooks::{GameHooks, HookWorld};
-use crate::state::inventory::PlayerInventory;
+use crate::state::inventory::{Drop, PlayerInventory};
 use crate::state::{Entities, Level};
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_config::GameMode;
@@ -52,6 +53,10 @@ impl PlayerActions for Game {
         thrown: bool,
     ) {
         crate::player::items::drop_from_player(ents, env, player, stack, thrown);
+    }
+    #[inline(always)]
+    fn drop_in_level(level: &mut Level, player: EntityId, drop: Drop) -> Option<EntityId> {
+        crate::player::drop_in_level(level, player, drop)
     }
     #[inline(always)]
     fn translate(key: &str) -> Option<String> {
@@ -111,19 +116,21 @@ impl PlayerUse for Game {
     #[inline(always)]
     fn equipment_attribute(
         data: Option<&GameData>,
+        limits: &Modifiers,
         inventory: &PlayerInventory,
         name: &str,
         base: f64,
     ) -> f64 {
-        crate::player::play::equipment_attribute(data, inventory, name, base)
+        crate::player::play::equipment_attribute(data, limits, inventory, name, base)
     }
     #[inline(always)]
     fn interaction_ranges(
         data: Option<&GameData>,
+        own: &Modifiers,
         inventory: &PlayerInventory,
         game_mode: GameMode,
     ) -> (f64, f64) {
-        crate::player::interaction_ranges(data, inventory, game_mode)
+        crate::player::interaction_ranges(data, own, inventory, game_mode)
     }
     #[inline(always)]
     fn adventure_allows(

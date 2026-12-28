@@ -3,14 +3,17 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use soulshale_game::player::{ChatInbox, ChatMessage, InfoEntry, PacketSink};
+use soulshale_base::hash::FxHashMap;
+use soulshale_game::player::{ChatInbox, ChatMessage, InfoEntry, LevelInfo, PacketSink};
+use soulshale_game::presence::may_see;
 use soulshale_protocol::chat::ChatTypeBound;
 use soulshale_protocol::packets::play::clientbound::{
-    GameEvent, PlayerInfoUpdate, SetTime, SystemChat,
+    GameEvent, PlayerInfoUpdate, SetDefaultSpawnPosition, SetTime, SystemChat,
 };
 
 pub use soulshale_game::survival::PlayerTime;
 use soulshale_protocol::text::Component;
+use soulshale_protocol::types::BlockPos;
 use soulshale_protocol::{Packet, SharedPacket};
 
 use crate::WorldId;
@@ -50,6 +53,8 @@ pub struct PlayerEntry {
     pub sink: Arc<dyn PacketSink>,
     /// The receiver side of the player's chat.
     pub inbox: Arc<Mutex<ChatInbox>>,
+    /// The packets the player's world has not taken yet.
+    pub inbound: soulshale_protocol::InboundPeek,
     /// The remote IP address (`getIpAddress`), for IP bans.
     pub ip: String,
     /// The remote port (behind a forwarding proxy: of the proxy's connection, as on Paper).
@@ -68,8 +73,12 @@ pub struct PlayerEntry {
     pub own_time: Option<PlayerTime>,
     /// A plugin's own weather of the player (Bukkit's `setPlayerWeather`): downfall or clear.
     pub own_weather: Option<bool>,
-    /// The players plugins hide from this one (`hidePlayer`): off its tab list.
-    pub hidden: Vec<u128>,
+    /// Where its client's compass points; `None` until the client is told as it joins.
+    pub compass: Option<CompassTarget>,
+    /// Its tab list entry went out, and it got those of the others: after the join listeners.
+    /// Until then nobody gets the entry, so a plugin that hides the player as it joins leaks
+    /// nothing.
+    pub listed: bool,
     /// The name a plugin gave the player for chat messages (Bukkit's display name).
     pub chat_name: Option<Component>,
     /// A player a plugin placed without a client (`soulshale.fakeplayers`), not a client that
@@ -77,12 +86,29 @@ pub struct PlayerEntry {
     pub fake: bool,
 }
 
+/// Where a player's compass points: what its client was last told (Bukkit's
+/// `getCompassTarget`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompassTarget {
+    /// The world the position is in; compasses spin in the others.
+    pub world: WorldId,
+    /// The block.
+    pub pos: BlockPos,
+    /// Yaw in degrees.
+    pub yaw: f32,
+    /// Pitch in degrees.
+    pub pitch: f32,
+    /// A plugin chose it for this player; else it is the server's spawn.
+    pub own: bool,
+}
+
 /// A player's connection with its chat inbox.
 pub type Receiver = (Arc<dyn PacketSink>, Arc<Mutex<ChatInbox>>);
 
 /// A chat message to one player: `disguised_chat` when `sender_listed` is false (the sender
-/// is hidden from its tab list, see [`ChatInbox::send`]); a player with too many
-/// unacknowledged messages is kicked.
+/// is hidden from its tab list, see [`ChatInbox::send`]). `false`: the player has too many
+/// unacknowledged messages and must be kicked ([`PlayerList::take_unacknowledging`]).
+#[must_use]
 fn deliver_chat(
     sink: &Arc<dyn PacketSink>,
     inbox: &Mutex<ChatInbox>,
@@ -90,19 +116,29 @@ fn deliver_chat(
     message: &ChatMessage,
     chat_type: &ChatTypeBound,
     max_pending: usize,
-) {
-    let sent = lock_inbox(inbox).send(
+) -> bool {
+    lock_inbox(inbox).send(
         message,
         chat_type,
         sink.as_ref(),
         max_pending,
         sender_listed,
-    );
-    if !sent {
-        sink.kick(Component::translatable(
-            "multiplayer.disconnect.too_many_pending_chats",
-            vec![],
-        ));
+    )
+}
+
+/// The connections with too many unacknowledged chat messages, until the server kicks them.
+#[derive(Default)]
+struct Unacknowledging(Mutex<Vec<(Uuid, Arc<dyn PacketSink>)>>);
+
+impl Unacknowledging {
+    fn lock(&self) -> MutexGuard<'_, Vec<(Uuid, Arc<dyn PacketSink>)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl fmt::Debug for Unacknowledging {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Unacknowledging").finish_non_exhaustive()
     }
 }
 
@@ -134,9 +170,31 @@ impl PlayerEntry {
         }
     }
 
-    /// `ServerPlayer.sendChatMessage` to this player (see [`PlayerList::send_chat`]).
-    pub fn send_chat(&self, message: &ChatMessage, chat_type: &ChatTypeBound, max_pending: usize) {
-        let listed = PlayerList::lists(self, message.sender);
+    /// Whether this player may see the player `other` (Bukkit's `Player.canSee`), whatever
+    /// worlds they are in: the entity, the tab list entry, the locator bar, `/list` and the
+    /// suggested names follow it.
+    pub fn sees(&self, other: &PlayerEntry) -> bool {
+        self.uuid == other.uuid
+            || may_see(
+                self.presence.told(other.uuid.0),
+                other.presence.hidden_by_default(),
+            )
+    }
+
+    /// Whether this player's client has the tab list entry of `other`.
+    fn lists(&self, other: &PlayerEntry) -> bool {
+        self.listed && other.listed && self.sees(other)
+    }
+
+    /// `ServerPlayer.sendChatMessage` to this player (see [`PlayerList::send_chat`]);
+    /// `listed`: whether its client has the sender's tab list entry.
+    fn send_chat(
+        &self,
+        listed: bool,
+        message: &ChatMessage,
+        chat_type: &ChatTypeBound,
+        max_pending: usize,
+    ) -> bool {
         deliver_chat(
             &self.sink,
             &self.inbox,
@@ -144,12 +202,44 @@ impl PlayerEntry {
             message,
             chat_type,
             max_pending,
-        );
+        )
     }
 }
 
-/// Online players in join order (Vanilla's order). Cold data behind a mutex: changed on join,
-/// quit and world change, read for the server list, the tab list and messages to everyone.
+/// The clients whose tab list gains or loses a player ([`PlayerList::change_sight`]).
+#[must_use]
+pub struct TabChanges {
+    other: u128,
+    /// The clients, and whether they list the player now.
+    changed: Vec<(Arc<dyn PacketSink>, bool)>,
+    info: Option<InfoEntry>,
+}
+
+impl fmt::Debug for TabChanges {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TabChanges")
+            .field("other", &Uuid(self.other))
+            .field("changed", &self.changed.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl TabChanges {
+    /// Sends the entry to the clients that may see the player now and takes it off the others.
+    pub fn send(self) {
+        for (sink, listed) in &self.changed {
+            if !listed {
+                sink.send(&soulshale_game::player::player_info_remove(self.other));
+            } else if let Some(info) = &self.info {
+                sink.send(&soulshale_game::player::player_info_add([info]));
+            }
+        }
+    }
+}
+
+/// Online players in join order, a respawned one last (Vanilla's order). Cold data behind a
+/// mutex: changed on join, quit, respawn and world change, read for the server list, the tab
+/// list and messages to everyone.
 #[derive(Debug)]
 pub struct PlayerList {
     max_players: std::sync::atomic::AtomicUsize,
@@ -160,6 +250,7 @@ pub struct PlayerList {
     /// Some player may have its own time or weather: the time and weather packets look at
     /// the players one by one.
     own_views: std::sync::atomic::AtomicBool,
+    unacknowledging: Unacknowledging,
 }
 
 impl PlayerList {
@@ -170,24 +261,59 @@ impl PlayerList {
             players: Mutex::new(Vec::new()),
             debug_requested: std::sync::atomic::AtomicBool::new(false),
             own_views: std::sync::atomic::AtomicBool::new(false),
+            unacknowledging: Unacknowledging::default(),
         }
     }
 
-    /// Whether `viewer` sees the player `other` in its tab list: not hidden by a plugin.
-    fn lists(viewer: &PlayerEntry, other: u128) -> bool {
-        viewer.uuid.0 == other || !viewer.hidden.contains(&other)
+    /// The players to kick for too many unacknowledged chat messages since the last call, each
+    /// once (`multiplayer.disconnect.too_many_pending_chats`).
+    pub fn take_unacknowledging(&self) -> Vec<(Uuid, Arc<dyn PacketSink>)> {
+        std::mem::take(&mut *self.unacknowledging.lock())
     }
 
-    /// The tab list entries `viewer` sees, with current latencies.
-    pub fn info_entries_for(&self, viewer: Uuid) -> Vec<InfoEntry> {
-        let players = self.lock();
-        let Some(me) = players.iter().find(|p| p.uuid == viewer) else {
+    fn does_not_acknowledge(&self, uuid: Uuid, sink: &Arc<dyn PacketSink>) {
+        let mut waiting = self.unacknowledging.lock();
+        if !waiting.iter().any(|(_, s)| Arc::ptr_eq(s, sink)) {
+            waiting.push((uuid, Arc::clone(sink)));
+        }
+    }
+
+    /// Whether the client of `viewer` has the tab list entry of the player `other`; one that is
+    /// not online counts as listed.
+    fn lists(players: &[PlayerEntry], viewer: &PlayerEntry, other: u128) -> bool {
+        (players.iter().find(|p| p.uuid.0 == other)).is_none_or(|other| viewer.lists(other))
+    }
+
+    /// The tab list entry of `viewer` goes out from now on; the entries its client gets, with
+    /// current latencies.
+    pub fn list(&self, viewer: Uuid) -> Vec<InfoEntry> {
+        let mut players = self.lock();
+        let Some(me) = players.iter_mut().find(|p| p.uuid == viewer) else {
             return Vec::new();
         };
+        me.listed = true;
+        let me = me.clone();
         players
             .iter()
-            .filter(|p| Self::lists(me, p.uuid.0))
+            .filter(|p| me.lists(p))
             .map(PlayerEntry::current_info)
+            .collect()
+    }
+
+    /// Whether anybody may not see some other player.
+    pub fn hides_any(&self) -> bool {
+        let players = self.lock();
+        (players.iter()).any(|p| p.presence.has_told() || p.presence.hidden_by_default())
+    }
+
+    /// The players `viewer` may see, itself included ([`PlayerEntry::sees`]); all for a viewer
+    /// that is not online.
+    pub fn visible_to(&self, viewer: Uuid) -> Vec<PlayerEntry> {
+        let players = self.lock();
+        let me = players.iter().find(|p| p.uuid == viewer);
+        (players.iter())
+            .filter(|p| me.is_none_or(|me| me.sees(p)))
+            .cloned()
             .collect()
     }
 
@@ -235,6 +361,50 @@ impl PlayerList {
         self.own_views
             .store(true, std::sync::atomic::Ordering::Relaxed);
         Some((Arc::clone(&p.sink), p.world))
+    }
+
+    /// Notes where a player's compass points from now on; returns the connection to tell. A
+    /// plugin's target lasts until the client is told the spawn again, as on Paper.
+    pub fn set_compass(&self, uuid: Uuid, target: CompassTarget) -> Option<Arc<dyn PacketSink>> {
+        let mut players = self.lock();
+        let p = players.iter_mut().find(|p| p.uuid == uuid)?;
+        p.compass = Some(target);
+        Some(Arc::clone(&p.sink))
+    }
+
+    /// Notes that a player's client was told the spawn of `level`
+    /// ([`soulshale_game::player::send_spawn_position`]).
+    pub fn told_spawn(&self, uuid: Uuid, level: &LevelInfo) {
+        let target = CompassTarget {
+            world: WorldId(0),
+            pos: soulshale_game::player::spawn_block(level),
+            yaw: level.spawn.1,
+            pitch: 0.0,
+            own: false,
+        };
+        let _ = self.set_compass(uuid, target);
+    }
+
+    /// Tells the players in the worlds that pass `to` the new spawn `target`, which `packet`
+    /// holds. With `keep_own` those with a plugin's target keep it.
+    pub fn broadcast_spawn(
+        &self,
+        packet: &SetDefaultSpawnPosition,
+        target: CompassTarget,
+        keep_own: bool,
+        to: impl Fn(WorldId) -> bool,
+    ) {
+        let shared = SharedPacket::of(packet);
+        let mut sinks = Vec::new();
+        for p in self.lock().iter_mut() {
+            if to(p.world) && !(keep_own && p.compass.is_some_and(|c| c.own)) {
+                p.compass = Some(target);
+                sinks.push(Arc::clone(&p.sink));
+            }
+        }
+        for sink in sinks {
+            sink.send_shared(&shared);
+        }
     }
 
     /// The players with their own weather, while any may have one.
@@ -342,11 +512,28 @@ impl PlayerList {
         true
     }
 
-    /// Removes a player.
+    /// Removes a player. What plugins told the others about it goes with it (Paper's
+    /// `onEntityRemove`): when it comes back, its default counts.
     pub fn remove(&self, uuid: Uuid) -> Option<PlayerEntry> {
         let mut players = self.lock();
         let index = players.iter().position(|p| p.uuid == uuid)?;
-        Some(players.remove(index))
+        let gone = players.remove(index);
+        for p in players.iter() {
+            p.presence.forget_told(uuid.0);
+        }
+        Some(gone)
+    }
+
+    /// The players whose client has the tab list entry of `uuid`.
+    pub fn listed_at(&self, uuid: Uuid) -> Vec<Uuid> {
+        let players = self.lock();
+        let Some(other) = players.iter().find(|p| p.uuid == uuid) else {
+            return Vec::new();
+        };
+        (players.iter())
+            .filter(|p| p.lists(other))
+            .map(|p| p.uuid)
+            .collect()
     }
 
     /// The connection of the online player `uuid` when a plugin placed it without a client
@@ -397,6 +584,47 @@ impl PlayerList {
             .collect()
     }
 
+    /// Whether the online player `viewer` may see `entity` ([`PlayerEntry::sees`]): `None` when
+    /// the viewer is not online, or when `entity` is no online player and the viewer was told
+    /// nothing about it (its default is with its world).
+    pub fn can_see(&self, viewer: Uuid, entity: Uuid) -> Option<bool> {
+        let players = self.lock();
+        let me = players.iter().find(|p| p.uuid == viewer)?;
+        match players.iter().find(|p| p.uuid == entity) {
+            Some(other) => Some(me.sees(other)),
+            None => me.presence.told(entity.0),
+        }
+    }
+
+    /// What the online player `viewer` may not see: the online players, and the other entities
+    /// it was told not to see. `None` when it is not online.
+    pub fn hidden_from(&self, viewer: Uuid) -> Option<Vec<Uuid>> {
+        let players = self.lock();
+        let me = players.iter().find(|p| p.uuid == viewer)?;
+        let told = me.presence.all_told().into_iter();
+        let mut hidden: Vec<Uuid> = (told.filter(|(_, visible)| !visible))
+            .map(|(uuid, _)| Uuid(uuid))
+            .chain(players.iter().filter(|p| !me.sees(p)).map(|p| p.uuid))
+            .collect();
+        // A player it was told not to see is in both.
+        hidden.sort_unstable();
+        hidden.dedup();
+        Some(hidden)
+    }
+
+    /// The last world (by index) with a player that passes `test`.
+    pub fn last_world(&self, mut test: impl FnMut(&PlayerEntry) -> bool) -> Option<WorldId> {
+        let players = self.lock();
+        players.iter().fold(None, |last: Option<WorldId>, p| {
+            let later = last.is_none_or(|w| p.world.index() > w.index());
+            if later && test(p) {
+                Some(p.world)
+            } else {
+                last
+            }
+        })
+    }
+
     /// The world an online player is in.
     pub fn world_of(&self, uuid: Uuid) -> Option<WorldId> {
         self.lock().iter().find(|p| p.uuid == uuid).map(|p| p.world)
@@ -434,6 +662,14 @@ impl PlayerList {
             .filter(|p| p.debug_subscriptions & bit != 0)
             .map(|p| (p.uuid, Arc::clone(&p.sink)))
             .collect()
+    }
+
+    /// `PlayerList.respawn` takes the player off the list and adds the new one at its end.
+    pub fn move_to_end(&self, uuid: Uuid) {
+        let mut players = self.lock();
+        if let Some(at) = players.iter().position(|p| p.uuid == uuid) {
+            players[at..].rotate_left(1);
+        }
     }
 
     /// Records that a player moved to another world.
@@ -492,6 +728,14 @@ impl PlayerList {
             .cloned()
     }
 
+    /// Whether another online player has `name`, ignoring ASCII case. Players a plugin placed do
+    /// not count: they may carry the name of a real one.
+    pub fn has_other_named(&self, name: &str, uuid: Uuid) -> bool {
+        self.lock()
+            .iter()
+            .any(|p| !p.fake && p.uuid != uuid && p.name.eq_ignore_ascii_case(name))
+    }
+
     /// The tab list entries of all players, with current latencies.
     pub fn info_entries(&self) -> Vec<InfoEntry> {
         self.lock().iter().map(PlayerEntry::current_info).collect()
@@ -511,6 +755,25 @@ impl PlayerList {
         let shared = SharedPacket::of(&SystemChat { content, overlay });
         for (sink, inbox) in self.receivers(except) {
             if lock_inbox(&inbox).accepts_system(overlay) {
+                sink.send_shared(&shared);
+            }
+        }
+    }
+
+    /// The join message of `uuid`, sent before its tab list entry: a system message to it and the
+    /// [listed](PlayerEntry::listed) players. The others are still joining: Vanilla puts a player
+    /// on the list only after its own join message.
+    pub fn broadcast_join(&self, uuid: Uuid, content: Component) {
+        let shared = SharedPacket::of(&SystemChat {
+            content,
+            overlay: false,
+        });
+        let receivers: Vec<Receiver> = (self.lock().iter())
+            .filter(|p| p.listed || p.uuid == uuid)
+            .map(|p| (Arc::clone(&p.sink), Arc::clone(&p.inbox)))
+            .collect();
+        for (sink, inbox) in receivers {
+            if lock_inbox(&inbox).accepts_system(false) {
                 sink.send_shared(&shared);
             }
         }
@@ -544,16 +807,21 @@ impl PlayerList {
         chat_type: &ChatTypeBound,
         max_pending: usize,
     ) {
-        let receivers: Vec<(Receiver, bool)> = self
-            .lock()
+        let players = self.lock();
+        let sender = players.iter().find(|p| p.uuid.0 == message.sender);
+        let receivers: Vec<(Uuid, Receiver, bool)> = players
             .iter()
             .map(|p| {
-                let listed = Self::lists(p, message.sender);
-                ((Arc::clone(&p.sink), Arc::clone(&p.inbox)), listed)
+                let listed = sender.is_none_or(|sender| p.lists(sender));
+                let receiver = (Arc::clone(&p.sink), Arc::clone(&p.inbox));
+                (p.uuid, receiver, listed)
             })
             .collect();
-        for ((sink, inbox), listed) in receivers {
-            deliver_chat(&sink, &inbox, listed, message, chat_type, max_pending);
+        drop(players);
+        for (uuid, (sink, inbox), listed) in receivers {
+            if !deliver_chat(&sink, &inbox, listed, message, chat_type, max_pending) {
+                self.does_not_acknowledge(uuid, &sink);
+            }
         }
     }
 
@@ -580,14 +848,15 @@ impl PlayerList {
         chat_type: &ChatTypeBound,
         max_pending: usize,
     ) -> bool {
-        let receiver = self.lock().iter().find(|p| p.uuid == viewer).map(|p| {
-            let listed = Self::lists(p, message.sender);
-            (Arc::clone(&p.sink), Arc::clone(&p.inbox), listed)
-        });
-        let Some((sink, inbox, listed)) = receiver else {
+        let players = self.lock();
+        let Some(receiver) = players.iter().find(|p| p.uuid == viewer).cloned() else {
             return false;
         };
-        deliver_chat(&sink, &inbox, listed, message, chat_type, max_pending);
+        let listed = Self::lists(&players, &receiver, message.sender);
+        drop(players);
+        if !receiver.send_chat(listed, message, chat_type, max_pending) {
+            self.does_not_acknowledge(receiver.uuid, &receiver.sink);
+        }
         true
     }
 
@@ -657,28 +926,42 @@ impl PlayerList {
     }
 
     /// Sends a tab list update about some players to every player except `except`, encoded
-    /// once; a player that hides some of them gets it without their entries.
+    /// once; a player that may not see some of them gets it without their entries, and new
+    /// entries only go out for and to [listed](PlayerEntry::listed) players.
     pub fn broadcast_info(&self, update: &PlayerInfoUpdate, except: Option<Uuid>) {
+        use soulshale_protocol::packets::play::clientbound::info_action::ADD_PLAYER;
         let shared = SharedPacket::of(update);
-        let targets: Vec<(Arc<dyn PacketSink>, Option<PlayerInfoUpdate>)> = self
-            .lock()
+        let adds = update.actions & ADD_PLAYER != 0;
+        let players = self.lock();
+        // Nearly always everybody gets the same packet.
+        let plain = (players.iter()).all(|p| {
+            !p.presence.has_told() && !p.presence.hidden_by_default() && (p.listed || !adds)
+        });
+        let of: FxHashMap<u128, &PlayerEntry> = if plain {
+            FxHashMap::default()
+        } else {
+            players.iter().map(|p| (p.uuid.0, p)).collect()
+        };
+        let gets = |viewer: &PlayerEntry, id: u128| {
+            (of.get(&id)).is_none_or(|&other| {
+                viewer.sees(other) && (!adds || (viewer.listed && other.listed))
+            })
+        };
+        let targets: Vec<(Arc<dyn PacketSink>, Option<PlayerInfoUpdate>)> = players
             .iter()
             .filter(|p| Some(p.uuid) != except)
             .map(|p| {
-                let hides = |id: u128| !Self::lists(p, id);
-                let own = (!p.hidden.is_empty() && update.entries.iter().any(|e| hides(e.id.0)))
-                    .then(|| PlayerInfoUpdate {
+                let own = (!plain && !update.entries.iter().all(|e| gets(p, e.id.0))).then(|| {
+                    let entries = update.entries.iter().filter(|e| gets(p, e.id.0));
+                    PlayerInfoUpdate {
                         actions: update.actions,
-                        entries: update
-                            .entries
-                            .iter()
-                            .filter(|e| !hides(e.id.0))
-                            .cloned()
-                            .collect(),
-                    });
+                        entries: entries.cloned().collect(),
+                    }
+                });
                 (Arc::clone(&p.sink), own)
             })
             .collect();
+        drop(players);
         for (sink, own) in targets {
             match own {
                 None => {
@@ -692,29 +975,61 @@ impl PlayerList {
         }
     }
 
-    /// Records whether `viewer` hides the player `other` from its tab list; the viewer's
-    /// connection and `other`'s entry when that changed.
-    pub fn set_hidden(
-        &self,
-        viewer: Uuid,
-        other: u128,
-        hidden: bool,
-    ) -> Option<(Arc<dyn PacketSink>, Option<InfoEntry>)> {
-        let mut players = self.lock();
-        let entry = players
-            .iter()
-            .find(|p| p.uuid.0 == other)
-            .map(PlayerEntry::current_info);
-        let p = players.iter_mut().find(|p| p.uuid == viewer)?;
-        let at = p.hidden.iter().position(|&h| h == other);
-        match (at, hidden) {
-            (None, true) => p.hidden.push(other),
-            (Some(at), false) => {
-                p.hidden.swap_remove(at);
-            }
-            _ => return None,
+    /// Changes who may see the entity or player `other` with `change`. For an online player the
+    /// tab list changes that come of it: [`TabChanges::send`] them once its entity went.
+    pub fn change_sight(&self, other: u128, change: impl FnOnce(&[PlayerEntry])) -> TabChanges {
+        let players = self.lock();
+        let entry = players.iter().find(|p| p.uuid.0 == other);
+        let lists = || -> Vec<bool> {
+            (players.iter())
+                .map(|p| entry.is_some_and(|other| p.lists(other)))
+                .collect()
+        };
+        let before = lists();
+        change(&players);
+        let after = lists();
+        let changed = (players.iter())
+            .zip(before.into_iter().zip(after))
+            .filter(|(_, (before, after))| before != after)
+            .map(|(p, (_, after))| (Arc::clone(&p.sink), after))
+            .collect();
+        TabChanges {
+            other,
+            changed,
+            info: entry.map(PlayerEntry::current_info),
         }
-        Some((Arc::clone(&p.sink), entry))
+    }
+
+    /// Takes back everything the plugin with this number told players about whom they see. The
+    /// tab list changes that come of it, and the players that see something else now.
+    pub fn withdraw_sight(&self, plugin: u32) -> (Vec<TabChanges>, Vec<Uuid>) {
+        let players = self.lock();
+        let mut tabs = Vec::new();
+        let mut viewers = Vec::new();
+        for p in players.iter().filter(|p| p.presence.has_told()) {
+            let before: FxHashMap<u128, bool> = p.presence.withdraw(plugin).into_iter().collect();
+            if before.is_empty() {
+                continue;
+            }
+            viewers.push(p.uuid);
+            for other in players
+                .iter()
+                .filter(|o| p.listed && o.listed && o.uuid != p.uuid)
+            {
+                let Some(&before) = before.get(&other.uuid.0) else {
+                    continue;
+                };
+                let after = p.sees(other);
+                if before != after {
+                    tabs.push(TabChanges {
+                        other: other.uuid.0,
+                        changed: vec![(Arc::clone(&p.sink), after)],
+                        info: Some(other.current_info()),
+                    });
+                }
+            }
+        }
+        (tabs, viewers)
     }
 
     /// Sends an encoded packet to every player except `except`.

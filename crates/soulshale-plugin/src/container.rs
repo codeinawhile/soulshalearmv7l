@@ -56,6 +56,12 @@ impl Container {
         raw::inventories::container_version(self.handle)
     }
 
+    /// Sets the most items one slot takes (99 without it): clicks of players leave the rest where
+    /// it was. Stacks already there and [`set`](Self::set) are not cut.
+    pub fn set_max_stack(&self, max: u32) -> Result<()> {
+        raw::inventories::set_container_max_stack(self.handle, max)
+    }
+
     /// Copies of all its stacks in one call (empty stacks for empty slots).
     pub fn contents(&self, ctx: &Ctx<'_>) -> Result<Vec<ItemStack>> {
         read_slots(ctx, &self.holder(), self.size)
@@ -114,7 +120,17 @@ pub(crate) fn holder_record(kind: u32, entity: Uuid, container: u64) -> Holder {
 
 /// Copies of `count` stacks of a holder from its first slot on.
 pub(crate) fn read_slots(ctx: &Ctx<'_>, holder: &Holder, count: u32) -> Result<Vec<ItemStack>> {
+    read_slots_from(ctx, holder, 0, count)
+}
+
+/// [`read_slots`] of the slots from `first` on.
+pub(crate) fn read_slots_from(
+    ctx: &Ctx<'_>,
+    holder: &Holder,
+    first: u32,
+    count: u32,
+) -> Result<Vec<ItemStack>> {
     let mut out = vec![abi::item_stack::EMPTY; count as usize];
-    raw::inventories::slots(ctx, holder, 0, &mut out)?;
+    raw::inventories::slots(ctx, holder, first, &mut out)?;
     Ok(out.into_iter().map(ItemStack::from_handle).collect())
 }

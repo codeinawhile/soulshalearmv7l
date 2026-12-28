@@ -7,6 +7,7 @@ use soulshale_world::entity::EntityId;
 use super::{ContainerMenu, MenuKind, Storage, with_player};
 use crate::block::beacon;
 use crate::level::{BlockEntity, Level};
+use crate::state::Entities;
 use soulshale_item::effect::MobEffect;
 
 /// The level cost from which an anvil gives no result outside creative mode (`AnvilMenu`'s
@@ -135,18 +136,12 @@ fn set_data(menu: &mut ContainerMenu, level: &mut Level, index: usize, value: i3
 }
 
 /// The player's open container menu.
-pub fn open_container(level: &Level, player: EntityId) -> Option<&ContainerMenu> {
-    level
-        .entities
-        .player(player)?
-        .inventory
-        .container
-        .as_deref()
+pub fn open_container(ents: &Entities, player: EntityId) -> Option<&ContainerMenu> {
+    ents.player(player)?.inventory.container.as_deref()
 }
 
-/// A data slot of the player's open container menu; `None` without one or without that slot.
-pub fn open_menu_data(level: &Level, player: EntityId, index: usize) -> Option<i32> {
-    let menu = open_container(level, player)?;
+/// A data slot of an open container menu; `None` without that slot.
+pub fn open_menu_data(level: &Level, menu: &ContainerMenu, index: usize) -> Option<i32> {
     (index < menu.kind.data_count()).then(|| data(menu, level, index))
 }
 
@@ -182,19 +177,16 @@ impl Default for AnvilFields {
     }
 }
 
-/// The player's open anvil menu.
-fn open_anvil(level: &Level, player: EntityId) -> Option<&ContainerMenu> {
-    open_container(level, player).filter(|m| m.kind == MenuKind::Anvil)
+/// The name typed into an anvil menu (`None`: another menu).
+pub fn anvil_text(menu: &ContainerMenu) -> Option<String> {
+    let anvil = Some(menu).filter(|m| m.kind == MenuKind::Anvil);
+    anvil.map(|m| m.item_name.clone().unwrap_or_default())
 }
 
-/// The name typed into the player's open anvil menu (`None` without an anvil menu).
-pub fn anvil_text(level: &Level, player: EntityId) -> Option<String> {
-    open_anvil(level, player).map(|m| m.item_name.clone().unwrap_or_default())
-}
-
-/// The anvil fields of the player's open anvil menu.
-pub fn anvil_fields(level: &Level, player: EntityId) -> Option<AnvilFields> {
-    open_anvil(level, player).map(|m| AnvilFields {
+/// The anvil fields of an anvil menu (`None`: another menu).
+pub fn anvil_fields(menu: &ContainerMenu) -> Option<AnvilFields> {
+    let anvil = Some(menu).filter(|m| m.kind == MenuKind::Anvil);
+    anvil.map(|m| AnvilFields {
         repair_item_count_cost: m.repair_item_count_cost,
         ..m.anvil
     })
@@ -214,11 +206,10 @@ pub fn set_anvil_fields(level: &mut Level, player: EntityId, fields: AnvilFields
     .flatten()
 }
 
-/// The merchant mob of the player's open merchant menu (`None` inside: a plugin's merchant)
-/// and the offer the player picked (`selectionHint`, -1 for none); `None` without an open
-/// merchant menu.
-pub fn merchant_menu(level: &Level, player: EntityId) -> Option<(Option<EntityId>, i32)> {
-    let menu = open_container(level, player).filter(|m| m.kind == MenuKind::Merchant)?;
+/// The merchant mob of a merchant menu (`None` inside: a plugin's merchant) and the offer the
+/// player picked (`selectionHint`, -1 for none); `None` for another menu.
+pub fn merchant_menu(menu: &ContainerMenu) -> Option<(Option<EntityId>, i32)> {
+    let menu = Some(menu).filter(|m| m.kind == MenuKind::Merchant)?;
     let entity = match menu.storage {
         Storage::Merchant(id) => Some(id),
         _ => None,
@@ -227,10 +218,9 @@ pub fn merchant_menu(level: &Level, player: EntityId) -> Option<(Option<EntityId
     Some((entity, if hint < 0 { -1 } else { hint }))
 }
 
-/// The id of the recipe the result of the player's open crafting table, smithing table or
-/// stonecutter comes from (`ResultContainer.getRecipeUsed`); `None` without one.
-pub fn menu_recipe(level: &Level, player: EntityId) -> Option<String> {
-    let menu = open_container(level, player)?;
+/// The id of the recipe the result of an open crafting table, smithing table or stonecutter comes
+/// from (`ResultContainer.getRecipeUsed`); `None` without one.
+pub fn menu_recipe(level: &Level, menu: &ContainerMenu) -> Option<String> {
     let d = level.game_data()?;
     let local = |i: usize| menu.local.get(i).cloned().unwrap_or_default();
     match menu.kind {

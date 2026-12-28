@@ -2,14 +2,17 @@
 
 use super::super::{EYE, Kind, Session, f3, uid};
 use super::WAYPOINT_FAR;
-use crate::entity;
 use crate::num::f32_of;
 use crate::packets::{self as bp, action, actor_event, id, level_event};
 use soulshale_protocol::packets::play::clientbound::{self as pcb, GameMode};
 use soulshale_protocol::packets::play::serverbound::{self as psb};
 
+/// `ClientboundRespawnPacket.KEEP_ENTITY_DATA`: the player stays the one it was.
+const KEEP_ENTITY_DATA: u8 = 2;
+
 impl Session {
     pub(crate) fn java_health(&mut self, h: &pcb::SetHealth) {
+        self.block_uses.full = h.food >= 20;
         let own = self.own_runtime();
         let health = h.health.clamp(0.0, 1024.0);
         let food = f32_of(f64::from(h.food.clamp(0, 20)));
@@ -338,6 +341,9 @@ impl Session {
             .cloned()
             .unwrap_or_else(|| r.spawn.dimension.as_str().to_owned());
         let layout = super::super::layout_for(r.spawn.dimension.as_str(), &dim_type);
+        if r.data_to_keep & KEEP_ENTITY_DATA == 0 {
+            self.new_player();
+        }
         self.reset_world(layout, r.spawn.game_mode, false);
         // Bedrock sends no `set_local_player_as_initialized` again: without this the server
         // ignores moves and inputs until its load timeout after a respawn.
@@ -352,11 +358,18 @@ impl Session {
         mode: GameMode,
         switch: bool,
     ) {
+        // The server closed its menu; a window left over has nothing behind it.
+        self.close_open_window(true);
         self.clear_heads();
         self.pistons.clear();
         self.predictions.clear();
         self.fuses.clear();
+        self.world_gone();
         self.combat_world_reset();
+        if switch {
+            // Another server counts its own map ids.
+            self.maps = super::super::utility::Maps::default();
+        }
         let Some(w) = &mut self.world else {
             return;
         };
@@ -386,11 +399,6 @@ impl Session {
         w.layout = layout;
         let mode_changed = w.game_mode != mode;
         w.game_mode = mode;
-        if w.dead || w.me.pose == entity::POSE_DYING {
-            // The new Java player stands; Java does not send the default pose.
-            w.me.pose = 0;
-            w.sprinting = false;
-        }
         w.dead = false;
         w.breaking = None;
         self.mining_reset(changed);

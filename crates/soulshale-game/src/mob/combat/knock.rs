@@ -40,6 +40,7 @@ pub fn knockback(
 /// `target` about to go from `velocity` to `v` with `power` (after the knockback resistance):
 /// the velocity it gets, `None` when cancelled.
 pub(super) fn knockback_event(
+    level: Option<&crate::state::Level>,
     ents: &Entities,
     target: EntityId,
     by: Option<EntityId>,
@@ -53,7 +54,7 @@ pub(super) fn knockback_event(
     } else {
         knockback_cause::DAMAGE
     };
-    let Some(f) = crate::gameplay_actions::fire(ents, action::KNOCKBACK, target, |a| {
+    let Some(f) = crate::gameplay_actions::fire(level, ents, action::KNOCKBACK, target, |a| {
         a.other_of(ents, by)
             .cause(cause)
             .amount(power)
@@ -62,12 +63,14 @@ pub(super) fn knockback_event(
     }) else {
         return Some(v);
     };
-    (!f.cancelled).then(|| velocity + f.to)
+    (!f.cancelled).then(|| crate::physics::plugin_motion(velocity + f.to))
 }
 
 /// `knockback(power, xd, zd)` of a mob, by the attacker `by`.
+#[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn apply_knockback_by(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&Level>,
     ents: &mut Entities,
     target: EntityId,
     power: f64,
@@ -86,14 +89,8 @@ pub fn apply_knockback_by(
     }
     let Some(resistance) = ents.mob(target).map(|m| {
         let base = m.attrs.knockback_resistance;
-        super::super::equipment::attribute(
-            data,
-            m,
-            names::attribute::KNOCKBACK_RESISTANCE,
-            base,
-            0.0,
-            1.0,
-        )
+        super::super::equipment::attribute(data, m, names::attribute::KNOCKBACK_RESISTANCE, base)
+            .max(0.0)
     }) else {
         return;
     };
@@ -114,7 +111,7 @@ pub fn apply_knockback_by(
         return;
     };
     let power = power * (1.0 - resistance);
-    let Some(v) = knockback_event(ents, target, by, power, velocity, v) else {
+    let Some(v) = knockback_event(level, ents, target, by, power, velocity, v) else {
         return;
     };
     if let Some(mut e) = ents.store.get_mut(target) {

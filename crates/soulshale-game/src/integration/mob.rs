@@ -4,6 +4,7 @@ use crate::actions::{
     MobUndead, MobVillage, MobWildlife, Spawn,
 };
 use crate::contact_blocks::{BlockFacts, FluidContact};
+use crate::effect::limits::AttributeLimits;
 use crate::item::{EquipmentSlot, ItemStack};
 use crate::mob_kind::Kind;
 use crate::output::{Effect, GameEventContext};
@@ -31,7 +32,7 @@ use crate::state::survival::combat::AttackerName;
 use crate::state::vehicle::BoatData;
 use crate::state::{Entities, Level, MobData, PlayerData};
 use soulshale_base::random::{LegacyRandom, RandomSource};
-use soulshale_base::{Aabb, BlockPos, Vec3};
+use soulshale_base::{Aabb, BlockPos, ChunkPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_data::entity::EntityTypeId;
 use soulshale_data::fluid::FluidState;
@@ -78,19 +79,12 @@ impl MobActions for Game {
         crate::mob::attack::burning_ticks(ticks, burning_time)
     }
     #[inline(always)]
-    fn player_attribute(
-        ents: &Entities,
-        player: EntityId,
-        name: &str,
-        base: f64,
-        min: f64,
-        max: f64,
-    ) -> f64 {
-        crate::mob::attack::player_attribute(ents, player, name, base, min, max)
+    fn player_attribute(ents: &Entities, player: EntityId, name: &str, base: f64) -> f64 {
+        crate::mob::attack::player_attribute(ents, player, name, base)
     }
     #[inline(always)]
-    fn player_data_attribute(p: &PlayerData, name: &str, base: f64, min: f64, max: f64) -> f64 {
-        crate::mob::attack::player_data_attribute(p, name, base, min, max)
+    fn player_data_attribute(p: &PlayerData, name: &str, base: f64) -> f64 {
+        crate::mob::attack::player_data_attribute(p, name, base)
     }
     #[inline(always)]
     fn is_angry(m: &MobData, game_time: i64) -> bool {
@@ -109,15 +103,8 @@ impl MobActions for Game {
         crate::mob::entity_nbt::read_attributes(kind, tag)
     }
     #[inline(always)]
-    fn attribute(
-        data: Option<&GameData>,
-        m: &MobData,
-        name: &str,
-        base: f64,
-        min: f64,
-        max: f64,
-    ) -> f64 {
-        crate::mob::equipment::attribute(data, m, name, base, min, max)
+    fn attribute(data: Option<&GameData>, m: &MobData, name: &str, base: f64) -> f64 {
+        crate::mob::equipment::attribute(data, m, name, base)
     }
     #[inline(always)]
     fn eye_height(mob: &MobData) -> f64 {
@@ -191,7 +178,16 @@ impl MobAnimal for Game {
         try_move_down: bool,
         op: bool,
     ) -> Option<EntityId> {
-        crate::mob::animal::spawn_entity_from_item(level, ty, stack, pos, reason, try_move_down, op)
+        crate::mob::animal::spawn_entity_from_item(
+            level,
+            ty,
+            stack,
+            pos,
+            reason,
+            try_move_down,
+            op,
+            0,
+        )
     }
     #[inline(always)]
     fn spawn_from_item(
@@ -211,6 +207,7 @@ impl MobAnimal for Game {
             reason,
             try_move_down,
             moved_up,
+            0,
         )
     }
 }
@@ -219,13 +216,16 @@ impl MobBoss for Game {
     #[inline(always)]
     fn apply_darkness_around(
         data: Option<&GameData>,
+        level: Option<&Level>,
         ents: &mut Entities,
         env: Option<&Env<'_>>,
         position: Vec3,
         source: Option<EntityId>,
         radius: f64,
     ) {
-        crate::mob::boss::warden::apply_darkness_around(data, ents, env, position, source, radius);
+        crate::mob::boss::warden::apply_darkness_around(
+            data, level, ents, env, position, source, radius,
+        );
     }
     #[inline(always)]
     fn warden_handle_game_event(
@@ -496,7 +496,7 @@ impl MobMissile for Game {
         crate::mob::missile::shoot_event(out, pos, owner);
     }
     #[inline(always)]
-    fn missile_spawn(
+    fn make_missile(
         ents: &mut Entities,
         network_ids: &NetworkIds,
         uuid: u128,
@@ -505,7 +505,7 @@ impl MobMissile for Game {
         rot: Rotation,
         data: MissileData,
     ) -> EntityId {
-        crate::mob::missile::spawn(ents, network_ids, uuid, pos, velocity, rot, data)
+        crate::mob::missile::make(ents, network_ids, uuid, pos, velocity, rot, data)
     }
 }
 
@@ -569,8 +569,8 @@ impl MobNbt for Game {
         crate::mob::nbt::load_minecart(tag, seed)
     }
     #[inline(always)]
-    fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob> {
-        crate::mob::load_mob(tag, seed)
+    fn load_mob(tag: &Compound, seed: i64, limits: &AttributeLimits) -> Option<LoadedMob> {
+        crate::mob::load_mob(tag, seed, limits)
     }
     #[inline(always)]
     fn load_orb(seeds: &Seeds, tag: &Compound) -> Option<(Vec3, Vec3, u128, ExperienceOrbData)> {
@@ -721,8 +721,8 @@ impl MobShear for Game {
 
 impl MobUndead for Game {
     #[inline(always)]
-    fn dispense_ignite(level: &mut Level, pos: BlockPos) -> bool {
-        crate::mob::fam::undead::cubes::dispense_ignite(level, pos)
+    fn dispense_ignite(level: &mut Level, pos: BlockPos, dispenser: BlockPos) -> bool {
+        crate::mob::fam::undead::cubes::dispense_ignite(level, pos, dispenser)
     }
     #[inline(always)]
     fn dispense_swallow(level: &mut Level, pos: BlockPos, stack: &mut ItemStack) -> bool {
@@ -786,7 +786,7 @@ impl MobWildlife for Game {
 
 impl Spawn for Game {
     #[inline(always)]
-    fn spawn_mob(
+    fn make_mob(
         entities: &mut Entities,
         network_ids: &NetworkIds,
         uuid: u128,
@@ -794,7 +794,7 @@ impl Spawn for Game {
         rot: Rotation,
         mob: MobData,
     ) -> EntityId {
-        crate::mob::spawn(entities, network_ids, uuid, pos, rot, mob)
+        crate::mob::make(entities, network_ids, uuid, pos, rot, mob)
     }
     #[inline(always)]
     fn add_mob(
@@ -896,5 +896,9 @@ impl Spawn for Game {
     #[inline(always)]
     fn is_valid_spawn(level: &Level, state: BlockState, type_id: EntityTypeId) -> bool {
         crate::mob::spawn::is_valid_spawn(level, state, type_id)
+    }
+    #[inline(always)]
+    fn spawn_generation_animals_of(level: &mut Level, chunk: ChunkPos) {
+        crate::mob::spawn::spawn_generation_animals_of(level, chunk);
     }
 }

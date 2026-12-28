@@ -172,13 +172,19 @@ fn join_switch_and_fallback() {
         .unwrap();
     reconfigure(&mut client, "the switch to b");
     assert_eq!(login_max_players(&mut client), 22);
-    assert!(proxy.console("glist").contains("[b] (1): Alice"));
+    assert!(proxy.console("glist").contains("b · 1 player · Alice"));
 
     // The console moves players: one by name, then everybody.
-    assert_eq!(proxy.console("send alice a"), "Sending 1 players to a.");
+    assert_eq!(
+        proxy.console("send alice a"),
+        "Soulshale » Sending 1 players to a."
+    );
     reconfigure(&mut client, "the send to a");
     assert_eq!(login_max_players(&mut client), 11);
-    assert_eq!(proxy.console("send all b"), "Sending 1 players to b.");
+    assert_eq!(
+        proxy.console("send all b"),
+        "Soulshale » Sending 1 players to b."
+    );
     reconfigure(&mut client, "the send to b");
     assert_eq!(login_max_players(&mut client), 22);
 
@@ -329,7 +335,7 @@ fn haproxy_ping_passthrough_duplicate_login_and_shutdown() {
     // Logging in again disconnects the first connection.
     let mut second = join();
     assert_eq!(kicked(&mut first), "multiplayer.disconnect.duplicate_login");
-    assert!(proxy.console("glist").contains("[a] (1): Alice"));
+    assert!(proxy.console("glist").contains("a · 1 player · Alice"));
 
     proxy.shutdown();
     assert_eq!(kicked(&mut second), "The proxy is shutting down.");

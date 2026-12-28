@@ -130,9 +130,9 @@ fn nausea_tick(level: &mut Level, pos: BlockPos) {
                 true,
                 true,
             );
-            level
-                .entities
-                .add_effect(level_data.as_deref(), id, effect, true);
+            level.with_lent_entities(|level, ents| {
+                ents.add_effect(level_data.as_deref(), Some(level), id, effect, true)
+            });
         }
     }
 }

@@ -5,7 +5,6 @@
 //! ([`soulshale_item::consumable`], [`crate::blocking`]), and from the item for those with an own use
 //! ([`class_use_duration`]).
 
-use crate::hooks::EventKind;
 use soulshale_base::Vec3;
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_config::GameMode;
@@ -14,15 +13,23 @@ use soulshale_protocol::packets::play::clientbound::{EntityEvent, SoundSource};
 use soulshale_protocol::packets::play::serverbound::Hand;
 use soulshale_world::entity::EntityId;
 
-use crate::hook_events::Shot;
 use crate::item::{self, ItemStack};
 use crate::output::play_sound;
 use crate::state::Entities;
 use crate::state::context::Env;
 use soulshale_gamedata::GameData;
-use soulshale_item::consumable::{Consumable, ConsumeEffect};
+use soulshale_item::consumable::Consumable;
 
 pub use crate::state::using::UsingItem;
+
+mod consume;
+mod shoot;
+mod site;
+mod throw;
+
+pub use consume::finish;
+pub use shoot::release;
+pub use site::{Lent, UseSite, wants_level};
 
 /// The equipment slot of a hand.
 pub(crate) fn hand_slot(hand: Hand) -> crate::item::EquipmentSlot {
@@ -132,18 +139,71 @@ pub fn start(
     player: EntityId,
     hand: Hand,
 ) {
+    start_at(&mut Lent { ents, env }, network_ids, player, hand);
+}
+
+/// [`start`] at a site that can lend more to the handlers of its events.
+pub fn start_at(
+    site: &mut impl UseSite,
+    network_ids: &soulshale_world::entity::NetworkIds,
+    player: EntityId,
+    hand: Hand,
+) {
+    match site.part(|ents, env| start_use(ents, env, player, hand)) {
+        Some(AtOnce::Shoots(weapon)) => {
+            shoot::crossbow_shoot(site, network_ids, player, hand, weapon);
+        }
+        Some(AtOnce::Consumes(stack, c)) => {
+            consume::consume(site, player, hand, &stack, &c);
+        }
+        None => {}
+    }
+}
+
+/// A use that is over at once.
+enum AtOnce {
+    /// A loaded crossbow fires.
+    Shoots(ItemStack),
+    /// Consumed at once.
+    Consumes(ItemStack, Consumable),
+}
+
+/// Whether [`start`] with the item in `hand` shoots or consumes it at once, with the events of
+/// that.
+pub fn starts_at_once(
+    ents: &Entities,
+    data: Option<&GameData>,
+    player: EntityId,
+    hand: Hand,
+) -> bool {
+    let i = hand_index(ents, player, hand);
+    let Some(stack) = ents.player(player).map(|p| p.inventory.get(i)) else {
+        return false;
+    };
+    if stack.is_empty() {
+        return false;
+    }
+    if crate::crossbow::is_crossbow(stack) {
+        return crate::crossbow::is_charged(stack);
+    }
+    item_consumable(data, stack).is_some_and(|c| c.consume_ticks() <= 0)
+}
+
+fn start_use(
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    player: EntityId,
+    hand: Hand,
+) -> Option<AtOnce> {
     let stack = held(ents, player, hand);
     if stack.is_empty() {
-        return;
+        return None;
     }
     if crate::crossbow::is_crossbow(&stack) {
         if crate::crossbow::is_charged(&stack) {
-            crossbow_shoot(ents, env, network_ids, player, hand, stack);
-            return;
+            return Some(AtOnce::Shoots(stack));
         }
-        if crossbow_projectile(env.data, ents, player).is_none() {
-            return;
-        }
+        crossbow_projectile(env.data, ents, player)?;
     }
     // `Item.use`: `Consumable.startConsuming` (`canConsume`: food needs `Player.canEat`).
     if let Some(c) = item_consumable(env.data, &stack) {
@@ -155,20 +215,18 @@ pub fn start(
             })
         });
         if !can {
-            return;
+            return None;
         }
         if c.consume_ticks() <= 0 {
-            // Consumed at once.
-            consume(ents, env, player, hand, &stack, &c);
-            return;
+            return Some(AtOnce::Consumes(stack, c));
         }
     }
     let duration = use_duration(env.data, &stack);
     if duration <= 0 {
-        return;
+        return None;
     }
     if crate::trident::is_trident(&stack) && !crate::trident::can_start(ents, env, player, &stack) {
-        return;
+        return None;
     }
     if item::item_id(&stack).name() == names::item::BOW
         && find_arrow(env.data, ents, player).is_none()
@@ -177,7 +235,7 @@ pub fn start(
             .player(player)
             .is_some_and(|p| p.game_mode == GameMode::Creative);
         if !creative {
-            return;
+            return None;
         }
     }
     let kinetic = crate::spear::kinetic_weapon(&stack);
@@ -186,6 +244,7 @@ pub fn start(
     if let Some(k) = kinetic {
         crate::spear::make_sound(ents, env, player, k.sound.as_ref());
     }
+    None
 }
 
 /// `LivingEntity.startUsingItem(hand)` of `stack` (the stack in that hand) with its use
@@ -266,24 +325,26 @@ pub fn start_hand(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, hand
 /// `ServerPlayer.completeUsingItem` as a plugin calls it: the item in use finishes now; with
 /// another item in the hand it is released instead (`releaseUsingItem`).
 pub fn complete(
-    ents: &mut Entities,
-    env: &mut Env<'_>,
+    site: &mut impl UseSite,
     network_ids: &soulshale_world::entity::NetworkIds,
     player: EntityId,
 ) {
-    let Some(u) = ents.player(player).and_then(|p| p.survival.using_item) else {
+    let using = site.part(|ents, _| {
+        let u = ents.player(player)?.survival.using_item?;
+        Some((u, held(ents, player, u.hand)))
+    });
+    let Some((u, stack)) = using else {
         return;
     };
     if u.emptied {
         // `useItem` is the emptied stack: nothing to finish.
         return;
     }
-    let stack = held(ents, player, u.hand);
     if stack.is_empty() || stack.item != u.item {
-        release(ents, env, network_ids, player);
+        release(site, network_ids, player);
         return;
     }
-    finish(ents, env, player, u);
+    finish(site, player, u);
 }
 
 /// `stopUsingItem` without its game event; returns whether an item was in use.
@@ -321,8 +382,9 @@ pub fn living_flags(u: Option<UsingItem>) -> u8 {
 }
 
 /// `updatingUsingItem` of a player, between its base tick and `aiStep`: stops when the hand
-/// changed, runs the per-tick behaviour and finishes consumables.
-pub fn tick(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
+/// changed, runs the per-tick behaviour. The use that is over now, for the caller to [`finish`].
+#[must_use]
+pub fn tick(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) -> Option<UsingItem> {
     // The end of `LivingEntity.baseTick` (just before): eyes under water (no bubble column)
     // leave a `#dismounts_underwater` vehicle.
     let underwater = ents
@@ -343,20 +405,18 @@ pub fn tick(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
     if underwater {
         crate::riding::dismount_underwater(ents, env, player);
     }
-    let Some(u) = ents.player(player).and_then(|p| p.survival.using_item) else {
-        return;
-    };
+    let u = ents.player(player)?.survival.using_item?;
     let stack = held(ents, player, u.hand);
     if u.emptied {
         // The used stack is empty: it stays in use until the hand holds another item.
         if !stack.is_empty() {
             stop_quietly(ents, player);
         }
-        return;
+        return None;
     }
     if stack.item != u.item || stack.is_empty() {
         stop(ents, env, player, &ItemStack::new(u.item, 1));
-        return;
+        return None;
     }
     let ticks = u.ticks.saturating_add(1);
     if let Some(p) = ents.player_mut(player) {
@@ -380,12 +440,12 @@ pub fn tick(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
         if remaining <= 0 {
             stop(ents, env, player, &stack);
         }
-        return;
+        return None;
     }
     if crate::crossbow::is_crossbow(&stack) {
         // `onUseTick` sees the ticks before this one's (`useItemRemaining` counts down after).
         crossbow_use_tick(ents, env, player, u.hand, ticks.saturating_sub(1));
-        return;
+        return None;
     }
     if soulshale_item::bundle::has_contents(&stack) {
         // `BundleItem.onUseTick` with Vanilla's remaining ticks before the decrement.
@@ -401,9 +461,7 @@ pub fn tick(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
     // `onUseTick` sees the remaining ticks before this tick's decrement.
     on_use_tick(ents, env, player, &stack, remaining.saturating_add(1));
     // `--useItemRemaining == 0`: an item used with duration 0 (the ender eye) stays in use.
-    if remaining == 0 && u.duration < 72000 {
-        finish(ents, env, player, u);
-    }
+    (remaining == 0 && u.duration < 72000).then_some(u)
 }
 
 fn is_brush(stack: &ItemStack) -> bool {
@@ -520,7 +578,13 @@ fn brush_hit(
 ) -> Option<(soulshale_base::BlockPos, soulshale_base::Direction)> {
     // `blockInteractionRange()`: the attribute (creative players have its +0.5 modifier).
     let range = level.entities.player(player).map_or(4.5, |p| {
-        crate::player::play::interaction_ranges(level.game_data(), &p.inventory, p.game_mode).0
+        crate::player::play::interaction_ranges(
+            level.game_data(),
+            &p.survival.effects.modifiers,
+            &p.inventory,
+            p.game_mode,
+        )
+        .0
     });
     let e = level.entities.store.get(player)?;
     let info = e.kind().info();
@@ -693,217 +757,6 @@ fn with_host(
     });
 }
 
-/// `Consumable.onConsume` of the `stack` a player holds in `hand`, then
-/// `applyAfterUseComponentSideEffects` (`use_remainder`, `use_cooldown`): sounds, the use
-/// statistic, the listeners (`food` feeds, potion contents, stew effects, ominous bottle),
-/// the `on_consume_effects` in order, the game event; then the stack shrinks. Returns whether
-/// it was consumed (a plugin may cancel it).
-fn consume(
-    ents: &mut Entities,
-    env: &mut Env<'_>,
-    player: EntityId,
-    hand: Hand,
-    stack: &ItemStack,
-    c: &Consumable,
-) -> bool {
-    let data = env.data;
-    // Bukkit's `PlayerItemConsumeEvent`: cancelled, nothing is consumed and the client sees
-    // its inventory again.
-    if let Some(uuid) = ents.store.get(player).map(|e| e.uuid())
-        && super::player_event(
-            env.hooks,
-            crate::hooks::HookWorld {
-                level: env.hook_world.level,
-                entities: Some(ents),
-                ..crate::hooks::HookWorld::default()
-            },
-            EventKind::PlayerItemConsume,
-            uuid,
-            |e| {
-                e.item = crate::hooks::item_snbt(stack);
-                e.cause = match hand {
-                    Hand::MainHand => crate::hooks::codes::hand::MAIN,
-                    Hand::OffHand => crate::hooks::codes::hand::OFF,
-                };
-            },
-        )
-        .is_some_and(|e| e.cancelled)
-    {
-        if let Some(p) = ents.player_mut(player) {
-            let sink = std::sync::Arc::clone(&p.connection.sink);
-            p.inventory.broadcast_full_state(sink.as_ref());
-        }
-        return false;
-    }
-    let kind = soulshale_data::entity::ids::PLAYER;
-    let pos = ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos());
-    let creative = ents
-        .player(player)
-        .is_some_and(|p| p.game_mode == GameMode::Creative);
-    emit(ents, env, player, c, 16);
-    if let Some(p) = ents.player_mut(player) {
-        p.stats.award(
-            crate::stats::Stat::of(crate::stats::StatType::Used, stack.item),
-            1,
-        );
-    }
-    // As Paper: the statistic's event before the food's.
-    crate::gameplay_events::fire_player_stats(env.hook_world.level, ents, player);
-    if let Some(p) = ents.player_mut(player) {
-        p.advancements.trigger_item(
-            crate::state::advancements::trigger::TriggerKind::CONSUME_ITEM,
-            stack,
-        );
-    }
-    // `FoodProperties.onConsume`: the consume sound for everyone, the food, the burp.
-    if let Some(food) = soulshale_item::consumable::food(stack)
-        && let Some((pitch, burp)) = random(ents, player, |r| {
-            let pitch =
-                (!c.sound.is_empty()).then(|| 1.0 + 0.4 * (r.next_float() - r.next_float()));
-            (pitch, r.next_float() * (1.0 - 0.9) + 0.9)
-        })
-    {
-        if let Some(pitch) = pitch {
-            play_sound(
-                env.out,
-                None,
-                pos,
-                &c.sound,
-                SoundSource::Neutral,
-                1.0,
-                pitch,
-                crate::output::sound_seed(env.seeds),
-            );
-        }
-        // Bukkit's `FoodLevelChangeEvent`: cancelled, nothing is eaten (the item is used up).
-        let food = food_event(ents, env, player, stack, food);
-        if let (Some(food), Some(p)) = (food, ents.player_mut(player)) {
-            p.survival.food.eat(&food);
-        }
-        play_sound(
-            env.out,
-            None,
-            pos,
-            names::sound_event::ENTITY_PLAYER_BURP,
-            SoundSource::Players,
-            0.5,
-            burp,
-            crate::output::sound_seed(env.seeds),
-        );
-    }
-    with_host(ents, env, player, |host| {
-        crate::effect::consume::listeners(data, stack, kind, host, Some(player));
-    });
-    for effect in &c.effects {
-        match effect {
-            ConsumeEffect::Teleport(diameter, particles) => {
-                super::chorus::teleport_randomly(
-                    ents,
-                    env,
-                    player,
-                    f64::from(*diameter),
-                    *particles,
-                );
-            }
-            ConsumeEffect::PlaySound(sound) => {
-                // At the centre of the player's block (`playSound(null, blockPosition(), ..)`).
-                let at = ents.store.get(player).map_or(pos, |e| e.pos());
-                play_sound(
-                    env.out,
-                    None,
-                    Vec3::new(at.x.floor() + 0.5, at.y.floor() + 0.5, at.z.floor() + 0.5),
-                    sound,
-                    SoundSource::Players,
-                    1.0,
-                    1.0,
-                    crate::output::sound_seed(env.seeds),
-                );
-            }
-            status => {
-                // `apply_effects` rolls its probability with the player's random.
-                let roll = if matches!(status, ConsumeEffect::Apply(..)) {
-                    random(ents, player, soulshale_base::RandomSource::next_float).unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                with_host(ents, env, player, |host| {
-                    crate::effect::consume::apply_status(data, status, kind, host, &mut || roll);
-                });
-            }
-        }
-    }
-    let events = crate::game_events::events();
-    let event = if c.drink { events.drink } else { events.eat };
-    player_game_event(ents, env, player, event);
-    // `stack.consume(1, user)`, then `UseRemainder.convertIntoRemainder`: the remainder takes
-    // the place of a used up stack, else it goes to the inventory.
-    if !creative {
-        let remainder = soulshale_item::consumable::use_remainder(stack);
-        let i = hand_index(ents, player, hand);
-        let mut extra = None;
-        if let Some(p) = ents.player_mut(player) {
-            if let Some(s) = p.inventory.get_mut(i) {
-                s.shrink(1);
-                if let Some(rest) = remainder {
-                    if s.is_empty() {
-                        *s = rest;
-                    } else {
-                        extra = Some(rest);
-                    }
-                }
-            }
-            // `handleExtraItemsCreatedOnUse`: `inventory.add`, else `drop(extra, false)`.
-            if let Some(rest) = &mut extra
-                && p.inventory.add(None, rest, false)
-            {
-                extra = None;
-            }
-        }
-        if let Some(rest) = extra.filter(|r| !r.is_empty()) {
-            super::items::drop_from_player(ents, env, player, rest, false);
-        }
-    }
-    // The `use_cooldown` of the used stack.
-    crate::gameplay_actions::apply_use_cooldown(ents, player, stack);
-    true
-}
-
-/// `completeUsingItem`: a consumable is consumed (`Item.finishUsingItem`), the client is told
-/// (`entity_event` 9).
-fn finish(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, u: UsingItem) {
-    // `stopUsingItem` comes after `finishUsingItem`: its game event is posted at the end.
-    let was_using = stop_quietly(ents, player);
-    let stack = held(ents, player, u.hand);
-    let Some(c) = item_consumable(env.data, &stack) else {
-        // The stack stays; the spyglass stops zooming.
-        if item::item_id(&stack).name() == names::item::SPYGLASS {
-            let pos = ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos());
-            spyglass_stop(env, player, pos);
-        }
-        finished_event(ents, player);
-        // `stopUsingItem`: the kept stack vibrates.
-        if was_using && use_vibrations(&stack) {
-            let event = crate::game_events::events().item_interact_finish;
-            player_game_event(ents, env, player, event);
-        }
-        return;
-    };
-    let creative = ents
-        .player(player)
-        .is_some_and(|p| p.game_mode == GameMode::Creative);
-    let consumed = consume(ents, env, player, u.hand, &stack, &c);
-    finished_event(ents, player);
-    if !consumed {
-        return;
-    }
-    // `stopUsingItem`: the used stack vibrates unless it was used up.
-    let left = creative || stack.count > 1;
-    if was_using && left && use_vibrations(&stack) {
-        let event = crate::game_events::events().item_interact_finish;
-        player_game_event(ents, env, player, event);
-    }
-}
-
 /// `ServerPlayer.completeUsingItem`: `entity_event` 9 to the player.
 fn finished_event(ents: &Entities, player: EntityId) {
     if let Some(e) = ents.store.get(player)
@@ -1042,10 +895,24 @@ fn crossbow_use_tick(
     }
 }
 
-/// `CrossbowItem.tryLoadProjectiles`: draws the projectiles into `charged_projectiles`.
+/// `CrossbowItem.tryLoadProjectiles`: draws the projectiles into `charged_projectiles`. Plugins
+/// may cancel it or let it cost nothing, which is not heard either, as on Paper: whether the end
+/// sound plays.
 fn crossbow_load(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, hand: Hand) -> bool {
     let i = hand_index(ents, player, hand);
-    let mut weapon = held(ents, player, hand);
+    let weapon = held(ents, player, hand);
+    let (level, off) = (env.hook_world.level, hand == Hand::OffHand);
+    let Some(consume) = crate::hook_events::load_crossbow(ents, level, player, &weapon, off) else {
+        return false;
+    };
+    // The handlers may have changed the inventory.
+    let mut weapon = match ents.player(player) {
+        Some(p) => p.inventory.get(i).clone(),
+        None => return false,
+    };
+    if !crate::crossbow::is_crossbow(&weapon) {
+        return false;
+    }
     let creative = ents
         .player(player)
         .is_some_and(|p| p.game_mode == GameMode::Creative);
@@ -1059,7 +926,8 @@ fn crossbow_load(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, hand:
         Some(Ammo::Free(s)) => (s, None),
         None => return false,
     };
-    let drawn = crate::crossbow::draw(env.data, &weapon, &mut projectile, creative, env.random);
+    let free = creative || !consume;
+    let drawn = crate::crossbow::draw(env.data, &weapon, &mut projectile, free, env.random);
     let Some(p) = ents.player_mut(player) else {
         return false;
     };
@@ -1071,365 +939,13 @@ fn crossbow_load(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, hand:
     }
     crate::crossbow::set_charged(&mut weapon, &drawn);
     p.inventory.set(i, weapon);
-    true
-}
-
-/// `CrossbowItem.performShooting` of a player (`use` with a loaded crossbow): critical arrows
-/// along the view, durability with Unbreaking.
-fn crossbow_shoot(
-    ents: &mut Entities,
-    env: &mut Env<'_>,
-    network_ids: &soulshale_world::entity::NetworkIds,
-    player: EntityId,
-    hand: Hand,
-    mut weapon: ItemStack,
-) {
-    let i = hand_index(ents, player, hand);
-    let projectiles = crate::crossbow::charged(&weapon);
-    crate::crossbow::set_charged(&mut weapon, &[]);
-    if let Some(p) = ents.player_mut(player) {
-        p.inventory.set(i, weapon.clone());
-    }
-    if projectiles.is_empty() {
-        return;
-    }
-    let Some(e) = ents.store.get(player) else {
-        return;
-    };
-    let pos = e.pos();
-    let rot = e.rot();
-    let shooter = crate::crossbow::Shooter {
-        id: player,
-        pos,
-        eye_y: pos.y + crate::player::player_eye_height(ents, player),
-        x_rot: rot.x_rot,
-        y_rot: rot.y_rot,
-        player: true,
-        source: SoundSource::Players,
-    };
-    let creative = ents
-        .player(player)
-        .is_some_and(|p| p.game_mode == GameMode::Creative);
-    let power = crate::crossbow::shooting_power(&projectiles);
-    // The player's own random (`getRandom`) for the shot sounds.
-    let Some(mut own) = ents.player(player).map(|p| p.survival.random.clone()) else {
-        return;
-    };
-    let hooks = (env.hooks, env.hook_world);
-    let random = &mut *env.random;
-    let mut broke = false;
-    let mut expected = weapon.clone();
-    crate::crossbow::shoot(
-        env.seeds,
-        env.data,
-        ents,
-        env.hook_world.level,
-        network_ids,
-        env.out,
-        &mut own,
-        shooter,
-        &weapon,
-        &projectiles,
-        power,
-        1.0,
-        None,
-        |ents, amount| {
-            if ents
-                .player(player)
-                .is_none_or(|p| p.inventory.get(i) != &expected)
-            {
-                return true;
-            }
-            let b = !creative && hurt_held(env.data, ents, random, hooks, player, i, amount);
-            if let Some(p) = ents.player(player) {
-                expected = p.inventory.get(i).clone();
-            }
-            broke |= b;
-            b
-        },
-    );
-    if broke && let Some(selected) = ents.player(player).map(|p| p.inventory.selected) {
-        // `onEquippedItemBroken` of the crossbow's hand.
-        let slot = crate::mob::attack::inventory_slot(selected, i);
-        crate::durability::broken_in_env(ents, env, player, slot);
-    }
-    if let Some(p) = ents.player_mut(player) {
-        p.survival.random = own;
-        p.advancements.trigger_item(
-            crate::state::advancements::trigger::TriggerKind::SHOT_CROSSBOW,
-            &expected,
-        );
-        p.stats.award(
-            crate::stats::Stat::of(crate::stats::StatType::Used, weapon.item),
-            1,
-        );
-    }
-}
-
-/// `hurtAndBreak(amount, player, slot)` of the stack in inventory slot `i`: the
-/// `item_damage` effects (Unbreaking) from the level random, with the plugins' item events of
-/// the player read in `ents` (`hooks` and their world); whether it broke (the caller sends the
-/// break entity event).
-fn hurt_held(
-    data: Option<&GameData>,
-    ents: &mut Entities,
-    random: &mut soulshale_base::random::LegacyRandom,
-    (hooks, world): (&dyn crate::hooks::GameHooks, crate::hooks::HookWorld<'_>),
-    player: EntityId,
-    i: usize,
-    amount: i32,
-) -> bool {
-    let Some(stack) = ents.player(player).map(|p| p.inventory.get(i).clone()) else {
-        return false;
-    };
-    let owner = crate::gameplay_events::ItemOwner::of(ents, hooks, world, player);
-    let points = crate::durability::change_by(data, &stack, amount, false, random, owner);
-    if points == 0 {
-        return false;
-    }
-    let Some(p) = ents.player_mut(player) else {
-        return false;
-    };
-    let Some(s) = p.inventory.get_mut(i) else {
-        return false;
-    };
-    let d = item::damage(s).saturating_add(points);
-    let before = crate::gameplay_events::before_break(hooks, s);
-    let broke = crate::advancements::view::apply_damage(
-        Some(&mut p.advancements),
-        Some(&mut p.stats),
-        s,
-        d,
-    );
-    crate::gameplay_events::broke_in(ents, hooks, world, player, before, broke);
-    broke
+    consume
 }
 
 /// `BowItem.getPowerForTime`.
 pub fn bow_power(ticks: i32) -> f32 {
     let f = f32::from(i16::try_from(ticks.clamp(0, 1000)).unwrap_or(0)) / 20.0;
     ((f * f + f * 2.0) / 3.0).min(1.0)
-}
-
-/// `releaseUsingItem` (`player_action` `RELEASE_USE_ITEM`): a drawn bow shoots.
-pub fn release(
-    ents: &mut Entities,
-    env: &mut Env<'_>,
-    network_ids: &soulshale_world::entity::NetworkIds,
-    player: EntityId,
-) {
-    let Some(u) = ents.player(player).and_then(|p| p.survival.using_item) else {
-        return;
-    };
-    if u.emptied {
-        // `releaseUsingItem` of an empty stack only stops.
-        stop_quietly(ents, player);
-        return;
-    }
-    let stack = held(ents, player, u.hand);
-    // Paper's `PlayerStopUsingItemEvent`.
-    crate::gameplay_actions::fire(
-        ents,
-        crate::gameplay_actions::action::STOP_USING_ITEM,
-        player,
-        |a| a.item(&stack).value(i64::from(u.ticks)),
-    );
-    if stack.item == u.item && item::item_id(&stack).name() == names::item::SPYGLASS {
-        let pos = ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos());
-        // `releaseUsing` (the sound), then `stopUsingItem`.
-        spyglass_stop(env, player, pos);
-        stop(ents, env, player, &stack);
-        return;
-    }
-    if stack.item == u.item && crate::crossbow::is_crossbow(&stack) {
-        // `useOnRelease`: one more `updatingUsingItem` (a crossbow loads when released just
-        // in time); `releaseUsing` itself changes nothing.
-        crossbow_use_tick(ents, env, player, u.hand, u.ticks);
-        let stack = held(ents, player, u.hand);
-        stop(ents, env, player, &stack);
-        return;
-    }
-    let was_using = stop_quietly(ents, player);
-    let mut stack = stack;
-    if stack.item == u.item && crate::trident::is_trident(&stack) {
-        let i = hand_index(ents, player, u.hand);
-        crate::trident::release(ents, env, network_ids, player, i, u.ticks);
-        stack = held(ents, player, u.hand);
-    } else {
-        shoot_bow(ents, env, network_ids, player, u, &stack);
-    }
-    // `stopUsingItem` after `releaseUsing`.
-    if was_using && !stack.is_empty() && use_vibrations(&stack) {
-        let event = crate::game_events::events().item_interact_finish;
-        player_game_event(ents, env, player, event);
-    }
-}
-
-/// Bukkit's `FoodLevelChangeEvent` of `player` eating `stack`: the food with the nutrition a
-/// plugin left, `None` when cancelled.
-fn food_event(
-    ents: &Entities,
-    env: &Env<'_>,
-    player: EntityId,
-    stack: &ItemStack,
-    food: crate::survival::food::FoodProperties,
-) -> Option<crate::survival::food::FoodProperties> {
-    let uuid = ents.store.get(player).map(|e| e.uuid())?;
-    if !crate::hook_events::wants_food(env.hooks) {
-        return Some(food);
-    }
-    let old = ents
-        .player(player)
-        .map_or(0, |p| p.survival.food.food_level);
-    let world = crate::hooks::HookWorld {
-        level: env.hook_world.level,
-        entities: Some(ents),
-        player: None,
-        attributes: None,
-        held: None,
-    };
-    let new = old.saturating_add(food.nutrition);
-    let level = crate::hook_events::food_level(env.hooks, world, uuid, new, Some(stack))?;
-    Some(crate::survival::food::FoodProperties {
-        nutrition: level.saturating_sub(old),
-        ..food
-    })
-}
-
-/// `BowItem.releaseUsing`.
-fn shoot_bow(
-    ents: &mut Entities,
-    env: &mut Env<'_>,
-    network_ids: &soulshale_world::entity::NetworkIds,
-    player: EntityId,
-    u: UsingItem,
-    stack: &ItemStack,
-) {
-    let stack = stack.clone();
-    if stack.item != u.item || item::item_id(&stack).name() != names::item::BOW {
-        return;
-    }
-    let power = bow_power(u.ticks);
-    if power < 0.1 {
-        return;
-    }
-    let creative = ents
-        .player(player)
-        .is_some_and(|p| p.game_mode == GameMode::Creative);
-    let arrow_slot = find_arrow(env.data, ents, player);
-    if arrow_slot.is_none() && !creative {
-        return;
-    }
-    // Creative players without arrows shoot a plain one.
-    let ammo = arrow_slot
-        .and_then(|i| ents.player(player).map(|p| p.inventory.get(i).clone()))
-        .unwrap_or_else(|| {
-            ItemStack::new(
-                soulshale_data::registry::ITEM
-                    .id(names::item::ARROW)
-                    .unwrap_or(0),
-                1,
-            )
-        });
-    // `ProjectileWeaponItem.useAmmo`: the `ammo_use` effects (Infinity on plain arrows) of
-    // the bow; creative players use none.
-    let ammo_count = if creative {
-        0
-    } else {
-        env.data.map_or(1, |d| {
-            d.enchants.ammo_use(env.data, &stack, &ammo, env.random, 1)
-        })
-    };
-    if ammo_count > ammo.count {
-        return;
-    }
-    let Some(e) = ents.store.get(player) else {
-        return;
-    };
-    let rot = e.rot();
-    let p = e.pos();
-    // `new Arrow(level, shooter, ..)`: `getEyeY() - 0.1F`.
-    let eye = Vec3::new(
-        p.x,
-        p.y + crate::player::player_eye_height(ents, player) - f64::from(0.1_f32),
-        p.z,
-    );
-    // `shootFromRotation`: float angles through the sine table.
-    let rad = std::f32::consts::PI / 180.0;
-    let sin = |a: f32| soulshale_base::math::sin(f64::from(a));
-    let cos = |a: f32| soulshale_base::math::cos(f64::from(a));
-    let dir = Vec3::new(
-        f64::from(-sin(rot.y_rot * rad) * cos(rot.x_rot * rad)),
-        f64::from(-sin(rot.x_rot * rad)),
-        f64::from(cos(rot.y_rot * rad) * cos(rot.x_rot * rad)),
-    );
-    // `shootFromRotation`: the shooter's known movement, without its fall on the ground.
-    let on_ground = e
-        .flags()
-        .contains(soulshale_world::entity::EntityFlags::ON_GROUND);
-    let known = crate::spear::known_movement(ents, player);
-    let movement = Vec3::new(known.x, if on_ground { 0.0 } else { known.y }, known.z);
-    // Arrows that cost nothing can only be picked up in creative mode.
-    let free = ammo_count == 0;
-    let pickup = if free { 2 } else { 1 };
-    // `useAmmo`: the projectile's own stack, marked when it costs nothing.
-    let mut drawn = ammo.with_count(ammo_count.max(1));
-    if free {
-        crate::crossbow::set_intangible(&mut drawn);
-    }
-    // `useAmmo` takes the ammunition before the shot: handlers of its events see what is left.
-    if !free
-        && let Some(i) = arrow_slot
-        && let Some(p) = ents.player_mut(player)
-        && let Some(s) = p.inventory.get_mut(i)
-    {
-        s.shrink(ammo_count);
-    }
-    let shot = crate::mob::projectile::shoot_arrow(
-        env.seeds,
-        env.data,
-        ents,
-        env.hook_world.level,
-        network_ids,
-        eye,
-        dir,
-        (power * 3.0, 1.0, movement),
-        Some(player),
-        Some((&stack, power)),
-        &drawn,
-        power >= 1.0,
-        pickup,
-        None,
-    );
-    // `ProjectileWeaponItem.shoot`: the bow's `hurtAndBreak(1, player, hand)` comes before
-    // the sound. Cancelled (Bukkit's `EntityShootBowEvent`), as on Paper: the ammunition is
-    // used up and the shot heard and counted, only the bow does not wear.
-    if !creative && !matches!(shot, Shot::Removed | Shot::Cancelled) {
-        let i = hand_index(ents, player, u.hand);
-        let hooks = (env.hooks, env.hook_world);
-        if hurt_held(env.data, ents, env.random, hooks, player, i, 1) {
-            crate::durability::broken_in_env(ents, env, player, hand_slot(u.hand));
-        }
-    }
-    let pos = ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos());
-    let pitch = 1.0 / (env.random.next_float() * 0.4 + 1.2) + power * 0.5;
-    let seed = crate::output::sound_seed(env.seeds);
-    play_sound(
-        env.out,
-        None,
-        pos,
-        names::sound_event::ENTITY_ARROW_SHOOT,
-        SoundSource::Players,
-        1.0,
-        pitch,
-        seed,
-    );
-    if let Some(p) = ents.player_mut(player) {
-        p.stats.award(
-            crate::stats::Stat::of(crate::stats::StatType::Used, stack.item),
-            1,
-        );
-    }
 }
 
 #[cfg(test)]

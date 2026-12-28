@@ -2,7 +2,7 @@
 //! index and the UUID index.
 
 use soulshale_base::hash::{FxHashMap, FxHashSet};
-use soulshale_base::{Aabb, Vec3};
+use soulshale_base::{Aabb, BlockPos, Vec3};
 
 use super::locator::Locator;
 use super::sections::Subset;
@@ -24,6 +24,10 @@ pub struct Loc {
     pub kind_row: u32,
     /// The kind.
     pub kind: EntityTypeId,
+}
+
+fn block_of(pos: Vec3) -> BlockPos {
+    BlockPos::containing(pos.x, pos.y, pos.z)
 }
 
 /// The entities of one world.
@@ -64,6 +68,9 @@ pub struct EntityStore {
     /// bit per item index: sent with the next update also when their value is back to the one
     /// sent last (Vanilla's dirty items: `set` with a change or `forceDirty`).
     pub(super) forced_data: FxHashMap<EntityId, u64>,
+    /// The block of each row at the last [`EntityStore::sweep_blocks`], a new entity's where it was
+    /// added; `None` while nobody asks.
+    noted_blocks: Option<Vec<BlockPos>>,
 }
 
 impl EntityStore {
@@ -249,6 +256,9 @@ impl EntityStore {
             tick_order::NONE
         };
         let core = &mut self.core;
+        if let Some(noted) = &mut self.noted_blocks {
+            noted.push(block_of(new.pos));
+        }
         core.id.push(id);
         core.network_id.push(new.network_id);
         core.uuid.push(new.uuid);
@@ -275,6 +285,29 @@ impl EntityStore {
         self.changes.push(LevelChange::Entered(id));
         self.members_seq += 1;
         id
+    }
+
+    /// Calls `f` with the row, the old and the new block of every entity that is in another block
+    /// than at the last call, in row order. The first call only notes the blocks; from then on
+    /// they are kept until [`Self::forget_blocks`].
+    pub fn sweep_blocks(&mut self, mut f: impl FnMut(&CoreColumns, usize, BlockPos, BlockPos)) {
+        let core = &self.core;
+        let Some(noted) = &mut self.noted_blocks else {
+            self.noted_blocks = Some(core.pos.iter().map(|&pos| block_of(pos)).collect());
+            return;
+        };
+        for (row, (noted, &pos)) in noted.iter_mut().zip(&core.pos).enumerate() {
+            let now = block_of(pos);
+            if *noted != now {
+                f(core, row, *noted, now);
+                *noted = now;
+            }
+        }
+    }
+
+    /// Ends [`Self::sweep_blocks`]: nothing notes blocks any more.
+    pub fn forget_blocks(&mut self) {
+        self.noted_blocks = None;
     }
 
     /// Grows with every entity added or removed: whether a piece of code added or removed
@@ -349,6 +382,9 @@ impl EntityStore {
         let slot = self.order_slot[row];
         core.swap_remove(row);
         self.order_slot.swap_remove(row);
+        if let Some(noted) = &mut self.noted_blocks {
+            noted.swap_remove(row);
+        }
         if let Some(&moved) = core.id.get(row) {
             self.rows.update(moved, |l| l.row = loc.row);
         }
@@ -520,6 +556,11 @@ impl EntityStore {
         self.for_each_in_subset(aabb, subset, f);
     }
 
+    /// [`Self::for_each_in`] for every entity until `f` returns `true`.
+    pub fn for_each_in_until(&self, aabb: &Aabb, f: impl FnMut(EntityId) -> bool) {
+        self.sections.any_intersecting(aabb, f);
+    }
+
     /// Whether the store holds any entity of a type in `kinds` (a few bit tests).
     #[inline]
     pub fn has_any_of(&self, kinds: &KindSet) -> bool {
@@ -558,5 +599,55 @@ impl EntityStore {
                 f(id);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use soulshale_data::entity::ids;
+
+    use super::super::NetworkId;
+    use super::*;
+
+    fn spawn(store: &mut EntityStore, uuid: u128, x: f64) -> EntityId {
+        let at = Vec3::new(x, 0.0, 0.0);
+        let new = NewEntity::new(ids::ITEM, NetworkId(1), uuid, at);
+        store.spawn(new, |_| 0)
+    }
+
+    fn put(store: &mut EntityStore, id: EntityId, x: f64) {
+        store.get_mut(id).unwrap().set_pos(Vec3::new(x, 0.0, 0.0));
+    }
+
+    fn swept(store: &mut EntityStore) -> Vec<(u128, i32, i32)> {
+        let mut moves = Vec::new();
+        store.sweep_blocks(|e, row, from, to| moves.push((e.uuid[row], from.x, to.x)));
+        moves
+    }
+
+    /// Each entity in another block once, also when others came and went between its rows.
+    #[test]
+    fn a_sweep_names_who_is_in_another_block() {
+        let mut store = EntityStore::new();
+        let ids: Vec<EntityId> = (0..4u8)
+            .map(|n| spawn(&mut store, n.into(), f64::from(n)))
+            .collect();
+        put(&mut store, ids[0], 9.0);
+        assert_eq!(swept(&mut store), [], "the first only notes");
+        put(&mut store, ids[1], 1.9);
+        put(&mut store, ids[2], -0.1);
+        put(&mut store, ids[3], 7.0);
+        put(&mut store, ids[3], 8.0);
+        // The last row takes the place of the first.
+        store.despawn(ids[0]).unwrap();
+        let new = spawn(&mut store, 4, 20.0);
+        put(&mut store, new, 21.0);
+        let mut moves = swept(&mut store);
+        moves.sort_unstable();
+        assert_eq!(moves, [(2, 2, -1), (3, 3, 8), (4, 20, 21)]);
+        assert_eq!(swept(&mut store), []);
+        put(&mut store, new, 22.0);
+        store.forget_blocks();
+        assert_eq!(swept(&mut store), []);
     }
 }

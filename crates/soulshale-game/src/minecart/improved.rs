@@ -726,7 +726,7 @@ fn pickup_entities(c: &mut Cart<'_, '_>, hitbox: soulshale_base::Aabb) -> bool {
             && !c.is_vehicle()
             && c.ents.vehicle_of(o).is_none();
         // Bukkit's `VehicleEntityCollisionEvent` before it.
-        if pick_up && super::hooks::may_pick_up(Some(c.level), c.ents, c.id, o) {
+        if pick_up && super::hooks::may_pick_up(c.level, c.ents, c.id, o) {
             crate::riding::start_riding(c.ents, c.env, o, c.id, false);
             if c.ents.vehicle_of(o) == Some(c.id) {
                 picked = true;
@@ -757,9 +757,9 @@ fn push_entities(c: &mut Cart<'_, '_>, hitbox: soulshale_base::Aabb) -> bool {
                 || c.is_vehicle()
                 || c.ents.vehicle_of(o).is_some();
             // Bukkit's `VehicleEntityCollisionEvent` before it.
-            if pushes && super::hooks::may_push(Some(c.level), c.ents, id, o) {
+            if pushes && super::hooks::may_push(c.level, c.ents, id, o) {
                 if c.ents.minecart(o).is_some() {
-                    super::push_by(c.ents, o, id);
+                    super::push_by(c.level, c.ents, o, id);
                 } else {
                     entity_push(&c.level.chunks, c.ents, o, id);
                 }
@@ -772,9 +772,9 @@ fn push_entities(c: &mut Cart<'_, '_>, hitbox: soulshale_base::Aabb) -> bool {
             if !rides
                 && c.ents.minecart(o).is_some()
                 && pushable(&c.level.chunks, c.ents, o)
-                && super::hooks::may_push(Some(c.level), c.ents, id, o)
+                && super::hooks::may_push(c.level, c.ents, id, o)
             {
-                super::push_by(c.ents, o, id);
+                super::push_by(c.level, c.ents, o, id);
                 pushed = true;
             }
         }

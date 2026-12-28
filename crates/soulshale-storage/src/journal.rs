@@ -11,12 +11,18 @@ use std::sync::{
 
 use crate::health::{Backoff, StorageHealth};
 use crate::{
-    RegionStore, WorldFormat, blocking, files, player_data::uuid_string, service::OpenFile,
+    RegionStore, WorldFormat, blocking, files,
+    player_data::{uuid_string, waiting_path},
+    service::OpenFile,
 };
 use soulshale_base::{ChunkPos, hash::FxHashMap};
-use soulshale_chunk::store::{DimensionId, RecordKey, RecordMeta, StoreOp, StoreResult, Stream};
+use soulshale_chunk::store::{
+    DimensionId, RecordKey, RecordMeta, StoreOp, StoreResult, Stream, Token,
+};
 use soulshale_platform::fs::{self, File};
 use soulshale_platform::time::{Duration, Instant};
+mod let_go;
+mod owner;
 mod record;
 use self::record::{Blob, Key, Log, invalid};
 
@@ -64,6 +70,19 @@ fn write_player(level: &Path, uuid: u128, b: &Blob) -> io::Result<()> {
     files::sync_parent(&path)
 }
 
+/// Writes the state of a player that waits for its file; an empty one deletes it.
+fn write_waiting(level: &Path, uuid: u128, b: &Blob) -> io::Result<()> {
+    let path = waiting_path(&player(level, uuid));
+    if b.len != 0 {
+        files::write_atomic(&path, &b.read()?, false)?;
+        return files::sync_parent(&path);
+    }
+    match retire(&path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 fn retire(p: &Path) -> io::Result<()> {
     fs::remove_file(p)?;
     files::sync_parent(p)
@@ -79,6 +98,25 @@ fn region_path(stream: Stream, format: WorldFormat, pos: ChunkPos) -> PathBuf {
     .join(format!("r.{x}.{z}.{}", format.extension()))
 }
 
+/// The file below `base` that holds `pos`. Replaying comes before the files get their new names
+/// ([`crate::format::adopt_names`]): a region that has only its `.vwr` file is written there, and
+/// so is a new one of a log from that time, whose world an older server can still open.
+fn replay_path(
+    base: &Path,
+    dir: &Path,
+    key: (Stream, WorldFormat, ChunkPos),
+    old: bool,
+) -> PathBuf {
+    let path = dir.join(region_path(key.0, key.1, key.2));
+    if key.1 == WorldFormat::Soulshale && !base.join(&path).exists() {
+        let before = path.with_extension(crate::swr::OLD_EXTENSION);
+        if old || base.join(&before).exists() {
+            return before;
+        }
+    }
+    path
+}
+
 /// Finish a published group under the session lock, before layout migration, restore,
 /// conversion, export or the first game read. Interrupted replay starts over from the
 /// same immutable target records. Never fall back to a partial set of files.
@@ -86,22 +124,25 @@ pub fn recover(base: &Path, level: &Path) -> io::Result<()> {
     let p = path(level);
     checked(level, Path::new("soulshale/transfer.redo"))?;
     if p.try_exists()? {
-        let group = Log::load(File::open(&p)?)?;
+        let mut group = Log::load(File::open(&p)?)?;
+        let_go::forget_gone(&p, &mut group)?;
         let _locks = lock_dimensions(base, level, &group)?;
         log::info!(
             "Finishing a world recovery journal ({} records)",
             group.entries.len()
         );
-        replay(base, level, &group.entries)?;
+        replay(base, level, &group.entries, group.old_names)?;
         retire(&p)?;
     }
+    let_go::clear(&p);
     for ext in ["tmp", "local.tmp"] {
         let tmp = p.with_extension(ext);
         if tmp.try_exists()? {
             fs::remove_file(tmp)?;
         }
     }
-    Ok(())
+    // Last: a waiting state is of the save point that is complete now.
+    crate::player_data::PlayerFiles::new(level).adopt_waiting()
 }
 
 // Extra worlds may live in their own save folders. Acquire their existing
@@ -113,6 +154,12 @@ fn lock_dimensions(base: &Path, level: &Path, group: &Log) -> io::Result<Vec<Fil
             dirs.insert(dir);
         }
     }
+    let others: Vec<&Path> = dirs
+        .iter()
+        .map(|dir| &***dir)
+        .filter(|dir| owner::outside(base, level, dir))
+        .collect();
+    owner::check(base, level, &path(level), &others)?;
     let mut locks = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for dir in dirs {
@@ -150,7 +197,12 @@ fn lock_dimensions(base: &Path, level: &Path, group: &Log) -> io::Result<Vec<Fil
     Ok(locks)
 }
 
-fn replay(base: &Path, level: &Path, entries: &FxHashMap<Key, Blob>) -> io::Result<()> {
+fn replay(
+    base: &Path,
+    level: &Path,
+    entries: &FxHashMap<Key, Blob>,
+    old_names: bool,
+) -> io::Result<()> {
     let mut jobs = std::collections::BTreeMap::new();
     for (key, b) in entries {
         match key {
@@ -158,8 +210,14 @@ fn replay(base: &Path, level: &Path, entries: &FxHashMap<Key, Blob>) -> io::Resu
                 checked(level, Path::new("players/data"))?;
                 files::decode_gzip_nbt(&player(level, *uuid), &b.read()?)?;
             }
+            Key::Waiting(uuid) => {
+                checked(level, Path::new("players/data"))?;
+                if b.len != 0 {
+                    files::decode_gzip_nbt(&player(level, *uuid), &b.read()?)?;
+                }
+            }
             Key::Region(dir, format, stream, pos) => {
-                let rel = dir.join(region_path(*stream, *format, *pos));
+                let rel = replay_path(base, dir, (*stream, *format, *pos), old_names);
                 checked(base, &rel)?;
                 if *format == WorldFormat::Anvil {
                     checked(
@@ -199,11 +257,33 @@ fn replay(base: &Path, level: &Path, entries: &FxHashMap<Key, Blob>) -> io::Resu
         files::sync_parent(&file)?;
     }
     for (k, b) in entries {
-        if let Key::Player(uuid) = k {
-            write_player(level, *uuid, b)?;
+        match k {
+            Key::Player(uuid) => write_player(level, *uuid, b)?,
+            Key::Waiting(uuid) => write_waiting(level, *uuid, b)?,
+            Key::Region(..) => {}
         }
     }
     Ok(())
+}
+
+/// A dimension whose files a publication writes first.
+pub struct First {
+    /// The dimension's key.
+    pub dimension: String,
+    /// The world goes: once `done` is told, nothing writes into its folder any more, neither the
+    /// rest of the publication nor a start after a kill.
+    pub leaves: bool,
+    /// Told once whether its files are written; dropped untold when nothing was published.
+    pub done: Box<dyn FnOnce(bool) + Send>,
+}
+
+impl std::fmt::Debug for First {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("First")
+            .field("dimension", &self.dimension)
+            .field("leaves", &self.leaves)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Default)]
@@ -213,6 +293,8 @@ struct Group {
     stores: FxHashMap<Arc<Path>, Arc<Stage>>,
     /// The published log also holds versions that are installed already.
     stale: bool,
+    /// The folders the published log no longer counts for.
+    gone: let_go::Folders,
 }
 
 impl Group {
@@ -226,9 +308,9 @@ impl Group {
             if log.entries.contains_key(key) {
                 continue;
             }
-            log.put(key.clone(), b.meta, &b.read()?)?;
+            log.put(key.clone(), b.meta, &b.read()?, b.token)?;
             match key {
-                Key::Player(id) => {
+                Key::Player(id) | Key::Waiting(id) => {
                     if let Some(owner) = left.owners.get(id) {
                         self.owners.insert(*id, owner.clone());
                     }
@@ -245,17 +327,51 @@ impl Group {
         Ok(())
     }
 
+    /// Whether `key` is a record of `dimension`, or of a player in it.
+    fn of_dimension(&self, key: &Key, dimension: &str) -> bool {
+        match key {
+            Key::Player(id) | Key::Waiting(id) => {
+                self.owners.get(id).is_some_and(|o| o == dimension)
+            }
+            Key::Region(dir, ..) => self
+                .stores
+                .get(dir)
+                .is_some_and(|s| s.dimension == dimension),
+        }
+    }
+
+    /// Whether `include` picks a record of this group.
+    fn any(&self, include: impl Fn(&Group, &Key) -> bool) -> bool {
+        self.log
+            .as_ref()
+            .is_some_and(|log| log.entries.keys().any(|key| include(self, key)))
+    }
+
     /// Whether a record of `dimension`, or of a player in it, is in this group.
     fn holds(&self, dimension: &str) -> bool {
-        self.log.as_ref().is_some_and(|log| {
-            log.entries.keys().any(|key| match key {
-                Key::Player(id) => self.owners.get(id).is_some_and(|o| o == dimension),
-                Key::Region(dir, ..) => self
-                    .stores
-                    .get(dir)
-                    .is_some_and(|s| s.dimension == dimension),
+        self.any(|group, key| group.of_dimension(key, dimension))
+    }
+
+    /// Takes the records `keys` out, with the owners and stores no other record needs.
+    fn forget(&mut self, keys: &[Key]) {
+        let Some(log) = &mut self.log else {
+            return;
+        };
+        for key in keys {
+            log.entries.remove(key);
+            if let Key::Player(id) | Key::Waiting(id) = key {
+                self.owners.remove(id);
+            }
+        }
+        let used: std::collections::HashSet<_> = log
+            .entries
+            .keys()
+            .filter_map(|key| match key {
+                Key::Region(dir, ..) => Some(dir),
+                Key::Player(_) | Key::Waiting(_) => None,
             })
-        })
+            .collect();
+        self.stores.retain(|dir, _| used.contains(dir));
     }
 
     fn holds_player(&self, uuid: u128) -> bool {
@@ -286,6 +402,8 @@ pub struct Journal {
     staged: AtomicBool,
     publishing: Mutex<()>,
     failed: AtomicBool,
+    /// The world is marked as this server's ([`owner::bind`]).
+    bound: AtomicBool,
     travel: AtomicUsize,
     dependencies: Mutex<dependencies::Links>,
     health: StorageHealth,
@@ -315,6 +433,7 @@ impl Journal {
             explicit: false.into(),
             publishing: Mutex::default(),
             failed: false.into(),
+            bound: false.into(),
             travel: 0.into(),
             dependencies: Mutex::default(),
             health: StorageHealth::default(),
@@ -349,7 +468,7 @@ impl Journal {
         let now = soulshale_platform::time::now();
         let mut pause = lock(&self.pause);
         let lasted = now.saturating_duration_since(*pause.since.get_or_insert(now));
-        pause.until = Some(now + lasted.min(Duration::from_secs(15)));
+        pause.until = now.checked_add(lasted.min(Duration::from_secs(15)));
         drop(pause);
         if lasted >= NOT_READY {
             let e = io::Error::other("a player or entity is still on its way between worlds");
@@ -365,7 +484,8 @@ impl Journal {
         })
     }
 
-    fn paused(&self) -> bool {
+    /// Whether the next group waits because the last ones could not be saved.
+    pub fn paused(&self) -> bool {
         lock(&self.pause)
             .until
             .is_some_and(|until| soulshale_platform::time::now() < until)
@@ -445,7 +565,7 @@ impl Journal {
                     }
                 }
             }
-            replay(target, target, &records)
+            replay(target, target, &records, false)
         })
     }
 
@@ -454,11 +574,22 @@ impl Journal {
         key: Key,
         meta: RecordMeta,
         bytes: &[u8],
-        stage: Option<&Arc<Stage>>,
+        stage: Option<(&Arc<Stage>, Token)>,
     ) -> io::Result<Blob> {
         self.staged.store(true, Ordering::Release);
+        if let Key::Region(dir, ..) = &key
+            && !self.bound.load(Ordering::Relaxed)
+            && owner::outside(&self.base, &self.level, dir)
+            && !self.bound.swap(true, Ordering::Relaxed)
+            && let Err(e) = owner::bind(&self.base, &self.level)
+        {
+            log::warn!(
+                "Cannot mark {} as a world of this server: {e}",
+                self.level.display()
+            );
+        }
         let mut group = lock(&self.open);
-        if let (Key::Region(dir, ..), Some(stage)) = (&key, stage) {
+        if let (Key::Region(dir, ..), Some((stage, _))) = (&key, stage) {
             group
                 .stores
                 .entry(dir.clone())
@@ -468,11 +599,12 @@ impl Journal {
             group.log = Some(Log::create(&path(&self.level).with_extension("tmp"))?);
         }
         self.compact(&mut group);
-        group
-            .log
-            .as_mut()
-            .ok_or_else(invalid)?
-            .put(key, meta, bytes)
+        group.log.as_mut().ok_or_else(invalid)?.put(
+            key,
+            meta,
+            bytes,
+            stage.map_or(Token(0), |(_, token)| token),
+        )
     }
 
     pub(crate) fn immediate(
@@ -520,9 +652,28 @@ impl Journal {
         Ok(())
     }
 
+    /// The state of a player whose file cannot be read goes with this group; `None`: its file
+    /// is written with this group, so the state kept before is deleted.
+    pub(crate) fn stage_waiting(
+        &self,
+        uuid: u128,
+        dimension: &str,
+        bytes: Option<&[u8]>,
+    ) -> io::Result<()> {
+        let bytes = bytes.unwrap_or_default();
+        self.put(Key::Waiting(uuid), RecordMeta::default(), bytes, None)?;
+        lock(&self.open).owners.insert(uuid, dimension.to_owned());
+        Ok(())
+    }
+
     pub(crate) fn read_player(&self, uuid: u128) -> io::Result<Option<Vec<u8>>> {
         let b = lock(&self.players).get(&uuid).cloned();
         b.map(|b| b.read()).transpose()
+    }
+
+    /// Whether the player's newest record is not in its file yet.
+    pub(crate) fn staged_player(&self, uuid: u128) -> bool {
+        lock(&self.players).contains_key(&uuid)
     }
 
     pub(crate) fn known(&self) -> Vec<u128> {
@@ -539,7 +690,9 @@ impl Journal {
     /// Called only by the file writer, after the last submission of a complete cut. A record
     /// whose file cannot be written now stays in the published log and is served from it; the
     /// next group takes it over, so it never keeps later groups from being published.
-    pub(crate) fn publish(&self) -> io::Result<Published> {
+    ///
+    /// `first`: a dimension whose files are written before the others', and who is told then.
+    pub(crate) fn publish(&self, first: Option<First>) -> io::Result<Published> {
         let _guard = lock(&self.publishing);
         let mut sealed = lock(&self.sealed);
         let p = path(&self.level);
@@ -549,13 +702,13 @@ impl Journal {
             if let Some(left) = sealed.as_ref() {
                 open.take_over(left)?;
             }
-            open.log.as_ref().ok_or_else(invalid)?.seal()?;
+            open.log.as_mut().ok_or_else(invalid)?.seal()?;
             fs::rename(p.with_extension("tmp"), &p)?;
             *sealed = Some(std::mem::take(&mut *open));
             self.staged.store(false, Ordering::Release);
         }
         drop(open);
-        self.install(&p, &mut sealed)
+        self.install(&p, &mut sealed, first)
     }
 
     /// No group is published after a lost owner or over a log this journal does not know.
@@ -568,33 +721,55 @@ impl Journal {
 
     /// Writes the published group into its files. What a file does not take now stays in the
     /// group, whose log is then rewritten to hold only that.
-    fn install(&self, p: &Path, sealed: &mut Option<Group>) -> io::Result<Published> {
+    fn install(
+        &self,
+        p: &Path,
+        sealed: &mut Option<Group>,
+        first: Option<First>,
+    ) -> io::Result<Published> {
         let Some(group) = sealed else {
+            if let Some(first) = first {
+                (first.done)(true);
+            }
             return Ok(Published::Installed);
         };
         files::sync_parent(p)?;
-        let mut failed = Failures::default();
-        self.install_regions(group, &mut failed)?;
-        let log = group.log.as_mut().ok_or_else(invalid)?;
-        for (key, b) in &log.entries {
-            if let Key::Player(uuid) = key
-                && let Err(e) = write_player(&self.level, *uuid, b)
-            {
-                let name = player(&self.level, *uuid);
-                failed.add(io::Error::new(e.kind(), format!("{}: {e}", name.display())));
-                failed.keys.insert(key.clone());
-            }
+        if group.gone.is_empty() {
+            let_go::clear(p);
         }
+        let mut failed = Failures::default();
+        let mut untold = None;
+        if let Some(First {
+            dimension,
+            leaves,
+            done,
+        }) = first
+        {
+            self.install_records(group, |of| of == Some(&*dimension), &mut failed)?;
+            let written = failed.keys.is_empty();
+            // The published log has the others: a kill from here on loses nothing.
+            if !leaves || !written || group.let_go(p, &dimension) {
+                done(written);
+            } else {
+                // Until the log is gone or rewritten, a start would write them again.
+                untold = Some(done);
+            }
+            self.install_records(group, |of| of != Some(&*dimension), &mut failed)?;
+        } else {
+            self.install_records(group, |_| true, &mut failed)?;
+        }
+        let log = group.log.as_mut().ok_or_else(invalid)?;
         let stores = &group.stores;
         let mut installed = 0_usize;
         if failed.keys.is_empty() && p.try_exists()? {
             retire(p)?;
+            let_go::clear(p);
         }
         log.entries.retain(|key, b| {
             if failed.keys.contains(key) {
                 return true;
             }
-            installed += 1;
+            installed = installed.saturating_add(1);
             match key {
                 Key::Player(id) => {
                     let mut players = lock(&self.players);
@@ -602,6 +777,7 @@ impl Journal {
                         players.remove(id);
                     }
                 }
+                Key::Waiting(_) => {}
                 Key::Region(dir, _, stream, pos) => {
                     if let Some(stage) = stores.get(dir) {
                         stage.forget((*stream, *pos), b);
@@ -613,6 +789,9 @@ impl Journal {
         let Some(error) = failed.error else {
             *sealed = None;
             self.health.report(SOURCE, 0, None);
+            if let Some(done) = untold {
+                done(true);
+            }
             return Ok(Published::Installed);
         };
         // Reported before the stores forget the failed writes: the trouble goes on.
@@ -624,25 +803,38 @@ impl Journal {
         if installed > 0 || group.stale {
             group.stale = true;
             let smaller = p.with_extension("local.tmp");
-            let copy = Log::copy(&smaller, &log.entries)?;
+            let mut copy = Log::copy(&smaller, &log.entries)?;
             copy.seal()?;
             fs::rename(&smaller, p)?;
             files::sync_parent(p)?;
             self.rehome(&copy, stores);
             *log = copy;
             group.stale = false;
+            group.gone.clear();
+            let_go::clear(p);
+        }
+        if let Some(done) = untold {
+            done(true);
         }
         // The next commit interval tries again.
         self.staged.store(true, Ordering::Release);
         Ok(Published::Waiting(error))
     }
 
-    /// The region records of a group, one file after the other.
-    fn install_regions(&self, group: &Group, failed: &mut Failures) -> io::Result<()> {
+    /// The records of a group whose dimension `include` picks (a player's is the one it is in),
+    /// the regions one file after the other.
+    fn install_records(
+        &self,
+        group: &Group,
+        include: impl Fn(Option<&str>) -> bool,
+        failed: &mut Failures,
+    ) -> io::Result<()> {
         let log = group.log.as_ref().ok_or_else(invalid)?;
         let mut regions = std::collections::BTreeMap::new();
         for (key, b) in &log.entries {
-            if let Key::Region(dir, _, stream, pos) = key {
+            if let Key::Region(dir, _, stream, pos) = key
+                && include(group.stores.get(dir).map(|s| &*s.dimension))
+            {
                 regions
                     .entry((dir, *stream, pos.region()))
                     .or_insert_with(Vec::new)
@@ -657,6 +849,9 @@ impl Journal {
             }
         }
         for (dir, stage) in &group.stores {
+            if !include(Some(&stage.dimension)) {
+                continue;
+            }
             let (mut unsynced, mut error) = stage.store.commit_files();
             let folders = self.base.join(dir);
             for (stream, name) in [
@@ -687,6 +882,23 @@ impl Journal {
                 }
             }
         }
+        for (key, b) in &log.entries {
+            let (uuid, written) = match key {
+                Key::Player(uuid) | Key::Waiting(uuid)
+                    if !include(group.owners.get(uuid).map(|o| &**o)) =>
+                {
+                    continue;
+                }
+                Key::Player(uuid) => (uuid, write_player(&self.level, *uuid, b)),
+                Key::Waiting(uuid) => (uuid, write_waiting(&self.level, *uuid, b)),
+                Key::Region(..) => continue,
+            };
+            if let Err(e) = written {
+                let name = player(&self.level, *uuid);
+                failed.add(io::Error::new(e.kind(), format!("{}: {e}", name.display())));
+                failed.keys.insert(key.clone());
+            }
+        }
         Ok(())
     }
 
@@ -702,6 +914,7 @@ impl Journal {
                         *kept = b.clone();
                     }
                 }
+                Key::Waiting(_) => {}
                 Key::Region(dir, _, stream, pos) => {
                     if let Some(stage) = stores.get(dir) {
                         stage.rehome((*stream, *pos), b);
@@ -740,14 +953,14 @@ fn install_file(
     entries: &[(&Key, ChunkPos, &Blob)],
 ) -> io::Result<()> {
     let mut batch = Vec::new();
-    let mut size = 0;
+    let mut size = 0usize;
     for (_, pos, b) in entries {
         let key = RecordKey {
             dimension: DimensionId(0),
             stream,
             pos: *pos,
         };
-        size += b.len as usize;
+        size = size.saturating_add(b.len as usize);
         batch.push(if b.len == 0 {
             StoreOp::Delete(key)
         } else {

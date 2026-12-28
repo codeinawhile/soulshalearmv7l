@@ -9,17 +9,28 @@ use soulshale_abi::events as ev;
 use soulshale_abi::events::event as s;
 use soulshale_abi::{BlockPos, Bool, Items, ItemsMut, Uuid, Vec3};
 
-use super::convert::{Conv, from_location};
+use super::convert::{Conv, NO_PLACE, from_location};
 use super::text::{positions, positions_text};
 use crate::events::bus::{Handlers, record};
-use crate::events::{GameEvent, NewText, TextSlot};
+use crate::events::{GameEvent, NewText, PlannedBlocks, TextSlot};
 
 fn u(id: u128) -> Uuid {
     Uuid::from_u128(id)
 }
 
+/// The sender's id of the program behind an event of a command, 0 for none.
+fn program(e: &GameEvent<'_>) -> u64 {
+    u64::try_from(e.source).unwrap_or(0)
+}
+
 fn pos([x, y, z]: [i32; 3]) -> BlockPos {
     BlockPos { x, y, z }
+}
+
+/// The block that contains a point.
+#[allow(clippy::cast_possible_truncation, reason = "block coordinates")]
+fn block_at(p: [f64; 3]) -> BlockPos {
+    pos(p.map(|v| v.floor() as i32))
 }
 
 fn v3([x, y, z]: [f64; 3]) -> Vec3 {
@@ -109,7 +120,14 @@ pub(crate) fn fire(
         | s::SERVER_RESTART_SCHEDULE
         | s::SERVER_RESTART_CANCEL
         | s::SERVER_BACKUP_START
-        | s::SERVER_BACKUP_FINISH => server(e, kind, c, conv, h),
+        | s::SERVER_BACKUP_FINISH
+        | s::WORLD_LOAD_FAILED
+        | s::WORLD_UNLOAD_FAILED
+        | s::WORLD_SNAPSHOT_FINISH
+        | s::WHITELIST_TOGGLE
+        | s::WHITELIST_CHANGE
+        | s::BAN_CHANGE
+        | s::REPORT_FINISH => server(e, kind, c, conv, h),
         _ => return block(e, kind, text, c, conv, h) || block_more(e, kind, c, conv, h),
     }
     true
@@ -168,7 +186,10 @@ fn player_entity(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv
                     entity: u(e.entity),
                     portal: e.cause,
                     from,
-                    to
+                    to,
+                    search_radius: 0,
+                    creation_radius: 0,
+                    may_create: 0
                 }
             );
             e.to = from_location(r.to);
@@ -177,8 +198,8 @@ fn player_entity(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv
 }
 
 /// The operator tools' events (`/soulshale`): `value` is the switch, the seconds or the
-/// chunks done, `text` the reason or the archive; a pregeneration's center is `pos` x and z,
-/// its radius `pos` y, `extra` whether it finished.
+/// chunks done, `text` the reason or the archive, `key` the world that failed or why a backup
+/// did; a pregeneration's center is `pos` x and z, its radius `pos` y, `extra` whether it finished.
 fn server(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) {
     let on = u32::from(e.value != 0);
     let text = soulshale_abi::Str::new(e.text);
@@ -210,8 +231,91 @@ fn server(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv, h: Ha
                 }
             );
         }
+        s::WORLD_LOAD_FAILED | s::WORLD_UNLOAD_FAILED => {
+            let dimension = soulshale_abi::Str::new(e.key);
+            record!(
+                h,
+                c,
+                kind,
+                ev::WorldFailedEvent {
+                    dimension,
+                    reason: text
+                }
+            );
+        }
+        s::WORLD_SNAPSHOT_FINISH => {
+            let (dimension, name) = (
+                soulshale_abi::Str::new(e.key),
+                soulshale_abi::Str::new(e.state),
+            );
+            record!(
+                h,
+                c,
+                kind,
+                ev::WorldSnapshotEvent {
+                    dimension,
+                    name,
+                    ok: soulshale_abi::Bool::from(e.value != 0),
+                    reason: text
+                }
+            );
+        }
+        s::WHITELIST_TOGGLE => {
+            record!(h, c, kind, ev::WhitelistToggleEvent { on });
+        }
+        s::WHITELIST_CHANGE => {
+            let player = soulshale_abi::Uuid::from_u128(e.entity);
+            record!(
+                h,
+                c,
+                kind,
+                ev::WhitelistChangeEvent {
+                    player,
+                    name: text,
+                    add: on
+                }
+            );
+        }
+        s::BAN_CHANGE => {
+            let player = soulshale_abi::Uuid::from_u128(e.entity);
+            record!(
+                h,
+                c,
+                kind,
+                ev::BanChangeEvent {
+                    list: e.cause,
+                    add: on,
+                    player,
+                    name: text,
+                    reason: soulshale_abi::Str::new(e.key),
+                    source: soulshale_abi::Str::new(e.other_type),
+                    expires: e.extra
+                }
+            );
+        }
+        s::REPORT_FINISH => {
+            record!(
+                h,
+                c,
+                kind,
+                ev::ReportEvent {
+                    kind: e.cause,
+                    number: u64::try_from(e.value).unwrap_or(0)
+                }
+            );
+        }
         _ => {
-            record!(h, c, kind, ev::BackupEvent { path: text, ok: on });
+            let reason = soulshale_abi::Str::new(e.key);
+            record!(
+                h,
+                c,
+                kind,
+                ev::BackupEvent {
+                    path: text,
+                    ok: on,
+                    reason
+                }
+            );
         }
     }
 }
@@ -240,7 +344,8 @@ fn world(
                     difficulty: u32::try_from(e.value).unwrap_or(0),
                     previous: u32::try_from(e.extra).unwrap_or(0),
                     by_command: flag(e.flags, 1),
-                    player: u(e.player)
+                    player: u(e.player),
+                    program: program(e)
                 }
             );
         }
@@ -254,7 +359,12 @@ fn world(
                     player: u(e.player),
                     rule: soulshale_abi::Str::new(e.key),
                     value: soulshale_abi::Str::new(e.text),
-                    value_out: text.out()
+                    value_out: text.out(),
+                    program: program(e)
+                },
+                later | r,
+                _ | {
+                    conv.set_text(&mut r.value, text);
                 }
             );
         }
@@ -297,6 +407,10 @@ fn world(
                     found: 0,
                     result: pos(e.pos),
                     result_structure: soulshale_abi::key::NONE
+                },
+                later | r,
+                _ | {
+                    conv.set_keys(&mut r.structures, text);
                 }
             );
             e.value = i64::from(r.radius);
@@ -357,7 +471,7 @@ fn world(
 }
 
 fn loot(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) {
-    let (world, drops, slot) = (conv.world(e.world), conv.items(e.item), conv.items_slot());
+    let (world, drops, slot) = (conv.world(e.world), Conv::items(e.item), conv.items_slot());
     record!(
         h,
         c,
@@ -370,6 +484,10 @@ fn loot(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv, h: Hand
             loot_table: soulshale_abi::Str::new(e.key),
             drops: Items::new(&drops),
             drops_out: slot.record()
+        },
+        later | r,
+        _ | {
+            conv.set_items(&mut r.drops, &slot);
         }
     );
     if let Some(list) = slot.take() {
@@ -456,7 +574,7 @@ fn block(
             }
         }
         s::TNT_PRIME => {
-            record!(
+            let r = record!(
                 h,
                 c,
                 kind,
@@ -466,9 +584,13 @@ fn block(
                     cause: e.cause,
                     entity: u(e.entity),
                     has_source: flag(e.flags, 1),
-                    source: block_of(e.from.pos)
+                    source: block_of(e.from.pos),
+                    direct: u(e.other),
+                    cube: u(e.source),
+                    fuse: int(e.value)
                 }
             );
+            e.value = i64::from(r.fuse);
         }
         s::SPONGE_ABSORB => {
             let blocks = positions(e.text);
@@ -492,9 +614,51 @@ fn block(
                 text.set(NewText::Plain(positions_text(kept.map(|(b, _)| *b))));
             }
         }
+        s::GROWTH_BLOCKS => growth_blocks(e, c, conv, h),
         _ => return block_changes(e, kind, c, conv, h),
     }
     true
+}
+
+/// `GROWTH_BLOCKS`: the blocks with their states and a keep flag each, which come back in the
+/// lists themselves.
+fn growth_blocks(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) {
+    let (world, state) = (conv.world(e.world), conv.state_or(e.block_state, e.state));
+    let Some(PlannedBlocks {
+        blocks,
+        states,
+        keep,
+    }) = e.blocks.as_deref_mut()
+    else {
+        return;
+    };
+    let planned = states.clone();
+    record!(
+        h,
+        c,
+        s::GROWTH_BLOCKS,
+        ev::GrowthBlocksEvent {
+            world,
+            pos: pos(e.pos),
+            state,
+            player: u(e.player),
+            cause: e.cause,
+            feature: soulshale_abi::Str::new(e.key),
+            blocks: Items::new(blocks),
+            states: ItemsMut {
+                ptr: states.as_mut_ptr(),
+                len: states.len()
+            },
+            keep: ItemsMut {
+                ptr: keep.as_mut_ptr(),
+                len: keep.len()
+            }
+        }
+    );
+    // The lists are outside the record: a change in them counts as its change.
+    if keep.contains(&0) || *states != planned {
+        crate::events::bus::note_out_write();
+    }
 }
 
 /// The block events of a block's state changes; whether `e.kind` was one of them.
@@ -520,7 +684,8 @@ fn block_changes(
                     world,
                     pos: at,
                     old_state,
-                    new_state
+                    new_state,
+                    source: at
                 }
             );
         }
@@ -558,6 +723,25 @@ fn block_changes(
                     state,
                     source: block_of(e.from.pos),
                     source_state
+                }
+            );
+        }
+        s::BLOCK_SHAPE => {
+            let (state, new_state) = (
+                conv.state_or(e.key_state, e.key),
+                conv.state_or(e.block_state, e.state),
+            );
+            record!(
+                h,
+                c,
+                kind,
+                ev::BlockShapeEvent {
+                    world,
+                    pos: at,
+                    state,
+                    new_state,
+                    source: block_of(e.from.pos),
+                    source_state: u32::try_from(e.value).unwrap_or(state)
                 }
             );
         }
@@ -623,6 +807,22 @@ fn block_changes(
     true
 }
 
+/// `value` is the charge, `to` the block it starts from.
+fn sculk_bloom(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) {
+    let r = record!(
+        h,
+        c,
+        kind,
+        ev::SculkBloomEvent {
+            world: conv.world(e.world),
+            pos: pos(e.pos),
+            charge: int(e.value),
+            start: block_at(e.to.pos),
+        }
+    );
+    e.value = i64::from(r.charge.max(0));
+}
+
 /// The block events with items, players and entities.
 fn block_more(
     e: &mut GameEvent<'_>,
@@ -634,7 +834,7 @@ fn block_more(
     let (world, at) = (conv.world(e.world), pos(e.pos));
     match e.kind {
         s::BLOCK_DAMAGE | s::BLOCK_DAMAGE_ABORT => {
-            let (state, item) = (conv.state_or(e.block_state, e.state), conv.item(e.item));
+            let (state, item) = (conv.state_or(e.block_state, e.state), Conv::item(e.item));
             let r = record!(
                 h,
                 c,
@@ -671,11 +871,12 @@ fn block_more(
         s::BLOCK_DISPENSE_ARMOR | s::BLOCK_SHEAR_ENTITY => {
             let (state, item, drops) = (
                 conv.state_or(e.block_state, e.state),
-                conv.item(e.other_item),
-                conv.items(e.item),
+                Conv::item(e.other_item),
+                Conv::items(e.item),
             );
+            let before = conv.before(item);
             let slot = conv.items_slot();
-            record!(
+            let r = record!(
                 h,
                 c,
                 kind,
@@ -687,29 +888,25 @@ fn block_more(
                     entity: u(e.entity),
                     drops: Items::new(&drops),
                     drops_out: slot.record()
+                },
+                later | r,
+                _ | {
+                    if kind == s::BLOCK_SHEAR_ENTITY {
+                        conv.set_items(&mut r.drops, &slot);
+                    }
                 }
             );
-            if let Some(list) = slot.take() {
+            if kind == s::BLOCK_DISPENSE_ARMOR {
+                e.item_out = conv.replaced(before, r.item);
+            } else if let Some(list) = slot.take() {
                 e.item_out = Some(list);
             }
         }
         s::BLOCK_DISPENSE_LOOT => loot(e, kind, c, conv, h),
-        s::SCULK_BLOOM => {
-            let r = record!(
-                h,
-                c,
-                kind,
-                ev::SculkBloomEvent {
-                    world,
-                    pos: at,
-                    charge: int(e.value)
-                }
-            );
-            e.value = i64::from(r.charge.max(0));
-        }
+        s::SCULK_BLOOM => sculk_bloom(e, kind, c, conv, h),
         s::VAULT_DISPLAY_ITEM => {
-            let (state, item) = (conv.state_or(e.block_state, e.state), conv.item(e.item));
-            let before = conv.snbt(item);
+            let (state, item) = (conv.state_or(e.block_state, e.state), Conv::item(e.item));
+            let before = conv.before(item);
             let r = record!(
                 h,
                 c,
@@ -721,10 +918,7 @@ fn block_more(
                     item
                 }
             );
-            let now = conv.snbt(r.item);
-            if now != before {
-                e.item_out = Some(now.unwrap_or_else(|| "{}".to_owned()));
-            }
+            e.item_out = conv.replaced(before, r.item);
         }
         s::BEACON_ACTIVATE | s::BEACON_DEACTIVATE | s::BLOCK_FAILED_DISPENSE => {
             let state = conv.state_or(e.block_state, e.state);
@@ -741,7 +935,13 @@ fn block_more(
                     hand: 0,
                     experience: 0,
                     drop_items: 1,
-                    item: soulshale_abi::item_stack::EMPTY
+                    item: soulshale_abi::item_stack::EMPTY,
+                    spawn_cause: 0,
+                    spawn_forced: 0,
+                    spawn_notify: 0,
+                    spawn: NO_PLACE,
+                    spawn_message_out: std::ptr::null(),
+                    spawn_cleared: 0,
                 }
             );
         }
@@ -780,7 +980,7 @@ fn block_items(
         s::BLOCK_BREAK_BLOCK => {
             let (state, drops, slot) = (
                 conv.state_or(e.block_state, e.state),
-                conv.items(e.item),
+                Conv::items(e.item),
                 conv.items_slot(),
             );
             record!(
@@ -794,6 +994,10 @@ fn block_items(
                     source: block_of(e.from.pos),
                     drops: Items::new(&drops),
                     drops_out: slot.record()
+                },
+                later | r,
+                _ | {
+                    conv.set_items(&mut r.drops, &slot);
                 }
             );
             if let Some(list) = slot.take() {
@@ -819,7 +1023,7 @@ fn block_items(
             );
         }
         s::BLOCK_PRE_DISPENSE => {
-            let (state, item) = (conv.state_or(e.block_state, e.state), conv.item(e.item));
+            let (state, item) = (conv.state_or(e.block_state, e.state), Conv::item(e.item));
             record!(
                 h,
                 c,
@@ -836,8 +1040,8 @@ fn block_items(
         s::PLAYER_SHEAR_BLOCK => {
             let (state, item, drops) = (
                 conv.state_or(e.block_state, e.state),
-                conv.item(e.other_item),
-                conv.items(e.item),
+                Conv::item(e.other_item),
+                Conv::items(e.item),
             );
             let slot = conv.items_slot();
             record!(
@@ -853,6 +1057,10 @@ fn block_items(
                     hand: e.cause,
                     drops: Items::new(&drops),
                     drops_out: slot.record()
+                },
+                later | r,
+                _ | {
+                    conv.set_items(&mut r.drops, &slot);
                 }
             );
             if let Some(list) = slot.take() {
@@ -875,7 +1083,7 @@ fn block_items(
             e.value = i64::from(r.signal.clamp(0, 15));
         }
         s::COMPOST_ITEM => {
-            let item = conv.item(e.item);
+            let item = Conv::item(e.item);
             let r = record!(
                 h,
                 c,
@@ -885,10 +1093,16 @@ fn block_items(
                     pos: at,
                     entity: u(e.entity),
                     item,
-                    raise: flag(e.flags, 1)
+                    raise: Bool::from(e.value > 0),
+                    levels: int(e.value)
                 }
             );
-            set_flag(&mut e.flags, 1, r.raise);
+            // `raise` alone says no, or one level where none was due.
+            e.value = i64::from(match (e.value > 0, r.raise != 0) {
+                (true, false) => 0,
+                (false, true) => r.levels.max(1),
+                _ => r.levels,
+            });
         }
         _ => return false,
     }

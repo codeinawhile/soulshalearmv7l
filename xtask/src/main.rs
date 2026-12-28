@@ -40,7 +40,7 @@
 //! cargo xtask loadtest weak [--minutes <n>] [--binary <file>] [--rule <key>=<value>]... [--small] [--expect-view-distance <n>] [--hold-view-distance <n>] [--max-owned-mib <n>]
 //! cargo xtask bench all|<scenario>... [--servers <a,b>] [--publish] [--no-deploy] [--repeat <n>]
 //! cargo xtask bench list | report | publish <time|latest|results.json>
-//! cargo xtask bench gate <results.json> [--baseline <latest.json>] [--history <history.json>] [--steps <done.txt>] [--present-only | --scenarios <a,b>]
+//! cargo xtask bench gate <results.json> [--baseline <latest.json>] [--history <history.json>] [--earlier <steps.json>] [--steps <done.txt>] [--present-only | --scenarios <a,b>]
 //! cargo xtask bench commands <scenario>
 //! cargo xtask bench pins [<minecraft version>]
 //! cargo xtask lints [--since <rev> | --target <triple> -p <package>...] | affected <rev> | unsafe-count | platform-check [--where <crate dir>]
@@ -74,6 +74,7 @@ mod crate_map;
 mod data;
 mod devenv;
 mod docker;
+mod duplicates;
 mod egg;
 mod facade_check;
 mod golden;
@@ -83,6 +84,7 @@ mod idlecpu;
 mod joinstall;
 mod keys;
 mod layer_check;
+mod layer_methods;
 mod lightcheck;
 mod lints;
 mod loadtest;
@@ -99,7 +101,10 @@ mod platform_check;
 mod realclients;
 mod robustness;
 mod roundtrip;
+mod run_dirs;
 mod size;
+mod split_reads;
+mod toml_check;
 mod unsafe_count;
 mod vectors;
 mod version;
@@ -278,7 +283,7 @@ pub const USAGE: &str = "usage:
       equal synthetic scenarios fast parity scenarios (scenarios/fluid_fuzz_<seed>.json)
       with their goldens.
   cargo xtask parity coverage [--jobs N] [--heap SIZE] [--fuzz-minutes N] [--report-only]
-                              [--history FILE] [<scenario>...]
+                              [--history FILE] [--part K/N] [<scenario>...]
   cargo xtask parity coverage --trend [FILE]
       Which Vanilla code the parity scenarios exercise (#257): the recorder plays every
       Vanilla-recorded scenario (fast and bulk) on the pinned jar under the JaCoCo agent
@@ -290,6 +295,8 @@ pub const USAGE: &str = "usage:
       names record just those. --heap sets each recorder JVM's -Xmx (default 4g). --history
       appends the run's gameplay and per-system figures (instructions/branches %) as one JSON
       line to FILE; --trend prints that history as Markdown (default FILE target/parity-coverage/history.jsonl).
+      --part records part K (from 0) of N and reports it with the other parts' last recordings
+      on the same jar; no figures until every part is there.
   cargo xtask roundtrip [--legs a,b] [--jobs N] [--release] [--compare-only]
       World round trips (#476): a test world built from xtask/roundtrip/seed.commands (block
       entities, entities, items with components, a player, game rules, saved data, PDC) goes
@@ -478,14 +485,14 @@ pub const USAGE: &str = "usage:
       it, or the memory the server holds itself (its
       cgroup's anon + shmem) went above --max-owned-mib; the smallest machines: --small --memory-mib 128
       --expect-view-distance 4.
-  cargo xtask bench all|<scenario>... [--servers <server,...>] [--publish] [--no-deploy]
+  cargo xtask bench all|<scenario>... [--servers <server,...>] [--publish] [--no-deploy | --binary <file>]
                                      [--limits 4c8g|1c1g] [--repeat <n>]
       Benchmark suite (`bench list` shows the scenarios): every scenario against Soulshale
       (soulshale@30901, deployed from this checkout) with the vanilla and with the paper rule
       profile, Vanilla and Paper (taking turns on 30900), or the proxies Velocity and soulshale-proxy,
       with the same settings and a new world each (`soulshale-bench` on the benchmark server
       set by SOULSHALE_BENCH_HOST). Player load from tools/loadbot
-      there; command-built scenarios (redstone, mobs, farm, monsters, villagers, mobs-far,
+      there; command-built scenarios (redstone, mobs, farm, crowd, monsters, villagers, mobs-far,
       items, hoppers, TNT, fluids, light) use console commands and one observer bot. A server
       that lacks a
       command is reported as n/a. Writes target/bench/<time>/results.json and keeps the raw
@@ -493,6 +500,7 @@ pub const USAGE: &str = "usage:
       benchmarks/results/ (latest.json, history.json, runs/<time>.json) and regenerates
       benchmarks/README.md with regressions and improvements against the previous run.
       --servers limits the run to these servers; --no-deploy uses the binaries installed there.
+      --binary <file> measures that server instead of the checkout's (e.g. an older release).
       --limits runs every scenario under that hardware profile instead (e.g. 1c1g for the weak
       hardware numbers of startup, redstone, mobs, flight); such runs cannot be published.
       Every server runs under the same fixed hardware profile (4c8g; the weak scenario 1c1g),
@@ -508,19 +516,26 @@ pub const USAGE: &str = "usage:
                  -- loadtest <args> | bench <scenario>... <args>
                  | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
                    [--chunky-working <n,...>] [--b-layer <dir>] [--generator <name>=<file.soul>]
-                   [--trace]
+                   [--profile <name,...>] [--trace]
                  | micro -p <package> --bench <name> [<filter>] [--rounds <n>]
       Before/after comparison of two server builds on the first free A/B machine
       (SOULSHALE_AB_HOST, SOULSHALE_NIGHTLY_HOST outside its reserved window,
       or just the machine selected by --host). A and B always run on the
       same machine; the summary names it and its noise (A/A spread). <A> and <B> are git
-      revisions (built with release-fast in the worktree target/ab/tree on the build box through
-      buildbox-run, here when the box is not available; cached per commit in target/ab/bin) or
+      revisions (built with release-fast and the published allocator
+      (release-allocator), in the worktree target/ab/tree on the build box through
+      buildbox-run, here when the box is not available, or taken from soulshale-bin, the
+      machine's store of finished programs, where it exists; cached per commit in target/ab/bin) or
       server binaries. --a-rule/--b-rule add a server rule to one side only (loadtest --rule),
       so A and B may be the same build with different rules; --a-layer/--b-layer give one side
       an Open Bukkit Layer build (loadtest --layer, for its --bukkit plugins). A loadtest with
       --scenario plugin-writes also compares MSPT p99, the tick jitter and the plugin's callback
-      time, writes per second and failed writes. --until <pct> is the stopping
+      time, writes per second and failed writes. A loadtest pair compares the RAM of the servers
+      as released: jemalloc on x86-64. Its summary shows the RSS as measured and, since every run
+      loads another amount of chunks by chance, at equal loaded chunks (analysis of covariance
+      over the runs, with its 95 % interval; give at least --rounds 3; outside the --until
+      rule). Older summaries, those without an allocator line, measured glibc's RAM: not
+      comparable. --until <pct> is the stopping
       rule: after --rounds rounds (default 2), one more round at a time until the 95 %
       confidence interval of every compared value (B vs A) is within ±<pct> % of A, at most
       --max-rounds (default 8). Waits for every machine's benchmark lock at once and holds the
@@ -531,7 +546,8 @@ pub const USAGE: &str = "usage:
       --publish, --repeat) under the hardware profile 3c6g unless the command sets --limits
       (the A/B machine has four cores: three for the server, the fourth for the bots), and
       only against Soulshale unless it names servers (loadtest --server soulshale; bench
-      --servers soulshale,soulshale-paper). Prints and writes target/ab/<time>/summary.md: the machine's CPU
+      --servers soulshale,soulshale-paper). Prints and writes target/ab/<time>/summary.md (each
+      run's own results next to it in runs/): the machine's CPU
       model, kernel, governor and virtualisation, then per metric (loadtest: MSPT p50/p95 and
       chunks/s per step; bench: each headline; steal per run) the values of every run, the
       medians, B against A with its 95 % confidence interval, the spread of each side, why it
@@ -584,7 +600,8 @@ pub const USAGE: &str = "usage:
       Prints the console commands of a command-built scenario (the observer's teleport first),
       to build it on a local server for profiling.
   cargo xtask bench gate <results.json> [--baseline <latest.json>] [--history <history.json>]
-                        [--steps <done.txt>] [--present-only | --scenarios <a,b>]
+                        [--earlier <steps.json>] [--steps <done.txt>]
+                        [--present-only | --scenarios <a,b>]
       Whether a finished run is normal enough to be published without review (#762): every
       scenario on every server measured, no crash or timeout (also no failed step in the
       series' done.txt), no new failure, no new failed bot logins, no overloaded host, repeated
@@ -592,8 +609,10 @@ pub const USAGE: &str = "usage:
       MSPT p95 of every step both measured) within band_percent of the published run (default
       baseline benchmarks/results/latest.json), and no Soulshale headline or MSPT more than
       regression_percent worse than the median of its last 3 runs in the history (default
-      benchmarks/results/history.json); thresholds in benchmarks/gate.toml. --present-only checks only the scenarios in the run (the 1c1g
-      runs); --scenarios only these, each of which must be in the run (a night measures a few
+      benchmarks/results/history.json); thresholds in benchmarks/gate.toml. --earlier: the
+      results of earlier steps of the series (a JSON array), whose span judges the metrics of
+      `[span]`; runs from before a change of the measuring method are never compared with runs
+      after it. --present-only checks only the scenarios in the run (the 1c1g runs); --scenarios only these, each of which must be in the run (a night measures a few
       sections of the series, #896). Prints the verdict and fails when the run is not normal.
   cargo xtask bench pins [<minecraft version>]
       Pins PaperMC, the benchmark's Paper reference, to the newest build (any channel; the
@@ -714,6 +733,15 @@ fn main() -> ExitCode {
     {
         eprintln!("error: {e}");
         return ExitCode::FAILURE;
+    }
+    let runs_servers = against_vanilla
+        || matches!(
+            args.as_slice(),
+            ["roundtrip" | "robustness", ..]
+                | ["multiversion", "real-clients" | "client-parity", ..]
+        );
+    if runs_servers && let Some(status) = devenv::through_gate(&args) {
+        return status;
     }
     if !matches!(args.as_slice(), ["clean-stale" | "merge-driver", ..]) {
         clean::auto(&repo_root());

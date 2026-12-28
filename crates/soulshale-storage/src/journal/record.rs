@@ -1,13 +1,17 @@
 //! Append payloads while the group is open. Only the last version of each key enters
 //! the index. Its digest covers keys, lengths, checksums and offsets, including deletes.
 use super::{
-    Arc, ChunkPos, File, FxHashMap, Path, PathBuf, RecordMeta, Stream, WorldFormat, files, fs, io,
+    Arc, ChunkPos, File, FxHashMap, Path, PathBuf, RecordMeta, Stream, Token, WorldFormat, files,
+    fs, io,
 };
 use sha2::{Digest, Sha256};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Component;
 
-const MAGIC: &[u8; 8] = b"SSWAL\0\0\x01";
+/// The last byte is the version: 2 since own-format files are named `.swr`. A server that only
+/// knows `.vwr` must refuse the log: it replays it before it looks at the world's format.
+const MAGIC: &[u8; 8] = b"SSWAL\0\0\x02";
+const OLD_NAMES_MAGIC: &[u8; 8] = b"SSWAL\0\0\x01";
 const FOOTER: u64 = 48;
 
 pub(super) fn invalid() -> io::Error {
@@ -24,6 +28,8 @@ pub(super) struct Blob {
     pub len: u32,
     pub hash: [u8; 32],
     pub meta: RecordMeta,
+    /// The batch that submitted this version; 0 when read from a log.
+    pub token: Token,
 }
 
 impl Blob {
@@ -45,6 +51,9 @@ impl Blob {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(super) enum Key {
     Player(u128),
+    /// The state of a player whose file cannot be read (`<uuid>.dat.waiting`); an empty one
+    /// deletes it. A server that does not know it refuses the log.
+    Waiting(u128),
     Region(Arc<Path>, WorldFormat, Stream, ChunkPos),
 }
 
@@ -53,6 +62,10 @@ impl Key {
         match self {
             Self::Player(uuid) => {
                 out.push(0);
+                out.extend(uuid.to_le_bytes());
+            }
+            Self::Waiting(uuid) => {
+                out.push(3);
                 out.extend(uuid.to_le_bytes());
             }
             Self::Region(dir, format, stream, pos) => {
@@ -78,6 +91,7 @@ impl Key {
             0 => return Ok(Self::Player(u128::from_le_bytes(take(r)?))),
             1 => WorldFormat::Anvil,
             2 => WorldFormat::Soulshale,
+            3 => return Ok(Self::Waiting(u128::from_le_bytes(take(r)?))),
             _ => return Err(invalid()),
         };
         let stream = match take(r)? {
@@ -120,7 +134,11 @@ pub(super) struct Log {
     end: u64,
     /// The length at which to look for replaced versions again.
     compact_at: u64,
+    /// Written while own-format files were named `.vwr`.
+    pub old_names: bool,
     pub entries: FxHashMap<Key, Blob>,
+    /// Of the index, once it is sealed: tells this log from every other one.
+    pub digest: Option<[u8; 32]>,
 }
 
 impl Log {
@@ -135,7 +153,9 @@ impl Log {
             file: Arc::new(file),
             end: 0,
             compact_at: COMPACT_FROM,
+            old_names: false,
             entries: FxHashMap::default(),
+            digest: None,
         })
     }
 
@@ -147,7 +167,7 @@ impl Log {
         }
         let mut log = Self::create(path)?;
         for (key, b) in entries {
-            log.put(key.clone(), b.meta, &b.read()?)?;
+            log.put(key.clone(), b.meta, &b.read()?, b.token)?;
         }
         Ok(log)
     }
@@ -159,11 +179,18 @@ impl Log {
             return false;
         }
         let live: u64 = self.entries.values().map(|b| u64::from(b.len)).sum();
-        self.compact_at = (live * 4).max(self.end + COMPACT_FROM);
-        live * 4 <= self.end
+        let wanted = live.saturating_mul(4);
+        self.compact_at = wanted.max(self.end.saturating_add(COMPACT_FROM));
+        wanted <= self.end
     }
 
-    pub fn put(&mut self, key: Key, meta: RecordMeta, bytes: &[u8]) -> io::Result<Blob> {
+    pub fn put(
+        &mut self,
+        key: Key,
+        meta: RecordMeta,
+        bytes: &[u8],
+        token: Token,
+    ) -> io::Result<Blob> {
         if bytes.len() as u64 > files::MAX_FILE {
             return Err(invalid());
         }
@@ -173,14 +200,15 @@ impl Log {
             len: u32::try_from(bytes.len()).map_err(|_| invalid())?,
             hash: Sha256::digest(bytes).into(),
             meta,
+            token,
         };
         fs::write_all_at(&self.file, bytes, self.end)?;
-        self.end += u64::from(blob.len);
+        self.end = self.end.saturating_add(u64::from(blob.len));
         self.entries.insert(key, blob.clone());
         Ok(blob)
     }
 
-    pub fn seal(&self) -> io::Result<()> {
+    pub fn seal(&mut self) -> io::Result<()> {
         let mut out = std::io::BufWriter::new(&*self.file);
         out.seek(SeekFrom::Start(self.end))?;
         let mut digest = Sha256::new();
@@ -200,11 +228,15 @@ impl Log {
         }
         digest.update(self.end.to_le_bytes());
         out.write_all(&self.end.to_le_bytes())?;
-        out.write_all(&digest.finalize())?;
+        let digest = <[u8; 32]>::from(digest.finalize());
+        out.write_all(&digest)?;
         out.write_all(MAGIC)?;
         out.flush()?;
         self.file.set_len(out.stream_position()?)?;
-        self.file.sync_all()
+        self.file.sync_all()?;
+        drop(out);
+        self.digest = Some(digest);
+        Ok(())
     }
 
     pub fn load(file: File) -> io::Result<Self> {
@@ -218,25 +250,28 @@ impl Log {
         input.seek(SeekFrom::Start(footer))?;
         let end = u64::from_le_bytes(take(&mut input)?);
         let expected = take::<32>(&mut input)?;
-        if take::<8>(&mut input)? != *MAGIC || end > footer {
+        let magic = take::<8>(&mut input)?;
+        let old_names = magic == *OLD_NAMES_MAGIC;
+        if (magic != *MAGIC && !old_names) || end > footer {
             return Err(invalid());
         }
         input.seek(SeekFrom::Start(end))?;
         let mut digest = Sha256::new();
-        let mut left = footer - end;
+        let length = footer.saturating_sub(end);
+        let mut left = length;
         let mut buf = [0; 8192];
         while left > 0 {
             let n = usize::try_from(left.min(8192)).map_err(|_| invalid())?;
             input.read_exact(&mut buf[..n])?;
             digest.update(&buf[..n]);
-            left -= n as u64;
+            left = left.saturating_sub(n as u64);
         }
         digest.update(end.to_le_bytes());
         if <[u8; 32]>::from(digest.finalize()) != expected {
             return Err(invalid());
         }
         input.seek(SeekFrom::Start(end))?;
-        let mut r = input.take(footer - end);
+        let mut r = input.take(length);
         let mut entries = FxHashMap::default();
         while r.limit() > 0 {
             let key = Key::decode(&mut r)?;
@@ -259,6 +294,7 @@ impl Log {
                     status: take::<1>(&mut r)?[0],
                     flags: take::<1>(&mut r)?[0],
                 },
+                token: Token(0),
             };
             b.read()?;
             if entries.insert(key, b).is_some() {
@@ -269,7 +305,9 @@ impl Log {
             file,
             end,
             compact_at: u64::MAX,
+            old_names,
             entries,
+            digest: Some(expected),
         })
     }
 }

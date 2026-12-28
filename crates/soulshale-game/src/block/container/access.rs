@@ -162,7 +162,9 @@ impl ContainerRef {
         }
         if let ContainerRef::Composter(pos, state) = self {
             if composter_level(state) < 7 {
-                super::super::composter::hopper_insert(level, pos, state, &stack);
+                level.while_moving_items(|level| {
+                    super::super::composter::hopper_insert(level, pos, state, &stack);
+                });
             }
             return;
         }
@@ -172,12 +174,16 @@ impl ContainerRef {
         if let Some(BlockEntity::Furnace(f)) = level.block_entity_mut(p) {
             f.set_item(level_data.as_deref(), i, stack);
         } else if let Some(BlockEntity::ChiseledBookshelf(_)) = level.block_entity(p) {
-            super::super::bookshelf::set_item(level, p, i, stack);
+            level.while_moving_items(|level| {
+                super::super::bookshelf::set_item(level, p, i, stack);
+            });
         } else if let Some(BlockEntity::Crafter(c)) = level.block_entity_mut(p) {
             c.set_item(i, stack);
         } else if let Some(BlockEntity::Jukebox(_)) = level.block_entity(p) {
             // `JukeboxBlockEntity.setTheItem`: the disc plays.
-            super::super::jukebox::set_the_item(level, p, stack);
+            level.while_moving_items(|level| {
+                super::super::jukebox::set_the_item(level, p, stack);
+            });
         } else if let Some(target) = items_mut(level, p).and_then(|items| items.get_mut(i)) {
             *target = stack;
         }
@@ -202,10 +208,12 @@ impl ContainerRef {
             return;
         };
         if let Some(BlockEntity::ChiseledBookshelf(_)) = level.block_entity(p) {
-            super::super::bookshelf::remove_item(level, p, i);
+            level.while_moving_items(|level| super::super::bookshelf::remove_item(level, p, i));
         } else if let Some(BlockEntity::Jukebox(_)) = level.block_entity(p) {
             // `JukeboxBlockEntity.splitTheItem`: the whole disc leaves, the song stops.
-            super::super::jukebox::set_the_item(level, p, ItemStack::EMPTY);
+            level.while_moving_items(|level| {
+                super::super::jukebox::set_the_item(level, p, ItemStack::EMPTY);
+            });
         } else if let Some(s) = items_mut(level, p).and_then(|items| items.get_mut(i)) {
             s.shrink(1);
         }
@@ -275,8 +283,48 @@ impl ContainerRef {
             // item into a layer when it was set.
             ContainerRef::Composter(pos, state) => {
                 if composter_level(state) == 8 {
-                    super::super::composter::empty(level, None, state, pos);
+                    level.while_moving_items(|level| {
+                        super::super::composter::empty(level, None, state, pos);
+                    });
                 }
+            }
+        }
+    }
+
+    /// The block entities that hold `slots`.
+    fn holding(self, level: &Level, slots: &std::ops::Range<usize>) -> [Option<BlockPos>; 2] {
+        match self {
+            _ if slots.is_empty() => [None, None],
+            ContainerRef::Block(p) => [Some(p), None],
+            ContainerRef::Double(a, b) => {
+                let first = items(level, a).map_or(0, <[ItemStack]>::len);
+                [
+                    (slots.start < first).then_some(a),
+                    (slots.end > first).then_some(b),
+                ]
+            }
+            ContainerRef::Entity(_) | ContainerRef::Composter(..) => [None, None],
+        }
+    }
+
+    /// Whether `getItem` of one of `slots` rolls a loot table first.
+    pub fn read_rolls(self, level: &Level, slots: &std::ops::Range<usize>) -> bool {
+        use super::super::chest_loot::{entity_has_loot, has_loot, reads_unrolled};
+        if let ContainerRef::Entity(id) = self {
+            return !slots.is_empty() && entity_has_loot(level, id);
+        }
+        let mut blocks = self.holding(level, slots).into_iter().flatten();
+        blocks.any(|p| has_loot(level, p) && !reads_unrolled(level, p))
+    }
+
+    /// Rolls the loot tables `getItem` of `slots` rolls ([`Self::read_rolls`]).
+    pub fn roll_read(self, level: &mut Level, slots: &std::ops::Range<usize>) {
+        if let ContainerRef::Entity(id) = self {
+            super::super::chest_loot::unpack_entity(level, id, None);
+        }
+        for p in self.holding(level, slots).into_iter().flatten() {
+            if !super::super::chest_loot::reads_unrolled(level, p) {
+                super::super::chest_loot::unpack(level, p, None);
             }
         }
     }
@@ -291,25 +339,55 @@ impl ContainerRef {
         }
     }
 
+    /// [`ContainerRef::unpack`] for a hopper: `false` while the container's loot waits for a
+    /// structure search and the hopper leaves it alone.
+    /// A crafter's slots are read without its loot ([`ContainerRef::set_when_ready`]).
+    pub fn unpack_when_ready(self, level: &mut Level, slot: usize) -> bool {
+        if let Some((p, _)) = self.locate(level, slot) {
+            return super::super::chest_loot::read_when_ready(level, p);
+        }
+        self.unpack(level, slot);
+        true
+    }
+
     /// `isEmpty` with the loot tables it rolls (a double chest's second half only if the
     /// first is empty).
     pub fn is_empty_unpacking(self, level: &mut Level) -> bool {
         match self {
             ContainerRef::Block(p) => {
-                super::super::chest_loot::unpack(level, p, None);
+                super::super::chest_loot::read_when_ready(level, p);
                 ContainerRef::Block(p).is_empty(level)
             }
             ContainerRef::Double(a, b) => {
-                super::super::chest_loot::unpack(level, a, None);
+                super::super::chest_loot::read_when_ready(level, a);
                 if !ContainerRef::Block(a).is_empty(level) {
                     return false;
                 }
-                super::super::chest_loot::unpack(level, b, None);
+                super::super::chest_loot::read_when_ready(level, b);
                 ContainerRef::Block(b).is_empty(level)
             }
             // `isChestVehicleEmpty` reads the stacks as they are.
             ContainerRef::Entity(_) | ContainerRef::Composter(..) => self.is_empty(level),
         }
+    }
+
+    /// `setItem` of a hopper into the empty slot `slot`: `false` (nothing changed) while the
+    /// container's loot waits for a structure search. A crafter rolls its loot only here, after
+    /// its slots were read, so the stack replaces what the roll put into the slot, as in Vanilla.
+    pub fn set_when_ready(self, level: &mut Level, slot: usize, stack: &mut ItemStack) -> bool {
+        if let Some((p, _)) = self.locate(level, slot)
+            && !super::super::chest_loot::unpack_when_ready(level, p)
+        {
+            return false;
+        }
+        if let ContainerRef::Composter(..) = self {
+            // Its slot takes one item; a plugin may have made the stack larger.
+            self.set(level, slot, stack.with_count(1));
+            stack.shrink(1);
+            return true;
+        }
+        self.set(level, slot, std::mem::take(stack));
+        true
     }
 
     /// `isEmpty`.

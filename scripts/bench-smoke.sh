@@ -29,14 +29,12 @@ package() {
     sed -n '/^\[package\]/,/^\[/s/^name *= *"\([^"]*\)".*/\1/p' "${1%/benches/*}/Cargo.toml" 2>/dev/null | head -n 1
 }
 run() {
-    local pkg name extra=()
+    local pkg name
     pkg=$(package "$1")
     name=$(basename "$1" .rs)
-    # The flags of ci.yml's smoke runs: the parity harness's benches with the world crate at
-    # opt-level 1.
-    [ "$pkg" = soulshale-test ] && extra=(--config 'profile.dev.package.soulshale-world.opt-level=1')
-    echo "bench smoke: cargo test --locked --all-features -p $pkg --bench $name ${extra[*]}"
-    cargo test --locked --all-features -p "$pkg" --bench "$name" "${extra[@]}"
+    # The flags of ci.yml's smoke runs.
+    echo "bench smoke: cargo test --locked --all-features -p $pkg --bench $name"
+    cargo test --locked --all-features -p "$pkg" --bench "$name"
 }
 case ${1:-} in
 --list) list "${2:-}" ;;

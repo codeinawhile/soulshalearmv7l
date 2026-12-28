@@ -1,6 +1,6 @@
 use crate::state::context::Env;
 use crate::state::{Entities, Level, MobData};
-use soulshale_base::Vec3;
+use soulshale_base::{Aabb, Vec3};
 use soulshale_world::entity::EntityId;
 
 pub(crate) trait RidingActions {
@@ -9,6 +9,7 @@ pub(crate) trait RidingActions {
     fn dismount_underwater(ents: &mut Entities, env: &mut Env<'_>, passenger: EntityId);
     fn eject_passengers(ents: &mut Entities, env: &mut Env<'_>, vehicle: EntityId);
     fn eject_passengers_lent(ents: &mut Entities, level: &Level, vehicle: EntityId);
+    fn rider_hitbox(ents: &Entities, id: EntityId, aabb: Aabb) -> Aabb;
     fn leave_removed(ents: &mut Entities, level: Option<&Level>, id: EntityId);
     fn mob_passenger_point(m: &MobData, index: usize, height: f32) -> Vec3;
     fn passenger_removed(ents: &mut Entities, passenger: EntityId);

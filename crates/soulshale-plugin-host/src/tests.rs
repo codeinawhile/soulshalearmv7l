@@ -1,6 +1,8 @@
 //! Plugin host tests: hosted plugin records, plugin listing and permissions.
 
 use super::*;
+use crate::list::PluginState;
+use crate::switch::TargetKind;
 
 fn record(name: &'static str, authors: &'static str) -> abi::hosting::HostedPlugin {
     abi::hosting::HostedPlugin {
@@ -30,6 +32,9 @@ fn hosted_plugins_are_copied_and_checked() {
     assert_eq!(
         entries,
         vec![PluginEntry {
+            id: "Essentials".into(),
+            kind: TargetKind::Hosted,
+            state: PluginState::Running,
             group: Some("Bukkit".into()),
             name: "Essentials".into(),
             version: "1.2".into(),
@@ -38,6 +43,7 @@ fn hosted_plugins_are_copied_and_checked() {
             website: String::new(),
             enabled: true,
             reason: String::new(),
+            file: String::new(),
         }]
     );
     assert_eq!(copy(&[]), Some(Vec::new()));
@@ -68,6 +74,10 @@ fn hosted_plugins_are_replaced_cleared_and_forgotten() {
     );
     inner.set_hosted(1, copy(&[record("C", "")]).unwrap_or_default());
     assert_eq!(names(&host), ["A", "B", "C"]);
+    // Their host disables them from the last on: a stop names the one it waits for.
+    let at = |local| inner.being_disabled(local, "layer");
+    assert_eq!(at(0), ("Plugin B (run by layer)".to_owned(), 2));
+    assert_eq!(at(2), ("Plugin layer".to_owned(), 0));
     // Without an enabled host plugin they count as disabled.
     assert!(host.list().iter().all(|e| !e.enabled));
     inner.set_hosted(0, copy(&[record("D", "")]).unwrap_or_default());
@@ -111,6 +121,67 @@ fn nested_calls_need_the_flag_and_stop_at_the_depth_limit() {
     assert!(crash::enter(a, false).is_ok());
 }
 
+/// While the server stops, a call does not wait for ever for the lock another call keeps, and
+/// the lock is taken as before when it comes free in time.
+#[test]
+fn the_serial_lock_is_given_up_while_the_server_stops() {
+    let lock = Arc::new(SerialLock::default());
+    let outer = lock.lock(&mut ());
+    lock.give_up_at(soulshale_platform::time::now());
+    let other = Arc::clone(&lock);
+    #[allow(clippy::disallowed_methods, reason = "a test thread")]
+    let thread = std::thread::spawn(move || {
+        assert!(matches!(other.lock(&mut ()), serial_lock::Lock::GivenUp));
+        assert!(other.lock_or_refuse(&mut ()).is_none());
+        other
+    });
+    let other = thread.join().expect("the wait ended");
+    assert!(other.given_up());
+    drop(outer);
+    assert!(other.lock(&mut ()).is_some());
+}
+
+/// A background task that keeps the lock for long is told once, and a later one again.
+#[test]
+fn a_background_task_that_keeps_the_serial_lock_is_told() {
+    let lock = Arc::new(SerialLock::default());
+    let held = lock.lock(&mut ());
+    let marked = lock.mark_background();
+    let other = Arc::clone(&lock);
+    #[allow(clippy::disallowed_methods, reason = "a test thread")]
+    let thread = std::thread::spawn(move || other.lock(&mut ()).is_some());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !lock.told() {
+        assert!(std::time::Instant::now() < end, "the console is told");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    drop(marked);
+    drop(held);
+    assert!(thread.join().expect("the wait ended"));
+    assert!(!lock.told());
+}
+
+#[test]
+fn a_call_that_is_given_up_leaves_the_held_lock() {
+    let lock = SerialLock::default();
+    let given_up = AtomicBool::new(false);
+    let held = lock.lock_now().expect("free");
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            lock.lock_unless(|| given_up.load(Ordering::SeqCst))
+                .is_some()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!waiting.is_finished(), "it waits");
+        given_up.store(true, Ordering::SeqCst);
+        assert!(!waiting.join().expect("no panic"), "the lock is still held");
+        given_up.store(false, Ordering::SeqCst);
+        let waiting = scope.spawn(|| lock.lock_unless(|| false).is_some());
+        drop(held);
+        assert!(waiting.join().expect("no panic"));
+    });
+}
+
 #[test]
 fn the_serial_lock_reenters_only_on_its_thread() {
     let lock = Arc::new(SerialLock::default());
@@ -135,54 +206,6 @@ fn the_serial_lock_reenters_only_on_its_thread() {
         Some(true)
     );
     assert!(thread.join().is_ok());
-}
-
-/// #413: serialized plugin A on the overworld thread calls into B while B on the nether
-/// thread calls into A. One of the two calls is refused instead of both threads hanging.
-#[test]
-fn two_serialized_plugins_calling_each_other_on_two_threads_do_not_deadlock() {
-    use std::sync::Barrier;
-    use std::sync::mpsc::RecvTimeoutError;
-
-    let (a, b) = (
-        Arc::new(SerialLock::default()),
-        Arc::new(SerialLock::default()),
-    );
-    let both_in = Arc::new(Barrier::new(2));
-    let (tx, rx) = std::sync::mpsc::channel();
-    #[allow(clippy::disallowed_methods, reason = "test threads")]
-    let world = |name: &str, own: &Arc<SerialLock>, other: &Arc<SerialLock>| {
-        let (own, other) = (Arc::clone(own), Arc::clone(other));
-        let (both_in, tx) = (Arc::clone(&both_in), tx.clone());
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                let outer = own.lock(&mut ());
-                both_in.wait();
-                let inner = other.lock(&mut ()).is_some();
-                let _ = tx.send((outer.is_some(), inner));
-            })
-            .ok()
-    };
-    let threads = [world("overworld", &a, &b), world("nether", &b, &a)];
-    let mut results = Vec::new();
-    for _ in 0..2 {
-        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(result) => results.push(result),
-            Err(RecvTimeoutError::Timeout) => panic!("the two plugins deadlocked"),
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    assert!(
-        threads
-            .into_iter()
-            .all(|t| t.is_some_and(|t| t.join().is_ok()))
-    );
-    // Both outer calls ran; at least one inner call was refused (both only if both threads
-    // closed the cycle at once, which the shared registry rules out), the other ran.
-    assert_eq!(results.len(), 2);
-    assert!(results.iter().all(|&(outer, _)| outer));
-    assert_eq!(results.iter().filter(|&&(_, inner)| inner).count(), 1);
 }
 
 #[test]

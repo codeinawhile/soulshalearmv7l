@@ -16,9 +16,10 @@ use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, Args};
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
+use soulshale_game::hooks::codes::spawn_change_cause;
 use soulshale_game::level::Level;
 use soulshale_game::player::display_name;
-use soulshale_game::survival::{Difficulty, RespawnConfig};
+use soulshale_game::survival::{Difficulty, RespawnConfig, apply_spawn_change, spawn_change};
 use soulshale_protocol::packets::play::clientbound::SetDefaultSpawnPosition;
 use soulshale_protocol::text::{Arg, Component};
 use soulshale_protocol::types::{GlobalPos, Identifier};
@@ -31,6 +32,7 @@ use super::source::{CommandSource, SourceKind};
 use super::{Env, exec};
 use crate::Parts;
 use crate::WorldId;
+use crate::player_list::CompassTarget;
 use crate::tick_rate::SprintReport;
 
 fn dimension_name<'a>(global: &Parts<'a>, world: WorldId) -> &'a str {
@@ -244,7 +246,9 @@ fn wrap_degrees(v: f32) -> f32 {
 }
 
 /// `MinecraftServer.setRespawnData`: `level.dat`, the server's command position, every world's
-/// spawn and the clients (`/setworldspawn`, plugins' `world_set_spawn`).
+/// spawn and the clients (`/setworldspawn`, plugins' `world_set_spawn`). A plugin
+/// (`by_plugin`) leaves the compass targets plugins chose for players: on Paper only the
+/// command tells the clients.
 pub fn set_respawn(
     global: &Parts<'_>,
     (frame, level): (&dyn crate::CommandFrame, Option<&Level>),
@@ -252,6 +256,7 @@ pub fn set_respawn(
     pos: BlockPos,
     yaw: f32,
     pitch: f32,
+    by_plugin: bool,
 ) {
     let spawn = Spawn {
         dimension: dimension.to_owned(),
@@ -308,14 +313,26 @@ pub fn set_respawn(
         for index in global.world.dimensions.worlds().map(|w| w.0) {
             frame.run_in_world(WorldId(index), move |w| w.set_spawn(at, yaw));
         }
+        let world = global.world.dimensions.world(dimension);
         if let Ok(dimension) = Identifier::new(dimension) {
-            global.roster.players.broadcast(
+            let target = CompassTarget {
+                world: world.unwrap_or(WorldId(0)),
+                pos,
+                yaw,
+                pitch,
+                own: false,
+            };
+            // Paper's worlds have their own spawns: its command tells the players there.
+            let there = global.world.level.separate_values() && !by_plugin;
+            global.roster.players.broadcast_spawn(
                 &SetDefaultSpawnPosition {
                     pos: GlobalPos { dimension, pos },
                     yaw,
                     pitch,
                 },
-                None,
+                target,
+                by_plugin,
+                |w| !there || world == Some(w),
             );
         }
     }
@@ -341,6 +358,7 @@ pub fn set_world_spawn(
         pos,
         yaw,
         pitch,
+        false,
     );
     // Paper: also the world's own spawn (`World.getSpawnLocation`); its save keeps it.
     if global.world.level.separate_values() && source.world != WorldId(0) {
@@ -388,25 +406,46 @@ pub fn spawn_point(
         pitch: pitch.clamp(-90.0, 90.0),
         forced: true,
     };
+    let state = env
+        .frame
+        .wants_event(soulshale_abi::events::event::PLAYER_SPAWN_CHANGE)
+        .then(|| env.level_ref(source.world)?.loaded_block(pos))
+        .flatten();
+    let mut set = Vec::with_capacity(targets.len());
     for target in targets {
+        let mut change = spawn_change(spawn_change_cause::COMMAND, state, config.clone(), false);
+        let (uuid, world) = (target.uuid, target.world);
+        // `None`: the player's world is not at hand (worlds that tick in parallel). It asks when
+        // it sets the point, and the player counts already.
+        let asked = env
+            .level_ref(world)
+            .map(|level| env.frame.spawn_change((world, &level), uuid, &mut change));
+        if asked == Some(false) {
+            continue;
+        }
+        set.push(target);
         let local = target
             .entity
             .and_then(|id| env.level.entities.player_mut(id));
         if let Some(player) = local {
-            player.survival.respawn = Some(config.clone());
+            apply_spawn_change(player, change);
         } else {
-            let (uuid, config) = (target.uuid, config.clone());
-            env.frame.run_in_world(target.world, move |w| {
-                let entities = w.entities_mut();
-                if let Some(id) = exec::find_player(entities, uuid)
-                    && let Some(player) = entities.player_mut(id)
-                {
-                    player.survival.respawn = Some(config);
+            env.frame.run_in_world(world, move |w| {
+                let Some(id) = exec::find_player(w.entities(), uuid) else {
+                    return;
+                };
+                let frame = w.frame().arc();
+                if asked.is_none() && !frame.spawn_change((world, w.level()), uuid, &mut change) {
+                    return;
+                }
+                if let Some(player) = w.entities_mut().player_mut(id) {
+                    apply_spawn_change(player, change);
                 }
             });
         }
     }
-    let count = i32::try_from(targets.len()).unwrap_or(i32::MAX);
+    // As on Paper: only the players whose point was set count, also none.
+    let count = i32::try_from(set.len()).unwrap_or(i32::MAX);
     let mut args = vec![
         Arg::Int(pos.x),
         Arg::Int(pos.y),
@@ -415,7 +454,7 @@ pub fn spawn_point(
         Arg::Float(config.pitch),
         text(config.dimension.clone()),
     ];
-    let key = if let [one] = targets {
+    let key = if let [one] = &*set {
         args.push(Arg::from(display_name(&one.name, one.uuid)));
         "commands.spawnpoint.success.single"
     } else {
@@ -483,6 +522,7 @@ pub fn difficulty_set(
             extra: i64::from(previous.id()),
             flags: 1,
             player,
+            source: source.program_id().into(),
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::DifficultyChange)
         };
         source.frame.fire_event(source.world, level, &mut ev);
@@ -786,9 +826,8 @@ fn move_entity(env: &mut Env<'_>, target: &Target, pos: Vec3) -> Result<(), Comm
             soulshale_abi::events::teleport_cause::COMMAND,
         );
     }
-    let entities = &mut env.level.entities;
-    if let Some(mut entity) = entities.store.get_mut(id) {
-        entity.set_pos(pos);
+    if let Some(rot) = env.level.entities.store.get(id).map(|e| e.rot()) {
+        exec::teleport_entity(env.level, id, pos, rot.y_rot, rot.x_rot, 0, false);
     }
     Ok(())
 }

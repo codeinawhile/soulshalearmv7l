@@ -94,6 +94,15 @@ impl WeatherData {
         }
     }
 
+    /// Whether the next [`Self::advance`] starts or ends rain or thunder.
+    pub fn turns_next(&self) -> bool {
+        if self.clear_weather_time > 0 {
+            self.raining || self.thundering
+        } else {
+            self.thunder_time == 1 || self.rain_time == 1
+        }
+    }
+
     /// `WeatherData.CODEC` from the `data` compound of `weather.dat`.
     pub fn load(data: &Compound) -> WeatherData {
         let int = |k: &str| {

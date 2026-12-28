@@ -78,6 +78,25 @@ pub enum GroupData {
 /// The random `finalizeSpawn` draws from: the level's or a generation region's.
 pub type SpawnRandom = soulshale_worldgen::random::AnyRandom;
 
+/// What `getBreedOffspring` draws from besides the child's own random ([`MobData::random`]).
+pub struct BreedRandom<'a> {
+    /// The random of the parent that breeds (`this.random`).
+    pub parent: &'a mut LegacyRandom,
+    /// The partner's; `None` when a spawn egg makes the parent its own partner.
+    pub partner: Option<&'a mut LegacyRandom>,
+    /// `level.getRandom()`.
+    pub level: &'a mut LegacyRandom,
+    /// The biome at the parent.
+    pub biome: Option<&'a BiomeSpawns>,
+}
+
+impl BreedRandom<'_> {
+    /// The partner's random.
+    pub fn partner(&mut self) -> &mut LegacyRandom {
+        self.partner.as_deref_mut().unwrap_or(self.parent)
+    }
+}
+
 /// What `finalizeSpawn` gets (`DifficultyInstance`, the spawn reason, the biome) and the mobs
 /// it adds.
 #[derive(Debug)]
@@ -207,6 +226,7 @@ impl Interact<'_, '_> {
     /// into `bucket`: whether it may.
     pub fn bucket_allowed(&self, bucket: &ItemStack) -> bool {
         crate::gameplay_actions::allowed(
+            self.level,
             self.ents,
             crate::gameplay_actions::action::BUCKET_ENTITY,
             self.player,
@@ -453,8 +473,8 @@ pub trait FamilyHooks {
     fn look_control(_t: &mut Tick<'_, '_>) -> bool {
         false
     }
-    /// The end of `baseTick` (`WaterAnimal.handleAirSupply`).
-    fn after_base_tick(_t: &mut Tick<'_, '_>) {}
+    /// The end of `baseTick` (`WaterAnimal.handleAirSupply`); `pre_air` is the air before it.
+    fn after_base_tick(_t: &mut Tick<'_, '_>, _pre_air: i32) {}
     /// `thunderHit`: `true` when the kind handles the lightning strike itself.
     fn thunder_hit(_h: &mut Hurt<'_, '_>) -> bool {
         false
@@ -488,6 +508,8 @@ pub trait FamilyHooks {
     fn actually_hurt(_h: &mut Hurt<'_, '_>) {}
     /// After `hurtServer` hurt the mob (calls for help, teleports).
     fn after_hurt(_h: &mut Hurt<'_, '_>, _amount: f32) {}
+    /// `die` before `LivingEntity.die`: also of a mob that a plugin lets live on.
+    fn on_dying(_h: &mut Hurt<'_, '_>) {}
     /// `die` before the loot (splitting, conversions, extra drops).
     fn on_die(_h: &mut Hurt<'_, '_>) {}
 
@@ -516,7 +538,7 @@ pub trait FamilyHooks {
         _parent: &MobData,
         _partner: &MobData,
         _child: &mut MobData,
-        _random: &mut LegacyRandom,
+        _random: &mut BreedRandom<'_>,
     ) {
     }
 
@@ -526,8 +548,7 @@ pub trait FamilyHooks {
     fn encode_data(_w: &mut DataWriter<'_>, _m: &MobData) {}
     /// `Mob.aiStep`'s looting (`canPickUpLoot`, `wantsToPickUp`, `pickUpItem`).
     fn pick_up_items(t: &mut Tick<'_, '_>) {
-        let rules = super::equipment::PickupRules::default();
-        super::equipment::pick_up_items(t, &rules, None, (1.0, 0.0, 1.0));
+        super::equipment::pick_up_any(t);
     }
     /// `wantsToPickUp(stack)` (the item sensor of brain mobs).
     fn wants_to_pick_up(_t: &Tick<'_, '_>, _stack: &ItemStack) -> bool {
@@ -639,7 +660,7 @@ pub fn fall_damage_immune(kind: Kind) -> bool {
 }
 #[allow(
     dead_code,
-    reason = "the families keep Vanilla's peaceful rule; no spawn path asks for it yet"
+    reason = "a test holds the spawn rules' list of peaceful types against the families' rule"
 )]
 pub fn allowed_in_peaceful(kind: Kind) -> bool {
     by_family!(kind, true, allowed_in_peaceful(kind))
@@ -891,8 +912,8 @@ pub fn move_control(t: &mut Tick<'_, '_>) -> bool {
 pub fn look_control(t: &mut Tick<'_, '_>) -> bool {
     by_family!(t.mob_ref().kind, false, look_control(t))
 }
-pub fn after_base_tick(t: &mut Tick<'_, '_>) {
-    by_family!(t.mob_ref().kind, (), after_base_tick(t));
+pub fn after_base_tick(t: &mut Tick<'_, '_>, pre_air: i32) {
+    by_family!(t.mob_ref().kind, (), after_base_tick(t, pre_air));
 }
 pub fn thunder_hit(h: &mut Hurt<'_, '_>, kind: Kind) -> bool {
     by_family!(kind, false, thunder_hit(h))
@@ -928,6 +949,9 @@ pub fn actually_hurt(h: &mut Hurt<'_, '_>, kind: Kind) {
 pub fn after_hurt(h: &mut Hurt<'_, '_>, kind: Kind, amount: f32) {
     by_family!(kind, (), after_hurt(h, amount));
 }
+pub fn on_dying(h: &mut Hurt<'_, '_>, kind: Kind) {
+    by_family!(kind, (), on_dying(h));
+}
 pub fn on_die(h: &mut Hurt<'_, '_>, kind: Kind) {
     by_family!(kind, (), on_die(h));
 }
@@ -948,7 +972,7 @@ pub fn breed_offspring(
     parent: &MobData,
     partner: &MobData,
     child: &mut MobData,
-    random: &mut LegacyRandom,
+    random: &mut BreedRandom<'_>,
 ) {
     by_family!(
         parent.kind,

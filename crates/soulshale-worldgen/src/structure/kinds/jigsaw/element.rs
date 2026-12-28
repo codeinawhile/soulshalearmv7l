@@ -126,7 +126,7 @@ impl PoolElement {
             ),
             names::worldgen::structure_pool_element::FEATURE_POOL_ELEMENT => {
                 let feature = field(json, "feature")?;
-                let registry = &parser.features().env.registry;
+                let registry = &parser.features().registry;
                 // A registry id or an inline placed feature (#501), saved as given.
                 let (id, saved_feature) = match feature.as_str() {
                     Some(name) => (

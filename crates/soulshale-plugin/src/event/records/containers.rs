@@ -91,7 +91,7 @@ impl<'a> EnchantPrepareEvent<'a> {
         self.raw.player
     }
 
-    ///  The enchanting table.
+    ///  The enchanting table; in a menu a plugin opened without one, the player's block.
     pub fn pos(&self) -> abi::BlockPos {
         self.raw.pos
     }
@@ -409,8 +409,16 @@ impl<'a> CrafterCraftEvent<'a> {
     }
 
     ///  The result; changeable.
+    ///  Later handlers read what earlier ones set.
     pub fn result(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.result)
+    }
+
+    ///  Since 1.85. Replaces `result`: a list of one stack, which the host copies during
+    ///  the call, or an empty one for no result: the crafter then fails and keeps its
+    ///  ingredients.
+    pub fn set_result(&mut self, items: &[abi::ItemStack]) {
+        self.lent.set_items(self.raw.result_out, items);
     }
 }
 
@@ -542,7 +550,7 @@ impl<'a> PlayerTradeEvent<'a> {
         self.raw.player
     }
 
-    ///  The merchant.
+    ///  The merchant (`Uuid::NIL` for a plugin's merchant).
     pub fn merchant(&self) -> abi::Uuid {
         self.raw.merchant
     }
@@ -558,7 +566,8 @@ impl<'a> PlayerTradeEvent<'a> {
         self.lent.str(self.raw.trade)
     }
 
-    ///  Whether the trade gives experience; changeable.
+    ///  Whether the trade gives experience (at first not with a plugin's merchant);
+    ///  changeable.
     pub fn reward_exp(&self) -> bool {
         self.raw.reward_exp != 0
     }
@@ -626,6 +635,7 @@ impl<'a> TradeEvent<'a> {
     }
 
     ///  The trade as Vanilla's offer SNBT (`PlayerTradeEvent::trade`).
+    ///  Later handlers read what earlier ones set.
     pub fn trade(&self) -> &'a str {
         self.lent.str(self.raw.trade)
     }
@@ -796,6 +806,7 @@ impl<'a> MenuSelectEvent<'a> {
     }
 
     ///  The recipe or banner pattern selected.
+    ///  Later handlers read what earlier ones set.
     pub fn key(&self) -> &'a str {
         self.lent.str(self.raw.key)
     }
@@ -841,7 +852,7 @@ impl<'a> BeaconEffectEvent<'a> {
         self.raw.player
     }
 
-    ///  The beacon.
+    ///  The beacon; in a menu a plugin opened without one, the player's block.
     pub fn pos(&self) -> abi::BlockPos {
         self.raw.pos
     }
@@ -1029,7 +1040,7 @@ impl<'a> LecternEvent<'a> {
         self.raw.player
     }
 
-    ///  The lectern.
+    ///  The lectern; in a menu a plugin opened over its own container, the player's block.
     pub fn pos(&self) -> abi::BlockPos {
         self.raw.pos
     }
@@ -1120,5 +1131,61 @@ impl<'a> MenuLockEvent<'a> {
     /// Changes `notify`.
     pub fn set_notify(&mut self, value: bool) {
         self.raw.notify = abi::Bool::from(value);
+    }
+}
+
+///  `BLOCK_EXP`. Since 1.65.
+///
+/// The record of [`BlockExp`](super::super::BlockExp).
+#[derive(Debug)]
+pub struct BlockExpEvent<'a> {
+    raw: &'a mut abi::events::BlockExpEvent,
+}
+
+impl<'a> Event<'a> for BlockExpEvent<'a> {
+    type Raw = abi::events::BlockExpEvent;
+
+    fn wrap(raw: &'a mut abi::events::BlockExpEvent, _lent: crate::event::Lent) -> Self {
+        Self { raw }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> BlockExpEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::BlockExpEvent {
+        self.raw
+    }
+
+    ///  The world.
+    pub fn world(&self) -> abi::WorldHandle {
+        self.raw.world
+    }
+
+    ///  The block.
+    pub fn pos(&self) -> abi::BlockPos {
+        self.raw.pos
+    }
+
+    ///  The player who takes the result (`Uuid::NIL` when the block goes).
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  The experience; changeable.
+    pub fn experience(&self) -> i32 {
+        self.raw.experience
+    }
+
+    /// Changes `experience`.
+    pub fn set_experience(&mut self, value: i32) {
+        self.raw.experience = value;
     }
 }

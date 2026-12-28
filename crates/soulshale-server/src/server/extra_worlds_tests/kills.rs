@@ -134,12 +134,12 @@ fn a_player_kill_outside_the_tick_awards_both_once_at_once() {
 }
 
 /// An RCON command's answer.
-fn rcon(server: &mut Server, line: &str) -> String {
+pub(super) fn rcon(server: &mut Server, line: &str) -> String {
     let out = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&out);
-    server.run_rcon_command(
+    server.run_remote_command(
         line.to_owned(),
-        "127.0.0.1:25575".to_owned(),
+        crate::commands::RconOutput::new("127.0.0.1:25575".to_owned(), 0),
         Box::new(move |text| *sink.lock().unwrap() = Some(text)),
     );
     let text = out.lock().unwrap().take();

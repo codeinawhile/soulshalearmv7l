@@ -64,6 +64,9 @@ pub enum PlayerEffect {
     /// `player.setItemInHand(hand, stack)` of the used hand, also for creative players (whose
     /// held stack does not change otherwise).
     SetHand(crate::item::ItemStack),
+    /// A plugin cancelled the change of the block: the held stack and the food level the client
+    /// predicted are sent again.
+    Denied,
 }
 
 /// What a block learns about a player that uses it with an empty hand (or an item without a
@@ -184,6 +187,7 @@ pub(crate) mod furnace;
 pub(crate) mod hopper;
 pub(crate) mod jukebox;
 pub(crate) mod lectern;
+pub(crate) mod loot;
 pub(crate) mod piston;
 pub(crate) mod portal;
 pub(crate) mod pot;

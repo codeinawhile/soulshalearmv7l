@@ -1,6 +1,6 @@
 //! Particle options (`ParticleTypes.CODEC`): the options of a particle type read like the
 //! types' map codecs (from NBT, the `/particle` argument and data pack JSON converted to NBT)
-//! and written like their stream codecs.
+//! and written like their stream codecs, and back to NBT for saved particles.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -10,11 +10,14 @@
 
 use soulshale_base::BlockPos;
 use soulshale_base::Vec3;
-use soulshale_data::block::BlockId;
+use soulshale_data::block::{BlockId, BlockState};
 use soulshale_data::names;
 use soulshale_data::registry::qualify;
+use soulshale_item::item::ItemStack;
+use soulshale_item::item_nbt;
 use soulshale_nbt::{Compound, List, Tag};
-use soulshale_protocol::codec::{Encode, write_varint};
+use soulshale_protocol::codec::{Decode, Encode, Reader, write_varint};
+use soulshale_protocol::components_nbt;
 use soulshale_protocol::packets::play::clientbound::LevelParticles;
 use soulshale_protocol::packets::play::clientbound::Particle;
 
@@ -173,14 +176,19 @@ fn block_state(tag: &Tag) -> Result<u16, OptionsError> {
             .map(|b| b.default_state().0)
             .ok_or_else(|| unknown(name)),
         Tag::Compound(c) => {
+            // `id` and `properties`, or the `Name` and `Properties` of before 26.4.
+            let old = c.get("id").is_none();
             let name = c
-                .get("Name")
+                .get(if old { "Name" } else { "id" })
                 .and_then(Tag::as_str)
-                .ok_or_else(|| invalid("No key Name in MapLike".to_owned()))?;
+                .ok_or_else(|| invalid("No key id in MapLike".to_owned()))?;
             if BlockId::by_name(name).is_none() {
                 return Err(unknown(name));
             }
             let mut fixed = c.clone();
+            if let Some(properties) = c.get("properties").filter(|_| !old) {
+                fixed.insert("Properties", properties.clone());
+            }
             fixed.insert("Name", Tag::String(qualify(name).into_owned()));
             Ok(soulshale_block::read_block_state(&fixed).0)
         }
@@ -191,10 +199,10 @@ fn block_state(tag: &Tag) -> Result<u16, OptionsError> {
     }
 }
 
-/// `ItemStackTemplate.CODEC` written by its stream codec. Component changes are not sent.
+/// `ItemStackTemplate.CODEC` written by its stream codec.
 fn item(tag: &Tag, out: &mut Vec<u8>) -> Result<(), OptionsError> {
-    let (id, count) = match tag {
-        Tag::String(id) => (id.clone(), 1),
+    let (id, count, components) = match tag {
+        Tag::String(id) => (id.clone(), 1, None),
         Tag::Compound(c) => {
             let id = c
                 .get("id")
@@ -207,7 +215,7 @@ fn item(tag: &Tag, out: &mut Vec<u8>) -> Result<(), OptionsError> {
             if !(1..=99).contains(&count) {
                 return Err(invalid(format!("Value {count} outside of range [1:99]")));
             }
-            (id.to_owned(), count)
+            (id.to_owned(), count, c.get("components"))
         }
         _ => {
             return Err(invalid(format!(
@@ -221,11 +229,39 @@ fn item(tag: &Tag, out: &mut Vec<u8>) -> Result<(), OptionsError> {
             "Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {id}"
         ))
     })?;
-    write_varint(out, i32::from(item));
-    write_varint(out, count);
-    // An empty `DataComponentPatch`: no added, no removed components.
-    write_varint(out, 0);
-    write_varint(out, 0);
+    let mut stack = ItemStack::new(item, count);
+    match components {
+        None => {}
+        Some(Tag::Compound(changes)) => component_changes(changes, &mut stack)?,
+        Some(other) => {
+            return Err(invalid(format!(
+                "Not a map: {}",
+                soulshale_nbt::snbt::to_string(other)
+            )));
+        }
+    }
+    if stack.is_empty() {
+        return Err(invalid("Item must be non-empty".to_owned()));
+    }
+    stack.encode_template(out);
+    Ok(())
+}
+
+/// `DataComponentPatch.CODEC` onto `stack`: one component that does not read refuses all.
+fn component_changes(changes: &Compound, stack: &mut ItemStack) -> Result<(), OptionsError> {
+    for (key, value) in changes.iter() {
+        let name = key.strip_prefix('!');
+        let kind = components_nbt::type_by_name(name.unwrap_or(key))
+            .filter(|kind| !components_nbt::is_transient(*kind))
+            .ok_or_else(|| invalid(format!("No component with type: '{key}'")))?;
+        if name.is_some() {
+            stack.remove_component(kind);
+        } else {
+            let wire = item_nbt::component_from_nbt(kind, value)
+                .ok_or_else(|| invalid(format!("Malformed '{key}' component")))?;
+            stack.set_component(kind, wire);
+        }
+    }
     Ok(())
 }
 
@@ -285,6 +321,14 @@ fn particle_type(id: &str) -> Option<u16> {
     Some(kind)
 }
 
+/// The path of a particle type's name.
+fn path_of(kind: u16) -> &'static str {
+    let name = soulshale_data::registry::PARTICLE_TYPE
+        .name(kind)
+        .unwrap_or_default();
+    name.strip_prefix("minecraft:").unwrap_or(name)
+}
+
 /// `ParticleArgument.readParticle`: the type's map codec over the options (an empty compound
 /// when none are given), written by its stream codec.
 pub fn from_options(id: &str, given: Option<&Compound>) -> Result<Particle, OptionsError> {
@@ -294,8 +338,7 @@ pub fn from_options(id: &str, given: Option<&Compound>) -> Result<Particle, Opti
         map: given.unwrap_or(&empty),
     };
     let mut out = Vec::new();
-    let path = id.strip_prefix("minecraft:").unwrap_or(id);
-    match path {
+    match path_of(kind) {
         "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
             write_varint(&mut out, i32::from(block_state(o.get("block_state")?)?));
         }
@@ -340,6 +383,93 @@ pub fn from_options(id: &str, given: Option<&Compound>) -> Result<Particle, Opti
     })
 }
 
+/// `ParticleTypes.CODEC` read: the `type` and its options in one compound.
+pub fn from_nbt(tag: &Tag) -> Result<Particle, OptionsError> {
+    let Tag::Compound(map) = tag else {
+        return Err(invalid("Not a map".to_owned()));
+    };
+    let options = Options { map };
+    let id = options.get("type")?.as_str();
+    from_options(id.ok_or(OptionsError::NotFound)?, Some(map))
+}
+
+/// `ParticleTypes.CODEC` written: what [`from_nbt`] reads. `None` for bytes that are no options
+/// of the type.
+pub fn to_nbt(particle: &Particle) -> Option<Compound> {
+    let kind = u16::try_from(particle.kind).ok()?;
+    let mut c = Compound::new();
+    c.insert("type", soulshale_data::registry::PARTICLE_TYPE.name(kind)?);
+    options_to_nbt(path_of(kind), &mut Reader::new(&particle.options), &mut c).ok()?;
+    Some(c)
+}
+
+fn options_to_nbt(
+    path: &str,
+    r: &mut Reader<'_>,
+    c: &mut Compound,
+) -> soulshale_protocol::Result<()> {
+    match path {
+        "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
+            let state = u16::try_from(r.varint()?)
+                .ok()
+                .map(BlockState)
+                .filter(|s| s.is_valid())
+                .ok_or(soulshale_protocol::Error::Invalid("block state"))?;
+            c.insert("block_state", soulshale_block::write_state_codec(state));
+        }
+        "entity_effect" | "tinted_leaves" | "flash" => c.insert("color", i32::decode(r)?),
+        "dust" => {
+            c.insert("color", i32::decode(r)?);
+            c.insert("scale", f32::decode(r)?);
+        }
+        "dust_color_transition" => {
+            c.insert("from_color", i32::decode(r)?);
+            c.insert("to_color", i32::decode(r)?);
+            c.insert("scale", f32::decode(r)?);
+        }
+        "effect" | "instant_effect" => {
+            c.insert("color", i32::decode(r)?);
+            c.insert("power", f32::decode(r)?);
+        }
+        "dragon_breath" => c.insert("power", f32::decode(r)?),
+        "geyser" | "geyser_plume" => c.insert("water_blocks", i32::decode(r)?),
+        "geyser_base" | "geyser_poof" => {
+            c.insert("water_blocks", i32::decode(r)?);
+            c.insert("burst_impulse_base", f32::decode(r)?);
+        }
+        "sculk_charge" => c.insert("roll", f32::decode(r)?),
+        "shriek" => c.insert("delay", r.varint()?),
+        "trail" => {
+            let target = [f64::decode(r)?, f64::decode(r)?, f64::decode(r)?];
+            c.insert("target", List(target.map(Tag::Double).to_vec()));
+            c.insert("color", i32::decode(r)?);
+            c.insert("duration", r.varint()?);
+        }
+        "vibration" => {
+            // Only block destinations read ([`vibration`]).
+            if r.varint()? != 0 {
+                return Err(soulshale_protocol::Error::Invalid("position source"));
+            }
+            let pos = BlockPos::from_long(i64::decode(r)?);
+            let mut destination = Compound::new();
+            destination.insert("type", names::particle_type::BLOCK);
+            destination.insert("pos", vec![pos.x, pos.y, pos.z]);
+            c.insert("destination", destination);
+            c.insert("arrival_in_ticks", r.varint()?);
+        }
+        "item" => {
+            let stack = ItemStack::decode_template(r)?;
+            let mut item = item_nbt::stack_to_nbt(&stack);
+            if stack.count == 1 {
+                item.remove("count");
+            }
+            c.insert("item", item);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// The packet of `sendParticles(particle, false, false, x, y, z, count, xDist, yDist, zDist,
 /// speed)`.
 pub fn packet(particle: Particle, pos: Vec3, count: i32, dist: Vec3, speed: f64) -> LevelParticles {
@@ -359,5 +489,104 @@ pub fn packet(particle: Particle, pos: Vec3, count: i32, dist: Vec3, speed: f64)
         z_max_speed: speed,
         count,
         randomization: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `BlockState.CODEC`: an id, `{id, properties}`, or `{Name, Properties}` as before 26.4.
+    #[test]
+    fn block_states_in_both_forms() {
+        let log = soulshale_data::block::ids::OAK_LOG;
+        let sideways = log.default_state().with_by_name("axis", "x").unwrap().0;
+        for (id, properties) in [("id", "properties"), ("Name", "Properties")] {
+            let mut axis = Compound::new();
+            axis.insert("axis", "x");
+            let mut state = Compound::new();
+            state.insert(id, "minecraft:oak_log");
+            assert_eq!(
+                block_state(&Tag::Compound(state.clone())).ok(),
+                Some(log.default_state().0)
+            );
+            state.insert(properties, axis);
+            assert_eq!(block_state(&Tag::Compound(state)).ok(), Some(sideways));
+        }
+    }
+
+    /// Every particle type with its options in the form Vanilla saves them reads and writes back
+    /// unchanged; short forms are written out.
+    #[test]
+    fn particles_survive_saving() {
+        let parse = |s: &str| Tag::Compound(soulshale_nbt::snbt::parse_compound(s).unwrap());
+        let forms = [
+            (
+                "block block_marker falling_dust dust_pillar block_crumble",
+                "block_state:{id:'minecraft:oak_log',properties:{axis:'x'}}",
+            ),
+            ("entity_effect tinted_leaves flash", "color:-65536"),
+            ("dust", "color:255,scale:1.5f"),
+            (
+                "dust_color_transition",
+                "from_color:255,to_color:65280,scale:4.0f",
+            ),
+            ("effect instant_effect", "color:255,power:0.5f"),
+            ("dragon_breath", "power:0.5f"),
+            ("geyser geyser_plume", "water_blocks:3"),
+            (
+                "geyser_base geyser_poof",
+                "water_blocks:3,burst_impulse_base:0.5f",
+            ),
+            ("sculk_charge", "roll:0.5f"),
+            ("shriek", "delay:300"),
+            ("trail", "target:[1.5d,-2.0d,3.0d],color:255,duration:300"),
+            (
+                "vibration",
+                "destination:{type:'minecraft:block',pos:[I;1,-60,-3]},arrival_in_ticks:300",
+            ),
+            (
+                "item",
+                "item:{id:'minecraft:diamond',count:2,components:{'minecraft:max_stack_size':16,'!minecraft:rarity':{}}}",
+            ),
+        ];
+        let types = &soulshale_data::registry::PARTICLE_TYPE;
+        for kind in 0..types.len() {
+            let name = types.name(u16::try_from(kind).unwrap()).unwrap();
+            let path = name.strip_prefix("minecraft:").unwrap();
+            let options = forms
+                .iter()
+                .find(|(types, _)| types.split(' ').any(|t| t == path))
+                .map_or(String::new(), |(_, options)| format!(",{options}"));
+            let saved = parse(&format!("{{type:'{name}'{options}}}"));
+            let particle = from_nbt(&saved).unwrap();
+            assert_eq!(usize::try_from(particle.kind).unwrap(), kind);
+            assert_eq!(options.is_empty(), particle.options.is_empty(), "{name}");
+            assert_eq!(to_nbt(&particle).map(Tag::Compound), Some(saved));
+        }
+        for (short, long) in [
+            (
+                "{type:'item',item:'diamond'}",
+                "{type:'minecraft:item',item:{id:'minecraft:diamond'}}",
+            ),
+            (
+                "{type:':block',block_state:{id:'stone'}}",
+                "{type:'minecraft:block',block_state:'minecraft:stone'}",
+            ),
+        ] {
+            let particle = from_nbt(&parse(short)).unwrap();
+            assert_eq!(to_nbt(&particle).map(Tag::Compound), Some(parse(long)));
+        }
+        for broken in [
+            "{}",
+            "{type:3}",
+            "{type:'nope'}",
+            "{type:'dust'}",
+            "{type:'block',block_state:'nope'}",
+            "{type:'item',item:'air'}",
+            "{type:'item',item:{id:'diamond',components:{nope:1}}}",
+        ] {
+            assert!(from_nbt(&parse(broken)).is_err(), "{broken}");
+        }
     }
 }

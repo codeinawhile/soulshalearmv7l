@@ -13,7 +13,7 @@ use soulshale_abi::{self as abi, Uuid};
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::raw;
-use crate::text::Text;
+use crate::text::{Text, string};
 
 /// Where an objective shows.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -265,12 +265,6 @@ fn json(text: &Text) -> String {
     }
     out.push('"');
     out
-}
-
-/// A borrowed host string, copied.
-fn string(s: abi::Str) -> String {
-    // SAFETY: the host's strings are valid during the push that hands them over.
-    unsafe { crate::text::str(s) }.to_owned()
 }
 
 fn not_found(what: &str) -> Error {
@@ -701,7 +695,8 @@ impl Board {
             number_format: format.kind(),
             format_value: value.raw(),
         };
-        raw::client::board_objective(self.handle, &spec)
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::client::board_objective(self.handle, &spec) }
     }
 
     /// Removes an objective with its scores.
@@ -743,7 +738,8 @@ impl Board {
             number_format: format.kind(),
             format_value: format_value.raw(),
         };
-        raw::client::board_score(self.handle, objective, holder, &spec)
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::client::board_score(self.handle, objective, holder, &spec) }
     }
 
     /// Resets a holder's score in an objective (`None`: in all).
@@ -768,7 +764,8 @@ impl Board {
             death_message_visibility: abi::Str::new(options.death_message_visibility.name()),
             collision_rule: abi::Str::new(options.collision_rule.name()),
         };
-        raw::client::board_team(self.handle, &spec)
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::client::board_team(self.handle, &spec) }
     }
 
     /// Removes a team.
@@ -779,13 +776,15 @@ impl Board {
     /// Puts holders into a team (leaving their team of this board).
     pub fn join_team(&self, team: &str, holders: &[&str]) -> Result<()> {
         let holders: Vec<abi::Str> = holders.iter().map(|h| abi::Str::new(h)).collect();
-        raw::client::board_team_members(self.handle, team, &holders, true)
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::client::board_team_members(self.handle, team, &holders, true) }
     }
 
     /// Takes holders out of a team.
     pub fn leave_team(&self, team: &str, holders: &[&str]) -> Result<()> {
         let holders: Vec<abi::Str> = holders.iter().map(|h| abi::Str::new(h)).collect();
-        raw::client::board_team_members(self.handle, team, &holders, false)
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::client::board_team_members(self.handle, team, &holders, false) }
     }
 }
 

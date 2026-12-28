@@ -10,8 +10,8 @@ use soulshale_abi::status;
 use soulshale_game::entities::Entities;
 use soulshale_world::entity::{EntityFlags, EntityId};
 
-use super::PluginWorld;
 use super::player_props::{float, whole};
+use super::{PluginWorld, ReadWorld};
 
 type Result<T> = std::result::Result<T, i32>;
 
@@ -44,7 +44,12 @@ fn food_rate(prop: u32) -> bool {
 }
 
 /// One of this module's properties, `None` for the others.
-pub(super) fn get(entities: &Entities, id: EntityId, p: u32) -> Option<Result<f64>> {
+pub(super) fn get(
+    w: &impl ReadWorld,
+    entities: &Entities,
+    (id, uuid): (EntityId, u128),
+    p: u32,
+) -> Option<Result<f64>> {
     if !ours(p) {
         return None;
     }
@@ -53,27 +58,27 @@ pub(super) fn get(entities: &Entities, id: EntityId, p: u32) -> Option<Result<f6
         let hidden = e.flags().contains(EntityFlags::HIDDEN_BY_DEFAULT);
         return Some(Ok(if hidden { 0.0 } else { 1.0 }));
     }
+    let survival = super::entity_props::survival(w, entities, (id, uuid));
     if p == prop::HURT_DIRECTION {
         // Only a player's camera tilts on the server; the other living entities' stays 0.
-        return Some(match (entities.player(id), entities.mob(id)) {
-            (Some(player), _) => Ok(f64::from(player.survival.hurt_dir)),
+        return Some(match (survival, entities.mob(id)) {
+            (Some(s), _) => Ok(f64::from(s.hurt_dir)),
             (None, Some(_)) => Ok(0.0),
             (None, None) => Err(status::INVALID_ARGUMENT),
         });
     }
     if food_rate(p) {
-        let Some(player) = entities.player(id) else {
+        let Some(s) = survival else {
             return Some(Err(status::INVALID_ARGUMENT));
         };
-        let rates = player.survival.food.rates;
+        let rates = s.food.rates;
         return Some(Ok(f64::from(match p {
             prop::PLAYER_SATURATED_REGEN_RATE => rates.saturated,
             prop::PLAYER_UNSATURATED_REGEN_RATE => rates.unsaturated,
             _ => rates.starvation,
         })));
     }
-    let (cooldown, last, max) = if let Some(player) = entities.player(id) {
-        let s = &player.survival;
+    let (cooldown, last, max) = if let Some(s) = survival {
         (s.damage_cooldown, s.last_hurt, s.max_damage_cooldown)
     } else if let Some(m) = entities.mob(id) {
         let max = entities
@@ -95,13 +100,22 @@ pub(super) fn get(entities: &Entities, id: EntityId, p: u32) -> Option<Result<f6
 /// Sets one of this module's properties, `None` for the others. A changed default visibility
 /// makes the world's players check their views again with the next tracker update.
 pub(super) fn set(w: &mut PluginWorld<'_>, id: EntityId, p: u32, value: f64) -> Option<Result<()>> {
-    if !ours(p) {
-        return None;
-    }
     if p == prop::VISIBLE_BY_DEFAULT {
         return Some(set_visible_by_default(w, id, value));
     }
-    let entities = w.0.entities_mut();
+    set_stored(w.0.entities_mut(), id, p, value)
+}
+
+/// [`set`] of what only the entities hold, `None` for the others.
+pub(super) fn set_stored(
+    entities: &mut Entities,
+    id: EntityId,
+    p: u32,
+    value: f64,
+) -> Option<Result<()>> {
+    if !ours(p) || p == prop::VISIBLE_BY_DEFAULT {
+        return None;
+    }
     if food_rate(p) {
         return Some(set_food_rate(entities, id, p, value));
     }
@@ -115,27 +129,40 @@ pub(super) fn set(w: &mut PluginWorld<'_>, id: EntityId, p: u32, value: f64) -> 
 }
 
 fn set_visible_by_default(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> Result<()> {
+    w.0.ports()?;
     let entities = w.0.entities_mut();
     let hidden = whole(value, 0..=1)? == 0;
     let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
     if e.as_ref().flags().contains(EntityFlags::HIDDEN_BY_DEFAULT) == hidden {
         return Ok(());
     }
-    if e.as_ref().kind() == soulshale_data::entity::ids::PLAYER {
-        // PlayerData may be lent to an event. The roster holds the same connection.
-        let uuid = crate::player_list::Uuid(e.as_ref().uuid());
-        let (_, presence) =
-            w.1.parts()
-                .roster
-                .players
-                .presence(uuid)
-                .ok_or(status::NOT_FOUND)?;
-        presence.set_hidden_by_default(hidden);
-    }
     e.set_flags(EntityFlags::HIDDEN_BY_DEFAULT, hidden);
+    let uuid = e.as_ref().uuid();
     for (_, player) in entities.all_players_mut() {
         player.connection.movement.chunk_move = true;
     }
+    // PlayerData may be lent to an event. The roster holds the same connection.
+    let plugin = soulshale_plugin_host::api::calling_plugin_number();
+    let players = &w.1.parts().roster.players;
+    let own = players.presence(crate::player_list::Uuid(uuid));
+    let tab = players.change_sight(uuid, |players| {
+        if let Some((_, presence)) = &own {
+            presence.set_hidden_by_default(hidden);
+        }
+        for p in players {
+            p.presence.default_changed(uuid, plugin);
+        }
+    });
+    if hidden {
+        let world = w.0.ports_mut()?;
+        for viewer in world.viewers_now(id) {
+            world.stop_showing(viewer, id);
+        }
+        for viewer in world.seen_by(id).to_vec() {
+            world.stop_showing(viewer, id);
+        }
+    }
+    tab.send();
     Ok(())
 }
 

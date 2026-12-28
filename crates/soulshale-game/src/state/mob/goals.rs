@@ -165,9 +165,37 @@ pub enum TemptItems {
 /// `WrappedGoal`: a goal with its priority and whether it runs.
 #[derive(Clone, Copy, Debug)]
 pub struct Slot {
-    pub priority: u8,
+    pub priority: i32,
+    /// Names the goal in its selector ([`number`]), also after a plugin removed it and added it
+    /// back.
+    pub number: u16,
     pub running: bool,
+    pub presence: Presence,
     pub goal: Goal,
+}
+
+/// Whether a goal is in its selector, for the plugins that remove it and add it back. A removed
+/// goal keeps its slot and state, as Vanilla's mob keeps the goal object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    Here,
+    /// Removed; one that runs stops with the next selector tick.
+    Gone,
+    /// Added back before it stopped: it stops with the next selector tick and may start again.
+    Again,
+}
+
+/// The [`Slot::number`]s of goals a mob takes out and adds again itself: Vanilla's mob keeps
+/// one object of each.
+pub mod number {
+    /// The first of them: the others count up to it.
+    pub const RESERVED: u16 = 0xFF00;
+    /// `AbstractSkeleton.meleeGoal`.
+    pub const SKELETON_MELEE: u16 = 0xFF00;
+    /// `AbstractSkeleton.bowGoal`.
+    pub const SKELETON_BOW: u16 = 0xFF01;
+    /// `Zombie.breakDoorGoal`.
+    pub const BREAK_DOOR: u16 = 0xFF02;
 }
 
 /// `GoalSelector`.
@@ -176,6 +204,8 @@ pub struct GoalSelector {
     pub slots: Vec<Slot>,
     pub(crate) locked: [u8; 4],
     pub(crate) disabled: u8,
+    /// The [`Slot::number`] of the next goal.
+    pub(crate) next: u16,
 }
 pub(crate) mod plugin {
     use crate::state::hooks::PluginGoal;
@@ -191,18 +221,11 @@ pub(crate) mod plugin {
         pub(crate) running: bool,
     }
 
-    /// The plugin goals of one mob and the Vanilla goals a plugin cleared.
+    /// The plugin goals of one mob.
     #[derive(Debug, Default)]
     pub(crate) struct MobGoals {
         pub(crate) goals: Vec<Slot>,
         pub(crate) targets: Vec<Slot>,
-        /// `goal_clear` bits of the Vanilla goals to remove with the mob's next selector tick
-        /// (stopping a running goal needs the tick).
-        pub(crate) clear: u32,
-        /// Keys of Vanilla goals of the goal selector to remove with its next tick.
-        pub(crate) remove_goals: Vec<String>,
-        /// Keys of Vanilla goals of the target selector to remove with its next tick.
-        pub(crate) remove_targets: Vec<String>,
     }
 
     /// The plugin goals of the mobs of one world.

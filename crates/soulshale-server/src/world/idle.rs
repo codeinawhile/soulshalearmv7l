@@ -15,6 +15,7 @@ use std::cell::{Cell, RefCell, RefMut};
 use soulshale_game::level::Level;
 
 use super::ServerWorld;
+use crate::global::Global;
 
 /// The worlds other than the ticking one, by world index, while it ticks (sequential mode).
 pub(crate) struct IdleWorlds<'a> {
@@ -230,4 +231,28 @@ pub(crate) fn left_level<R>(index: usize, f: impl FnOnce(&mut Level) -> R) -> Op
         }
     });
     result
+}
+
+/// The other worlds' levels as commands, command blocks and the console reach them: each lent
+/// for one access at a time, on the overworld's time.
+pub(crate) struct LentOthers<'i, 'a>(pub(crate) &'i IdleWorlds<'a>, pub(crate) &'i Global);
+
+impl soulshale_command_exec::LevelSource for LentOthers<'_, '_> {
+    fn with_levels(&self, f: &mut dyn FnMut(soulshale_command_exec::OtherLevels<'_>)) {
+        f(soulshale_command_exec::OtherLevels::new(self));
+    }
+}
+
+impl soulshale_command_exec::LevelSlots for LentOthers<'_, '_> {
+    fn has(&self, index: usize) -> bool {
+        self.0.has(index)
+    }
+
+    fn level(&self, index: usize) -> Option<std::cell::RefMut<'_, Level>> {
+        self.0.level(index, self.1.world.level.game_time())
+    }
+
+    fn world_count(&self) -> usize {
+        self.0.len()
+    }
 }

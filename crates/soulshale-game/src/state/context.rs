@@ -66,6 +66,9 @@ pub struct Env<'a> {
     /// What the players' ticks ask of the blocks, worked out ahead by player row
     /// ([`PlayerAhead::work_out`]); empty: none.
     pub ahead: &'a [PlayerAhead],
+    /// When the attack packet that is carried out arrived ([`soulshale_protocol::Inbound::seq`]):
+    /// a player it kills took no move that came later.
+    pub packet_at: Option<u64>,
 }
 
 pub(crate) mod lend {

@@ -5,13 +5,16 @@
 //! required level (SEC-12).
 
 pub mod advancement_cmd;
+pub mod answers;
 pub mod bans;
 pub mod block_runner;
 pub mod blocked;
 pub mod blocks_cmd;
 pub mod border_cmd;
 pub mod bossbar_cmd;
+mod changed;
 pub mod chat_cmd;
+mod clone_away;
 pub mod compute_cmd;
 pub mod data;
 pub mod data_cmd;
@@ -23,10 +26,10 @@ pub mod execute;
 pub mod functions;
 pub mod game_mode;
 pub mod gametest;
+pub mod handover;
 pub mod items;
 pub mod locate;
 pub mod loot_cmd;
-pub mod nbt_json;
 pub mod nbt_ops;
 mod others;
 pub mod pack_cmd;
@@ -38,6 +41,7 @@ pub mod scores;
 pub mod select;
 pub mod slot_source;
 pub mod suggest;
+mod summon_load;
 pub use suggest::answer_suggestions;
 pub mod soulshale_help;
 pub mod sound;
@@ -63,24 +67,23 @@ use std::sync::Arc;
 
 use crate::syntax::CommandId;
 use soulshale_command::error::CommandError;
-use soulshale_game::entities::Entities;
 use soulshale_game::player::{ChainError, ChatMessage, MessageBody, PacketSink, SignedCommand};
-use soulshale_protocol::packets::play::clientbound::{Commands, SystemChat};
+use soulshale_protocol::packets::play::clientbound::SystemChat;
 use soulshale_protocol::text::{Arg, ClickEvent, Color, Component, NamedColor};
 use soulshale_world::entity::EntityId;
 
 pub use advancement_cmd::perform_on as perform_advancement;
 pub use bans::ban_reason;
 pub use block_runner::BlockCommands;
-pub use blocked::{BLOCKED_LEVEL, blocked_by};
+pub use blocked::{BLOCKED_LEVEL, block, blocked_by};
 pub use blocks_cmd::{fill_biome_box, resend_biomes};
+pub use changed::Changing;
 pub use data::{apply_entity_nbt, entity_nbt};
-pub use data_cmd::merge_compound;
 pub use entities_cmd::{dismount, hurt_any, kill_any, mount, mount_refusal};
 pub use exec::permission_event;
-pub use execute::{spawn_prepared, summon_for};
-pub use locate::{plugin_locate, plugin_locate_biome_in};
-pub use others::{LevelGuard, LevelRead, LevelSlots, OtherLevels};
+pub use execute::{SPAWN_CANCELLED, spawn_prepared, summon_for};
+pub use locate::{plugin_locate, plugin_locate_biome_in, plugin_locate_in};
+pub use others::{LeftLevels, LevelRead, LevelSlots, OtherLevels};
 pub use particle::particle;
 pub use player_data::add_experience;
 pub use select::{find_uuid, local as local_target};
@@ -91,9 +94,15 @@ pub use survival::{Weather, clock_changed, on_game_rule_changed, set_weather};
 pub use world_cmd::sprint_finished;
 
 mod frame;
+mod permissions;
 
 pub use frame::{
-    CommandFrame, Parts, SurvivalAction, UnknownCommand, WorldPorts, WorldTask, loot_world,
+    AfterSave, CommandFrame, LevelPorts, NotSaved, Parts, SurvivalAction, UnknownCommand,
+    WorldPorts, WorldTask, loot_world,
+};
+pub use permissions::{
+    listed_permissions_changed, permission_level, permissions_changed, player_source,
+    send_permissions, send_traveller_permissions, sync_rate_exempt, tree_packet,
 };
 pub use soulshale_server_state::WorldId;
 use soulshale_server_state::{access, player_list, tick_rate};
@@ -108,6 +117,10 @@ pub struct Systems {
     pub packs: crate::packs::DataPacks,
     /// The command tree; replaced (append-only) when plugins add commands after the start.
     pub commands: std::sync::RwLock<Arc<crate::CommandDispatcher>>,
+    /// The answers of the remote commands that run now.
+    pub answers: Arc<answers::Answers>,
+    /// `commands.blocked` as read at the start ([`block`]).
+    pub blocked: Vec<String>,
 }
 
 impl Systems {
@@ -125,10 +138,12 @@ impl Systems {
 /// The command tree of the server: built once, shared by all worlds.
 pub type CommandDispatcher = soulshale_command::Dispatcher<CommandId>;
 
-/// Builds the dispatcher with the configured limits, commands and `commands.blocked`.
+/// Builds the dispatcher with the configured limits and commands and those of the experiments in
+/// `features` (the world's feature flags); [`block`] follows once the plugins' commands are in it.
 pub fn build_dispatcher(
     limits: soulshale_command::limits::Limits,
     config: &soulshale_config::Config,
+    features: &[String],
 ) -> CommandDispatcher {
     let mut dispatcher = CommandDispatcher::new();
     dispatcher.set_limits(limits);
@@ -136,9 +151,11 @@ pub fn build_dispatcher(
     let options = crate::syntax::ServerCommands {
         bukkit: server.commands.bukkit_commands,
         session: server.debug.session_recording,
+        minecart_improvements: features
+            .iter()
+            .any(|f| f == "minecraft:minecart_improvements"),
     };
     crate::syntax::register_server(&mut dispatcher, options);
-    blocked::block(&mut dispatcher, &server.commands.blocked);
     dispatcher
 }
 
@@ -161,26 +178,33 @@ impl Env<'_> {
         world == self.world || self.others.has(world.index())
     }
 
-    /// The level of `world`, when it is this one or at hand and not in use.
-    pub fn level_of(&mut self, world: WorldId) -> Option<LevelGuard<'_>> {
-        if world == self.world {
-            return Some(LevelGuard::Own(&mut *self.level));
+    /// Runs `f` on the level of `world`, when it is this one or at hand and not in use. The
+    /// plugin calls of the events `f` fires reach this world's level too ([`Self::at`]).
+    pub fn in_level<R>(
+        &mut self,
+        world: WorldId,
+        f: impl FnOnce(&mut soulshale_game::level::Level) -> R,
+    ) -> Option<R> {
+        if world != self.world {
+            self.others.level(world.index())?;
         }
-        self.others.level(world.index()).map(LevelGuard::Other)
+        Some(self.at(world, |env| f(env.level)))
     }
 
-    /// A target's level and entity, when its world is this one or at hand (`clear`, `give` and
-    /// the other player commands reach every dimension at once, like Vanilla).
-    pub fn target_level(
+    /// [`Self::in_level`] with a target's level and entity (`clear`, `give` and the other player
+    /// commands reach every dimension at once, like Vanilla).
+    pub fn in_target<R>(
         &mut self,
         target: &select::Target,
-    ) -> Option<(LevelGuard<'_>, soulshale_world::entity::EntityId)> {
+        f: impl FnOnce(&mut soulshale_game::level::Level, EntityId) -> R,
+    ) -> Option<R> {
         if let Some(id) = target.entity {
-            return Some((LevelGuard::Own(&mut *self.level), id));
+            return Some(f(self.level, id));
         }
         let level = self.others.level(target.world.index())?;
         let id = select::find_uuid(&level.entities, target.uuid)?;
-        Some((LevelGuard::Other(level), id))
+        drop(level);
+        self.in_level(target.world, |level| f(level, id))
     }
 
     /// Runs `f` on `target` as seen from its own world: there with its `entity` set when that
@@ -235,11 +259,7 @@ impl Env<'_> {
         let Some(mut level) = self.others.level(world.index()) else {
             return f(self);
         };
-        let left = others::LeftLevels {
-            left: self.world,
-            level: std::cell::RefCell::new(&mut *self.level),
-            rest: self.others,
-        };
+        let left = LeftLevels::new(self.world, &mut *self.level, self.others);
         let mut env = Env {
             level: &mut level,
             global: self.global,
@@ -446,18 +466,22 @@ pub fn tick_scheduled<'a>(
 
 /// Runs a parsed line for a source in a new execution (`Commands.executeCommandInContext`).
 fn run_line(env: &mut Env<'_>, line: engine::Line, source: CommandSource) {
+    let changing = Changing::of(&line, &source, env);
     let mut engine = functions::new_engine(env.global, source.world);
     engine.queue_command(line, source, engine::Callback::Empty);
     engine.run(env);
+    if let Some(changing) = changing {
+        changing.publish(env);
+    }
     // `ServerScoreboard.onScoreChanged` and its kin send at once: the changes go out before
     // what the tick does next.
     crate::scoreboard::flush(env.global);
 }
 
-/// Installs the structure search of exploration maps with the current registry tags.
+/// Installs the structure search of exploration maps.
 pub fn install_map_explorer(global: &Parts<'_>) {
     soulshale_game::map::install_explorer(Box::new(locate::MapExplorer {
-        tags: global.systems.game.tags(),
+        tags: global.systems.game.shared_tags(),
     }));
 }
 
@@ -610,148 +634,14 @@ pub fn resolve_book(
     }
 }
 
-/// The permission level of a player: its operator level or 0.
-pub fn permission_level(global: &Parts<'_>, uuid: u128) -> u8 {
-    global.roster.access.op_level(uuid).unwrap_or(0)
-}
-
-/// The source of a player of this world.
-pub fn player_source(
-    entities: &Entities,
-    global: &Parts<'_>,
-    frame: &dyn crate::CommandFrame,
-    id: EntityId,
-    world: WorldId,
-) -> Option<CommandSource> {
-    let entity = entities.store.get(id)?;
-    let player = entities.player(id)?;
-    let uuid = entity.uuid();
-    let name = player.profile.name.clone();
-    let target = select::local(entities, world, id)?;
-    Some(CommandSource::new(
-        frame.arc(),
-        SourceKind::Player {
-            uuid,
-            name,
-            sink: Arc::clone(&player.connection.sink),
-        },
-        permission_level(global, uuid),
-        world,
-        entity.pos(),
-        (entity.rot().y_rot, entity.rot().x_rot),
-        Some(target.source_entity()),
-    ))
-}
-
-/// The tree packet for a source (`Commands.sendCommands`).
-pub fn tree_packet(global: &Parts<'_>, source: &CommandSource) -> Commands {
-    Commands(global.systems.commands().to_tree(source))
-}
-
-/// Sends a joining player its permission level and command tree.
-pub fn send_permissions(
-    global: &Parts<'_>,
-    sink: &dyn PacketSink,
-    entity_id: i32,
-    source: &CommandSource,
-) {
-    sink.send(&permission_event(entity_id, source.level));
-    sink.send(&tree_packet(global, source));
-}
-
-/// `sendPlayerPermissionLevel` of a player on its way into `world`, before it is in the
-/// world's entities (`ServerPlayer.teleport` sends it before the player moves); without
-/// `tree` only the operator level (the command tree goes out later).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the player's parts while it travels"
-)]
-pub fn send_traveller_permissions(
-    global: &Parts<'_>,
-    frame: &dyn crate::CommandFrame,
-    sink: &Arc<dyn soulshale_game::player::PacketSink>,
-    entity_id: i32,
-    uuid: u128,
-    name: String,
-    world: WorldId,
-    pos: soulshale_base::Vec3,
-    rot: (f32, f32),
-    tree: bool,
-) {
-    let source = CommandSource::new(
-        frame.arc(),
-        SourceKind::Player {
-            uuid,
-            name,
-            sink: Arc::clone(sink),
-        },
-        permission_level(global, uuid),
-        world,
-        pos,
-        rot,
-        None,
-    );
-    if tree {
-        send_permissions(global, sink.as_ref(), entity_id, &source);
-    } else {
-        sink.send(&permission_event(entity_id, source.level));
-    }
-}
-
-/// `PlayerList.sendPlayerPermissionLevel` after `op`/`deop`: on the player's world.
-pub fn permissions_changed(global: &Parts<'_>, frame: &dyn crate::CommandFrame, uuid: u128) {
-    let Some(entry) = global
-        .roster
-        .players
-        .snapshot()
-        .into_iter()
-        .find(|p| p.uuid.0 == uuid)
-    else {
-        return;
-    };
-    sync_rate_exempt(global, uuid, entry.details.as_deref());
-    let world = entry.world;
-    frame.run_in_world(world, move |w| {
-        let frame = w.frame().arc();
-        let entities = w.entities();
-        let Some(id) = exec::find_player(entities, uuid) else {
-            return;
-        };
-        let (Some(source), Some(entity)) = (
-            player_source(entities, &frame.parts(), &*frame, id, w.id()),
-            entities.store.get(id),
-        ) else {
-            return;
-        };
-        if let SourceKind::Player { sink, .. } = &source.kind {
-            send_permissions(
-                &frame.parts(),
-                sink.as_ref(),
-                entity.network_id().0,
-                &source,
-            );
-        }
-    });
-}
-
-/// Tells the player's connection whether it is exempt from the chat and command volume
-/// limits: like Vanilla's spam throttle (`detectRateSpam`), operators are.
-pub fn sync_rate_exempt(
-    global: &Parts<'_>,
-    uuid: u128,
-    details: Option<&soulshale_net::ClientDetails>,
-) {
-    if let Some(details) = details {
-        details.set_rate_exempt(global.roster.access.op_level(uuid).is_some());
-    }
-}
-
 /// Vanilla's two error lines: the message and, for syntax errors, the context with a click
 /// that suggests the command again (`Commands.performCommand`). With
-/// `commands.joined-parse-error` both go out as one message.
+/// `commands.joined-parse-error` both go out as one message. A line of `soulshale` gets its error
+/// in Soulshale's own look, with the usage.
 pub fn send_error(source: &CommandSource, global: &Parts<'_>, error: &CommandError, command: &str) {
-    send_vanilla_error(source, global, error, command);
-    soulshale_help::send_usage_hint(source, global, command);
+    if !soulshale_help::send_usage(source, global, error, command) {
+        send_vanilla_error(source, global, error, command);
+    }
 }
 
 fn send_vanilla_error(
@@ -812,13 +702,19 @@ fn command_failed(
 ) {
     use crate::UnknownCommand as Message;
     let kind = soulshale_abi::events::event::UNKNOWN_COMMAND;
-    if !source.frame.wants_event(kind) || !unknown() {
+    // The event has no form for a program: without a player it means the console.
+    let program = matches!(source.kind, SourceKind::Program(_));
+    if program || !source.frame.wants_event(kind) || !unknown() {
         send_error(source, global, error, command);
         return;
     }
+    let answer = match &source.kind {
+        SourceKind::Rcon(out) => out.id(),
+        _ => 0,
+    };
     match source
         .frame
-        .unknown_command(at, source.uuid(), command, &error_message(error))
+        .unknown_command(at, (source.uuid(), answer), command, &error_message(error))
     {
         Message::Vanilla => send_error(source, global, error, command),
         Message::Hidden => {}
@@ -827,19 +723,22 @@ fn command_failed(
 }
 
 /// Bukkit's `ServerCommandEvent` and `RemoteServerCommandEvent` for a command of the console
-/// or RCON: the command line that runs, `None` when a plugin cancelled it.
+/// or RCON: the command line that runs (borrowed unless a handler set one) and whether a sandboxed
+/// plugin put it there, `None` when a plugin cancelled it.
 fn server_command_event<'a>(
     frame: &dyn crate::CommandFrame,
     kind: &SourceKind,
+    attended: bool,
     command: &'a str,
-) -> Option<std::borrow::Cow<'a, str>> {
+) -> Option<(std::borrow::Cow<'a, str>, bool)> {
     use soulshale_abi::events::command_sender;
-    let (sender, address) = match kind {
-        SourceKind::Console => (command_sender::CONSOLE, ""),
-        SourceKind::Rcon(out) => (command_sender::RCON, out.address()),
-        _ => return Some(std::borrow::Cow::Borrowed(command)),
+    let (sender, address, answer) = match kind {
+        SourceKind::Console => (command_sender::CONSOLE, "", 0),
+        SourceKind::Rcon(out) => (command_sender::RCON, out.address(), out.id()),
+        _ => return Some((std::borrow::Cow::Borrowed(command), false)),
     };
-    frame.server_command(sender, address, command)
+    let typed = kind.typed(attended);
+    frame.server_command(sender, (address, answer), typed, command)
 }
 
 /// `handleMessageDecodeFailure`: logged and shown to the sender in red.
@@ -983,7 +882,10 @@ pub fn finish_player_command(
             .player_mut(id)
             .and_then(|player| command_spam(player, global, uuid));
     }
-    let source = player_source(&level.entities, global, frame, id, world)?;
+    let mut source = player_source(&level.entities, global, frame, id, world)?;
+    source.sandboxed = level
+        .hooks()
+        .is_some_and(|hooks| hooks.sent_by_sandboxed(uuid, &ready.command));
     let commands = global.systems.commands();
     let replaced = decision.text.map(|t| match t {
         soulshale_plugin_host::NewText::Plain(s) | soulshale_plugin_host::NewText::Json(s) => s,
@@ -991,11 +893,15 @@ pub fn finish_player_command(
     // A plugin's replacement runs instead of the original (parsed anew, without the
     // original's signatures), so what is logged is what runs.
     let (command, signed_arguments) = match replaced {
-        Some(text) if text != ready.command => (text, SignedArguments::new()),
+        Some(text) if text != ready.command => {
+            source.sandboxed |= decision.sandboxed;
+            (text, SignedArguments::new())
+        }
         _ => (ready.command, ready.signed),
     };
     let parse = commands.parse(&command, &source);
     log::info!(
+        target: soulshale_plugin_host::server_log::COMMAND_TARGET,
         "{} issued server command: /{}",
         ready.name,
         logged_command(&command)
@@ -1178,6 +1084,25 @@ pub fn install_command_runner(
     level.set_loot_access(frame.loot_access());
 }
 
+/// Who a console command comes from; the default is a scheduled task or a plugin.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConsoleRun {
+    /// [`CommandSource::attended`].
+    pub attended: bool,
+    /// [`CommandSource::sandboxed`].
+    pub sandboxed: bool,
+}
+
+impl ConsoleRun {
+    /// Someone types it at the console.
+    pub fn typed() -> ConsoleRun {
+        ConsoleRun {
+            attended: true,
+            sandboxed: false,
+        }
+    }
+}
+
 /// A console command on the overworld; `execute in` continues at once in the levels `others`
 /// lends (`MinecraftServer.handleConsoleInputs` runs between the ticks with every level).
 /// They are taken only while the command runs: its events before (`ServerCommandEvent`,
@@ -1187,15 +1112,25 @@ pub fn run_console_command(
     others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
+    by: ConsoleRun,
 ) {
     world.frame().record_command("console", line);
     let pos = global.systems.game.spawn();
-    run_server_command_at(world, others, global, line, SourceKind::Console, pos, None);
+    run_server_command_at(
+        world,
+        others,
+        global,
+        line,
+        (SourceKind::Console, by),
+        pos,
+        None,
+    );
 }
 
 /// An RCON command (`DedicatedServer.runCommand`), run on the overworld with the levels
 /// `others` lends ([`run_console_command`]): its feedback goes to `reply`. A command that answers later (`/soulshale` between
-/// the ticks or from a thread of its own) still holds its source: `reply` waits for it up to
+/// the ticks or from a thread of its own) still holds its source, as a plugin can
+/// ([`answers::Answers::hold`]): `reply` waits for it up to
 /// [`RCON_WAIT`] on a thread; what comes after that goes to the log.
 pub fn run_rcon_command(
     world: &mut dyn WorldPorts,
@@ -1209,8 +1144,19 @@ pub fn run_rcon_command(
     let out = Arc::new(out);
     let pos = global.systems.game.spawn();
     let kind = SourceKind::Rcon(Arc::clone(&out));
-    run_server_command_at(world, others, global, line, kind, pos, None);
+    let answers = Arc::clone(&global.systems.answers);
+    answers.start(&out);
+    run_server_command_at(
+        world,
+        others,
+        global,
+        line,
+        (kind, ConsoleRun::default()),
+        pos,
+        None,
+    );
     if Arc::strong_count(&out) == 1 {
+        answers.finish(&out);
         reply(out.answer());
         return;
     }
@@ -1230,8 +1176,10 @@ pub fn run_rcon_command(
         while Arc::strong_count(&out) > 1 && soulshale_platform::time::now() < deadline {
             soulshale_platform::thread::sleep(std::time::Duration::from_millis(10));
         }
+        let unfinished = Arc::strong_count(&out) > 1;
+        answers.finish(&out);
         let mut text = out.answer();
-        if Arc::strong_count(&out) > 1 {
+        if unfinished {
             text.push_str("\n(continues in the background; the rest goes to the server log)");
         }
         reply(text);
@@ -1267,7 +1215,15 @@ fn run_server_command(
     kind: SourceKind,
 ) {
     let pos = global.systems.game.spawn();
-    run_server_command_at(world, &NoOtherLevels, global, line, kind, pos, None);
+    run_server_command_at(
+        world,
+        &NoOtherLevels,
+        global,
+        line,
+        (kind, ConsoleRun::default()),
+        pos,
+        None,
+    );
 }
 
 /// A server command as the console at `pos` of the world (parity scenarios run theirs at the
@@ -1286,7 +1242,7 @@ pub fn run_console_command_at(
         others,
         global,
         line,
-        SourceKind::Console,
+        (SourceKind::Console, ConsoleRun::typed()),
         pos,
         Some(feedback),
     );
@@ -1297,7 +1253,7 @@ fn run_server_command_at(
     others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
-    kind: SourceKind,
+    (kind, by): (SourceKind, ConsoleRun),
     pos: soulshale_base::Vec3,
     feedback: Option<Arc<std::sync::Mutex<Vec<String>>>>,
 ) {
@@ -1306,10 +1262,14 @@ fn run_server_command_at(
         return;
     }
     let mut fired = None;
-    world.idle(&mut |frame| fired = Some(server_command_event(frame, &kind, command)));
-    let Some(command) = fired.flatten() else {
+    world.idle(&mut |frame| {
+        fired = Some(server_command_event(frame, &kind, by.attended, command));
+    });
+    let Some((command, replaced)) = fired.flatten() else {
         return;
     };
+    // Nobody typed a line that a handler set.
+    let attended = by.attended && matches!(command, std::borrow::Cow::Borrowed(_));
     let command = command.as_ref();
     let level = match &kind {
         SourceKind::Rcon(out) => out.level(),
@@ -1324,6 +1284,8 @@ fn run_server_command_at(
         (0.0, 0.0),
         None,
     );
+    source.attended = attended;
+    source.sandboxed = by.sandboxed || replaced;
     source.feedback = feedback;
     if let Some(out) = &source.feedback {
         source.callback = engine::Callback::Record(Arc::clone(out));

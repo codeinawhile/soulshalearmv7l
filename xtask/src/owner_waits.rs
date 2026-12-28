@@ -35,6 +35,16 @@ const BLOCKING: [&str; 5] = [
 /// Raw blocking calls that cannot close a wait cycle: (file, code of the line, reason).
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "crates/soulshale-command-exec/src/packs.rs",
+        "previous.recv()",
+        "the thread of a reload owns no world; it waits for the reload started before it",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/failed_reloads.rs",
+        "end.recv_timeout(WAIT)",
+        "a test waits for the reload threads, which wait for no world",
+    ),
+    (
         "crates/soulshale-server/src/compute.rs",
         "self.state.done.listen()",
         "a fork-join's own event with a short timeout; it serves through a PollingWait",
@@ -81,7 +91,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/soulshale-plugin-host/src/api/chunks.rs",
-        "rx.recv()",
+        "rx.recv_timeout(LOOK)",
         "refused inside callbacks: only threads without a world wait here",
     ),
     (
@@ -110,6 +120,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a thread of the configuration event owns no world",
     ),
     (
+        "crates/soulshale-plugin-bridge/src/resources.rs",
+        "ended.recv_timeout(INTERVAL)",
+        "the thread that reads the memory and CPU use owns no world",
+    ),
+    (
         "crates/soulshale-server/src/blocks.rs",
         ".join()",
         "loading the game data at start, before the worlds exist",
@@ -135,6 +150,21 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a login thread owns no world",
     ),
     (
+        "crates/soulshale-server/src/server/persistence/leaving.rs",
+        "cut.recv()",
+        "the thread of a world that left: the file writer answers, which waits for no owner",
+    ),
+    (
+        "crates/soulshale-server/src/server/persistence/leaving.rs",
+        "thread.handle.join()",
+        "the thread of a world that left: its old thread ends without the world",
+    ),
+    (
+        "crates/soulshale-server/src/server/backup.rs",
+        "stopped.recv()",
+        "the backup's own thread, which holds no world; the stop answers before it joins it",
+    ),
+    (
         "crates/soulshale-server/src/server/backup.rs",
         "wait.recv()",
         "the server thread holds no world while the world threads save between ticks",
@@ -143,6 +173,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/soulshale-server/src/server/crash.rs",
         "saved.recv_timeout(left)",
         "the stop after a crash, bounded by its timeout",
+    ),
+    (
+        "crates/soulshale-server/src/server/persistence.rs",
+        "wait.recv()",
+        "the file writer after the encode jobs of its cut: it only writes files, no world is needed",
     ),
     (
         "crates/soulshale-server/src/server/persistence.rs",
@@ -162,8 +197,119 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/soulshale-server/src/server/shutdown.rs",
+        "copies.join()",
+        "the stop, after the worlds stopped",
+    ),
+    (
+        "crates/soulshale-server/src/server/snapshot.rs",
+        "thread.join()",
+        "the stop, after the worlds stopped: the copies end with their next file",
+    ),
+    (
+        "crates/soulshale-server/src/server/snapshot.rs",
+        "copied.recv()",
+        "the file writer: the copying thread answers, which waits for no owner",
+    ),
+    (
+        "crates/soulshale-server/src/server/snapshot.rs",
+        "saved.recv()",
+        "the copying thread: the file writer answers, which waits for no owner",
+    ),
+    (
+        "crates/soulshale-server/src/server/shutdown.rs",
         "backup.join()",
         "the stop, after the worlds stopped",
+    ),
+    (
+        "crates/soulshale-server/src/server/shutdown/held.rs",
+        "told.recv",
+        "the stop's watch thread owns no world",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/asked_kicks.rs",
+        "second.join().unwrap()",
+        "a test's client that has ended (`is_finished`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/asked_kicks.rs",
+        "first.join().unwrap()",
+        "a test's client that has ended (`is_finished`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/held_stops.rs",
+        "ended.recv_timeout(WAIT)",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/held_stops.rs",
+        "handed.recv_timeout(WAIT)",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/joined_workers.rs",
+        "start.recv()",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/joined_workers.rs",
+        "disable.recv()",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/joined_workers.rs",
+        "thread.join()",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/joined_workers.rs",
+        "end.recv_timeout(WAIT)",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/leaving_worlds.rs",
+        ".recv",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/only_new_worlds.rs",
+        "c.join()",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/read_backups.rs",
+        "rx.recv_timeout(WAIT)",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/world_copies.rs",
+        "holds.recv()",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/world_copies.rs",
+        "holder.unwrap().join()",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-server/src/server/extra_worlds_tests/leaving_worlds.rs",
+        "later.join()",
+        "test code (`#[cfg(test)]`)",
+    ),
+    (
+        "crates/soulshale-plugin-host/src/programs.rs",
+        "events.recv()",
+        "the thread that hands programs their output owns no world and waits only here",
+    ),
+    (
+        "crates/soulshale-plugin-host/src/programs.rs",
+        "events.recv_timeout(left)",
+        "as above, bounded by the line whose time runs out next",
+    ),
+    (
+        "crates/soulshale-plugin-host/src/stop.rs",
+        "Condvar",
+        "the stop's watch thread owns no world, and the server thread waits here only once the \
+         server ends without it, with its worlds open to the thread that saves them",
     ),
     (
         "crates/soulshale-server/src/watchdog.rs",

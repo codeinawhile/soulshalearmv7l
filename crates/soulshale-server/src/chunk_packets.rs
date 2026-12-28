@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use soulshale_base::ChunkPos;
 use soulshale_base::hash::{FxHashMap, FxHashSet};
-use soulshale_chunk::packet::BlockEntityWire;
+use soulshale_chunk::packet::SectionMask;
+use soulshale_game::level::{ChunkTag as BlockEntityTag, add_stored_chunk_tags, chunk_tags_wire};
 use soulshale_game::player::{ChunkSource, PacketSink, PlayerChunks};
 use soulshale_protocol::packets::play::clientbound::LevelChunkWithLight;
 use soulshale_protocol::{Packet, SharedPacket};
@@ -45,10 +46,13 @@ pub(crate) struct ChunkPackets {
     /// `anticheat.anti-xray`, `None` when disabled.
     anti_xray: Option<crate::anti_xray::AntiXray>,
     /// Block changes of the tick, for Anti-Xray.
-    changes: Vec<soulshale_base::BlockPos>,
+    changes: soulshale_world::chunks::BlockChanges,
     /// The [`Chunks::light_stamp`] of cached packets encoded while their chunk had a light
     /// change not broadcast yet.
     stamps: RefCell<FxHashMap<ChunkPos, u64>>,
+    /// The layers left out of cached packets ([`Chunks::packet_leaves_out`]) and the
+    /// [`Chunks::light_round`] they were encoded in.
+    left_out: RefCell<FxHashMap<ChunkPos, (SectionMask, u64)>>,
     /// `performance.chunks.fast-view-fill`: chunks go out once full, not once they tick.
     when_full: bool,
     /// `performance.chunks.trim-block-entities`.
@@ -65,6 +69,7 @@ impl ChunkPackets {
         *self.cache.get_mut() = FxHashMap::default();
         *self.reused.get_mut() = Reused::default();
         *self.stamps.get_mut() = FxHashMap::default();
+        *self.left_out.get_mut() = FxHashMap::default();
         self.recompressing = None;
         self.changes.shrink_to_fit();
         self.pre.get_mut().clear();
@@ -191,6 +196,16 @@ impl ChunkPackets {
         }
     }
 
+    /// The light layers left out of chunk packets since the light last settled, with the chunks
+    /// and the light round of the packets: the light of the changes up to it is to go out
+    /// ([`crate::world_updates::WorldUpdates::owe_light`]).
+    pub(crate) fn left_out(&mut self) -> impl Iterator<Item = (ChunkPos, SectionMask, u64)> + '_ {
+        self.left_out
+            .get_mut()
+            .iter()
+            .map(|(&pos, &(layers, round))| (pos, layers, round))
+    }
+
     /// Drops the packets of changed and unloaded chunks. With Anti-Xray, the masked blocks
     /// around changed blocks are added to `changed` (the tick's block updates), and changes at a
     /// chunk border also drop the neighbour's packet (its blocks may now be exposed).
@@ -208,20 +223,42 @@ impl ChunkPackets {
         }
         // Every stamp belonged to a change taken now: its packet left the cache above.
         self.stamps.get_mut().clear();
+        // Packets with layers left out are only for the time until the light is computed, of
+        // the changes before them: next to a redstone clock some light is always to come.
+        let left_out = self.left_out.get_mut();
+        left_out.retain(|&pos, &mut (_, round)| {
+            let waits = |since| since <= round;
+            let keep = cache.contains_key(&pos) && chunks.relight_since(pos).is_some_and(waits);
+            if !keep {
+                cache.remove(&pos);
+                pre.drop_chunk(pos);
+            }
+            keep
+        });
         let blocks = &mut self.changes;
-        blocks.clear();
         chunks.take_block_changes(blocks);
         // A batch changes many blocks of a chunk one after the other.
         let mut last = None;
-        for chunk in blocks.iter().map(|pos| pos.chunk()) {
+        for chunk in blocks.chunks() {
             if last != Some(chunk) {
                 last = Some(chunk);
                 cache.remove(&chunk);
                 pre.drop_chunk(chunk);
+                // Its blocks may have kept light layers of the chunks around, or do now.
+                if !cache.is_empty() && chunks.light_queued(chunk) {
+                    for i in 0..9 {
+                        let at = ChunkPos::new(chunk.x + i % 3 - 1, chunk.z + i / 3 - 1);
+                        let had = || left_out.get(&at).map_or_else(Default::default, |o| o.0);
+                        if cache.contains_key(&at) && chunks.packet_leaves_out(at) != had() {
+                            cache.remove(&at);
+                            pre.drop_chunk(at);
+                        }
+                    }
+                }
             }
         }
         if let Some(anti_xray) = &self.anti_xray {
-            for pos in blocks.iter() {
+            for pos in blocks.positions() {
                 let chunk = pos.chunk();
                 let dx = match pos.x & 15 {
                     0 => -1,
@@ -244,7 +281,7 @@ impl ChunkPackets {
                     pre.drop_chunk(side);
                 }
             }
-            anti_xray.reveal(chunks, blocks, changed);
+            anti_xray.reveal(chunks, blocks.positions(), changed);
         }
         if cache.len() > 4096 {
             cache.retain(|pos, _| chunks.is_loaded_full(*pos));
@@ -311,6 +348,7 @@ impl ChunkPackets {
             encoder: self.encoder(chunks, block_entities),
             cache: &self.cache,
             stamps: &self.stamps,
+            left_out: &self.left_out,
             encoded: &self.encoded,
             reused: (self.recompress_level > 0).then_some(&self.reused),
             pre: &self.pre,
@@ -414,6 +452,11 @@ impl ChunkPackets {
                 let stamp = chunks.light_stamp(pos);
                 if stamp != 0 {
                     stamps.insert(pos, stamp);
+                }
+                let layers = chunks.packet_leaves_out(pos);
+                if !layers.is_empty() {
+                    let round = chunks.light_round();
+                    self.left_out.get_mut().insert(pos, (layers, round));
                 }
                 fresh.insert(pos);
             }
@@ -579,7 +622,7 @@ impl Encoder<'_> {
     fn encode(&self, pos: ChunkPos) -> Option<Arc<SharedPacket>> {
         let chunk = self.chunks.chunk(pos)?;
         let mut tags = self.live_tags(pos);
-        add_stored_tags(&mut tags, chunk);
+        add_stored_chunk_tags(&mut tags, chunk);
         // Anti-Xray: one check per chunk; masked sections are copies.
         let masked = self
             .anti_xray
@@ -607,82 +650,41 @@ impl Encoder<'_> {
                 }
             });
         }
+        let layers = self.chunks.packet_leaves_out(pos);
+        let light = (!layers.is_empty()).then(|| chunk.chunk.light().without_layers(&layers));
+        let sections = masked.as_deref().unwrap_or(chunk.chunk.sections());
         Some(encode_packet(
             pos,
             &chunk.chunk,
-            masked.as_deref().unwrap_or(chunk.chunk.sections()),
+            (sections, light.as_ref().unwrap_or(chunk.chunk.light())),
             &mut tags,
             self.trim_block_entities,
         ))
     }
 
-    /// The update tags of the live block entities of a chunk (`getUpdateTag`), from the level.
+    /// The update tags of the live block entities of a chunk, from the level.
     fn live_tags(&self, pos: ChunkPos) -> Vec<BlockEntityTag> {
-        let mut tags = Vec::new();
-        for (bpos, entity) in self.block_entities.in_chunk(pos) {
-            let Some(id) = self.chunks.block(bpos) else {
-                continue;
-            };
-            let state = soulshale_data::block::BlockState(id);
-            let kind = state.block().info().block_entity;
-            if kind == u16::MAX {
-                continue;
-            }
-            let mut nbt = Vec::new();
-            // An empty update tag goes out as no tag at all (`BlockEntityInfo.create`).
-            match soulshale_game::level::block_entity_update_tag(entity, state) {
-                Some(tag) if !tag.is_empty() => {
-                    if soulshale_nbt::write::write_network_compound(&tag, &mut nbt).is_err() {
-                        nbt = vec![0];
-                    }
-                }
-                _ => nbt.push(0),
-            }
-            tags.push((bpos, u32::from(kind), nbt));
-        }
-        tags
-    }
-}
-
-/// A block entity in a chunk packet: position, type and update tag.
-type BlockEntityTag = (soulshale_base::BlockPos, u32, Vec<u8>);
-
-/// Adds the stored block entities of kinds the level does not model, with their type only,
-/// after the live ones ([`Encoder::live_tags`]).
-fn add_stored_tags(tags: &mut Vec<BlockEntityTag>, chunk: &soulshale_chunk::ProtoChunk) {
-    for be in &chunk.block_entities {
-        if tags.iter().any(|(p, _, _)| *p == be.pos) {
-            continue;
-        }
-        if let Some(kind) = be.kind {
-            tags.push((be.pos, u32::from(kind), vec![0]));
-        }
+        soulshale_game::level::live_chunk_tags(self.chunks, self.block_entities, pos)
     }
 }
 
 /// The `level_chunk_with_light` packet of `chunk` with `sections` (the chunk's, or masked
-/// copies) and the block entities `tags`; reads nothing of the world.
+/// copies), `light` (the chunk's, or without some layers) and the block entities `tags`; reads
+/// nothing of the world.
 fn encode_packet(
     pos: ChunkPos,
     chunk: &soulshale_chunk::Chunk,
-    sections: &[Arc<soulshale_chunk::Section>],
+    (sections, light): (
+        &[Arc<soulshale_chunk::Section>],
+        &soulshale_chunk::light::ChunkLight,
+    ),
     tags: &mut [BlockEntityTag],
     trim_block_entities: bool,
 ) -> Arc<SharedPacket> {
     if trim_block_entities {
         crate::oversized_chunks::trim_block_entities(tags, pos);
     }
-    let block_entities: Vec<BlockEntityWire<'_>> = tags
-        .iter()
-        .filter_map(|(bpos, kind, nbt)| {
-            Some(BlockEntityWire {
-                packed_xz: (((bpos.x & 15) << 4) | (bpos.z & 15)) as u8,
-                y: i16::try_from(bpos.y).ok()?,
-                type_id: *kind,
-                nbt,
-            })
-        })
-        .collect();
+    let block_entities = chunk_tags_wire(tags);
     let mut body = Vec::with_capacity(16 * 1024);
     soulshale_protocol::codec::write_varint(&mut body, LevelChunkWithLight::ID);
     soulshale_chunk::packet::encode_chunk_with_sections(
@@ -690,7 +692,7 @@ fn encode_packet(
         pos.x,
         pos.z,
         chunk,
-        sections,
+        (sections, light),
         &block_entities,
     );
     Arc::new(SharedPacket::new(body))
@@ -701,6 +703,8 @@ pub(crate) struct WorldChunkSource<'a> {
     encoder: Encoder<'a>,
     cache: &'a RefCell<FxHashMap<ChunkPos, Arc<SharedPacket>>>,
     stamps: &'a RefCell<FxHashMap<ChunkPos, u64>>,
+    /// [`ChunkPackets::left_out`].
+    left_out: &'a RefCell<FxHashMap<ChunkPos, (SectionMask, u64)>>,
     /// [`ChunkPackets::encoded`].
     encoded: &'a RefCell<Vec<ChunkPos>>,
     /// [`ChunkPackets::reused`], `None` without recompression.
@@ -716,6 +720,10 @@ impl ChunkSource for WorldChunkSource<'_> {
 
     fn light_stamp(&self, pos: ChunkPos) -> u64 {
         self.stamps.borrow().get(&pos).copied().unwrap_or(0)
+    }
+
+    fn light_to_come(&self, pos: ChunkPos) -> Option<u64> {
+        self.encoder.chunks.light_to_come(pos)
     }
 
     fn chunk_packet(&self, pos: ChunkPos) -> Option<Arc<SharedPacket>> {
@@ -758,6 +766,11 @@ impl WorldChunkSource<'_> {
         if stamp != 0 {
             self.stamps.borrow_mut().insert(pos, stamp);
         }
+        let layers = self.encoder.chunks.packet_leaves_out(pos);
+        if !layers.is_empty() {
+            let round = self.encoder.chunks.light_round();
+            self.left_out.borrow_mut().insert(pos, (layers, round));
+        }
         Some(packet)
     }
 }
@@ -777,6 +790,10 @@ impl ChunkSource for Frozen<'_> {
 
     fn light_stamp(&self, pos: ChunkPos) -> u64 {
         self.stamps.get(&pos).copied().unwrap_or(0)
+    }
+
+    fn light_to_come(&self, pos: ChunkPos) -> Option<u64> {
+        self.encoder.chunks.light_to_come(pos)
     }
 
     fn chunk_packet(&self, pos: ChunkPos) -> Option<Arc<SharedPacket>> {
@@ -1096,6 +1113,60 @@ mod tests {
                 assert_eq!(sent, *pos != changed, "{players} players, {pos:?}");
             }
         }
+    }
+
+    /// `chunks.packet_data` gives plugins the chunk part of the packet players get.
+    #[test]
+    fn plugins_read_the_chunk_part_of_the_packet() {
+        use soulshale_game::level::{Level, LevelSettings, update};
+        use soulshale_plugin_host::api::ChunksRead;
+
+        let mut level = Level::new(
+            crate::anti_xray::tests::flat_chunks(),
+            LevelSettings::default(),
+            Arc::new(soulshale_game::block::Behaviours::vanilla()),
+            Arc::new(soulshale_world::entity::NetworkIds::new()),
+            0,
+        );
+        for (x, name) in [(3, "minecraft:chest"), (5, "minecraft:oak_sign")] {
+            let state = soulshale_data::block::BlockId::by_name(name)
+                .expect(name)
+                .default_state();
+            let at = soulshale_base::BlockPos::new(x, -60, 7);
+            assert!(level.set_block(at, state, update::CLIENTS));
+        }
+        let pos = ChunkPos::new(0, 0);
+        assert_eq!(level.block_entities.in_chunk(pos).count(), 2);
+        let encoder = super::Encoder {
+            chunks: &level.chunks,
+            block_entities: &level.block_entities,
+            when_full: true,
+            trim_block_entities: false,
+            anti_xray: None,
+        };
+        let packet = encoder.encode(pos).expect("a loaded chunk");
+        let mut around = Vec::new();
+        soulshale_protocol::codec::write_varint(
+            &mut around,
+            <super::LevelChunkWithLight as soulshale_protocol::Packet>::ID,
+        );
+        around.extend_from_slice(&[0; 8]);
+        let stacks = soulshale_plugin_bridge::Stacks::default();
+        let view = soulshale_plugin_bridge::LevelView::new(
+            soulshale_game::hooks::HookWorld::of(&level),
+            0,
+            0,
+            &stacks,
+        );
+        let world = soulshale_abi::WorldHandle {
+            index: 0,
+            generation: 0,
+        };
+        around.extend(view.packet_data(world, 0, 0).expect("a loaded chunk"));
+        let light = level.chunks.chunk(pos).expect("loaded").chunk.light();
+        soulshale_chunk::packet::encode_light_data(&mut around, light);
+        assert_eq!(packet.body(), around);
+        assert!(view.packet_data(world, 1000, 1000).is_err());
     }
 
     #[test]

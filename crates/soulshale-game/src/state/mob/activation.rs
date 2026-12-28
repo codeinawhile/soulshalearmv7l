@@ -40,6 +40,9 @@ pub struct ActivationSettings {
     pub goal_throttle: Option<u32>,
     /// Dynamic activation (`performance.activation-range.dynamic`); `None` = off.
     pub dynamic: Option<Dynamic>,
+    /// Ticks between the full ticks of a mob inside a large, dense crowd
+    /// (`performance.mobs.crowd-interval`); 0 and 1 = every tick (Vanilla).
+    pub crowd_interval: u8,
 }
 
 /// Dynamic activation: active mobs away from players think less often.

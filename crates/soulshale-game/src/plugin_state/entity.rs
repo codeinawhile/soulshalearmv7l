@@ -16,11 +16,11 @@
 //! Soulshale.
 
 use soulshale_base::Vec3;
-use soulshale_data::entity::{EntityTypeId, ids};
 use soulshale_nbt::Tag;
 use soulshale_world::entity::EntityId;
 
 use crate::mob::Kind;
+use crate::mob_kind::default_max_air;
 use crate::state::Entities;
 
 /// Paper's saved key of [`PaperState::aware`].
@@ -73,17 +73,6 @@ impl Default for PaperState {
     }
 }
 
-/// `getMaxAirSupply` of a type: dolphins 4800, axolotls 6000, all others 300.
-pub fn default_max_air(kind: EntityTypeId) -> i32 {
-    if kind == ids::DOLPHIN {
-        4800
-    } else if kind == ids::AXOLOTL {
-        6000
-    } else {
-        300
-    }
-}
-
 impl Entities {
     /// Whether a player counts for spawning (Paper's `affectsSpawning`).
     #[inline]
@@ -124,7 +113,7 @@ impl Entities {
         self.paper(id).and_then(|p| p.max_air).unwrap_or(default)
     }
 
-    /// A plugin's `isIncendiary` of a fireball or primed TNT, `None`: Vanilla's choice.
+    /// A plugin's `isIncendiary` of a fireball, primed TNT or TNT minecart, `None`: Vanilla's choice.
     #[inline]
     pub fn incendiary(&self, id: EntityId) -> Option<bool> {
         self.paper(id).and_then(|p| p.incendiary)
@@ -238,7 +227,8 @@ impl Entities {
         true
     }
 
-    pub(crate) fn set_foreign_key(&mut self, id: EntityId, key: &str, value: Option<Tag>) {
+    /// Sets one of the keys of another server an entity keeps ([`Self::foreign_data`]).
+    pub fn set_foreign_key(&mut self, id: EntityId, key: &str, value: Option<Tag>) {
         let mut foreign = self.foreign_data(id).cloned().unwrap_or_default();
         match value {
             Some(v) => foreign.insert(key, v),

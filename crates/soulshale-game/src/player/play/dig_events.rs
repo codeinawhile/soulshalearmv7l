@@ -57,7 +57,7 @@ pub(super) fn damage(
     if !ctx.hooks.wants(EventKind::BlockDamage) {
         return Some(progress);
     }
-    let item = crate::hooks::item_snbt(held(ctx, Hand::MainHand));
+    let item = crate::hooks::event_item(held(ctx, Hand::MainHand));
     let ev = dig_event(ctx, EventKind::BlockDamage, pos, |ev| {
         ev.cause = u32::from(direction % 6);
         ev.item = item;
@@ -75,7 +75,7 @@ pub(super) fn abort(ctx: &mut PlayContext<'_>, pos: BlockPos) {
     if !ctx.hooks.wants(EventKind::BlockDamageAbort) {
         return;
     }
-    let item = crate::hooks::item_snbt(held(ctx, Hand::MainHand));
+    let item = crate::hooks::event_item(held(ctx, Hand::MainHand));
     dig_event(ctx, EventKind::BlockDamageAbort, pos, |ev| {
         ev.item = item;
     });

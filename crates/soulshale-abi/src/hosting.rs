@@ -8,12 +8,29 @@ decl! {
         /// Since 1.2. Writes a plugin's report about a hang into `sink` (see
         /// `set_hang_report`).
         pub type HangReportFn = unsafe extern "C" fn(user: *mut c_void, sink: *const ByteSink);
+        /// Since 1.4. A step of a wait for a lock (see [`HostedLock`]): 1 when it did what it is
+        /// for, else 0.
+        pub type HostedLockFn = unsafe extern "C" fn(user: *mut c_void) -> Bool;
+        /// Since 1.8. Whether a child can take a join event now (see `set_join_gate`).
+        pub type JoinGateFn = unsafe extern "C" fn(user: *mut c_void) -> Bool;
     }
     consts {
         /// Limits of hosting.
         pub mod hosting_limits: u32 {
             /// The most entries one `set_hosted` call reports.
             MAX_HOSTED_PLUGINS = 4096,
+            /// Since 1.5. The most rights of a child (`set_child_rights`), each of at most 160
+            /// bytes (128 before 1.6).
+            MAX_CHILD_RIGHTS = 1024,
+        }
+        /// Since 1.7. Bits of [`ChildPlugin::flags`] beside those of
+        /// [`plugin_flag`](crate::plugin_flag). An older host ignores them.
+        pub mod child_flag: u32 {
+            /// The child expects each world to have its own game rules, weather, time and
+            /// difficulty, as `separate-values = true` in a `plugin.toml` does
+            /// (`worlds.separate-values`). Read once when the server starts, after every plugin's
+            /// `load`: a child added later counts from the next start on.
+            SEPARATE_VALUES = 65536,
         }
         /// Since 1.1. States of a child plugin (`set_child_state`).
         pub mod child_state: u32 {
@@ -25,6 +42,29 @@ decl! {
             /// Disabled: its handlers, tasks and commands are skipped, its calls refused with
             /// [`status::DISABLED`]; `/plugins` lists it as disabled.
             DISABLED = 2,
+            /// Since 1.3. Crashed, but its event handlers are still called, because its hosting
+            /// plugin answers them in its place (it cancels the events the child guards). It
+            /// counts as not running: `/plugins` lists it as disabled, and `plugins.required`
+            /// lets only operators join.
+            CRASHED = 3,
+            /// Since 1.6. In its `enable`: as [`child_state::LOADING`], but it may call the
+            /// functions of other plugins. Its own are not called before
+            /// [`child_state::ENABLED`]. An older host refuses the state
+            /// ([`status::INVALID_ARGUMENT`]) and the child stays loading.
+            ENABLING = 4,
+        }
+        /// Since 1.4. How a wait for a lock ended (`wait_lock`).
+        pub mod lock_wait: u32 {
+            /// The thread has the lock: the last `try_lock` took it.
+            TAKEN = 0,
+            /// The thread holding the lock ran the call (`call`) under it. The waiting thread
+            /// does not have the lock and must not make the call.
+            RAN = 1,
+            /// The lock never comes free while this thread waits: its holder waits for this
+            /// thread, and `call` cannot run there. The call has to fail. A handler that
+            /// protects something cancels its event. Also when another thread has it and this
+            /// one is in a call that must not wait (`call_flag::NO_WAIT` of `soulshale.interop`).
+            REFUSED = 2,
         }
     }
     structs {
@@ -68,7 +108,8 @@ decl! {
             pub website: Str,
             /// The section `/plugins` lists it under (`WASM`); empty: with the native plugins.
             pub group: Str,
-            /// Bits of [`plugin_flag`](crate::plugin_flag) for its calls (`REGION_SAFE`).
+            /// Bits 0 to 15: [`plugin_flag`](crate::plugin_flag) for its calls (`REGION_SAFE`).
+            /// Since 1.7 from bit 16 on: [`child_flag`].
             pub flags: u32,
             /// The SHA-256 of its code as lowercase hex, for crash reports; may be empty.
             pub sha256: Str,
@@ -84,6 +125,50 @@ decl! {
             /// Passed to `write` and `drop`.
             pub user: *mut c_void,
         }
+        /// Since 1.4. A lock of a hosting plugin a thread found held (`wait_lock`).
+        pub struct HostedLock {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The context of the callback that needs the lock; null for none.
+            pub ctx: Ctx,
+            /// The lock's holder: the `lock_token` of the thread that holds it, 0 while it is
+            /// free. The host reads it atomically; it names the lock for `wake_lock`.
+            pub holder: *const u64,
+            /// Takes the lock for the calling thread if it is free, without waiting.
+            pub try_lock: HostedLockFn,
+            /// Makes the call that needs the lock, on the thread that holds it, nested in the
+            /// call that waits there; 0 without having done anything when it cannot run there.
+            /// Null: it never can.
+            pub call: Option<HostedLockFn>,
+            /// Passed to `try_lock` and `call`.
+            pub user: *mut c_void,
+        }
+        /// Since 1.5. What a child plugin may do beyond an ordinary sandboxed one
+        /// (`set_child_rights`): the host decides by it which functions of other plugins the
+        /// child may call (`soulshale.interop`).
+        pub struct ChildRights {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The dangerous rights the child has, by their names (`commands.console`). Among
+            /// them `plugins.call.<id>`: it may call every function of the plugin `<id>`; since
+            /// 1.6 also `plugins.call.<name of an API>` (`plugins.call.shop:orders`): only the
+            /// functions of that API. An API named as its plugin has no right of its own.
+            pub rights: Items<Str>,
+            /// The command that gives a child a right when the child's id and the right follow
+            /// (`/wasm grant`): refusals tell it to the operator. At most 64 bytes; empty: none.
+            pub grant: Str,
+        }
+        /// Since 1.8. Tells whether a child can take a join event now (`set_join_gate`).
+        pub struct JoinGate {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// 0 while the child is busy and the server would have to wait for it.
+            pub ready: JoinGateFn,
+            /// Frees `user` when the gate is replaced, cleared or the child removed.
+            pub drop: Option<DropFn>,
+            /// Passed to `ready` and `drop`.
+            pub user: *mut c_void,
+        }
     }
 }
 
@@ -96,7 +181,7 @@ interface! {
     /// its id) and drops what it registered when it is removed. The hosting plugin calls into
     /// the host with the child's id and passes the contexts the host hands to the child's
     /// callbacks; it runs the child's lifecycle itself.
-    pub interface Hosting = "soulshale.hosting" (1, 2), export soulshale_hosting {
+    pub interface Hosting = "soulshale.hosting" (1, 8), export soulshale_hosting {
         /// Replaces the plugins this plugin hosts (at most
         /// [`hosting_limits::MAX_HOSTED_PLUGINS`]; none clears them), from any thread. On
         /// [`status::INVALID_ARGUMENT`] (bad UTF-8, too long, too many) the previous list stays.
@@ -134,6 +219,52 @@ interface! {
         /// and keeps the first MiB of each; a report still running when the next is due is not
         /// asked again meanwhile. `drop` may run on any thread, after the last `write` returned.
         fn set_hang_report(plugin: PluginId, report: Opt<HangReport>) [host];
+        /// Since 1.4. The calling thread's identity for a lock's holder: never 0, the same as
+        /// long as the thread lives.
+        fn lock_token(plugin: PluginId) -> u64 [host];
+        /// Since 1.4. Waits for a lock of the hosting plugin that another thread holds, as the
+        /// host waits for the lock of a serialized plugin, and writes how the wait ended
+        /// ([`lock_wait`]). Only for a held lock: a free one is taken without the host.
+        ///
+        /// A lock held during calls into the host needs this wait, or the server can hang: the
+        /// holder may wait for the world the waiting thread is in, or for the lock of a plugin
+        /// it is in. The wait lends that world, and where that does not help the holder runs
+        /// `call`. Of two threads that wait for each other at least one goes on.
+        fn wait_lock(plugin: PluginId, lock: In<HostedLock>) -> u32 [host];
+        /// Since 1.4. Wakes the threads waiting for the lock with this [`HostedLock::holder`],
+        /// after it was set free. Not needed while no thread is in `wait_lock` for it.
+        fn wake_lock(plugin: PluginId, holder: Ptr) [host];
+        /// Since 1.5. Gives a plugin this one hosts itself (`set_hosted`) an identity for
+        /// `soulshale.interop` and `events.publish`: its APIs, calls and events then carry its
+        /// name instead of the hosting plugin's. Its id is `name` in lower case with every
+        /// character but `a-z`, `0-9`, `_` and `-` as `_` (`My Shop` is `my_shop`), at most 64.
+        /// Writes a number above 0. [`status::INVALID_ARGUMENT`] when another plugin has that
+        /// id (the console tells it). Child plugins need none: they have an id of their own.
+        fn open_identity(plugin: PluginId, name: Str) -> u32 [host];
+        /// Since 1.5. Ends an identity when its plugin is disabled: its APIs are withdrawn and
+        /// its open calls get no reply any more.
+        fn close_identity(plugin: PluginId, identity: u32) [host];
+        /// Since 1.5. Tells the host the rights of a child, replacing what it was told before.
+        /// Until then the child has none, and no other child may call its functions.
+        fn set_child_rights(plugin: PluginId, child: PluginId, rights: In<ChildRights>) [host];
+        /// Since 1.8. Sets the join gate of a child, which replaces its earlier one (whose `drop`
+        /// runs); null clears it. From any thread. For a child that listens to `PLAYER_JOIN` or
+        /// `ENTITY_WORLD_CHANGE`, which tells of a joining player too, and can be busy outside the
+        /// ticks.
+        ///
+        /// Before a world places a joining player, it asks the gate of every enabled child that
+        /// has a handler of one of the two then, or whose hosting plugin has one. While one says 0,
+        /// that player waits and the gates are asked again in the next tick; the world goes on.
+        /// The wait ends 10 seconds after the player arrived: then it is placed as without a gate,
+        /// and the event waits for the child. A waiting player is in no world: it cannot be hit,
+        /// changed or saved, and when its connection ends, there is neither a join nor a leave
+        /// event.
+        ///
+        /// `ready` answers at once, without waiting for anything or calling the host; several
+        /// threads may ask at the same time. For a moment after a question the child should begin
+        /// no new work that keeps it busy, or the event finds it busy again. `drop` may run on any
+        /// thread, after the last `ready` returned.
+        fn set_join_gate(plugin: PluginId, child: PluginId, gate: Opt<JoinGate>) [host];
     }
 }
 

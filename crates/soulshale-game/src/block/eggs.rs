@@ -107,7 +107,8 @@ fn dried_ghast_tick(level: &mut Level, state: BlockState, pos: BlockPos) {
     };
     let network_ids = std::sync::Arc::clone(level.network_ids_arc());
     let uuid = crate::seeds::new_uuid(&level.seeds);
-    let id = Game::spawn_mob(&mut level.entities, &network_ids, uuid, at, rot, ghastling);
+    let id = Game::make_mob(&mut level.entities, &network_ids, uuid, at, rot, ghastling);
+    level.added(id);
     if !level.spawned(id, crate::hooks::codes::spawn_reason::BREEDING, 0) {
         return;
     }
@@ -148,7 +149,8 @@ fn add_hatchling(level: &mut Level, mob: MobData, pos: Vec3, y_rot: f32) -> Enti
     };
     let network_ids = std::sync::Arc::clone(level.network_ids_arc());
     let uuid = crate::seeds::new_uuid(&level.seeds);
-    let id = Game::spawn_mob(&mut level.entities, &network_ids, uuid, pos, rot, mob);
+    let id = Game::make_mob(&mut level.entities, &network_ids, uuid, pos, rot, mob);
+    level.added(id);
     level.spawned(id, crate::hooks::codes::spawn_reason::BREEDING, 0);
     id
 }
@@ -218,12 +220,21 @@ fn turtle_random_tick(level: &mut Level, state: BlockState, pos: BlockPos) {
 /// `TurtleEggBlock.destroyEgg`: an entity stepping (`randomness` 100) or falling (3) on turtle
 /// eggs breaks one of them now and then. `can_destroy` is `canDestroyEgg`: players (outside
 /// spawn protection) and, with `mob_griefing`, living entities other than turtles and bats.
-pub fn trample_turtle_egg(level: &mut Level, pos: BlockPos, can_destroy: bool, randomness: i32) {
+/// Plugins may cancel it ([`super::contact::physical_cancelled`] of the entity `by`).
+pub fn trample_turtle_egg(
+    level: &mut Level,
+    pos: BlockPos,
+    by: EntityId,
+    can_destroy: bool,
+    randomness: i32,
+) {
     let state = level.block(pos);
     if !state.is(ids::TURTLE_EGG) || !can_destroy {
         return;
     }
-    if level.random().next_int_bounded(randomness) == 0 {
+    if level.random().next_int_bounded(randomness) == 0
+        && !super::contact::physical_cancelled(level, pos, by)
+    {
         decrease_eggs(level, pos, state);
     }
 }

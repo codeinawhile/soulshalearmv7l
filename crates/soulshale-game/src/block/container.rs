@@ -9,7 +9,7 @@
 //! ([`start_open`], [`stop_open`]): lid block events, sounds, the barrel's `open` state and the
 //! trapped chest's signal follow the viewer count like Vanilla's `ContainerOpenersCounter`.
 
-use crate::actions::{BlockNbt, Game, MobMount};
+use crate::actions::{BlockNbt, Game, MobMount, PlayerUse};
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Direction, Vec3};
@@ -44,6 +44,7 @@ mod access_tests;
 const BLOCKS: u8 = 4;
 
 pub use crate::state::block::container::{Container, LidStatus, ShulkerLid};
+use crate::state::block::loot::Loot;
 
 impl Container {
     /// An empty container with `size` slots.
@@ -51,8 +52,7 @@ impl Container {
         Container {
             items: vec![ItemStack::EMPTY; size].into_boxed_slice(),
             custom_name: None,
-            loot_table: None,
-            loot_seed: 0,
+            loot: None,
             openers: 0,
             lock: None,
             lid: None,
@@ -194,12 +194,6 @@ pub(super) fn fill(block: BlockId, b: &mut BlockBehaviour) {
         }
         _ => {}
     }
-    if matches!(
-        kind,
-        Kind::Chest | Kind::TrappedChest | Kind::EnderChest | Kind::Barrel
-    ) {
-        b.tick = Some(recheck_openers);
-    }
     match kind {
         Kind::Chest
         | Kind::TrappedChest
@@ -269,6 +263,10 @@ fn trigger_event(level: &mut Level, _: BlockState, pos: BlockPos, a: i32, b: i32
 /// Whether the container at `pos` (or the other half of its double chest) still has a loot
 /// table to roll: what [`unpack_for_signal`] would unpack.
 pub fn has_pending_loot(level: &Level, pos: BlockPos) -> bool {
+    // `CrafterBlockEntity.getRedstoneSignal` counts the slots as they are.
+    if super::chest_loot::reads_unrolled(level, pos) {
+        return false;
+    }
     if super::chest_loot::has_loot(level, pos) {
         return true;
     }
@@ -301,15 +299,17 @@ pub fn unpack_for_signal(level: &mut Level, pos: BlockPos) {
         kind_of(state.block()),
         Some(Kind::Chest | Kind::TrappedChest)
     ) {
-        super::chest_loot::unpack(level, pos, None);
+        super::chest_loot::unpack_when_ready(level, pos);
         return;
     }
     match menu_provider(level, state, pos).map(|r| r.storage) {
         Some(Storage::Double(a, b)) => {
-            super::chest_loot::unpack(level, a, None);
-            super::chest_loot::unpack(level, b, None);
+            super::chest_loot::unpack_when_ready(level, a);
+            super::chest_loot::unpack_when_ready(level, b);
         }
-        Some(_) => super::chest_loot::unpack(level, pos, None),
+        Some(_) => {
+            super::chest_loot::unpack_when_ready(level, pos);
+        }
         None => {}
     }
 }
@@ -380,13 +380,13 @@ fn menu_provider_for(
     match kind {
         Kind::Chest | Kind::TrappedChest => {
             if !matches!(level.block_entity(pos), Some(BlockEntity::Container(_)))
-                || chest_blocked(level, pos)
+                || chest_blocked(level, &level.entities, pos)
             {
                 return None;
             }
             match double_chest_partner(level, state, pos) {
                 Some(other) => {
-                    if chest_blocked(level, other) {
+                    if chest_blocked(level, &level.entities, other) {
                         return None;
                     }
                     // `FIRST` (the right half) holds slots 0–26.
@@ -607,17 +607,9 @@ fn clockwise(d: Direction) -> Direction {
     }
 }
 
-/// `ChestBlock.isChestBlockedAt`: a redstone conductor or a sitting cat above.
-pub fn chest_blocked(level: &Level, pos: BlockPos) -> bool {
-    chest_blocked_with(level, &level.entities, pos)
-}
-
-/// [`chest_blocked`] with the entities `ents` (a mob's tick holds them).
-pub(crate) fn chest_blocked_with(
-    level: &Level,
-    ents: &crate::state::Entities,
-    pos: BlockPos,
-) -> bool {
+/// `ChestBlock.isChestBlockedAt`: a redstone conductor or a sitting cat above. `ents` are the
+/// entities of `level`, which a mob's tick and events hold apart from it.
+pub fn chest_blocked(level: &Level, ents: &crate::state::Entities, pos: BlockPos) -> bool {
     let above = pos.above();
     Level::is_redstone_conductor(level.block(above)) || cat_sitting_on(ents, pos)
 }
@@ -734,11 +726,14 @@ pub fn items_mut(level: &mut Level, pos: BlockPos) -> Option<&mut [ItemStack]> {
     }
 }
 
-/// `BlockEntity.setChanged`: comparators next to the container read it again.
+/// `BlockEntity.setChanged`: comparators next to the container read it again. The caller may
+/// be in the middle of moving a stack.
 pub fn set_changed(level: &mut Level, pos: BlockPos) {
     let state = level.block(pos);
     if !state.is_air() {
-        level.update_neighbour_for_output_signal(pos, state.block());
+        level.while_moving_items(|level| {
+            level.update_neighbour_for_output_signal(pos, state.block());
+        });
     }
 }
 
@@ -869,7 +864,7 @@ fn schedule_recheck(level: &mut Level, state: BlockState, pos: BlockPos) {
         kind_of(state.block()),
         Some(Kind::Chest | Kind::TrappedChest | Kind::Barrel | Kind::EnderChest)
     ) {
-        level.schedule_block_tick(pos, state.block(), 5);
+        level.schedule_block_tick(pos, state.block(), OPENERS_RECHECK_DELAY);
     }
 }
 
@@ -886,34 +881,22 @@ fn recheck_open(level: &mut Level, state: BlockState, pos: BlockPos) {
         _ => return,
     };
     // `getEntitiesWithContainerOpen`: the box of the block inflated by the interaction range
-    // (a player's 4.5) plus 4.
-    let range = 4.5 + 4.0;
-    let (min, max) = (
-        Vec3::new(
-            f64::from(pos.x) - range,
-            f64::from(pos.y) - range,
-            f64::from(pos.z) - range,
-        ),
-        Vec3::new(
-            f64::from(pos.x) + 1.0 + range,
-            f64::from(pos.y) + 1.0 + range,
-            f64::from(pos.z) + 1.0 + range,
-        ),
-    );
-    let near = |level: &Level, id: EntityId| {
+    // (`getContainerInteractionRange()`) plus 4.
+    let near = |level: &Level, id: EntityId, range: f64| {
+        let range = range + 4.0;
         level.entities.store.get(id).is_some_and(|e| {
             let b = e.aabb();
-            b.max_x > min.x
-                && b.min_x < max.x
-                && b.max_y > min.y
-                && b.min_y < max.y
-                && b.max_z > min.z
-                && b.min_z < max.z
+            b.max_x > f64::from(pos.x) - range
+                && b.min_x < f64::from(pos.x) + 1.0 + range
+                && b.max_y > f64::from(pos.y) - range
+                && b.min_y < f64::from(pos.y) + 1.0 + range
+                && b.max_z > f64::from(pos.z) - range
+                && b.min_z < f64::from(pos.z) + 1.0 + range
         })
     };
     let mut count = i32::from(plugin_open);
     for (id, p) in level.entities.all_players() {
-        if p.unseen() || !near(level, id) {
+        if p.unseen() {
             continue;
         }
         let viewing = p.inventory.container.as_ref().is_some_and(|m| {
@@ -922,12 +905,21 @@ fn recheck_open(level: &mut Level, state: BlockState, pos: BlockPos) {
                 .flatten()
                 .any(|v| v == pos)
         });
-        if viewing {
+        let range = || {
+            Game::interaction_ranges(
+                level.game_data(),
+                &p.survival.effects.modifiers,
+                &p.inventory,
+                p.game_mode,
+            )
+            .0
+        };
+        if viewing && near(level, id, range()) {
             count += 1;
         }
     }
     for (id, m) in level.entities.all_mobs() {
-        if m.kind != crate::mob_kind::Kind::CopperGolem || !near(level, id) {
+        if m.kind != crate::mob_kind::Kind::CopperGolem || !near(level, id, 3.0) {
             continue;
         }
         let golem = Game::golem(m);
@@ -1034,20 +1026,6 @@ fn counts_viewers(state: BlockState) -> bool {
 
 /// The delay of `ContainerOpenersCounter.scheduleRecheck`.
 const OPENERS_RECHECK_DELAY: i32 = 5;
-
-/// The scheduled tick of chests, ender chests and barrels (`recheckOpen`): an open container
-/// checks its viewers again every five ticks. The viewer count here is kept exact by
-/// [`start_open`] and [`stop_open`], so only the next check is scheduled.
-fn recheck_openers(level: &mut Level, state: BlockState, pos: BlockPos) {
-    let open = match level.block_entity(pos) {
-        Some(BlockEntity::Container(c)) => c.openers > 0,
-        Some(BlockEntity::EnderChest { openers, .. }) => *openers > 0,
-        _ => false,
-    };
-    if open {
-        level.schedule_block_tick(pos, state.block(), OPENERS_RECHECK_DELAY);
-    }
-}
 
 /// `onOpen` / `onClose` / `openerCountChanged` of the kinds that count viewers.
 fn openers_changed(
@@ -1190,11 +1168,11 @@ pub fn component(entity: &BlockEntity, id: u16) -> Option<Box<[u8]>> {
     if id == ids::CONTAINER_LOOT {
         // `RandomizableContainerBlockEntity.collectImplicitComponents`.
         let (table, seed) = match entity {
-            BlockEntity::Container(c) => (c.loot_table.as_deref(), c.loot_seed),
-            BlockEntity::Hopper(h) => (h.loot_table.as_deref(), h.loot_seed),
-            _ => (None, 0),
+            BlockEntity::Container(c) => c.loot.as_deref()?.unrolled()?,
+            BlockEntity::Hopper(h) => h.loot.as_deref()?.unrolled()?,
+            _ => return None,
         };
-        return Some(super::chest_loot::component(table?, seed));
+        return Some(super::chest_loot::component(table, seed));
     }
     if id == ids::CUSTOM_NAME {
         let mut out = Vec::new();
@@ -1227,8 +1205,8 @@ pub fn apply_item_components(level: &mut Level, pos: BlockPos, stack: &ItemStack
     if let Some((table, seed)) = loot {
         // `RandomizableContainerBlockEntity.applyImplicitComponents`.
         match level.block_entity_mut(pos) {
-            Some(BlockEntity::Container(c)) => (c.loot_table, c.loot_seed) = (Some(table), seed),
-            Some(BlockEntity::Hopper(h)) => (h.loot_table, h.loot_seed) = (Some(table), seed),
+            Some(BlockEntity::Container(c)) => c.loot = Loot::of(table, seed),
+            Some(BlockEntity::Hopper(h)) => h.loot = Loot::of(table, seed),
             _ => {}
         }
     }
@@ -1308,7 +1286,7 @@ impl Container {
     pub fn load(&mut self, nbt: &Compound) {
         self.custom_name = load_name(nbt);
         self.lock = super::lock::load(nbt);
-        (self.loot_table, self.loot_seed) = super::chest_loot::load(nbt);
+        self.loot = Loot::load(nbt);
         load_items(nbt, &mut self.items);
     }
 
@@ -1317,7 +1295,7 @@ impl Container {
     pub fn save(&self, out: &mut Compound, also_when_empty: bool) {
         super::lock::save(&self.lock, out);
         save_name(&self.custom_name, out);
-        let table = super::chest_loot::save(self.loot_table.as_deref(), self.loot_seed, out);
+        let table = Loot::save(self.loot.as_deref(), out);
         if also_when_empty && !table {
             save_items_always(&self.items, out);
         } else {

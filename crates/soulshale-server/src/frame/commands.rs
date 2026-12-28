@@ -9,10 +9,11 @@ use soulshale_command::error::CommandError;
 use soulshale_command::{Args, Parsed, SuggestionsBuilder};
 use soulshale_command_exec::syntax::{CommandId, suggest};
 use soulshale_command_exec::{
-    CommandFrame, CommandSource, Env, Parts, SourceKind, SurvivalAction, UnknownCommand,
-    WorldPorts, WorldTask,
+    AfterSave, CommandFrame, CommandSource, Env, LevelPorts, Parts, SourceKind, SurvivalAction,
+    UnknownCommand, WorldPorts, WorldTask,
 };
 use soulshale_game::entities::Entities;
+use soulshale_game::hooks::GameHooks as _;
 use soulshale_game::level::Level;
 use soulshale_nbt::Compound;
 use soulshale_protocol::SharedPacket;
@@ -44,10 +45,10 @@ impl CommandFrame for Frame {
     }
 
     fn queue_in_world(&self, world: WorldId, task: WorldTask) -> bool {
-        self.run_in_world(world, move |w: &mut ServerWorld| task(w))
+        self.run_held(world, move |w: &mut ServerWorld| task(w))
     }
 
-    fn save_all(&self, flush: bool, then: Box<dyn FnOnce(bool) + Send>) -> bool {
+    fn save_all(&self, flush: bool, then: AfterSave) -> bool {
         let Some(handle) = self.handle.get() else {
             return false;
         };
@@ -66,8 +67,9 @@ impl CommandFrame for Frame {
         pos: Vec3,
         y_rot: f32,
         x_rot: f32,
+        relatives: i32,
     ) -> Option<Compound> {
-        let nbt = ServerWorld::take_entity(level, id, pos, y_rot, x_rot)?;
+        let nbt = ServerWorld::take_entity(level, id, pos, y_rot, x_rot, relatives)?;
         self.link_inventory(level);
         Some(nbt)
     }
@@ -125,14 +127,9 @@ impl CommandFrame for Frame {
         level: Option<&Level>,
         event: &mut soulshale_game::hooks::Event,
     ) {
-        let Some(level) = level else {
-            return crate::plugins::fire_detached(&self.global, world, event);
-        };
-        let wanted = soulshale_plugin_bridge::game_codes::abi_kind(event.kind);
-        if self.global.plugin.plugins.wants(wanted) {
-            let hooks = crate::plugins::hooks_of_world(&self.global, world);
-            let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
-            hooks.event_in(Some(&mut view), event);
+        match level {
+            Some(level) => crate::plugins::fire_in(&self.global, world, level, event),
+            None => crate::plugins::fire_detached(&self.global, world, event),
         }
     }
 
@@ -151,33 +148,63 @@ impl CommandFrame for Frame {
         crate::plugins::game_mode_change(self, Some(&mut view), player, from, to)
     }
 
-    fn player_kick(&self, world: WorldId, player: u128, reason: Component) -> Option<Component> {
-        let world = u32::from(world.0);
-        crate::plugins::player_kick(&self.global.plugin.plugins, world, player, reason)
+    fn spawn_change(
+        &self,
+        (world, level): (WorldId, &Level),
+        player: u128,
+        change: &mut soulshale_game::hooks::SpawnChange,
+    ) -> bool {
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        hooks.spawn_change(soulshale_game::hooks::HookWorld::of(level), player, change)
+    }
+
+    fn player_kick(
+        &self,
+        (world, level): (WorldId, Option<&mut Level>),
+        player: u128,
+        reason: Component,
+        cause: u32,
+    ) -> Option<Component> {
+        let host = &self.global.plugin.plugins;
+        let kick = |view: Option<&mut dyn soulshale_plugin_host::api::World>| {
+            let at = (
+                u32::from(world.0),
+                soulshale_plugin_host::EventWorlds::Own(view),
+            );
+            crate::plugins::player_kick(host, at, player, reason, cause)
+        };
+        let Some(level) = level else {
+            return kick(None);
+        };
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let call = crate::plugins::CommandCall::new(self, None);
+        let mut view = hooks.command_view(level, &call);
+        kick(Some(&mut view))
     }
 
     fn unknown_command(
         &self,
         at: Option<(&Level, WorldId)>,
-        player: Option<u128>,
+        from: (Option<u128>, u64),
         command: &str,
         message: &Component,
     ) -> UnknownCommand {
         let Some((level, world)) = at else {
-            return crate::plugins::unknown_command(self, None, player, command, message);
+            return crate::plugins::unknown_command(self, None, from, command, message);
         };
         let hooks = crate::plugins::hooks_of_world(&self.global, world);
         let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
-        crate::plugins::unknown_command(self, Some(&mut view), player, command, message)
+        crate::plugins::unknown_command(self, Some(&mut view), from, command, message)
     }
 
     fn server_command<'a>(
         &self,
         sender: u32,
-        address: &str,
+        from: (&str, u64),
+        typed: bool,
         command: &'a str,
-    ) -> Option<Cow<'a, str>> {
-        crate::plugins::server_command(self, sender, address, command)
+    ) -> Option<(Cow<'a, str>, bool)> {
+        crate::plugins::server_command(self, sender, from, typed, command)
     }
 
     fn block_command<'a>(
@@ -185,19 +212,30 @@ impl CommandFrame for Frame {
         (level, world): (&Level, WorldId),
         (pos, minecart): (soulshale_base::Vec3, u128),
         command: &'a str,
-    ) -> Option<Cow<'a, str>> {
+    ) -> Option<(Cow<'a, str>, bool)> {
         if !self
             .global
             .plugin
             .plugins
             .wants(soulshale_abi::events::event::BLOCK_COMMAND)
         {
-            return Some(Cow::Borrowed(command));
+            return Some((Cow::Borrowed(command), false));
         }
         let hooks = crate::plugins::hooks_of_world(&self.global, world);
         let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
         let at = [pos.x, pos.y, pos.z];
         crate::plugins::block_command(self, (&mut view, world), (at, minecart), command)
+    }
+
+    fn command_message(
+        &self,
+        (level, world): (&Level, WorldId),
+        player: Option<u128>,
+        message: &Component,
+    ) -> Option<Component> {
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+        crate::plugins::command_message(self, &mut view, player, message)
     }
 
     fn player_command(
@@ -218,21 +256,26 @@ impl CommandFrame for Frame {
         )
     }
 
+    fn manages_sandbox(&self, command: u64) -> bool {
+        self.global.plugin.plugins.manages_sandbox(command)
+    }
+
     fn plugin_command(
         &self,
-        level: &Level,
-        world: WorldId,
-        command: u32,
-        sender: &soulshale_plugin_host::Sender,
+        env: &mut Env<'_>,
+        source: &CommandSource,
+        command: u64,
         input: &str,
         args: &[soulshale_plugin_host::Arg],
     ) -> Option<i32> {
-        let hooks = crate::plugins::hooks_of_world(&self.global, world);
-        let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+        let hooks = crate::plugins::hooks_of_world(&self.global, env.world);
+        let call = crate::plugins::CommandCall::new(self, Some((source, env.others)));
+        let mut view = hooks.command_view(env.level, &call);
+        let sender = source.plugin_sender();
         self.global
             .plugin
             .plugins
-            .execute_command(command, sender, input, args, Some(&mut view))
+            .execute_command(command, &sender, input, args, Some(&mut view))
     }
 
     fn has_permission(
@@ -286,6 +329,15 @@ impl CommandFrame for Frame {
         self.global.diagnostics.session.server_command(origin, line);
     }
 
+    fn players_read_elsewhere(&self) -> bool {
+        // The tests publish the players themselves, without a listening plugin.
+        cfg!(test) || self.global.plugin.plugins.listens()
+    }
+
+    fn player_changed(&self, level: &Level, world: WorldId, player: Option<u128>) {
+        crate::world::republish(level, (&self.global, world), player);
+    }
+
     fn count_intervention(&self) {
         self.global
             .diagnostics
@@ -321,12 +373,14 @@ impl CommandFrame for Frame {
         args: &Args,
         builder: &mut SuggestionsBuilder<'_>,
     ) -> bool {
-        use crate::commands::{backup_cmd, config_cmd, plugin_manager, plugins_cmd, schedule_cmd};
+        use crate::commands::{
+            backup_cmd, config_cmd, plugin_manager, plugin_switch, plugins_cmd, schedule_cmd,
+        };
         if provider.starts_with(soulshale_plugin_host::SUGGEST_PREFIX) {
             let input = builder.input().to_owned();
             let args = soulshale_command_exec::dispatch::plugin_args(None, source, args, &input)
                 .unwrap_or_default();
-            let (start, list) = self.global.plugin.plugins.suggest_with_rotation(
+            let suggested = self.global.plugin.plugins.suggest_with_rotation(
                 provider,
                 &source.plugin_sender(),
                 &args,
@@ -334,8 +388,14 @@ impl CommandFrame for Frame {
                 Some(source.rot),
             );
             // `createOffset`: the provider's suggestions replace from where it said they begin.
-            let mut from = builder.offset(builder.start().saturating_add(start));
-            from.suggest_matching(list.iter().map(String::as_str));
+            let mut from = builder.offset(builder.start().saturating_add(suggested.start));
+            if suggested.show_all {
+                for text in suggested.list {
+                    from.suggest(text);
+                }
+            } else {
+                from.suggest_values_or_ids(suggested.list.iter().map(String::as_str));
+            }
             builder.add(from);
             return true;
         }
@@ -346,6 +406,8 @@ impl CommandFrame for Frame {
         let frame = self.shared();
         let names = match provider {
             suggest::PLUGINS => plugins_cmd::names(&self.global),
+            suggest::PLUGINS_OFF => plugin_switch::names(&self.global, true),
+            suggest::PLUGINS_ON => plugin_switch::names(&self.global, false),
             suggest::PLUGIN_FILES => plugin_manager::files(&self.global),
             suggest::SOULSHALE_BACKUPS => backup_cmd::names(&frame),
             suggest::SOULSHALE_SCHEDULE_TASKS => schedule_cmd::names(&frame),
@@ -369,6 +431,10 @@ impl CommandFrame for Frame {
             dimension,
             |level, entities, env, cx| action(level, entities, env, cx),
         );
+    }
+
+    fn settle_explosion(&self, level: &mut Level, dimension: &str) {
+        WorldSurvival::settle_explosion(level, &self.global, &self.shared(), dimension);
     }
 
     fn hurt_player(
@@ -411,7 +477,7 @@ impl CommandFrame for Frame {
     }
 }
 
-impl WorldPorts for ServerWorld {
+impl LevelPorts for ServerWorld {
     fn id(&self) -> WorldId {
         ServerWorld::id(self)
     }
@@ -436,7 +502,9 @@ impl WorldPorts for ServerWorld {
         let (level, frame) = ServerWorld::level_and_frame(self);
         (level, &**frame)
     }
+}
 
+impl WorldPorts for ServerWorld {
     fn idle(&mut self, f: &mut dyn FnMut(&dyn CommandFrame)) {
         let frame = Arc::clone(ServerWorld::frame(self));
         crate::plugins::holding(&frame.global, self, || f(&*frame));
@@ -457,6 +525,7 @@ impl WorldPorts for ServerWorld {
         world: WorldId,
         pos: Vec3,
         rotation: Option<(f32, f32)>,
+        relatives: i32,
         cause: Option<u32>,
     ) {
         let frame = Arc::clone(ServerWorld::frame(self));
@@ -468,7 +537,19 @@ impl WorldPorts for ServerWorld {
             world,
             pos,
             rotation,
+            relatives,
             cause,
         );
+    }
+
+    fn send_stack(
+        &mut self,
+        uuid: u128,
+        world: WorldId,
+        pos: Vec3,
+        rotation: (f32, f32),
+        relatives: i32,
+    ) -> bool {
+        ServerWorld::send_stack(self, uuid, world, pos, rotation, relatives)
     }
 }

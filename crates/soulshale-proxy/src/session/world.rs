@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use soulshale_protocol::packets::play;
-use soulshale_protocol::text::NamedColor;
 
 use super::{Kind, Phase, Session};
+use crate::chat::{hinted, note, refusal};
 use crate::client::End;
 use crate::worlds;
 
@@ -17,10 +17,10 @@ impl Session {
         };
         if self.shared.handover.busy() {
             // The new proxy process owns the worlds now.
-            return self.message(
-                "The server is being updated: reconnect to use this command.".to_owned(),
-                NamedColor::Gray,
-            );
+            return self.say(hinted(
+                refusal(&["The server is being updated."]),
+                note(&["Reconnect to use this command."]),
+            ));
         }
         let player = Arc::clone(&self.player);
         let server = self.backend.as_ref().map(|b| Arc::clone(&b.name));
@@ -34,7 +34,7 @@ impl Session {
         };
         let (target, notice, follow) = match worlds::command(&self.shared, &worlds, me, world, args)
         {
-            worlds::Outcome::Reply(line) => return self.chat(*line),
+            worlds::Outcome::Reply(lines) => return self.answer(lines),
             worlds::Outcome::Go(target, notice) => (target, notice, None),
             worlds::Outcome::Follow(target, who) if server.as_ref() == Some(&target) => {
                 return self.follow_now(&who);
@@ -42,28 +42,22 @@ impl Session {
             worlds::Outcome::Follow(target, who) => (target, None, Some(who)),
         };
         if self.pending.is_some() || self.phase != Phase::Play {
-            return self.message(
-                "You are already connecting to a server.".to_owned(),
-                NamedColor::Red,
-            );
+            return self.say(refusal(&["You are already connecting to a server."]));
         }
         let going = match &follow {
-            Some(who) => format!("Following {who}..."),
-            None => "Taking you to the world...".to_owned(),
+            Some(who) => note(&["Following ", who, "."]),
+            None => note(&["Taking you to the world."]),
         };
         if world {
-            self.message(going, NamedColor::Gray)?;
+            self.say(going)?;
         }
         if let Some(notice) = notice {
-            self.chat(*notice)?;
+            self.say(*notice)?;
         }
         self.follow = follow.map(|who| (Arc::clone(&target), who));
         if !self.start(target, Kind::Switch) {
             self.follow = None;
-            return self.message(
-                "That world cannot be reached right now.".to_owned(),
-                NamedColor::Red,
-            );
+            return self.say(refusal(&["That world cannot be reached right now."]));
         }
         Ok(())
     }

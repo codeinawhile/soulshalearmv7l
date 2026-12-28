@@ -12,7 +12,8 @@ use soulshale_data::block::{BlockId, BlockState, ids};
 use super::Level;
 use super::redstone_memo::Known;
 use super::update;
-use crate::hooks::PhysicsEntry;
+use crate::block::hook_events;
+use crate::hooks::{MAX_PHYSICS_BATCH, PhysicsEntry};
 
 /// `NeighborUpdater.UPDATE_ORDER`.
 pub const UPDATE_ORDER: [Direction; 6] = [
@@ -60,6 +61,8 @@ enum Step {
     Neighbor {
         pos: BlockPos,
         source: BlockId,
+        /// The block that changed; `pos` for an update of one block, as on Paper.
+        from: BlockPos,
         /// The neighbour mask of a wire's multi-neighbour update already said that the block
         /// at `pos` may have `neighborChanged`: the memo's inert check is skipped.
         live: bool,
@@ -80,6 +83,11 @@ impl NeighborUpdater {
             added_this_layer: Vec::new(),
             count: 0,
             faces: FaceReads::NONE,
+            batch: Vec::new(),
+            batch_hooks: crate::state::hooks::EntityHooks(None),
+            own: None,
+            own_passed: None,
+            own_last: false,
         }
     }
 
@@ -111,6 +119,38 @@ impl Level {
         self.updater.count == 0
             && self.updater.max_chained != 0
             && self.idle_shape_step(direction, pos, neighbour_pos)
+    }
+
+    /// The neighbour updates around the changed block `own` (its physics event; `source` the
+    /// block before) while no update runs and a plugin listens to physics events, with `own`
+    /// in one call with its neighbours' events where nothing happens between them. Whether
+    /// `own` passed; `None` when it was not fired: the caller fires it.
+    pub(super) fn update_neighbors_with_own(
+        &mut self,
+        own: PhysicsEntry,
+        source: BlockId,
+    ) -> Option<bool> {
+        self.updater.own = Some(own);
+        self.updater.own_passed = None;
+        self.queue_and_run(Update::multi(own.pos, source, None));
+        self.updater.own = None;
+        self.updater.own_passed.take()
+    }
+
+    /// Whether no update runs: a change runs its updates at once.
+    pub(super) fn updates_idle(&self) -> bool {
+        self.updater.count == 0 && self.updater.max_chained != 0
+    }
+
+    /// A handler is at the last event of a batch, that of the changed block itself
+    /// ([`GameHooks::physics_batch`](crate::hooks::GameHooks::physics_batch)): its neighbours'
+    /// updates are over, so what the handler changes runs its updates at once, as in the single
+    /// event.
+    pub fn end_batched_updates(&mut self) {
+        if std::mem::take(&mut self.updater.own_last) {
+            self.updater.stack.clear();
+            self.updater.count = 0;
+        }
     }
 
     /// The rest of [`Level::add_and_run`] once no idle step ran `new` to its end.
@@ -150,7 +190,7 @@ impl Level {
                 ..
             } => self.idle_shape_step(*direction, *pos, *neighbour_pos),
             // Wire's own updates go through its neighbour mask (`next_live_step`); with a
-            // physics listener the step fires the event.
+            // physics listener every step fires its event.
             Update::Multi {
                 source_pos,
                 source,
@@ -278,6 +318,11 @@ impl Level {
 
     /// `runUpdates()`.
     fn run_updates(&mut self) {
+        // With a listener every step of a wire's update runs, as each fires its event.
+        let physics = self.wants_hook(crate::hooks::EventKind::BlockPhysics);
+        // Until the plugins refuse a batch: collecting one for every step of a long chain costs
+        // many times what the step does.
+        let mut batches = physics;
         while !self.updater.stack.is_empty() || !self.updater.added_this_layer.is_empty() {
             // The collected updates go on the stack so that the first added runs first.
             let updater = &mut self.updater;
@@ -296,15 +341,12 @@ impl Level {
                 let mask = match top {
                     Update::Multi {
                         source_pos, source, ..
-                    } if source == ids::REDSTONE_WIRE => self.neighbour_mask(source_pos),
+                    } if source == ids::REDSTONE_WIRE && !physics => {
+                        self.neighbour_mask(source_pos)
+                    }
                     _ => None,
                 };
-                if mask.is_none()
-                    && let Some(more) = self.physics_batch_step(top)
-                {
-                    if !more {
-                        break;
-                    }
+                if batches && self.physics_batch_step(&mut batches) {
                     continue;
                 }
                 let Some(top) = self.updater.stack.last_mut() else {
@@ -317,7 +359,7 @@ impl Level {
                 if !more {
                     self.updater.stack.pop();
                 }
-                self.run_step(step);
+                self.run_step(step, physics);
                 if !more {
                     break;
                 }
@@ -328,112 +370,152 @@ impl Level {
         self.updater.count = 0;
     }
 
-    /// The next steps of the multi-neighbour update `update` (on top of the stack) with one
-    /// batch of `BLOCK_PHYSICS` events when a plugin listens and takes batches: from its next
-    /// neighbour on, those without `neighborChanged` (whose steps do nothing but their event)
-    /// and the first one with it, which ends the batch. Between those steps no update is added
-    /// and handlers cannot write the world (they get it read-only), so each event sees the
-    /// state its own step would read; the last neighbour's `neighborChanged` runs after the
-    /// events, where its step runs it. `None` when nothing was batched (the step runs alone);
-    /// else whether more steps of the update follow.
-    fn physics_batch_step(&mut self, update: Update) -> Option<bool> {
-        let Update::Multi {
-            source_pos,
-            source,
-            skip,
-            index,
-        } = update
-        else {
-            return None;
-        };
-        if source == ids::REDSTONE_WIRE {
-            return None;
-        }
-        if !self
-            .hooks
-            .as_ref()
-            .is_some_and(|h| h.wants(crate::hooks::EventKind::BlockPhysics))
-        {
-            return None;
-        }
-        let mut entries = [PhysicsEntry {
-            pos: source_pos,
-            state: BlockState::AIR,
-            cancelled: false,
-        }; UPDATE_ORDER.len()];
-        let (mut n, mut next, mut live) = (0, index, false);
-        let mut read = FaceReads::NONE;
-        while next < UPDATE_ORDER.len() {
-            let direction = UPDATE_ORDER[next];
-            let pos = source_pos.relative(direction);
-            let state = if self.in_height(pos.y) {
-                // A chunk that is not loaded now is loaded by the neighbour's own step.
-                match self.chunks.loaded_now_block(pos) {
-                    Some(state) => {
-                        read.known |= 1 << direction as u8;
-                        read.states[direction as usize] = BlockState(state);
-                        BlockState(state)
-                    }
-                    None => break,
+    /// The next steps of the multi-neighbour update on top of the stack with one batch of
+    /// `BLOCK_PHYSICS` events when a plugin listens and takes batches: from its next neighbour
+    /// on, those whose steps do nothing but their event (without `neighborChanged`, or a wire
+    /// that has its power) and the first other one, which ends the batch. An update that ends
+    /// before is followed by the next one on the stack when that is of the same source block (a
+    /// wire that changed updates the neighbours of seven positions). Between those steps no
+    /// update is added, and the plugin ends the batch at an event whose handlers wrote the level
+    /// (the updates of that write run next, then the rest in a new batch), so each event sees
+    /// the state its own step would read; the last neighbour's `neighborChanged` runs after the
+    /// events, where its step runs it. The event of the changed block itself
+    /// ([`Level::update_neighbors_with_own`]) goes along after its last neighbour's. `false` when
+    /// nothing was batched (the step runs alone); `takes` becomes `false` when the plugins take no
+    /// batches at all.
+    fn physics_batch_step(&mut self, takes: &mut bool) -> bool {
+        let mut entries = std::mem::take(&mut self.updater.batch);
+        entries.clear();
+        let source = self.collect_physics_batch(&mut entries);
+        // Taken out: a handler's own changes may bring theirs.
+        let own = self.updater.own.take();
+        let mut with_own = own.is_some_and(|own| entries.last() == Some(&own));
+        let fired = source.and_then(|source| {
+            if entries.len() < 2 {
+                return None;
+            }
+            let hooks = self.updater.batch_hooks.0.take();
+            let hooks = hooks.or_else(|| self.hooks.clone())?;
+            let (dropped, read_only) = (self.blocks_dropped, self.moves_items());
+            let fired = loop {
+                self.updater.own_last = with_own;
+                let state = source.default_state();
+                let fired = hooks.physics_batch(self, read_only, state, &mut entries);
+                self.updater.own_last = false;
+                if let Some(fired) = fired {
+                    let fired = fired.clamp(1, entries.len());
+                    break Some((source, dropped, fired, entries[fired - 1]));
                 }
-            } else {
-                self.block(pos)
+                // Without the changed block's own event there is nothing left to refuse but
+                // the batch itself.
+                *takes = with_own;
+                if !with_own || entries.len() < 3 {
+                    break None;
+                }
+                with_own = false;
+                entries.pop();
             };
-            entries[n] = PhysicsEntry {
-                pos,
-                state,
-                cancelled: false,
-            };
-            n += 1;
-            next += 1;
-            if next < UPDATE_ORDER.len() && Some(UPDATE_ORDER[next]) == skip {
-                next += 1;
-            }
-            if self
-                .behaviours
-                .get(state.block())
-                .neighbor_changed
-                .is_some()
-            {
-                live = true;
-                break;
-            }
-        }
-        self.note_faces(source_pos, &read);
-        let batch = entries.get_mut(..n).filter(|b| b.len() >= 2)?;
-        // Borrowed, not cloned like `hooks_for`: handlers get the level read-only.
-        let hooks = self.hooks.as_ref()?;
-        if !hooks.physics_batch(
-            crate::hooks::HookWorld::of(self),
-            source.default_state(),
-            batch,
-        ) {
-            return None;
-        }
+            self.updater.batch_hooks.0 = Some(hooks);
+            fired
+        });
+        let whole = with_own && fired.is_some_and(|(_, _, fired, _)| fired == entries.len());
+        self.updater.batch = entries;
+        self.updater.own = own.filter(|_| !whole);
+        let Some((source, dropped, fired, last)) = fired else {
+            return false;
+        };
+        let fired = fired - usize::from(whole);
         #[cfg(test)]
-        STEPS.with(|s| s.set(s.get() + n as u64));
-        let last = batch[n - 1];
-        let more = next < UPDATE_ORDER.len();
-        match self.updater.stack.last_mut() {
-            Some(Update::Multi { index, .. }) if more => *index = next,
-            _ => {
-                self.updater.stack.pop();
+        STEPS.with(|s| s.set(s.get() + fired as u64));
+        for _ in 0..fired {
+            if let Some(Update::Multi { index, skip, .. }) = self.updater.stack.last_mut() {
+                *index = after(*index, *skip);
+                if *index >= UPDATE_ORDER.len() {
+                    self.updater.stack.pop();
+                }
             }
         }
-        if live
-            && !last.cancelled
+        if whole {
+            self.updater.own_passed = Some(!last.cancelled);
+        } else if !last.cancelled
+            && !hook_events::dropped_since(self, dropped, last.pos, last.state)
             && let Some(f) = self.behaviours.get(last.state.block()).neighbor_changed
         {
             f(self, last.state, last.pos, source, false);
         }
-        Some(more)
+        true
+    }
+
+    /// The events of [`Level::physics_batch_step`] into `entries`; their source block, `None`
+    /// when no multi-neighbour update is on top of the stack.
+    fn collect_physics_batch(&mut self, entries: &mut Vec<PhysicsEntry>) -> Option<BlockId> {
+        let mut batch_source = None;
+        for at in (0..self.updater.stack.len()).rev() {
+            let Update::Multi {
+                source_pos,
+                source,
+                skip,
+                mut index,
+            } = self.updater.stack[at]
+            else {
+                break;
+            };
+            if *batch_source.get_or_insert(source) != source
+                || entries.len() + UPDATE_ORDER.len() > MAX_PHYSICS_BATCH
+            {
+                break;
+            }
+            let mut read = FaceReads::NONE;
+            let mut ends = false;
+            while !ends && index < UPDATE_ORDER.len() {
+                let direction = UPDATE_ORDER[index];
+                let pos = source_pos.relative(direction);
+                let state = if self.in_height(pos.y) {
+                    // A chunk that is not loaded now is loaded by the neighbour's own step.
+                    let Some(state) = self.chunks.loaded_now_block(pos) else {
+                        ends = true;
+                        break;
+                    };
+                    read.known |= 1 << direction as u8;
+                    read.states[direction as usize] = BlockState(state);
+                    BlockState(state)
+                } else {
+                    self.block(pos)
+                };
+                entries.push(PhysicsEntry {
+                    pos,
+                    state,
+                    source: source_pos,
+                    cancelled: false,
+                });
+                index = after(index, skip);
+                ends = self
+                    .behaviours
+                    .get(state.block())
+                    .neighbor_changed
+                    .is_some()
+                    && !(state.block() == ids::REDSTONE_WIRE
+                        && self.behaviours.vanilla_wire()
+                        && crate::block::redstone::wire::settled(self, state, pos));
+            }
+            self.note_faces(source_pos, &read);
+            if ends {
+                return batch_source;
+            }
+            if at == 0
+                && let Some(own) = self.updater.own
+            {
+                entries.push(own);
+            }
+        }
+        batch_source
     }
 
     #[allow(
         clippy::needless_pass_by_value,
         reason = "the popped step is destructured in place; a borrow would copy every field out"
     )]
-    fn run_step(&mut self, step: Option<Step>) {
+    fn run_step(&mut self, step: Option<Step>, physics: bool) {
         #[cfg(test)]
         STEPS.with(|s| s.set(s.get() + 1));
         match step {
@@ -490,14 +572,22 @@ impl Level {
                     }
                     let new =
                         self.update_shape(current, pos, direction, neighbour_pos, neighbour_state);
-                    self.update_or_destroy(current, new, pos, flags, limit);
+                    let source = (neighbour_pos, neighbour_state);
+                    if hook_events::shape_follows(self, pos, (current, new), source) {
+                        self.update_or_destroy(current, new, pos, flags, limit);
+                    }
                 }
             }
-            Some(Step::Neighbor { pos, source, live }) => {
+            Some(Step::Neighbor {
+                pos,
+                source,
+                from,
+                live,
+            }) => {
                 // `NeighborUpdater.executeUpdate`. In wire cascades, blocks without
                 // `neighborChanged` (air, most blocks around wire) are remembered while reads
                 // are pure: the update does nothing, and the read it saves has no side effect.
-                let pure = source == ids::REDSTONE_WIRE && self.chunks.reads_are_pure();
+                let pure = source == ids::REDSTONE_WIRE && !physics && self.chunks.reads_are_pure();
                 let key = self.chunks.view().read_key();
                 let known = if pure {
                     self.redstone_memo.known(key, pos)
@@ -526,7 +616,7 @@ impl Level {
                     }
                     None => self.block_loading(pos),
                 };
-                if !crate::block::hook_events::physics(self, pos, state, source) {
+                if !hook_events::physics(self, pos, state, source, from) {
                     return;
                 }
                 match self.behaviours.get(state.block()).neighbor_changed {
@@ -540,12 +630,19 @@ impl Level {
                 pos,
                 source,
                 moved,
-            }) if crate::block::hook_events::physics(self, pos, state, source) => {
+            }) if hook_events::physics(self, pos, state, source, pos) => {
                 self.handle_neighbor_changed(state, pos, source, moved);
             }
             Some(Step::Full { .. }) | None => {}
         }
     }
+}
+
+/// The index in [`UPDATE_ORDER`] after `index` that a multi-neighbour update leaving out `skip`
+/// goes on with; the length of the order after its last one.
+fn after(index: usize, skip: Option<Direction>) -> usize {
+    let next = index + 1;
+    next + usize::from(next < UPDATE_ORDER.len() && Some(UPDATE_ORDER[next]) == skip)
 }
 
 /// `runNext`: the next step of `update` and whether more steps follow.
@@ -573,6 +670,7 @@ fn next_step(update: &mut Update) -> (Option<Step>, bool) {
             Some(Step::Neighbor {
                 pos,
                 source,
+                from: pos,
                 live: false,
             }),
             false,
@@ -598,14 +696,12 @@ fn next_step(update: &mut Update) -> (Option<Step>, bool) {
             ref mut index,
         } => {
             let direction = UPDATE_ORDER[*index];
-            *index += 1;
-            if *index < UPDATE_ORDER.len() && Some(UPDATE_ORDER[*index]) == skip {
-                *index += 1;
-            }
+            *index = after(*index, skip);
             (
                 Some(Step::Neighbor {
                     pos: source_pos.relative(direction),
                     source,
+                    from: source_pos,
                     live: false,
                 }),
                 *index < UPDATE_ORDER.len(),
@@ -672,9 +768,12 @@ fn count_steps(steps: u64) {
 fn next_step_live(update: &mut Update) -> (Option<Step>, bool) {
     let (step, more) = next_step(update);
     let step = match step {
-        Some(Step::Neighbor { pos, source, .. }) => Some(Step::Neighbor {
+        Some(Step::Neighbor {
+            pos, source, from, ..
+        }) => Some(Step::Neighbor {
             pos,
             source,
+            from,
             live: true,
         }),
         step => step,
@@ -768,7 +867,7 @@ impl Level {
 /// Whether the shape of `state` never changes and its shape update does nothing else
 /// (`BlockBehaviour.updateShape` without override; the level's extra work for beehives and
 /// potent sulfur aside).
-fn is_plain(state: BlockState) -> bool {
+pub(super) fn is_plain(state: BlockState) -> bool {
     use soulshale_block::{Class, class_of};
     class_of(state) == Class::Plain
         && state.block() != ids::POTENT_SULFUR

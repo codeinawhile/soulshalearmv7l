@@ -2,11 +2,11 @@
 //! generic record:
 //! - `PLAYER_EDIT_BOOK`: `player` the player, `value` the book's slot, `other_item` the book
 //!   before, `item` the new book, `flags` bit 1 signing (in and out); `item_out` a new book
-//!   (an SNBT list of one stack).
+//!   (a list of one stack).
 //! - `PLAYER_HARVEST_BLOCK`: `world`, `player`, `pos` the block, `cause` the hand, `item` the
-//!   harvest as an SNBT list (`item_out` a new one).
+//!   harvest as a list (`item_out` a new one).
 //! - `PLAYER_ITEM_FRAME_CHANGE`: `player`, `entity` the frame, `cause` the action, `item` the
-//!   stack (`item_out` a new one to put in, an SNBT list of one stack).
+//!   stack (`item_out` a new one to put in, a list of one stack).
 //! - `PLAYER_PICK_BLOCK` and `PLAYER_PICK_ENTITY`: `world`, `player`, `pos` the block or
 //!   `other` the entity, `item` the stack, `flags` bit 1 include data, `value` the target slot
 //!   and `extra` the source slot (in and out).
@@ -35,8 +35,8 @@ pub(crate) fn fire(
     match e.kind {
         event::PLAYER_EDIT_BOOK => {
             let (previous, book, slot) = (
-                conv.item(e.other_item),
-                conv.item(e.item),
+                Conv::item(e.other_item),
+                Conv::item(e.item),
                 conv.items_slot(),
             );
             let r = record!(
@@ -50,6 +50,10 @@ pub(crate) fn fire(
                     book,
                     signing: e.flags & 1,
                     book_out: slot.record()
+                },
+                later | r,
+                _ | {
+                    conv.set_item(&mut r.book, &slot);
                 }
             );
             e.flags = (e.flags & !1) | u32::from(r.signing != 0);
@@ -58,7 +62,8 @@ pub(crate) fn fire(
             }
         }
         event::PLAYER_HARVEST_BLOCK => {
-            let (world, drops, slot) = (conv.world(e.world), conv.items(e.item), conv.items_slot());
+            let (world, drops, slot) =
+                (conv.world(e.world), Conv::items(e.item), conv.items_slot());
             let [x, y, z] = e.pos;
             record!(
                 h,
@@ -71,6 +76,10 @@ pub(crate) fn fire(
                     hand: e.cause,
                     drops: Items::new(&drops),
                     drops_out: slot.record()
+                },
+                later | r,
+                _ | {
+                    conv.set_items(&mut r.drops, &slot);
                 }
             );
             if let Some(list) = slot.take() {
@@ -78,7 +87,7 @@ pub(crate) fn fire(
             }
         }
         event::PLAYER_ITEM_FRAME_CHANGE => {
-            let (item, slot) = (conv.item(e.item), conv.items_slot());
+            let (item, slot) = (Conv::item(e.item), conv.items_slot());
             record!(
                 h,
                 c,
@@ -89,6 +98,12 @@ pub(crate) fn fire(
                     action: e.cause,
                     item,
                     item_out: slot.record()
+                },
+                later | r,
+                _ | {
+                    if r.action == ev::item_frame_action::PLACE {
+                        conv.set_item(&mut r.item, &slot);
+                    }
                 }
             );
             if let Some(list) = slot.take() {
@@ -96,7 +111,7 @@ pub(crate) fn fire(
             }
         }
         event::PLAYER_PICK_BLOCK | event::PLAYER_PICK_ENTITY => {
-            let (world, item) = (conv.world(e.world), conv.item(e.item));
+            let (world, item) = (conv.world(e.world), Conv::item(e.item));
             let [x, y, z] = e.pos;
             let r = record!(
                 h,
@@ -115,6 +130,21 @@ pub(crate) fn fire(
             );
             e.value = i64::from(r.target_slot);
             e.extra = i64::from(r.source_slot);
+        }
+        event::PLAYER_PICKUP_ATTEMPT => {
+            let r = record!(
+                h,
+                c,
+                event::PLAYER_PICKUP_ATTEMPT,
+                ev::PickupAttemptEvent {
+                    player: u(e.entity),
+                    item_entity: u(e.other),
+                    amount: e.flags,
+                    fits: u32::try_from(e.value).unwrap_or(0),
+                    animation: u32::try_from(e.extra).unwrap_or(0),
+                }
+            );
+            e.extra = i64::from(r.animation);
         }
         _ => super::gameplay::fire(e, c, conv, h),
     }

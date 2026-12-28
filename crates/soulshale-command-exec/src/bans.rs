@@ -2,8 +2,11 @@
 //! `PardonCommand`, `PardonIpCommand`) and the ban check at login (`canPlayerLogin`).
 
 use crate::syntax::{BanListKind, CommandId};
+use soulshale_abi::events::kick_cause;
 use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, Parsed};
+use soulshale_game::hooks::{Event, EventKind};
+use soulshale_game::level::Level;
 use soulshale_protocol::text::{Arg, Component};
 
 use super::Env;
@@ -53,6 +56,85 @@ pub fn ban_reason(access: &Access, uuid: u128, ip: Option<&str>) -> Option<Compo
     Some(reason)
 }
 
+/// A change of a ban list.
+#[derive(Debug)]
+pub enum BanChange<'a> {
+    /// Bans a player.
+    Ban(UserBan),
+    /// Lifts a player's ban.
+    Pardon(u128),
+    /// Bans an address.
+    BanIp(IpBan),
+    /// Lifts the ban of an address.
+    PardonIp(&'a str),
+}
+
+/// Changes a ban list, then tells the plugins (`BAN_CHANGE`); whether the list changed. A ban
+/// that was over already is lifted without an event. `level`: that of `world` when the caller has
+/// it at hand.
+pub fn change_bans(
+    access: &Access,
+    frame: &dyn crate::CommandFrame,
+    (world, level): (crate::WorldId, Option<&Level>),
+    change: BanChange<'_>,
+) -> bool {
+    use soulshale_abi::{events::event::BAN_CHANGE, server::access_list};
+    let wanted = frame.wants_event(BAN_CHANGE);
+    // The list takes the entry: a copy of it only for a listener.
+    let (list, add, told) = match change {
+        BanChange::Ban(entry) => {
+            let told = wanted.then(|| (entry.uuid.0, entry.name.clone(), entry.ban.clone()));
+            if !access.ban(entry) {
+                return false;
+            }
+            (access_list::BAN, true, told)
+        }
+        BanChange::BanIp(mut entry) => {
+            entry.ip = crate::access::canonical_ip(&entry.ip);
+            let told = wanted.then(|| (0, entry.ip.clone(), entry.ban.clone()));
+            if !access.ban_ip(entry) {
+                return false;
+            }
+            (access_list::IP_BAN, true, told)
+        }
+        BanChange::Pardon(player) => {
+            let Some(was) = access.pardon(player) else {
+                return false;
+            };
+            let told = (wanted && !was.ban.expired()).then_some((was.uuid.0, was.name, was.ban));
+            (access_list::BAN, false, told)
+        }
+        BanChange::PardonIp(ip) => {
+            let Some(was) = access.pardon_ip(ip) else {
+                return false;
+            };
+            let told = (wanted && !was.ban.expired()).then_some((0, was.ip, was.ban));
+            (access_list::IP_BAN, false, told)
+        }
+    };
+    if let Some((player, name, ban)) = told {
+        let mut event = Event {
+            entity: player,
+            text: name,
+            cause: list,
+            value: i64::from(add),
+            extra: ban.expires_millis().unwrap_or(0),
+            key: ban.reason.unwrap_or_default(),
+            other_type: ban.source,
+            ..Event::new(EventKind::BanChange)
+        };
+        frame.fire_event(world, level, &mut event);
+    }
+    true
+}
+
+/// [`change_bans`] for a command.
+fn change(source: &CommandSource, env: &Env<'_>, change: BanChange<'_>) -> bool {
+    let level = env.level_ref(source.world);
+    let place = (source.world, level.as_deref());
+    change_bans(&env.global.roster.access, env.frame, place, change)
+}
+
 /// The reason argument as plain text (`MessageArgument.getMessage(...).getString()`).
 fn reason(
     env: &Env<'_>,
@@ -70,7 +152,7 @@ fn reason(
 fn ban(
     parsed: &Parsed<CommandId>,
     source: &CommandSource,
-    env: &Env<'_>,
+    env: &mut Env<'_>,
 ) -> Result<i32, CommandError> {
     let global = env.global;
     let access = &global.roster.access;
@@ -83,11 +165,12 @@ fn ban(
         }
         let ban = Ban::now(source.text_name(), reason.clone());
         let message = reason_message(&ban);
-        access.ban(UserBan {
+        let banned = UserBan {
             uuid: Uuid(p.uuid),
             name: p.name.clone(),
             ban,
-        });
+        };
+        change(source, env, BanChange::Ban(banned));
         count = count.saturating_add(1);
         source.send_success(
             global,
@@ -97,11 +180,14 @@ fn ban(
             ),
             true,
         );
-        if let Some((sink, _)) = global.roster.players.connection(Uuid(p.uuid)) {
-            sink.kick(Component::translatable(
-                "multiplayer.disconnect.banned",
-                vec![],
-            ));
+        let reason = Component::translatable("multiplayer.disconnect.banned", vec![]);
+        // A plugin may keep the player.
+        if let Some(world) = global.roster.players.world_of(Uuid(p.uuid))
+            && let Some((sink, _)) = global.roster.players.connection(Uuid(p.uuid))
+            && let Some(reason) =
+                super::exec::ask_kick(env, world, p.uuid, &reason, kick_cause::BANNED)
+        {
+            sink.kick(reason);
         }
     }
     if count == 0 {
@@ -114,7 +200,7 @@ fn ban(
 fn ban_ip(
     parsed: &Parsed<CommandId>,
     source: &CommandSource,
-    env: &Env<'_>,
+    env: &mut Env<'_>,
 ) -> Result<i32, CommandError> {
     let global = env.global;
     let access = &global.roster.access;
@@ -139,10 +225,11 @@ fn ban_ip(
         .collect();
     let ban = Ban::now(source.text_name(), reason(env, source, parsed)?);
     let message = reason_message(&ban);
-    access.ban_ip(IpBan {
+    let banned = IpBan {
         ip: ip.clone(),
         ban,
-    });
+    };
+    change(source, env, BanChange::BanIp(banned));
     source.send_success(
         global,
         Component::translatable_args(
@@ -167,10 +254,12 @@ fn ban_ip(
         );
     }
     for p in &players {
-        p.sink.kick(Component::translatable(
-            "multiplayer.disconnect.ip_banned",
-            vec![],
-        ));
+        let reason = Component::translatable("multiplayer.disconnect.ip_banned", vec![]);
+        if let Some(reason) =
+            super::exec::ask_kick(env, p.world, p.uuid.0, &reason, kick_cause::IP_BANNED)
+        {
+            p.sink.kick(reason);
+        }
     }
     Ok(n)
 }
@@ -250,7 +339,6 @@ pub fn run(
     env: &mut Env<'_>,
 ) -> Result<i32, CommandError> {
     let global = env.global;
-    let access = &global.roster.access;
     match parsed.command {
         CommandId::Ban => ban(parsed, source, env),
         CommandId::BanIp => ban_ip(parsed, source, env),
@@ -259,7 +347,7 @@ pub fn run(
             let profiles = super::dispatch::profiles(env, source, parsed)?;
             let mut count = 0i32;
             for p in &profiles {
-                if access.pardon(p.uuid) {
+                if change(source, env, BanChange::Pardon(p.uuid)) {
                     count = count.saturating_add(1);
                     source.send_success(
                         global,
@@ -284,7 +372,7 @@ pub fn run(
             if !is_ip(ip) {
                 return Err(CommandError::new("commands.pardonip.invalid", vec![]));
             }
-            if !access.pardon_ip(ip) {
+            if !change(source, env, BanChange::PardonIp(ip)) {
                 return Err(CommandError::new("commands.pardonip.failed", vec![]));
             }
             source.send_success(

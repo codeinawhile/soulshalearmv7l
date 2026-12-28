@@ -100,6 +100,20 @@ impl EffectInstance {
         self.show_icon = other.show_icon;
     }
 
+    /// Keeps a weaker, longer instance behind this one that a plugin did not let replace it
+    /// (Paper's `addAsHiddenEffect` in `LivingEntity.addEffect`).
+    pub fn hide(&mut self, other: &EffectInstance) {
+        if self.amplifier <= other.amplifier || !self.is_shorter_than(other) {
+            return;
+        }
+        match &mut self.hidden {
+            Some(hidden) => {
+                hidden.update(other);
+            }
+            None => self.hidden = Some(Box::new(other.copy_details())),
+        }
+    }
+
     /// `update(takeOver)`: merges a new instance of the same effect; returns whether the
     /// visible state changed (amplifier, duration or flags).
     pub fn update(&mut self, take_over: &EffectInstance) -> bool {

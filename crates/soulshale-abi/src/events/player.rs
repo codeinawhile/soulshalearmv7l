@@ -35,6 +35,78 @@ decl! {
         ) -> Status;
     }
     consts {
+        /// Since 1.74. Why a player is kicked ([`KickEvent::cause`]).
+        pub mod kick_cause: u32 {
+            /// None of the others.
+            OTHER = 0,
+            /// A plugin (`players.kick`).
+            PLUGIN = 1,
+            /// `/kick`.
+            COMMAND = 2,
+            /// Not whitelisted after a command or a plugin's `server.access_set` changed the
+            /// whitelist (`enforce-whitelist`).
+            WHITELIST = 3,
+            /// `/ban`.
+            BANNED = 4,
+            /// `/ban-ip`.
+            IP_BANNED = 5,
+            /// Idle for too long (`player-idle-timeout`).
+            IDLING = 6,
+            /// Floating for too long (`allow-flight`).
+            FLYING = 7,
+            /// Too many messages or commands.
+            SPAM = 8,
+            /// Since 1.78. Floating for too long in a vehicle (before: `FLYING`).
+            FLYING_VEHICLE = 9,
+            /// Since 1.91. No answer to the server's keep-alive in time, from a client that still sends, or an answer to none.
+            TIMEOUT = 10,
+            /// Since 1.91. Declined a required resource pack.
+            RESOURCE_PACK = 11,
+            /// Since 1.91. The same account logged in again. Cancelling keeps this player; the new login waits
+            /// for it to leave, at most 30 seconds.
+            DUPLICATE_LOGIN = 12,
+            /// Since 1.91. A move with impossible numbers.
+            INVALID_PLAYER_MOVEMENT = 13,
+            /// Since 1.91. A vehicle's move with impossible numbers.
+            INVALID_VEHICLE_MOVEMENT = 14,
+            /// Since 1.91. Something a Vanilla client never does (a book too large, items dropped too fast).
+            ILLEGAL_ACTION = 15,
+            /// Since 1.91. Illegal characters in a chat message or command.
+            ILLEGAL_CHARACTERS = 16,
+            /// Since 1.91. A signed chat message or its acknowledgements do not fit.
+            CHAT_VALIDATION = 17,
+            /// Since 1.91. The key of the client's chat session expired.
+            EXPIRED_PUBLIC_KEY = 18,
+            /// Since 1.91. The key of the client's chat session is not signed by Mojang.
+            INVALID_PUBLIC_KEY = 19,
+            /// Since 1.91. An answer to a cookie request nobody made.
+            INVALID_COOKIE = 20,
+            /// Since 1.91. A list of the client's mods that cannot be read or is too long.
+            INVALID_PAYLOAD = 21,
+            /// Since 1.91. Too many chat messages the client did not acknowledge. Cancelling has no
+            /// effect: the server would have to remember ever more of them.
+            TOO_MANY_PENDING_CHATS = 22,
+            /// Since 1.100. The player attacked itself. With Paper or Spigot plugins on the server
+            /// also when it used itself, as on Paper.
+            SELF_INTERACTION = 23,
+            /// Since 1.100. The player attacked something that cannot be attacked: an item, an
+            /// experience orb, an arrow or a trident.
+            INVALID_ENTITY_ATTACKED = 24,
+        }
+        /// Since 1.81. What sets a player's respawn point ([`PlayerBlockEvent::spawn_cause`]).
+        pub mod spawn_change_cause: u32 {
+            /// None of the others: a plugin (`players.set_respawn_point`, `clear_respawn_point`).
+            OTHER = 0,
+            /// The player uses a bed.
+            BED = 1,
+            /// The player uses a respawn anchor.
+            RESPAWN_ANCHOR = 2,
+            /// `/spawnpoint`.
+            COMMAND = 3,
+            /// Since 1.87. The player respawns and the bed or anchor of its point is missing: the
+            /// point is cleared ([`PlayerBlockEvent::spawn_cleared`]).
+            RESPAWN = 4,
+        }
         /// What a player does with an item frame ([`ItemFrameChangeEvent::action`]). Since 1.30.
         pub mod item_frame_action: u32 {
             /// Puts an item into the empty frame.
@@ -52,6 +124,12 @@ decl! {
             REVOKED = 1,
             /// The grant ran out.
             EXPIRED = 2,
+            /// Since 1.69. The permission provider announced a change
+            /// (`commands.permissions_changed`) or, since 1.72, the player's operator level
+            /// changed: any node of the player may have changed, [`PermissionsEvent::node`] is
+            /// empty. Also when a plugin granted several nodes at once (`commands.grant_many`) or
+            /// such a grant ended: only [`PermissionsEvent::nodes`] changed then.
+            ANNOUNCED = 3,
         }
         /// What a player does with a bucket ([`BucketEvent::action`]). Since 1.3.
         pub mod bucket_action: u32 {
@@ -72,7 +150,8 @@ decl! {
             FULL = 3,
             /// Refused by a plugin.
             PLUGIN = 4,
-            /// Since 1.9. No longer given: the server has no maintenance mode any more.
+            /// Since 1.9. Only operators can join for now: a plugin the server requires
+            /// (`plugins.required`) is not running. A handler cannot let the player in.
             MAINTENANCE = 5,
         }
         /// What a player does ([`InteractEvent::action`]).
@@ -87,6 +166,21 @@ decl! {
             LEFT_CLICK_AIR = 3,
             /// Steps on a pressure plate, tripwire or farmland (the item is empty).
             PHYSICAL = 4,
+        }
+        /// What of a click is refused ([`InteractEvent::refused`]). Since 1.67.
+        pub mod click_part: u32 {
+            /// The block does nothing (`USE_ON_BLOCK`): a door stays shut, a chest closed. The
+            /// item is not used on the block either; the use in the air the client sends next
+            /// for the same click (`USE_ITEM`) is not refused. A client that expects the block
+            /// to react sends none.
+            BLOCK = 1,
+            /// The item does nothing: a block is not placed, but a door opens (`USE_ON_BLOCK`);
+            /// the block is hit, but not dug (`LEFT_CLICK_BLOCK`). The `USE_ITEM` the client
+            /// sends next for the same click arrives cancelled.
+            ITEM = 2,
+            /// Only with `BLOCK`: the click does not count as a use of the block, so the hand
+            /// does not swing for others (Bukkit's `ALLOW` for the item).
+            PASS = 4,
         }
         /// Why a player is teleported ([`PlayerTeleportEvent::cause`]).
         pub mod teleport_cause: u32 {
@@ -160,6 +254,17 @@ decl! {
             /// sender stays the player and the signature stays.
             CHAT_LINE = 2,
         }
+        /// Since 1.50. What becomes of a dead player's level and experience
+        /// ([`PlayerDeathEvent::level_fate`]).
+        pub mod level_fate: u32 {
+            /// They stay with the inventory, and a kept inventory drops no experience.
+            WITH_INVENTORY = 0,
+            /// The player keeps them; `experience` drops all the same.
+            KEEP = 1,
+            /// The player respawns with `new_level`, `new_total_experience` and
+            /// `new_experience`; `experience` drops.
+            RESET = 2,
+        }
     }
     structs {
         /// `PLAYER_JOIN` and `PLAYER_LEAVE`.
@@ -173,6 +278,7 @@ decl! {
             /// Its world.
             pub world: WorldHandle,
             /// The join or leave message as a JSON text component (empty for none).
+            /// Later handlers read what earlier ones set.
             pub message: Str,
             /// Replaces the message; an empty text shows none.
             pub message_out: *const TextOut,
@@ -190,6 +296,7 @@ decl! {
             /// Why the server refused it, one of [`login_reason`] (`ALLOWED` when not).
             pub reason: u32,
             /// The refusal message as a JSON text component; empty when not refused.
+            /// Later handlers read what earlier ones set.
             pub message: Str,
             /// Replaces the refusal message.
             pub message_out: *const TextOut,
@@ -199,6 +306,7 @@ decl! {
             /// Since 1.35. `PLAYER_PRE_LOGIN`: the properties of the profile the player logs in
             /// with (its skin and cape), as the session server's JSON array
             /// (`[{"name":…,"value":…,"signature":…}]`). Empty on `PLAYER_LOGIN`.
+            /// Later handlers read what earlier ones set.
             pub properties: Str,
             /// Since 1.35. `PLAYER_PRE_LOGIN` only (null on `PLAYER_LOGIN`): replaces the profile
             /// this connection logs in with, as the session server's JSON object
@@ -262,6 +370,7 @@ decl! {
             /// Its name.
             pub name: Str,
             /// The message, or the command line without `/`.
+            /// Later handlers read what earlier ones set.
             pub text: Str,
             /// Replaces the text: for chat what the players see (the message stays signed, the
             /// new text is sent as its unsigned content; [`chat_format::CHAT_LINE`] replaces the
@@ -281,6 +390,22 @@ decl! {
             /// it renders goes to that viewer like [`chat_format::CHAT_LINE`] (the message
             /// stays signed). `user` must stay valid until the plugin is disabled.
             pub renderer_out: *const ChatRendererOut,
+            /// Since 1.93. `PLAYER_CHAT`: the message's 256-byte signature, for
+            /// [`Players::delete_chat`](crate::players::Players) once the message was sent;
+            /// empty for an unsigned message and for commands. It signs what the player wrote
+            /// and stays with the message when a handler replaces `text`. Nobody gets a
+            /// cancelled message, so there is nothing to delete then.
+            pub signature: Bytes,
+            /// Since 1.93. When the client signed the message, in milliseconds since 1970;
+            /// 0 when `signature` is empty. Part of what `signature` signs, like `salt`.
+            pub timestamp: i64,
+            /// Since 1.93. The client's random number in the signature, may be negative; 0 when
+            /// `signature` is empty.
+            pub salt: i64,
+            /// Since 1.101. Changeable. `PLAYER_CHAT`: whether the server leaves the message out
+            /// of its log; a renderer is not asked for the console's line then. 0 at first. It
+            /// has no effect on what players see.
+            pub unlogged: Bool,
         }
         /// Since 1.36. Where a `PLAYER_CHAT` handler sets the message's renderer.
         pub struct ChatRendererOut {
@@ -324,6 +449,30 @@ decl! {
             pub world: WorldHandle,
             /// The moves.
             pub moves: Items<PlayerMove>,
+        }
+        /// Since 1.78. One player of [`PlayersCarriedEvent`].
+        pub struct CarriedMove {
+            /// The player.
+            pub player: Uuid,
+            /// What it rides now ([`Uuid::NIL`] if it got off in this tick).
+            pub vehicle: Uuid,
+            /// The lowest vehicle below it, the one that moves by itself: `vehicle`, unless that
+            /// rides something too ([`Uuid::NIL`] as above).
+            pub root: Uuid,
+            /// Position after the tick's packets (the `to` of [`PlayerMove`]), or the one before
+            /// a command or plugin teleported its vehicle, when that came earlier.
+            pub from: Vec3,
+            /// Position after the entities ticked.
+            pub to: Vec3,
+        }
+        /// Since 1.78. `PLAYERS_CARRIED`: all riders of one world that moved in one tick.
+        pub struct PlayersCarriedEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The world.
+            pub world: WorldHandle,
+            /// The riders.
+            pub moves: Items<CarriedMove>,
         }
         /// `PLAYER_MOVE`.
         pub struct PlayerMoveEvent {
@@ -377,6 +526,14 @@ decl! {
             pub cursor: Vec3,
             /// Since 1.11. Whether `cursor` is set (only `USE_ON_BLOCK`).
             pub has_cursor: Bool,
+            /// Since 1.67. `USE_ON_BLOCK`, `LEFT_CLICK_BLOCK`: what of the click is refused, a
+            /// set of [`click_part`]; changeable. Later handlers see what earlier ones refused.
+            /// The client is corrected for what is refused. A cancelled event refuses all of
+            /// it, whatever is set here. `ITEM` is set before the first handler while the item
+            /// is on cooldown, `BLOCK` when a spectator clicks a block without a menu: taking
+            /// these back changes nothing. 64 bits wide, so that a server without it is known by
+            /// the record's size.
+            pub refused: u64,
         }
         /// `PLAYER_INTERACT_ENTITY` and `PLAYER_ATTACK_ENTITY`.
         pub struct InteractEntityEvent {
@@ -386,16 +543,21 @@ decl! {
             pub player: Uuid,
             /// The entity.
             pub entity: Uuid,
-            /// One of [`hand`] (the main hand for attacks).
+            /// One of [`hand`] (the main hand for attacks, but for a spear charged in the off hand).
             pub hand: u32,
             /// The item in that hand.
             pub item: ItemStack,
             /// The point clicked on the entity (interactions).
             pub point: Vec3,
+            /// Since 1.79. Attacks: whether the player's attack hits the entity. Not for
+            /// paintings, item frames, cushions and interactions, which react to it themselves,
+            /// nor where the player may not touch an armor stand; cancelled, nothing happens to
+            /// these either.
+            pub will_attack: Bool,
         }
-        /// `PLAYER_DROP_ITEM` and `PLAYER_ITEM_CONSUME`.
+        /// `PLAYER_DROP_ITEM`, `PLAYER_ITEM_CONSUME` and `ITEM_CRAFTED`.
         pub struct PlayerItemEvent {
-            /// Header; cancellable.
+            /// Header; cancellable (not for `ITEM_CRAFTED`).
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
@@ -429,14 +591,17 @@ decl! {
         }
         /// `PLAYER_KICK`.
         pub struct KickEvent {
-            /// Header; cancellable.
+            /// Header; cancellable, except where [`kick_cause`] says otherwise.
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
             /// The reason as a JSON text component.
+            /// Later handlers read what earlier ones set.
             pub reason: Str,
             /// Replaces the reason.
             pub reason_out: *const TextOut,
+            /// Since 1.74. Who kicks the player, or why ([`kick_cause`]).
+            pub cause: u32,
         }
         /// `PLAYER_STATISTIC`.
         pub struct StatisticEvent {
@@ -536,10 +701,30 @@ decl! {
             pub experience: i32,
             /// Since 1.34. `BLOCK_BREAK`: drop items and fire `BLOCK_DROP`, changeable.
             pub drop_items: Bool,
+            /// Since 1.81. `PLAYER_SPAWN_CHANGE`: what sets the point, one of
+            /// [`spawn_change_cause`]. For `/spawnpoint`, `world` and `pos` are the new point and
+            /// `state` is the block there ([`crate::block_state::NONE`] where it is not loaded).
+            pub spawn_cause: u32,
+            /// Since 1.81. `PLAYER_SPAWN_CHANGE`: the player respawns there also without a bed or
+            /// respawn anchor; changeable.
+            pub spawn_forced: Bool,
+            /// Since 1.81. `PLAYER_SPAWN_CHANGE`: the player is told ("Respawn point set", or the
+            /// text of `spawn_message_out`); changeable.
+            pub spawn_notify: Bool,
+            /// Since 1.81. `PLAYER_SPAWN_CHANGE`: the new point, the corner of its block;
+            /// changeable, also to another loaded world. A place that does not exist is ignored.
+            pub spawn: Location,
+            /// Since 1.81. `PLAYER_SPAWN_CHANGE`: replaces the text the player is told; null for
+            /// the other kinds.
+            pub spawn_message_out: *const TextOut,
+            /// Since 1.87. `PLAYER_SPAWN_CHANGE`: the point is cleared and `spawn` is the old one;
+            /// changeable. A handler that sets a point instead sets it to 0.
+            pub spawn_cleared: Bool,
         }
         /// `PLAYER_DEATH`.
         pub struct PlayerDeathEvent {
-            /// Header (not cancellable).
+            /// Header; since 1.50 cancellable: the player lives on (with `revive_health` unless a
+            /// handler healed it) and keeps everything.
             pub header: EventHeader,
             /// The world.
             pub world: WorldHandle,
@@ -550,11 +735,52 @@ decl! {
             /// The entity responsible ([`Uuid::NIL`] for none).
             pub killer: Uuid,
             /// The death message as a JSON text component; empty when none is shown.
+            /// Later handlers read what earlier ones set.
             pub message: Str,
             /// Replaces the death message; an empty text shows none.
             pub message_out: *const TextOut,
             /// Whether the player keeps its inventory and experience; changeable.
             pub keep_inventory: Bool,
+            /// Since 1.50. One of [`level_fate`]; changeable.
+            pub level_fate: u32,
+            /// Since 1.50. The stacks that drop: the inventory without what vanishes, none when
+            /// the player keeps it. Later handlers read what earlier ones set; one that lets
+            /// the player keep the inventory empties it.
+            pub drops: Items<ItemStack>,
+            /// Since 1.50. Replaces the drops (none for no drops), also of a player that keeps its
+            /// inventory.
+            pub drops_out: *const ItemsOut,
+            /// Since 1.50. The experience it drops; changeable.
+            pub experience: i32,
+            /// Since 1.50. The level after the respawn ([`level_fate::RESET`]); changeable.
+            pub new_level: i32,
+            /// Since 1.50. The total experience after the respawn; changeable.
+            pub new_total_experience: i32,
+            /// Since 1.50. Experience points given at the respawn, on top of both; changeable.
+            pub new_experience: i32,
+            /// Since 1.50. The sound of the death; changeable, [`key::NONE`](crate::key::NONE)
+            /// for none.
+            pub sound: Key,
+            /// Since 1.50. Its category, one of
+            /// [`sound_source`](crate::players::sound_source); changeable.
+            pub sound_source: u32,
+            /// Since 1.50. Its volume; changeable.
+            pub sound_volume: f32,
+            /// Since 1.50. Its pitch; changeable.
+            pub sound_pitch: f32,
+            /// Since 1.50. Whether it plays; changeable.
+            pub play_sound: Bool,
+            /// Since 1.50. The health the player lives on with when a handler cancels the event
+            /// (its maximum health); changeable.
+            pub revive_health: f64,
+            /// Since 1.50. The death message as a JSON text component, also when none is shown.
+            pub full_message: Str,
+            /// Since 1.50. Replaces the text of the death screen, which is the death message
+            /// otherwise.
+            pub screen_message_out: *const TextOut,
+            /// Since 1.86. The text an earlier handler set for the death screen, as a JSON text
+            /// component; empty when none did: the screen shows `full_message` then.
+            pub screen_message: Str,
         }
         /// `PLAYER_RESPAWN` and `PLAYER_CHANGE_WORLD`.
         pub struct PlayerWorldEvent {
@@ -612,6 +838,7 @@ decl! {
             pub advancement: Str,
             /// Since 1.18. `PLAYER_ADVANCEMENT_DONE`: the chat announcement as a JSON text
             /// component; empty when none is shown.
+            /// Later handlers read what earlier ones set.
             pub message: Str,
             /// Since 1.18. `PLAYER_ADVANCEMENT_DONE`: replaces the announcement; an empty text
             /// shows none (null for the other kinds).
@@ -750,6 +977,7 @@ decl! {
             pub start: u32,
             /// The suggestions of the server's command tree (with those of the plugins'
             /// providers), as plain text.
+            /// Later handlers read what earlier ones set.
             pub suggestions: Items<Str>,
             /// Replaces the suggestions: a JSON array of strings or of
             /// `{"text": ..., "tooltip": <text component>}`.
@@ -766,6 +994,7 @@ decl! {
             /// The book before.
             pub previous: ItemStack,
             /// The book as it will be (a written book when signing).
+            /// Later handlers read what earlier ones set.
             pub book: ItemStack,
             /// Whether the player signs it; changeable (false: it stays a writable book with
             /// the new pages).
@@ -787,6 +1016,7 @@ decl! {
             /// The hand used, one of [`hand`].
             pub hand: u32,
             /// What the player harvests.
+            /// Later handlers read what earlier ones set.
             pub drops: Items<ItemStack>,
             /// Replaces what is harvested.
             pub drops_out: *const ItemsOut,
@@ -802,6 +1032,7 @@ decl! {
             /// One of [`item_frame_action`].
             pub action: u32,
             /// The item put in, taken out or turned.
+            /// Later handlers read what earlier ones set.
             pub item: ItemStack,
             /// Replaces the item put in ([`item_frame_action::PLACE`]; one stack).
             pub item_out: *const ItemsOut,
@@ -825,10 +1056,14 @@ decl! {
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
-            /// The node that changed.
+            /// The node that changed. Since 1.69 empty when any node may have changed
+            /// ([`permission_change::ANNOUNCED`]).
             pub node: Str,
             /// One of [`permission_change`].
             pub change: u32,
+            /// Since 1.83. The nodes that changed, each once: the one of `node`, or all of a grant
+            /// of several (`commands.grant_many`). Empty when any node may have changed.
+            pub nodes: Items<Str>,
         }
         /// `PLAYER_TRACK_ENTITY` and `PLAYER_UNTRACK_ENTITY`. Since 1.37.
         pub struct TrackEntityEvent {

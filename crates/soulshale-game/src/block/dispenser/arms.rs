@@ -15,9 +15,8 @@ use soulshale_data::block::property::{CHARGES, ROTATION};
 use soulshale_data::item::ids as items;
 
 use super::{
-    Source, WAX_ON, consume_with_remainder, default_execute, dispense_equipment,
-    empty_bucket_contents, empty_bucket_contents_by, hooked, hurt_and_break, play_empty_sound,
-    waxed,
+    Source, WAX_ON, consume_with_remainder, empty_bucket_contents, empty_bucket_contents_by,
+    fall_back, hooked, hurt_and_break, play_empty_sound, waxed,
 };
 use crate::block::{block_tags, sound_id};
 use crate::game_events::events;
@@ -76,6 +75,7 @@ pub(super) fn chest(
     source: Source,
     target: BlockPos,
     mut stack: ItemStack,
+    success: &mut bool,
 ) -> ItemStack {
     // The chested horses in front without a chest: the first tame one takes it.
     let mut found = Vec::new();
@@ -103,7 +103,7 @@ pub(super) fn chest(
             return stack;
         }
     }
-    default_execute(level, source, stack)
+    fall_back(level, source, stack, success)
 }
 
 /// A spawn egg: spawns its entity in front.
@@ -112,8 +112,10 @@ pub(super) fn spawn_egg(
     source: Source,
     target: BlockPos,
     mut stack: ItemStack,
+    success: &mut bool,
 ) -> ItemStack {
     let Some(ty) = Game::spawn_egg_type(&stack) else {
+        *success = false;
         return stack;
     };
     let reason = crate::spawn_data::SpawnReason::Dispenser;
@@ -125,6 +127,8 @@ pub(super) fn spawn_egg(
     if spawned.is_some() {
         stack.shrink(1);
         level.game_event_at(None, events().entity_place, source.pos);
+    } else {
+        *success = false;
     }
     stack
 }
@@ -135,6 +139,7 @@ pub(super) fn filled_bucket(
     source: Source,
     target: BlockPos,
     stack: ItemStack,
+    success: &mut bool,
 ) -> ItemStack {
     let id = item::item_id(&stack);
     let fluid = if id == items::LAVA_BUCKET {
@@ -164,7 +169,7 @@ pub(super) fn filled_bucket(
         }
         consume_with_remainder(level, source, stack, ItemStack::new(items::BUCKET.0, 1))
     } else {
-        default_execute(level, source, stack)
+        fall_back(level, source, stack, success)
     }
 }
 
@@ -176,28 +181,44 @@ pub(super) fn tnt(
     mut stack: ItemStack,
     success: &mut bool,
 ) -> ItemStack {
+    // `EquipSulfurCubeDispenseBehavior`: a sulfur cube swallows it, also where TNT is off.
+    if source.drops && Game::dispense_swallow(level, target, &mut stack) {
+        return stack;
+    }
     if !level.settings.tnt_explodes || !hooked::may_prime(level, target, source.pos) {
         *success = false;
         return stack;
     }
-    // `SulfurCubeBlockDispenseItemBehavior.dispenseBlock`: a sulfur cube swallows it.
-    if Game::dispense_swallow(level, target, &mut stack) {
-        return stack;
-    }
-    let at = Vec3::new(
-        f64::from(target.x) + 0.5,
-        f64::from(target.y),
-        f64::from(target.z) + 0.5,
-    );
+    let at = source.place(level).unwrap_or_else(|| tnt_place(target));
     crate::block::tnt::spawn_primed(level, at, None, None);
     let sound = sound_id("entity.tnt.primed");
     level.play_sound(None, at.x, at.y, at.z, sound, SOUND_BLOCKS, 1.0, 1.0);
-    level.game_event_at(None, events().entity_place, target);
+    let block = BlockPos::containing(at.x, at.y, at.z);
+    level.game_event_at(None, events().entity_place, block);
     stack.shrink(1);
     stack
 }
 
-/// A wither skeleton skull: on a wither base, else equipped.
+/// Where dispensed TNT appears: in the block in front.
+pub(super) fn tnt_place(target: BlockPos) -> Vec3 {
+    Vec3::new(
+        f64::from(target.x) + 0.5,
+        f64::from(target.y),
+        f64::from(target.z) + 0.5,
+    )
+}
+
+/// Whether a skull dispensed to `target` finishes a wither.
+pub(super) fn finishes_wither(level: &Level, target: BlockPos) -> bool {
+    level.block(target).is_air() && Game::can_spawn_mob(level, target, level.spawner_env.difficulty)
+}
+
+/// Whether a pumpkin dispensed to `target` finishes a golem.
+pub(super) fn finishes_golem(level: &Level, target: BlockPos) -> bool {
+    level.block(target).is_air() && Game::can_spawn_golem(level, target)
+}
+
+/// A wither skeleton skull on a wither base (elsewhere it is equipped, before this).
 pub(super) fn wither_skull(
     level: &mut Level,
     source: Source,
@@ -206,7 +227,7 @@ pub(super) fn wither_skull(
     success: &mut bool,
 ) -> ItemStack {
     let difficulty = level.spawner_env.difficulty;
-    if level.block(target).is_air() && Game::can_spawn_mob(level, target, difficulty) {
+    if finishes_wither(level, target) {
         // `RotationSegment.convertToSegment(direction)` of `Direction.toYRot`.
         let y_rot = match source.facing {
             Direction::South => 0.0_f32,
@@ -225,27 +246,26 @@ pub(super) fn wither_skull(
         stack.shrink(1);
         *success = true;
     } else {
-        *success = dispense_equipment(level, source, &mut stack);
+        *success = false;
     }
     stack
 }
 
-/// A carved pumpkin: on a golem body, else equipped.
+/// A carved pumpkin on a golem body (elsewhere it is equipped, before this).
 pub(super) fn carved_pumpkin(
     level: &mut Level,
-    source: Source,
     target: BlockPos,
     mut stack: ItemStack,
     success: &mut bool,
 ) -> ItemStack {
-    if level.block(target).is_air() && Game::can_spawn_golem(level, target) {
+    if finishes_golem(level, target) {
         let pumpkin = soulshale_data::block::ids::CARVED_PUMPKIN.default_state();
         level.set_block_and_update(target, pumpkin);
         level.game_event_at(None, events().block_place, target);
         stack.shrink(1);
         *success = true;
     } else {
-        *success = dispense_equipment(level, source, &mut stack);
+        *success = false;
     }
     stack
 }
@@ -260,7 +280,7 @@ pub(super) fn glowstone(
 ) -> ItemStack {
     let state = level.block(target);
     if !state.is(ids::RESPAWN_ANCHOR) {
-        return default_execute(level, source, stack);
+        return fall_back(level, source, stack, success);
     }
     let charge = state.get(CHARGES).unwrap_or(0);
     if charge == 4 {
@@ -310,11 +330,16 @@ pub(super) fn honeycomb(
     source: Source,
     target: BlockPos,
     mut stack: ItemStack,
+    success: &mut bool,
 ) -> ItemStack {
     let state = level.block(target);
     let Some(waxed) = waxed(state) else {
-        return default_execute(level, source, stack);
+        return fall_back(level, source, stack, success);
     };
+    if !hooked::may_change(level, target, waxed) {
+        *success = false;
+        return stack;
+    }
     level.set_block_and_update(target, waxed);
     level.level_event(None, WAX_ON, target, 0);
     level.play_block_sound(
@@ -335,16 +360,10 @@ pub(super) fn potion(
     source: Source,
     target: BlockPos,
     stack: ItemStack,
+    success: &mut bool,
 ) -> ItemStack {
-    let water = soulshale_data::registry::POTION.id(names::potion::WATER);
-    if water.is_none() || crate::recipe::potion_of(&stack) != water {
-        return default_execute(level, source, stack);
-    }
-    if !block_tags()
-        .convertible_to_mud
-        .contains(level.block(target))
-    {
-        return default_execute(level, source, stack);
+    if !makes_mud(&stack, level.block(target)) {
+        return fall_back(level, source, stack, success);
     }
     // `sendParticles(SPLASH, ...)` five times on top of the dispenser.
     let pos = source.pos;
@@ -367,4 +386,12 @@ pub(super) fn potion(
     level.set_block_and_update(target, ids::MUD.default_state());
     let bottle = ItemStack::new(items::GLASS_BOTTLE.0, 1);
     consume_with_remainder(level, source, stack, bottle)
+}
+
+/// Whether the potion `stack` is water and the block `state` turns into mud with it.
+pub(super) fn makes_mud(stack: &ItemStack, state: soulshale_data::block::BlockState) -> bool {
+    let water = soulshale_data::registry::POTION.id(names::potion::WATER);
+    water.is_some()
+        && crate::recipe::potion_of(stack) == water
+        && block_tags().convertible_to_mud.contains(state)
 }

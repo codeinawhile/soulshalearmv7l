@@ -18,6 +18,20 @@ pub struct Requirement {
     /// The node decides alone when a permission provider or a plugin's registered default
     /// answers it; `level` is only the default (Soulshale's own commands).
     pub node_decides: bool,
+    /// Whether a program a plugin runs commands for reaches it, besides the rest.
+    pub programs: Programs,
+}
+
+/// Whether programs (`soulshale.commands` 1.16) reach a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Programs {
+    /// Like everybody else: the server's own commands.
+    #[default]
+    Open,
+    /// Never: a plugin's command whose plugin does not know them.
+    Closed,
+    /// Only one that was given this permission node on purpose.
+    Granted(&'static str),
 }
 
 impl Requirement {
@@ -165,7 +179,15 @@ impl<C> Builder<C> {
             level,
             permission: Some(node),
             node_decides: true,
+            programs: self.requirement.programs,
         };
+        self
+    }
+
+    /// Whether programs reach the command.
+    #[must_use]
+    pub fn programs(mut self, programs: Programs) -> Self {
+        self.requirement.programs = programs;
         self
     }
 
@@ -340,7 +362,7 @@ impl<C: Copy> Dispatcher<C> {
 
     /// Renames the top-level literal `from` to `to` (its node and what redirects to it stay);
     /// false when there is no such command or `to` exists already.
-    pub fn rename_command(&mut self, from: &str, to: &str) -> bool {
+    fn rename_command(&mut self, from: &str, to: &str) -> bool {
         if self.child(Self::ROOT, to).is_some() {
             return false;
         }
@@ -354,6 +376,34 @@ impl<C: Copy> Dispatcher<C> {
             }
             _ => false,
         }
+    }
+
+    /// The command a top-level node is a name of: what it redirects to, else itself.
+    pub(crate) fn command_of(&self, id: NodeId) -> NodeId {
+        self.node(id).and_then(|n| n.redirect).unwrap_or(id)
+    }
+
+    /// Frees the top-level name `name` for another command. Its command stays, with its node and
+    /// what redirects to it, as `<namespace>:<name>`: in the first of `namespaces` where that
+    /// name is free, or an alias of the same command (which the command itself replaces). False
+    /// and no change when there is none.
+    pub fn free_name(&mut self, name: &str, namespaces: &[&str]) -> bool {
+        let Some(id) = self.child(Self::ROOT, name) else {
+            return false;
+        };
+        for namespace in namespaces {
+            let to = format!("{namespace}:{name}");
+            if let Some(alias) = self.child(Self::ROOT, &to) {
+                if self.command_of(alias) != self.command_of(id) {
+                    continue;
+                }
+                if let Some(root) = self.nodes.get_mut(Self::ROOT.0) {
+                    root.children.retain(|c| *c != alias);
+                }
+            }
+            return self.rename_command(name, &to);
+        }
+        false
     }
 
     /// Registers `alias` as a top-level literal that runs and parses like the command `name`

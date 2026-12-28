@@ -17,6 +17,17 @@ pub type Cond = fn(&mut Tick<'_, '_>) -> bool;
 /// A condition on another entity.
 pub type EntityPred = fn(&Tick<'_, '_>, EntityId) -> bool;
 
+/// Whom a `SetEntityLookTarget` looks at.
+#[derive(Clone, Copy, Debug)]
+pub enum LookFilter {
+    /// Any living entity.
+    Any,
+    /// `EntityType.PLAYER`.
+    Player,
+    /// Where the predicate holds.
+    Where(EntityPred),
+}
+
 /// Finds a target for the ticking mob.
 pub type Finder = fn(&mut Tick<'_, '_>) -> Option<EntityId>;
 
@@ -87,13 +98,10 @@ pub enum Behavior {
     /// `MeleeAttack.create(condition, cooldown)`.
     MeleeAttack { cond: Option<Cond>, cooldown: i32 },
     /// `SetEntityLookTarget.create(predicate, maxDist)`.
-    LookAtEntity {
-        filter: Option<EntityPred>,
-        max_dist: f32,
-    },
+    LookAtEntity { filter: LookFilter, max_dist: f32 },
     /// `SetEntityLookTargetSometimes.create(maxDist, interval, predicate)`.
     LookAtEntitySometimes {
-        filter: Option<EntityPred>,
+        filter: LookFilter,
         max_dist: f32,
         min: i32,
         max: i32,

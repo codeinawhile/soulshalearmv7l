@@ -51,12 +51,15 @@ pub fn new_component(text: &NewText) -> Component {
 
 /// Bukkit's `PlayerKickEvent` for a kick the server decided (`/kick`, a plugin, idling,
 /// spam; not protocol errors and shutdown) of `player` in `world`: `None` when a plugin
-/// cancelled it, else the reason, maybe replaced.
+/// cancelled it, else the reason, maybe replaced. `cause`: a
+/// `soulshale_abi::events::kick_cause`. `worlds`: what the handlers use, the player's world or
+/// all of them; without any only for a plugin's own kick, inside whose call they run.
 pub fn player_kick(
     host: &PluginHost,
-    world: u32,
+    (world, worlds): (u32, soulshale_plugin_host::EventWorlds<'_>),
     player: u128,
     reason: Component,
+    cause: u32,
 ) -> Option<Component> {
     if !host.wants(soulshale_abi::events::event::PLAYER_KICK) {
         return Some(reason);
@@ -68,9 +71,15 @@ pub fn player_kick(
         entity: player,
         entity_type: names::entity_type::PLAYER,
         text: &text,
+        cause,
         ..soulshale_plugin_host::GameEvent::default()
     };
-    host.game_event(None, &mut event);
+    match worlds {
+        soulshale_plugin_host::EventWorlds::Own(view) => host.game_event(view, &mut event),
+        soulshale_plugin_host::EventWorlds::All { worlds, .. } => {
+            host.menu_event(worlds, &mut event)
+        }
+    };
     if event.cancelled {
         return None;
     }

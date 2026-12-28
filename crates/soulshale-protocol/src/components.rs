@@ -194,6 +194,7 @@ pub mod ids {
     pub const BREWING_FUEL: u16 = find(names::data_component_type::BREWING_FUEL);
     pub const MOB_VISIBILITY: u16 = find(names::data_component_type::MOB_VISIBILITY);
     pub const CUSHION_COLOR: u16 = find(names::data_component_type::CUSHION_COLOR);
+    pub const DISPENSE_BEHAVIOR: u16 = find(names::data_component_type::DISPENSE_BEHAVIOR);
     pub const VILLAGER_FOOD: u16 = find(names::data_component_type::VILLAGER_FOOD);
 }
 

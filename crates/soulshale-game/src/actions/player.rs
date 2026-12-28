@@ -4,13 +4,14 @@ use crate::mob_kind::Kind;
 use crate::physics::Blocks;
 use crate::state::context::{Env, MobContext};
 use crate::state::hooks::{GameHooks, HookWorld};
-use crate::state::inventory::PlayerInventory;
+use crate::state::inventory::{Drop, PlayerInventory};
 use crate::state::{Entities, Level};
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_config::GameMode;
 use soulshale_data::block::BlockState;
 use soulshale_data::item::ItemId;
 use soulshale_gamedata::GameData;
+use soulshale_item::effect::attribute::Modifiers;
 use soulshale_protocol::packets::play::serverbound::Hand;
 use soulshale_world::entity::EntityId;
 
@@ -34,6 +35,7 @@ pub(crate) trait PlayerActions {
         stack: ItemStack,
         thrown: bool,
     );
+    fn drop_in_level(level: &mut Level, player: EntityId, drop: Drop) -> Option<EntityId>;
     fn translate(key: &str) -> Option<String>;
     fn teleport_event(
         hooks: Option<&dyn GameHooks>,
@@ -67,12 +69,14 @@ pub(crate) trait PlayerUse {
     fn apply_block_state_component(stack: &ItemStack, state: BlockState) -> Option<BlockState>;
     fn equipment_attribute(
         data: Option<&GameData>,
+        limits: &Modifiers,
         inventory: &PlayerInventory,
         name: &str,
         base: f64,
     ) -> f64;
     fn interaction_ranges(
         data: Option<&GameData>,
+        own: &Modifiers,
         inventory: &PlayerInventory,
         game_mode: GameMode,
     ) -> (f64, f64);

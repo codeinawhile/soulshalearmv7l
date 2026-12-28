@@ -3,9 +3,10 @@
 use super::super::Env;
 use super::super::source::CommandSource;
 use super::super::tracker::Tracker;
-use super::super::{exec, loot_cmd, slot_source};
 use super::super::{execute, select};
-use super::{ItemInput, error, missing, replace_feedback, targets, unsupported};
+use super::super::{loot_cmd, slot_source};
+use super::{ItemInput, error, missing, modify_feedback, replace_feedback, targets, unsupported};
+use crate::handover::Read;
 use crate::syntax::ItemOp;
 use select::Target;
 use soulshale_command::error::CommandError;
@@ -51,8 +52,10 @@ pub fn entity_slot(entities: &Entities, id: EntityId, index: i32) -> Option<Enti
         return (index == 0).then_some(EntitySlot::Frame);
     }
     if let Some(m) = entities.mob(id) {
-        // `SimpleContainer.getSlot(slot - 300)` of the inventory carriers.
-        if let Some(i) = index.checked_sub(300).and_then(|i| usize::try_from(i).ok())
+        // `SimpleContainer.getSlot(slot - 300)` of the inventory carriers; an allay's inventory has
+        // no slots (`Allay` does not override `getSlot`).
+        if m.kind != soulshale_game::mob::Kind::Allay
+            && let Some(i) = index.checked_sub(300).and_then(|i| usize::try_from(i).ok())
             && soulshale_game::mob::inventory(m).is_some_and(|inv| i < inv.len())
         {
             return Some(EntitySlot::MobInventory(i));
@@ -249,13 +252,37 @@ pub fn slot_write(
         if armour_only && !any && !stack.is_empty() && !fits() {
             return None;
         }
-        return soulshale_game::equip::mob_set_item_slot(level, id, e, stack);
+        let equipped = soulshale_game::equip::mob_set_item_slot(level, id, e, stack);
+        let difficulty = level.values.difficulty();
+        if let Some(m) = level.entities.mob_mut(id) {
+            soulshale_game::mob::reassess_weapon_goal_due_now(m, difficulty);
+        }
+        return equipped;
     }
-    written(
-        entities
-            .player_mut(id)
-            .is_some_and(|p| player_slot_set(&mut p.inventory, slot, stack, armour_only)),
-    )
+    written(entities.player_mut(id).is_some_and(|p| {
+        let data = level_data.as_deref();
+        player_slot_write(data, &mut p.inventory, slot, stack, armour_only)
+    }))
+}
+
+/// [`player_slot_set`], and a slot of the crafting grid computes its result anew
+/// (`TransientCraftingContainer.setItem` calls `slotsChanged`).
+pub fn player_slot_write(
+    data: Option<&soulshale_gamedata::GameData>,
+    inventory: &mut PlayerInventory,
+    slot: EntitySlot,
+    stack: ItemStack,
+    armour_only: bool,
+) -> bool {
+    if let EntitySlot::Craft(i) = slot {
+        // The grid is menu slots 1 to 4.
+        let there = i < inventory.craft.len();
+        if there {
+            soulshale_game::menu::MenuSlots::set_item(inventory, data, i + 1, stack);
+        }
+        return there;
+    }
+    player_slot_set(inventory, slot, stack, armour_only)
 }
 
 /// A write without equip effects: nothing to emit when it took the stack.
@@ -265,7 +292,14 @@ fn written(ok: bool) -> Option<MobEquipped> {
 
 /// The stack in a slot of a player's inventory ([`player_slot`]).
 pub fn player_slot_get(inventory: &PlayerInventory, slot: EntitySlot) -> ItemStack {
-    let stack = match slot {
+    player_slot_ref(inventory, slot)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The stack of [`player_slot_get`] without copying it; `None` for a slot players lack.
+pub fn player_slot_ref(inventory: &PlayerInventory, slot: EntitySlot) -> Option<&ItemStack> {
+    match slot {
         EntitySlot::Inventory(i) => Some(inventory.get(i)),
         EntitySlot::EnderChest(i) => inventory.ender_chest.get(i),
         EntitySlot::Cursor => Some(inventory.carried()),
@@ -275,8 +309,7 @@ pub fn player_slot_get(inventory: &PlayerInventory, slot: EntitySlot) -> ItemSta
         | EntitySlot::Frame
         | EntitySlot::MobInventory(_)
         | EntitySlot::MountChest(_) => None,
-    };
-    stack.cloned().unwrap_or_default()
+    }
 }
 
 /// `SlotAccess.set` of a player's inventory slot; `armour_only`: armour slots below the head
@@ -287,6 +320,12 @@ pub fn player_slot_set(
     stack: ItemStack,
     armour_only: bool,
 ) -> bool {
+    let replaced = match slot {
+        EntitySlot::Inventory(i) if *inventory.get(i) != stack => {
+            Some((i, inventory.get(i).is_empty()))
+        }
+        _ => None,
+    };
     let target = match slot {
         EntitySlot::Inventory(i @ 36..=38) => {
             let wanted = match i {
@@ -309,10 +348,14 @@ pub fn player_slot_set(
         | EntitySlot::MobInventory(_)
         | EntitySlot::MountChest(_) => None,
     };
-    target.is_some_and(|t| {
-        *t = stack;
-        true
-    })
+    let Some(target) = target else {
+        return false;
+    };
+    *target = stack;
+    if let Some((i, was_empty)) = replaced {
+        inventory.note_replaced(i, was_empty);
+    }
+    true
 }
 
 /// The slot range of a slot source argument: its name and indices (a slot source from the
@@ -344,11 +387,11 @@ pub fn slots_arg(args: &Args, name: &str, env: &Env<'_>) -> Result<SlotsArg, Com
                     (Some(id.clone()), serde_json::Value::String(id.clone()))
                 }
                 soulshale_command::game_values::InlineOrId::Inline(tag) => {
-                    (None, crate::nbt_json::nbt_to_json(tag))
+                    (None, soulshale_nbt::json::inline(tag))
                 }
             };
             let data = env.global.world.game();
-            let src = slot_source::parse(&json, &data.loot)
+            let src = soulshale_nbt::json::reading_nbt(|| slot_source::parse(&json, &data.loot))
                 .map_err(|e| CommandError::new("command.exception", vec![ErrArg::Str(e)]))?;
             Ok(SlotsArg::Source(id, src))
         }
@@ -370,42 +413,6 @@ fn no_such_slot(target: bool, name: Option<&str>) -> CommandError {
         ),
         (false, None) => error("commands.item.source.no_such_slot.unnamed", vec![]),
     }
-}
-
-/// The slot providers of an item accessor `name`: its block container or its entities.
-fn accessor_holders(
-    args: &Args,
-    name: &str,
-    source: &CommandSource,
-    env: &Env<'_>,
-    target: bool,
-) -> Result<Vec<(slot_source::Holder, Option<Target>)>, CommandError> {
-    use slot_source::Holder;
-    if is_block(args, name) {
-        let (_, c) = block_container(args, name, source, env, target)?;
-        return Ok(vec![(Holder::Block(c), None)]);
-    }
-    Ok(item_entities(args, name, source, env)?
-        .into_iter()
-        .filter_map(|t| Some((Holder::Entity(t.entity?), Some(t))))
-        .collect())
-}
-
-/// `getSlots(...).itemCopies()` of a slot source over providers.
-fn source_copies(
-    holders: &[slot_source::Holder],
-    src: &slot_source::Src,
-    source: &CommandSource,
-    env: &Env<'_>,
-) -> Vec<ItemStack> {
-    let this = loot_cmd::own_local(source, env);
-    holders
-        .iter()
-        .flat_map(|&h| {
-            let ctx = slot_source::Ctx::new(h, this);
-            slot_source::copies(env, &ctx, src)
-        })
-        .collect()
 }
 
 impl slot_source::Supply for Provider {
@@ -444,89 +451,88 @@ impl slot_source::Supply for Provider {
 
 /// `/item` with a target slot source from the registry or inline (`ItemCommands.setItems`,
 /// `modifyItems` over `SlotCollection`s): one selector counts the selected slots of all
-/// targets.
+/// targets. `put`: the stacks of [`source_items`], none for `modify`; `targets`: the entities.
 pub fn item_with_source(
     op: ItemOp,
-    name: Option<&str>,
-    src: &slot_source::Src,
+    put: Option<(Vec<ItemStack>, Option<Known>)>,
+    targets: &[Target],
+    (name, src): (Option<&str>, &slot_source::Src),
     args: &Args,
     source: &CommandSource,
     env: &mut Env<'_>,
 ) -> Result<i32, CommandError> {
     use slot_source::{Ctx, Holder, Selector};
     let block_target = is_block(args, "target");
-    let this = loot_cmd::own_local(source, env);
     if op == ItemOp::Modify {
         let modifier = loot_cmd::resource_or_inline(args, "modifier")?;
-        let holders = accessor_holders(args, "target", source, env, true)?;
         let sel = Selector::tracking(true);
-        let mut tracker = Tracker::<Component>::default();
-        let mut block_changed = 0;
-        for (h, target) in holders {
-            let mut ctx = Ctx::new(h, this);
+        let modify = |env: &mut Env<'_>, holder| {
+            let mut ctx = Ctx::new(holder, loot_cmd::own_local(source, env));
             let count = slot_source::modify_with(env, &mut ctx, src, &sel, &mut |env, s| {
                 loot_cmd::apply_modifier(env, source, &modifier, s)
             });
             ctx.finish(env);
-            let count = i32::try_from(count?).unwrap_or(i32::MAX);
-            match target {
-                Some(t) => tracker.track(&t.display(env.global), count),
-                None => block_changed = count,
+            count.map(|n| i32::try_from(n).unwrap_or(i32::MAX))
+        };
+        if block_target {
+            let (_, c) = block_container(args, "target", source, env, true)?;
+            let changed = modify(env, Holder::Block(c))?;
+            if sel.selected() == 0 {
+                return Err(no_such_slot(true, name));
+            }
+            return block_feedback(op, None, changed, args, source, env);
+        }
+        let mut tracker = Tracker::<Component>::default();
+        for target in targets {
+            let changed = env.at_target(target, |env, t| {
+                t.entity
+                    .map(|id| modify(env, Holder::Entity(id)))
+                    .transpose()
+            })?;
+            if let Some(changed) = changed {
+                tracker.track_with(|| target.display(env.global), changed);
             }
         }
         if sel.selected() == 0 {
             return Err(no_such_slot(true, name));
         }
-        if block_target {
-            return block_feedback(op, None, block_changed, args, source, env);
-        }
-        return tracker.feedback(
-            source,
-            env,
-            true,
-            false,
-            Some(error("commands.item.target.failed", vec![])),
-            |one, n, total| match one {
-                Some(entity) => Component::translatable_args(
-                    "commands.item.entity.modify.success.single",
-                    vec![Arg::Int(total), Arg::from(entity.clone())],
-                ),
-                None => Component::translatable_args(
-                    "commands.item.entity.modify.success.multiple",
-                    vec![Arg::Int(n)],
-                ),
-            },
-        );
+        return modify_feedback(&tracker, source, env);
     }
-    if block_target {
-        block_container(args, "target", source, env, true)?;
-    }
-    let (items, known) = source_items(args, source, env)?;
+    let (items, known) = put.ok_or_else(|| missing("item"))?;
     let mut provider = Provider {
         items,
         index: 0,
         op,
     };
-    let holders = accessor_holders(args, "target", source, env, true)?;
     let sel = Selector::tracking(false);
-    let mut tracker = Tracker::<Component>::default();
-    let mut block_changed = 0;
-    for (h, target) in holders {
+    let mut replace = |env: &mut Env<'_>, holder| {
         provider.index = 0;
-        let mut ctx = Ctx::new(h, this);
+        let mut ctx = Ctx::new(holder, loot_cmd::own_local(source, env));
         let count = slot_source::replace(env, &mut ctx, src, &mut provider, &sel);
         ctx.finish(env);
-        let count = i32::try_from(count?).unwrap_or(i32::MAX);
-        match (h, target) {
-            (Holder::Entity(_), Some(t)) => tracker.track(&t.display(env.global), count),
-            _ => block_changed = count,
+        count.map(|n| i32::try_from(n).unwrap_or(i32::MAX))
+    };
+    if block_target {
+        let (_, c) = block_container(args, "target", source, env, true)?;
+        let changed = replace(env, Holder::Block(c))?;
+        if sel.selected() == 0 {
+            return Err(no_such_slot(true, name));
+        }
+        return block_feedback(op, known, changed, args, source, env);
+    }
+    let mut tracker = Tracker::<Component>::default();
+    for target in targets {
+        let changed = env.at_target(target, |env, t| {
+            t.entity
+                .map(|id| replace(env, Holder::Entity(id)))
+                .transpose()
+        })?;
+        if let Some(changed) = changed {
+            tracker.track_with(|| target.display(env.global), changed);
         }
     }
     if sel.selected() == 0 {
         return Err(no_such_slot(true, name));
-    }
-    if block_target {
-        return block_feedback(op, known, block_changed, args, source, env);
     }
     replace_feedback(&tracker, known, source, env)
 }
@@ -555,30 +561,23 @@ pub fn source_items(
         };
         return Ok((vec![stack], Some(known)));
     }
-    let items = match slots_arg(args, "sourceSlots", env)? {
-        SlotsArg::Range => {
-            let (source_name, source_slots) = slot_range(args, "sourceSlots")?;
-            let items = source_stacks(args, "source", &source_slots, source, env)?;
-            if items.is_empty() {
-                return Err(error(
-                    "commands.item.source.no_such_slot",
-                    vec![ErrArg::Str(source_name)],
-                ));
-            }
-            items
+    let items = if let Some(Read::Items(read)) = source.read.as_deref() {
+        read.clone()?
+    } else if is_block(args, "source") {
+        block_stacks(args, "source", "sourceSlots", source, env)?
+    } else {
+        let mut items = Vec::new();
+        for target in &item_entities(args, "source", source, env)? {
+            items.extend(target_stacks(args, "sourceSlots", target, source, env)?);
         }
-        SlotsArg::Source(name, src) => {
-            let holders: Vec<_> = accessor_holders(args, "source", source, env, false)?
-                .into_iter()
-                .map(|(h, _)| h)
-                .collect();
-            let items = source_copies(&holders, &src, source, env);
-            if items.is_empty() {
-                return Err(no_such_slot(false, name.as_deref()));
-            }
-            items
-        }
+        items
     };
+    if items.is_empty() {
+        return Err(match slots_arg(args, "sourceSlots", env)? {
+            SlotsArg::Range => no_such_slot(false, Some(&slot_range(args, "sourceSlots")?.0)),
+            SlotsArg::Source(name, _) => no_such_slot(false, name.as_deref()),
+        });
+    }
     let items = if args.has("modifier") {
         let modifier = loot_cmd::resource_or_inline(args, "modifier")?;
         items
@@ -638,76 +637,75 @@ pub fn selected_stacks(
     block: bool,
     args: &Args,
     source: &CommandSource,
-    env: &Env<'_>,
+    env: &mut Env<'_>,
 ) -> Result<Vec<ItemStack>, CommandError> {
-    if let SlotsArg::Source(_, src) = slots_arg(args, "slots", env)? {
-        use slot_source::Holder;
-        let holders: Vec<Holder> = if block {
-            let c = args
-                .coordinates("source")
-                .ok_or_else(|| missing("source"))?;
-            let p = exec::resolve_position(source, c);
-            let pos = soulshale_base::BlockPos::containing(p.x, p.y, p.z);
-            if !env.level.is_loaded(pos) {
-                return Err(error("argument.pos.unloaded", vec![]));
-            }
-            if ContainerRef::at(env.level, pos).is_none() {
-                return Err(error(
-                    "commands.item.source.not_a_container",
-                    vec![ErrArg::Int(pos.x), ErrArg::Int(pos.y), ErrArg::Int(pos.z)],
-                ));
-            }
-            vec![Holder::Block(ContainerRef::Block(pos))]
-        } else {
-            let selector = args.selector("source").ok_or_else(|| missing("source"))?;
-            select::optional(env, source, selector)?
-                .iter()
-                .filter_map(|t| t.entity.map(Holder::Entity))
-                .collect()
-        };
-        return Ok(source_copies(&holders, &src, source, env));
-    }
-    let (_, slots) = slot_range(args, "slots")?;
     if block {
-        let c = args
-            .coordinates("source")
-            .ok_or_else(|| missing("source"))?;
-        let p = exec::resolve_position(source, c);
-        let pos = soulshale_base::BlockPos::containing(p.x, p.y, p.z);
-        if !env.level.is_loaded(pos) {
-            return Err(error("argument.pos.unloaded", vec![]));
-        }
-        let Some(container) = soulshale_game::block::ContainerRef::at(env.level, pos) else {
-            return Err(error(
-                "commands.item.source.not_a_container",
-                vec![ErrArg::Int(pos.x), ErrArg::Int(pos.y), ErrArg::Int(pos.z)],
-            ));
-        };
-        let container = match container {
-            soulshale_game::block::ContainerRef::Double(..) => {
-                soulshale_game::block::ContainerRef::Block(pos)
-            }
-            other => other,
-        };
-        let size = container.size(env.level);
-        return Ok(slots
-            .iter()
-            .filter_map(|&i| usize::try_from(i).ok().filter(|&i| i < size))
-            .map(|i| container.get(env.level, i))
-            .collect());
+        return block_stacks(args, "source", "slots", source, env);
     }
     let selector = args.selector("source").ok_or_else(|| missing("source"))?;
-    let targets = select::optional(env, source, selector)?;
-    let entities = &env.level.entities;
-    Ok(targets
+    let mut stacks = Vec::new();
+    for target in &select::optional(env, source, selector)? {
+        stacks.extend(target_stacks(args, "slots", target, source, env)?);
+    }
+    Ok(stacks)
+}
+
+/// The copies of the stacks in the slots `slots` of the container at the block `name`.
+fn block_stacks(
+    args: &Args,
+    name: &str,
+    slots: &str,
+    source: &CommandSource,
+    env: &Env<'_>,
+) -> Result<Vec<ItemStack>, CommandError> {
+    let (_, container) = block_container(args, name, source, env, false)?;
+    if let SlotsArg::Source(_, src) = slots_arg(args, slots, env)? {
+        let this = loot_cmd::own_local(source, env);
+        let ctx = slot_source::Ctx::new(slot_source::Holder::Block(container), this);
+        return Ok(slot_source::copies(env, &ctx, &src));
+    }
+    let size = container.size(env.level);
+    Ok(slot_range(args, slots)?
+        .1
         .iter()
-        .filter_map(|t| t.entity)
-        .flat_map(|id| {
-            slots
-                .iter()
-                .filter_map(move |&i| entity_slot(entities, id, i))
-                .map(move |slot| slot_get(entities, id, slot))
-        })
+        .filter_map(|&i| usize::try_from(i).ok().filter(|&i| i < size))
+        .map(|i| container.get(env.level, i))
+        .collect())
+}
+
+/// [`entity_stacks`] of a target in this world or one at hand.
+fn target_stacks(
+    args: &Args,
+    slots: &str,
+    target: &Target,
+    source: &CommandSource,
+    env: &mut Env<'_>,
+) -> Result<Vec<ItemStack>, CommandError> {
+    env.at_target(target, |env, t| match t.entity {
+        Some(id) => entity_stacks(args, slots, id, source, env),
+        None => Ok(Vec::new()),
+    })
+}
+
+/// The copies of the stacks in the slots `slots` of an entity of the world of `env`.
+pub fn entity_stacks(
+    args: &Args,
+    slots: &str,
+    id: EntityId,
+    source: &CommandSource,
+    env: &Env<'_>,
+) -> Result<Vec<ItemStack>, CommandError> {
+    if let SlotsArg::Source(_, src) = slots_arg(args, slots, env)? {
+        let this = loot_cmd::own_local(source, env);
+        let ctx = slot_source::Ctx::new(slot_source::Holder::Entity(id), this);
+        return Ok(slot_source::copies(env, &ctx, &src));
+    }
+    let entities = &env.level.entities;
+    Ok(slot_range(args, slots)?
+        .1
+        .iter()
+        .filter_map(|&i| entity_slot(entities, id, i))
+        .map(|slot| slot_get(entities, id, slot))
         .collect())
 }
 
@@ -837,39 +835,8 @@ fn limit_to_container(stack: &mut ItemStack) {
     }
 }
 
-/// The copies of the stacks in the source slots of an item accessor `name` (`getItems`).
-fn source_stacks(
-    args: &Args,
-    name: &str,
-    slots: &[i32],
-    source: &CommandSource,
-    env: &Env<'_>,
-) -> Result<Vec<ItemStack>, CommandError> {
-    if is_block(args, name) {
-        let (_, container) = block_container(args, name, source, env, false)?;
-        let size = container.size(env.level);
-        return Ok(slots
-            .iter()
-            .filter_map(|&i| usize::try_from(i).ok().filter(|&i| i < size))
-            .map(|i| container.get(env.level, i))
-            .collect());
-    }
-    let sources = item_entities(args, name, source, env)?;
-    let entities = &env.level.entities;
-    Ok(sources
-        .iter()
-        .filter_map(|s| s.entity)
-        .flat_map(|id| {
-            slots
-                .iter()
-                .filter_map(move |&i| entity_slot(entities, id, i))
-                .map(move |slot| slot_get(entities, id, slot))
-        })
-        .collect())
-}
-
 /// `ItemProvider` of the distributions: `of`, `cycle`, `of(...).orElseProvide(EMPTY)`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Provider {
     pub items: Vec<ItemStack>,
     pub index: usize,

@@ -29,6 +29,7 @@ use crate::survival::blocks::{Landing, is_in_wall};
 mod wear;
 pub use wear::hurt_equipment;
 mod air;
+pub(super) use air::dry_out;
 use air::{m_air, set_air};
 
 mod block_effects;
@@ -100,6 +101,12 @@ fn mob_tick(t: &mut Tick<'_, '_>) {
     if t.mob_ref().removed {
         return;
     }
+    if t.mob_ref().plugin_use.is_some() {
+        super::consume::plugin_use_tick(t);
+        if !t.exists() || t.mob_ref().removed {
+            return;
+        }
+    }
     // `updatingUsingItem` of the zombies' spears.
     if matches!(
         t.mob_ref().kind,
@@ -127,7 +134,9 @@ fn mob_tick(t: &mut Tick<'_, '_>) {
         return;
     }
     // Paper's `EntityMoveEvent` at the end of `aiStep`: a cancelled move goes back.
-    if let Some((pos, y_rot, x_rot)) = crate::gameplay_actions::entity_move(t.ents, t.id, start) {
+    if let Some((pos, y_rot, x_rot)) =
+        crate::gameplay_actions::entity_move(t.level, t.ents, t.id, start)
+    {
         let mut rot = t.core().rot();
         rot.y_rot = y_rot;
         rot.x_rot = x_rot;
@@ -185,6 +194,7 @@ fn update_control_flags(t: &mut Tick<'_, '_>) {
 
 /// `Entity.baseTick` + `LivingEntity.baseTick` + `Mob.baseTick`.
 fn base_tick(t: &mut Tick<'_, '_>) {
+    let pre_air = t.mob_ref().air;
     // `LivingEntity.baseTick` starts with `EnchantmentHelper.tickEffects`.
     Game::mob_tick_effects(t);
     if !t.exists() {
@@ -315,7 +325,7 @@ fn base_tick(t: &mut Tick<'_, '_>) {
         }
     }
     if t.exists() && t.mob_ref().kind.family() != super::Family::Classic {
-        super::fam::after_base_tick(t);
+        super::fam::after_base_tick(t, pre_air);
     }
 }
 
@@ -324,7 +334,17 @@ fn base_tick(t: &mut Tick<'_, '_>) {
 #[inline]
 fn tick_air(t: &mut Tick<'_, '_>) {
     let level_data = t.level.game_data();
-    let (eye_in_water, max_air) = (t.mob_ref().fluids.eye_in_water, t.ents.max_air(t.id, 300));
+    let kind = t.mob_ref().kind;
+    let eye_in_water = t.mob_ref().fluids.eye_in_water;
+    let max_air = t
+        .ents
+        .max_air(t.id, crate::mob_kind::default_max_air(kind.type_id()));
+    // `increaseAirSupply`: a dolphin gets all its air at once.
+    let refilled = if kind == super::Kind::Dolphin {
+        max_air
+    } else {
+        m_air(t).saturating_add(4).min(max_air)
+    };
     let bubble = {
         let p = t.pos();
         t.env
@@ -340,16 +360,17 @@ fn tick_air(t: &mut Tick<'_, '_>) {
             || (t.mob_ref().kind == super::Kind::HappyGhast && t.mob_ref().baby);
         if !breathes && !t.mob_ref().effects.has_water_breathing() {
             // `decreaseAirSupply`: Respiration (`OXYGEN_BONUS`) may keep the air.
+            // An iron golem keeps it.
             let m = t.mob();
             let bonus = crate::mob::equipment::attribute(
                 level_data,
                 m,
                 names::attribute::OXYGEN_BONUS,
                 0.0,
-                0.0,
-                1024.0,
             );
-            if !(bonus > 0.0 && m.random.next_double() >= 1.0 / (bonus + 1.0)) {
+            if kind != super::Kind::IronGolem
+                && !(bonus > 0.0 && m.random.next_double() >= 1.0 / (bonus + 1.0))
+            {
                 set_air(t, m_air(t) - 1);
             }
             if t.mob_ref().air <= -20 {
@@ -360,14 +381,14 @@ fn tick_air(t: &mut Tick<'_, '_>) {
                 hurt_self(t, source, 2.0);
             }
         } else if t.mob_ref().air < max_air && t.mob_ref().effects.refills_air() {
-            set_air(t, (m_air(t) + 4).min(max_air));
+            set_air(t, refilled);
         }
         if t.exists() {
             let id = t.id;
             Game::dismount_underwater(t.ents, t.env, id);
         }
     } else if t.mob_ref().air < max_air {
-        set_air(t, (m_air(t) + 4).min(max_air));
+        set_air(t, refilled);
     }
 }
 
@@ -469,7 +490,7 @@ fn tick_jumping(t: &mut Tick<'_, '_>) {
             jump_in_liquid(t);
         } else if on_ground && t.mob_ref().no_jump_delay == 0 {
             // Paper's `EntityJumpEvent`: a cancelled jump stops jumping.
-            if crate::gameplay_actions::entity_jump(t.ents, t.id) {
+            if crate::gameplay_actions::entity_jump(t.level, t.ents, t.id) {
                 jump_from_ground(t);
                 t.mob().no_jump_delay = 10;
             } else {
@@ -664,9 +685,10 @@ fn ai_step(t: &mut Tick<'_, '_>) {
     if t.mob_ref().kind == super::Kind::Skeleton {
         // `AbstractSkeleton`'s pickup rules and `onEquipItem` reassessment.
         super::fam::undead::skeletons::pick_up_items(t);
+    } else if t.mob_ref().kind == super::Kind::Zombie {
+        super::fam::undead::zombies::pick_up_items(t);
     } else if t.mob_ref().kind.family() == super::Family::Classic {
-        let rules = super::equipment::PickupRules::default();
-        super::equipment::pick_up_items(t, &rules, None, (1.0, 0.0, 1.0));
+        super::equipment::pick_up_any(t);
     } else {
         super::fam::pick_up_items(t);
     }
@@ -740,7 +762,7 @@ fn jump_in_liquid(t: &mut Tick<'_, '_>) {
         0.3
     };
     let v = t.velocity();
-    t.set_velocity(Vec3::new(v.x, v.y + dy, v.z));
+    t.set_velocity(v + Vec3::new(0.0, dy, 0.0));
 }
 
 /// `jumpFromGround`.
@@ -823,8 +845,6 @@ fn block_speed_factor(t: &Tick<'_, '_>) -> f32 {
         m,
         names::attribute::MOVEMENT_EFFICIENCY,
         m.attrs.movement_efficiency,
-        0.0,
-        1.0,
     ) as f32;
     factor + efficiency * (1.0 - factor)
 }
@@ -992,28 +1012,30 @@ pub(super) fn check_fall_damage(
                 pos,
                 Some(on_state),
             );
+            let fell = DamageSource::of(t.env.types.fall);
             match t.env.facts.landing(on_state) {
                 Landing::Fall(m) => {
-                    cause_fall_damage(t, distance, m);
+                    cause_fall_damage(t, distance, m, fell);
                 }
                 // `SlimeBlock.fallOn`: mobs never suppress the bounce.
                 Landing::Slime => {
-                    cause_fall_damage(t, distance, 0.0);
+                    cause_fall_damage(t, distance, 0.0, fell);
                 }
                 Landing::Honey => {
                     // `HoneyBlock.fallOn`.
                     kinds::play_sound(t, names::sound_event::BLOCK_HONEY_BLOCK_SLIDE, 1.0, 1.0);
                     let id = t.id;
                     entity_event(t, id, 54);
-                    if cause_fall_damage(t, distance, 0.2) && t.exists() {
+                    if cause_fall_damage(t, distance, 0.2, fell) && t.exists() {
                         kinds::play_sound(t, names::sound_event::BLOCK_HONEY_BLOCK_FALL, 0.5, 0.75);
                     }
                 }
                 Landing::Stalagmite => {
-                    cause_fall_damage(t, distance + 2.5, 2.0);
+                    let source = DamageSource::of_block(t.env.types.stalagmite, on_pos);
+                    cause_fall_damage(t, distance + 2.5, 2.0, source);
                 }
                 Landing::Bed => {
-                    cause_fall_damage(t, distance * f64::from(1.0_f32 - 0.5), 1.0);
+                    cause_fall_damage(t, distance * f64::from(1.0_f32 - 0.5), 1.0, fell);
                 }
                 Landing::Farmland => {
                     // `FarmlandBlock.fallOn`: the level random decides, mob griefing allows.
@@ -1030,7 +1052,7 @@ pub(super) fn check_fall_damage(
                                 .push(super::WorldAction::TrampleFarmland(on_pos, id, None));
                         }
                     }
-                    cause_fall_damage(t, distance, 1.0);
+                    cause_fall_damage(t, distance, 1.0, fell);
                 }
                 Landing::PowderSnow => {
                     // `PowderSnowBlock.fallOn`: no damage, only the fall sound.
@@ -1082,7 +1104,12 @@ fn fall_particles(t: &mut Tick<'_, '_>, distance: f64, on_state: BlockState, on_
 }
 
 /// `LivingEntity.causeFallDamage`; returns whether the mob took damage.
-fn cause_fall_damage(t: &mut Tick<'_, '_>, distance: f64, multiplier: f32) -> bool {
+fn cause_fall_damage(
+    t: &mut Tick<'_, '_>,
+    distance: f64,
+    multiplier: f32,
+    source: DamageSource,
+) -> bool {
     if t.mob_ref().kind.fall_damage_immune(t.level.game_data()) {
         return false;
     }
@@ -1092,7 +1119,7 @@ fn cause_fall_damage(t: &mut Tick<'_, '_>, distance: f64, multiplier: f32) -> bo
     let horse = crate::mob::fam::companion::is_horse(kind)
         || matches!(kind, super::Kind::Camel | super::Kind::CamelHusk);
     if !horse {
-        propagate_fall(t, distance, multiplier);
+        propagate_fall(t, distance, multiplier, source);
     }
     let attrs = t.mob_ref().attrs;
     let power = distance + 1.0e-6 - attrs.safe_fall_distance;
@@ -1105,10 +1132,9 @@ fn cause_fall_damage(t: &mut Tick<'_, '_>, distance: f64, multiplier: f32) -> bo
         };
         kinds::play_sound(t, sound, 1.0, 1.0);
         play_block_fall_sound(t);
-        let source = DamageSource::of(t.env.types.fall);
         let hurt = hurt_self(t, source, damage as f32);
         if horse && t.exists() {
-            propagate_fall(t, distance, multiplier);
+            propagate_fall(t, distance, multiplier, source);
         }
         kinds::on_fall_damage(t, distance);
         return hurt;
@@ -1118,7 +1144,7 @@ fn cause_fall_damage(t: &mut Tick<'_, '_>, distance: f64, multiplier: f32) -> bo
 }
 
 /// `Entity.propagateFallToPassengers`: every passenger takes the fall too.
-fn propagate_fall(t: &mut Tick<'_, '_>, distance: f64, multiplier: f32) {
+fn propagate_fall(t: &mut Tick<'_, '_>, distance: f64, multiplier: f32, source: DamageSource) {
     let passengers = t.ents.passengers_of(t.id).to_vec();
     for p in passengers {
         if t.ents.mob(p).is_some() {
@@ -1129,10 +1155,9 @@ fn propagate_fall(t: &mut Tick<'_, '_>, distance: f64, multiplier: f32) {
                 cx: &mut *t.cx,
                 id: p,
             };
-            cause_fall_damage(&mut pt, distance, multiplier);
+            cause_fall_damage(&mut pt, distance, multiplier, source);
         } else if t.ents.player(p).is_some() {
-            let kind = t.env.types.fall;
-            crate::survival::player::passenger_fall(t.ents, t.env, p, distance, multiplier, kind);
+            crate::survival::player::passenger_fall(t.ents, t.env, p, distance, multiplier, source);
         }
     }
 }
@@ -1162,6 +1187,7 @@ fn trample_turtle_egg(t: &mut Tick<'_, '_>, randomness: i32) {
         && t.env.rules.bool(Rule::MOB_GRIEFING);
     t.cx.actions.push(super::WorldAction::TrampleTurtleEgg {
         pos,
+        by: t.id,
         can_destroy,
         randomness,
     });
@@ -1324,8 +1350,7 @@ fn despawn(
         && nearest > soft * soft
         && far_away_ok
     {
-        m.removed = true;
-        m.despawned = true;
+        m.remove_for(crate::gameplay_actions::remove_cause::DESPAWN);
     } else if nearest < soft * soft {
         m.no_action_time = 0;
     }
@@ -1333,8 +1358,7 @@ fn despawn(
 
 fn remove_despawned(ents: &mut crate::state::Entities, id: EntityId) {
     if let Some(m) = ents.mob_mut(id) {
-        m.removed = true;
-        m.despawned = true;
+        m.remove_for(crate::gameplay_actions::remove_cause::DESPAWN);
     }
 }
 

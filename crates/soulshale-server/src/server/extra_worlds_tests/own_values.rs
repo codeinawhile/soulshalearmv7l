@@ -6,6 +6,7 @@ use soulshale_data::item::ids::OAK_LOG;
 use soulshale_data::names::world_clock::OVERWORLD;
 use soulshale_game::item::ItemStack;
 use soulshale_game::survival::{Clock, Difficulty, Rule};
+use soulshale_nbt::Tag;
 
 const UUID: u128 = 0x2065;
 const NETHER: WorldId = WorldId(1);
@@ -93,6 +94,142 @@ fn shared_values_reach_every_world_and_weather_keeps_its_pace() {
         server.step_once();
     }
     assert_eq!(rain_time(&server), before - 5);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A plugin that does nothing. `BUILD` tells its builds apart: a process loads each only once.
+const PLUGIN: &str = r#"
+#include <string.h>
+#include "soulshale.h"
+
+const char build[] = "BUILD";
+
+static SoulStr str(const char *s) {
+    SoulStr out = { (const uint8_t *)s, strlen(s) };
+    return out;
+}
+
+static SoulStatus load(const SoulHostRoot *host, SoulPluginId plugin) {
+    return SOUL_STATUS_OK;
+}
+
+static SoulStatus lifecycle(SoulContext *ctx) {
+    return SOUL_STATUS_OK;
+}
+
+const SoulPluginInfo *soulshale_plugin_abi(void) {
+    static SoulPluginInfo info;
+    info.size = sizeof(SoulPluginInfo);
+    info.abi_major = 1;
+    info.panic_strategy = SOUL_PANIC_STRATEGY_UNWIND;
+    info.sdk_version = str("c");
+    info.target = str(SOUL_TARGET);
+    info.load = load;
+    info.enable = lifecycle;
+    info.disable = lifecycle;
+    return &info;
+}
+"#;
+
+/// A native plugin that asks for values per world gets them with `auto` alone. Each world goes
+/// on with the rules, time and weather in force, and with its own once the plugin is gone.
+#[test]
+fn a_native_plugin_asks_for_values_per_world() {
+    let dir = new_dir("asked-values");
+    let install = |build: &str, asks: bool| {
+        let built = respawn::install(&dir, &PLUGIN.replace("BUILD", build));
+        let manifest = dir.join("plugins/respawns/plugin.toml");
+        let plain = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, format!("{plain}separate-values = {asks}\n")).unwrap();
+        built
+    };
+    if !install("first", false) {
+        return;
+    }
+    let runs = |server: &Server| server.global.plugin.plugins.plugins() == ["respawns"];
+    let state = |server: &Server, world: WorldId| {
+        let weather = server.global.world.values(world).weather().clone();
+        (keeps(server, world), (weather.raining, weather.rain_time))
+    };
+    // The tests run without Vanilla's data pack, which has the clock: a start keeps the time in
+    // the worlds' files, where it stands still.
+    let world_dir = dir.join("world");
+    let nether_dir = soulshale_storage::dimension_dir(&world_dir, "minecraft:the_nether");
+    let times = || {
+        [&world_dir, &nether_dir].map(|folder| {
+            let id = "minecraft:world_clocks";
+            let saved = soulshale_storage::read_saved_data(folder, id).unwrap()?;
+            let Some(Tag::Compound(clock)) = saved.get(OVERWORLD) else {
+                return None;
+            };
+            clock.get("total_ticks").and_then(Tag::as_i64)
+        })
+    };
+    let set_time = |server: &Server, world: WorldId, time: i64| {
+        let mut clocks = server.global.world.values(world).clocks();
+        let mut clock = Clock::new(OVERWORLD.to_owned());
+        clock.total_ticks = time;
+        clocks.clocks.push(clock);
+    };
+    let separate = |server: &Server| {
+        let services = server.services();
+        let flags = [WorldId(0), NETHER].map(|w| info(&services, w).1);
+        let set = flags.map(|f| f & world_flag::SEPARATE_VALUES != 0);
+        assert_eq!(set[0], set[1], "one mode for all worlds");
+        set[0]
+    };
+
+    let mut server = start_in(&dir, "");
+    assert!(runs(&server) && !separate(&server), "it does not ask");
+    set_time(&server, WorldId(0), 5000);
+    console(
+        &mut server,
+        &["gamerule keep_inventory true", "weather rain 9000"],
+    );
+    let shared = state(&server, WorldId(0));
+    assert!(shared.0 && shared.1.0, "{shared:?}");
+    server.shutdown();
+    let time = times()[0];
+    assert!(time.is_some_and(|t| t > 5000), "{time:?}");
+
+    assert!(install("second", true));
+    let mut server = start_in(&dir, "");
+    assert!(runs(&server) && separate(&server), "it asks");
+    for world in [WorldId(0), NETHER] {
+        assert_eq!(state(&server, world), shared, "{world:?} goes on");
+    }
+    assert_eq!(times(), [time, time], "each world has the time in force");
+    set_time(&server, NETHER, 100);
+    console(
+        &mut server,
+        &[
+            "execute in minecraft:the_nether run gamerule keep_inventory false",
+            "execute in minecraft:the_nether run weather clear 7000",
+        ],
+    );
+    let own = [WorldId(0), NETHER].map(|w| state(&server, w));
+    assert!(own[0].0 && !own[1].0 && own[0].1.0 && !own[1].1.0);
+    server.shutdown();
+    let own_times = times();
+    assert_eq!(own_times[0], time);
+    assert!(own_times[1].is_some_and(|t| (100..5000).contains(&t)));
+
+    fs::remove_dir_all(dir.join("plugins/respawns")).unwrap();
+    let server = start_in(&dir, "");
+    assert!(!runs(&server) && separate(&server), "stays without it");
+    let after = [WorldId(0), NETHER].map(|w| state(&server, w));
+    assert_eq!(after, own);
+    server.shutdown();
+    assert_eq!(times(), own_times);
+
+    assert!(install("third", true));
+    let server = start_in(&dir, "[worlds]\nseparate-values = false\n");
+    assert!(
+        runs(&server) && !separate(&server),
+        "the owner's setting wins"
+    );
+    assert_eq!(state(&server, NETHER), own[0]);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

@@ -7,27 +7,51 @@ use crate::global::Global;
 use crate::world::ServerWorld;
 
 impl ServerWorld {
-    /// Stops the world. With `save`, the entities still waiting for the chunks of their
+    /// Stops the world and saves it: the entities still waiting for the chunks of their
     /// destination are placed first (Vanilla teleports them in the tick they enter the portal),
     /// players waiting to leave stay, then the players leave like at a disconnect
     /// (`PlayerList.removeAll`: their crafting grid and cursor drop, they and their vehicle are
     /// saved) before the world saves.
-    pub(crate) fn stop(
-        &mut self,
-        global: &Global,
-        frame: &std::sync::Arc<crate::frame::Frame>,
-        save: bool,
-    ) {
-        if save {
-            self.leave_all(global, frame);
-        }
-        self.level.chunks.stop_generator();
-        self.save(true, !save, true);
+    pub(crate) fn stop(&mut self, global: &Global, frame: &std::sync::Arc<crate::frame::Frame>) {
+        self.leave_all(global, frame);
+        self.stop_generator(global);
+        self.save(true, false, true);
         if let Some(j) = global.world.level.writer().journal()
-            && (!save || self.in_transit())
+            && self.in_transit()
         {
             j.abort();
         }
+    }
+
+    /// Saves the world and its players as they are, without an event, while a plugin holds up the
+    /// server's thread. `last`: the entities that still wait for their chunks are placed first, as
+    /// in [`ServerWorld::stop`], and the plugins' waiting writes are applied: what one takes from
+    /// a player is gone at once, the chest it goes to may wait. Whether everything of the world is in the save.
+    pub(crate) fn save_held(&mut self, last: bool) -> bool {
+        if last {
+            let global = std::sync::Arc::clone(&self.frame.global);
+            self.place_waiting_arrivals(&global);
+            self.apply_waiting_writes(&global);
+        }
+        self.players.save_all(&self.level);
+        self.save_world_with(true, true);
+        !self.in_transit() && !self.level.chunks.saves_under_way()
+    }
+
+    /// Stops the world without saving anything of it, its players included: after a crash it may
+    /// be half a tick, with its entities or players missing. With the journal every world and
+    /// player keeps the last common save then.
+    pub(crate) fn abandon(&mut self, global: &Global) {
+        self.stop_generator(global);
+        if let Some(j) = global.world.level.writer().journal() {
+            j.abort();
+        }
+    }
+
+    /// Stops the generator once the plugins' areas, which work with it, have ended.
+    fn stop_generator(&self, global: &Global) {
+        global.plugin.plugins.close_areas(u32::from(self.id().0));
+        self.level.chunks.stop_generator();
     }
 
     /// The first half of a saving stop (`PlayerList.removeAll`): the waiting entities are

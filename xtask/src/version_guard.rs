@@ -65,7 +65,14 @@ impl Suite {
             Suite::Datafix => &["-p", "soulshale-datafix"],
             Suite::Multiversion => &["-p", "soulshale-multiversion"],
             Suite::Protocol => &["-p", "soulshale-protocol", "-p", "soulshale-net"],
-            Suite::DataGoldens => &["-p", "soulshale-test", "--test", "data_goldens"],
+            Suite::DataGoldens => &[
+                "-p",
+                "soulshale-test",
+                "--test",
+                "data_goldens",
+                "--test",
+                "entity_appearance",
+            ],
             Suite::WorldgenGoldens => &[
                 "-p",
                 "soulshale-worldgen",

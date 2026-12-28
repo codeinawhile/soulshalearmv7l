@@ -60,6 +60,7 @@ fn a_silverfish_going_into_stone_still_pushes_its_neighbour() {
     let network_ids = std::sync::Arc::clone(w.level.network_ids_arc());
     let mut spawn = |uuid, x| {
         crate::mob::spawn(
+            None,
             &mut w.level.entities,
             &network_ids,
             uuid,

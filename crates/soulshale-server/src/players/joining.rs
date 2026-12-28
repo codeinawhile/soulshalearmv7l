@@ -19,9 +19,9 @@ use soulshale_game::item::ItemStack;
 use soulshale_game::level::Level;
 use soulshale_game::player::{
     self, Actor, Body, ChatContext, ChunkView, Connection, EQUIPMENT_SLOTS, Handled, MoveContext,
-    PacketSink, PlayContext, PlayerData, PlayerState, Swing, effective_view_distance, throw_item,
+    PacketSink, PlayContext, PlayerData, PlayerState, Swing, effective_view_distance,
 };
-use soulshale_game::stats::{Stat, StatType, StatsCounter, custom};
+use soulshale_game::stats::StatsCounter;
 use soulshale_game::survival::Survival;
 use soulshale_nbt::Tag;
 use soulshale_protocol::SharedPacket;
@@ -55,7 +55,9 @@ impl WorldPlayers {
         let mut survival = arrival
             .saved
             .as_ref()
-            .map_or_else(Survival::default, |saved| Survival::load(&saved.other));
+            .map_or_else(Survival::default, |saved| {
+                Survival::load(&saved.other, &entities.limits)
+            });
         // `loadGameTypes` → `updatePlayerAbilities`: creative keeps the saved flying state.
         survival.update_abilities(arrival.game_mode);
         let (pos, rot, on_ground) = match &arrival.saved {
@@ -272,7 +274,11 @@ impl WorldPlayers {
             );
             info.sink.send(
                 &soulshale_protocol::packets::play::clientbound::SystemChat {
-                    content: crate::operator::restart::resumed_message(pause),
+                    content: global
+                        .roster
+                        .chat
+                        .look
+                        .message(crate::operator::restart::resumed_message(pause)),
                     overlay: false,
                 },
             );
@@ -283,14 +289,9 @@ impl WorldPlayers {
                 .plugins
                 .wants(soulshale_abi::events::event::PLAYER_JOIN)
         {
-            global.roster.players.broadcast_system(
-                player::joined_message(crate::scoreboard::display_name(
-                    &global.parts(),
-                    info.name,
-                    info.uuid,
-                )),
-                false,
-                None,
+            global.roster.players.broadcast_join(
+                Uuid(info.uuid),
+                super::joined_message(global, info.name, info.uuid),
             );
         }
         let connection = &mut player.connection;
@@ -321,6 +322,8 @@ impl WorldPlayers {
             &crate::survival::full_time_sync(&global.world, info.world),
             info.weather,
         );
+        let players = &global.roster.players;
+        players.told_spawn(crate::player_list::Uuid(info.uuid), &self.level);
         crate::client_views::joined(&**frame, info.sink.as_ref(), info.uuid);
         if !listeners {
             crate::client_views::listed(&**frame, info.sink.as_ref(), info.uuid);
@@ -431,7 +434,6 @@ impl WorldPlayers {
             frame,
             rules,
             global,
-            world,
             ctx,
             protection,
             dimension_name,
@@ -448,7 +450,8 @@ impl WorldPlayers {
                 .iter()
                 .map(|(id, p)| (id, std::sync::Arc::clone(&p.connection.sink))),
         );
-        let peers = players.len() > 1 && crate::world::shared_input(global);
+        let peers =
+            players.len() > 1 && (self.in_joint() || crate::world::hears_input_in_step(global));
         for row in 0..players.len() {
             let Some(&id) = players.rows().0.get(row) else {
                 continue;
@@ -482,8 +485,7 @@ impl WorldPlayers {
                 soulshale_game::survival::stop_sleep_in_bed(level, id, false, true, &hooks);
             }
         }
-        let entities = &mut level.entities;
-        send_swings(entities, swings);
+        send_swings(level, swings);
         for id in std::mem::take(&mut self.chatting) {
             self.chat_requests(level, global, frame, id, world);
         }
@@ -537,6 +539,12 @@ impl WorldPlayers {
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
     ) {
+        // What came after the server decided against the joint input phase waits for the next.
+        let held = if self.in_joint() {
+            0
+        } else {
+            crate::world::joint_classes(global)
+        };
         let mut players = level.entities.lend_players();
         for (id, player) in players.iter_mut() {
             let Some(uuid) = level.entities.store.get(id).map(|e| e.uuid()) else {
@@ -548,6 +556,9 @@ impl WorldPlayers {
                 settings: &global.roster.chat,
             };
             player.connection.handle_chat_ahead(PACKETS_PER_TICK, chat);
+            if held != 0 && player.connection.hold_input(held) {
+                crate::world::wait_for_joint_input(global);
+            }
             if !player.connection.chat.requests.is_empty() {
                 self.chatting.push(id);
             }
@@ -576,6 +587,7 @@ impl WorldPlayers {
         player: &mut PlayerData,
     ) {
         player.connection.play.fast_break_check = t.rules.digging.fast_break_check;
+        player.connection.play.delayed_break_check = t.rules.digging.delayed_break_check;
         player.connection.guard.immobile_check = t.rules.interaction.immobile_check;
         player.connection.guard.throttle = t.rules.interaction.throttle;
         let Some(entity) = level.entities.store.get(id) else {
@@ -632,11 +644,15 @@ impl WorldPlayers {
             .session
             .packets(id, player, &level.entities, global);
         t.swings.extend(hands.into_iter().map(|h| (id, h)));
-        let handled = idle_timeout(global, t.world, player, actor.uuid, handled);
+        let handled = self.idle_timeout(global, player, actor.uuid, handled);
         match handled {
             Handled::Ok => {}
             Handled::Disconnected => self.leaving.push((id, None)),
-            Handled::Kick(reason) => self.leaving.push((id, Some(reason))),
+            Handled::Kick(kick) => {
+                if let Some(reason) = tell_of_kick(global, player, actor.uuid, kick) {
+                    self.leaving.push((id, Some(reason)));
+                }
+            }
             Handled::Reconfigure => self.reconfiguring.push(id),
         }
         soulshale_game::player::client_options(level, actor.uuid, &player.client, &state);
@@ -664,6 +680,7 @@ impl WorldPlayers {
             mut actor,
         } = *me;
         let global = t.global;
+        let parked = player.park(level, id);
         let chat = ChatContext {
             uuid,
             name: &player.profile.name,
@@ -739,6 +756,7 @@ impl WorldPlayers {
                 state.flying,
             )),
             moved: Vec::new(),
+            stood: None,
         };
         let handled = if t.resume {
             player
@@ -750,7 +768,12 @@ impl WorldPlayers {
                 .handle_packets(state, ctx, chat, &mut play, PACKETS_PER_TICK)
         };
         actor = play.actor;
-        handle_drops(&mut play, &player.connection);
+        player.connection.handle_drops(&mut play);
+        player.connection.follow_action(state, &mut play);
+        actor.game_mode = play.actor.game_mode;
+        if parked {
+            player.unpark(level.level, id);
+        }
         if actor.game_mode != player.game_mode {
             player.game_mode_changed(actor.game_mode);
         }
@@ -866,8 +889,9 @@ impl WorldPlayers {
     }
 }
 
-/// Keep the acting player out of the level, preserving the row order used by collision
-/// jobs. A menu backed by another player's slots needs the exclusive menu loan.
+/// Runs `f` with the acting player out of the level, preserving the row order used by collision
+/// jobs. With `peers` the other players stay in the level: the handlers of the player's events
+/// read them, also the one whose inventory its menu shows.
 pub(super) fn with_packet_player(
     level: &mut Level,
     players: &mut soulshale_world::entity::Dense<PlayerData>,
@@ -876,9 +900,7 @@ pub(super) fn with_packet_player(
     peers: bool,
     f: impl FnOnce(&mut PlayerData, &mut Level),
 ) {
-    if !peers || players.get(row).and_then(|p| p.inventory.container.as_ref()).is_some_and(|menu| {
-        matches!(menu.storage, soulshale_game::menu::Storage::Player(owner, _) if owner != id)
-    }) {
+    if !peers {
         soulshale_game::menu::with_menu_owner(level, players, row, f);
         return;
     }
@@ -890,111 +912,83 @@ pub(super) fn with_packet_player(
     *players = level.entities.lend_players();
 }
 
-/// The stacks the handled packets of one player dropped ([`WorldPlayers::play_packets`]),
-/// with Bukkit's `PlayerDropItemEvent` and the drop statistics.
-#[inline]
-fn handle_drops(play: &mut PlayContext<'_>, connection: &Connection) {
-    let drops = std::mem::take(play.drops);
-    let hooks = play.hooks;
-    for (i, mut drop) in drops.into_iter().enumerate() {
-        // Thrown from where the player was when its packet dropped it.
-        let actor = connection.drop_actor(&play.actor, i);
-        // `LivingEntity.drop`: a stack to drop swings the main hand.
-        if !drop.stack.is_empty() {
-            play.swings.push((
-                soulshale_protocol::packets::play::serverbound::Hand::MainHand,
-                Swing::Drop,
-            ));
-        }
-        // Bukkit's `PlayerDropItemEvent` with the item entity before it joins the
-        // world: cancelled, the stack goes back into the inventory (what no longer
-        // fits still falls).
-        if drop.thrown
-            && !drop.stack.is_empty()
-            && soulshale_game::hooks::GameHooks::wants(
-                hooks,
-                soulshale_game::hooks::EventKind::PlayerDropItem,
-            )
-        {
-            let (item, count) = (drop.stack.item, drop.stack.count);
-            match soulshale_game::player::throw_item_event(
-                play,
-                &actor,
-                std::mem::take(&mut drop.stack),
-            ) {
-                Ok(false) => continue,
-                Ok(true) => {
-                    play.award_stat(Stat::of(StatType::Dropped, item), count);
-                    play.award_stat(custom::DROP, 1);
-                    continue;
-                }
-                Err(mut back) => {
-                    let selected = play.inventory.selected;
-                    play.inventory.add(Some(selected), &mut back, false);
-                    play.inventory.add(None, &mut back, false);
-                    if back.is_empty() {
-                        continue;
-                    }
-                    drop.stack = back;
-                }
-            }
-        }
-        // `ServerPlayer.drop` of a stack thrown from the hand.
-        if drop.thrown
-            && !drop.stack.is_empty()
-            && let Some(stats) = play.stats.as_mut().map(std::cell::RefCell::get_mut)
-        {
-            stats.award(
-                Stat::of(StatType::Dropped, drop.stack.item),
-                drop.stack.count,
-            );
-            stats.award(custom::DROP, 1);
-        }
-        if let Some(survival) = &mut play.survival {
-            throw_item(play.level, &actor, drop, &mut survival.random);
-        }
+/// A client broke the rules. Where a plugin listens, its kick event runs before the next tick's
+/// input, with every world lent, and the player leaves unless it is cancelled; else the reason
+/// to leave with now.
+fn tell_of_kick(
+    global: &Global,
+    player: &PlayerData,
+    uuid: u128,
+    kick: soulshale_game::player::Kick,
+) -> Option<Box<soulshale_protocol::text::Component>> {
+    let Some(cause) = kick.cause else {
+        return Some(kick.reason);
+    };
+    let asked = global
+        .plugin
+        .ask_kick(crate::plugins::asked_kicks::AskedKick {
+            player: uuid,
+            sink: std::sync::Arc::clone(&player.connection.sink),
+            reason: *kick.reason,
+            cause,
+            certain: false,
+        });
+    asked.map(Box::new)
+}
+
+/// Kicks a player once its kick event ran; at once where no plugin listens.
+pub(crate) fn kick_asking(global: &Global, kick: crate::plugins::asked_kicks::AskedKick) {
+    let sink = std::sync::Arc::clone(&kick.sink);
+    if let Some(reason) = global.plugin.ask_kick(kick) {
+        sink.kick(reason);
     }
 }
 
-/// `player-idle-timeout` (`ServerGamePacketListenerImpl.tick`; not while the end credits
-/// show): a player idle for too long is kicked.
-#[inline]
-fn idle_timeout(
-    global: &Global,
-    world: crate::world::WorldId,
-    player: &PlayerData,
-    uuid: u128,
-    handled: Handled,
-) -> Handled {
-    let idle_minutes = u64::try_from(global.roster.access.idle_timeout()).unwrap_or(0);
-    match handled {
-        Handled::Ok
-            if idle_minutes > 0
-                && !player.survival.portal.won_game
-                && player.connection.last_action.elapsed()
-                    > std::time::Duration::from_secs(idle_minutes.saturating_mul(60)) =>
+/// The reason of a kick for being idle.
+pub(crate) fn idling() -> soulshale_protocol::text::Component {
+    soulshale_protocol::text::Component::translatable("multiplayer.disconnect.idling", vec![])
+}
+
+impl WorldPlayers {
+    /// `player-idle-timeout` (`ServerGamePacketListenerImpl.tick`; not while the end credits
+    /// show): a player idle for too long is kicked. Where a plugin listens, its event runs in
+    /// the server's part of the joint input phase, with every world lent.
+    #[inline]
+    fn idle_timeout(
+        &mut self,
+        global: &Global,
+        player: &PlayerData,
+        uuid: u128,
+        handled: Handled,
+    ) -> Handled {
+        let idle_minutes = u64::try_from(global.roster.access.idle_timeout()).unwrap_or(0);
+        if !matches!(handled, Handled::Ok)
+            || idle_minutes == 0
+            || player.survival.portal.won_game
+            || player.connection.last_action.elapsed()
+                <= std::time::Duration::from_secs(idle_minutes.saturating_mul(60))
         {
-            let reason = soulshale_protocol::text::Component::translatable(
-                "multiplayer.disconnect.idling",
-                vec![],
-            );
-            match crate::plugins::player_kick(
-                &global.plugin.plugins,
-                u32::from(world.0),
-                uuid,
-                reason,
-            ) {
-                Some(reason) => Handled::Kick(Box::new(reason)),
-                None => Handled::Ok,
-            }
+            return handled;
         }
-        other => other,
+        if !(global.plugin.plugins).wants(soulshale_abi::events::event::PLAYER_KICK) {
+            return Handled::Kick(soulshale_game::player::Kick {
+                reason: Box::new(idling()),
+                cause: None,
+            });
+        }
+        if self.in_joint() {
+            self.queue_joint(super::joint::JointInput::Idle(uuid));
+        } else {
+            crate::world::wait_for_joint_input(global);
+        }
+        Handled::Ok
     }
 }
 
 /// Hand swings go to the players that see the swinging one (`sendToTrackingPlayers`).
-fn send_swings(entities: &mut Entities, swings: Vec<(EntityId, (Hand, Swing))>) {
+fn send_swings(level: &mut Level, swings: Vec<(EntityId, (Hand, Swing))>) {
     for (id, (hand, swing)) in swings {
+        let entities = &mut level.entities;
         let Some(network_id) = entities.store.get(id).map(|e| e.network_id().0) else {
             continue;
         };
@@ -1007,14 +1001,14 @@ fn send_swings(entities: &mut Entities, swings: Vec<(EntityId, (Hand, Swing))>) 
             kind,
             duration,
         });
-        for viewer in super::trackers_of(entities, id) {
-            if let Some(p) = entities.player(*viewer) {
+        for viewer in super::trackers_of(level, id) {
+            if let Some(p) = level.entities.player(*viewer) {
                 p.connection.sink.send_shared(&packet);
             }
         }
         // `sendToTrackingPlayersAndSelf` for a `SUCCESS_SERVER` use.
         if swing == Swing::UseServer
-            && let Some(p) = entities.player(id)
+            && let Some(p) = level.entities.player(id)
         {
             p.connection.sink.send_shared(&packet);
         }
@@ -1026,7 +1020,6 @@ struct PacketTick<'a> {
     frame: &'a crate::frame::Frame,
     rules: &'a WorldRules,
     global: &'a Global,
-    world: crate::world::WorldId,
     ctx: MoveContext<'a>,
     protection: SpawnProtection,
     dimension_name: &'a str,
@@ -1187,7 +1180,7 @@ fn load_saved_extras(
 
 /// The tab list of a joining player: everyone to it (itself included), it to everyone else.
 fn send_tab_list(global: &Global, sink: &dyn PacketSink, uuid: u128) {
-    let entries = global.roster.players.info_entries_for(Uuid(uuid));
+    let entries = global.roster.players.list(Uuid(uuid));
     sink.send(&player::player_info_add(&entries));
     if let Some(own) = entries.iter().find(|e| e.uuid == uuid) {
         global

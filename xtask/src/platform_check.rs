@@ -267,7 +267,7 @@ fn paths_in(text: &str) -> std::result::Result<usize, String> {
 }
 
 /// Whether `attrs` mark test-only code: `#[test]`, or a `cfg` that needs `test`.
-fn is_test(attrs: &[syn::Attribute]) -> bool {
+pub(crate) fn is_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         if a.path().is_ident("test") {
             return true;
@@ -480,7 +480,7 @@ impl<'ast> Visit<'ast> for Scan {
 }
 
 /// The attributes of an item.
-fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+pub(crate) fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
     match item {
         syn::Item::Const(i) => &i.attrs,
         syn::Item::Enum(i) => &i.attrs,

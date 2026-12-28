@@ -10,29 +10,34 @@
 use crate::hooks::codes::{menu_flag, xp_orb_reason};
 use soulshale_base::{BlockPos, Vec3};
 
+mod beacon;
 mod slots;
 mod unlock;
 
-use soulshale_protocol::packets::play::clientbound::{
-    ContainerCloseClientbound, MountScreenOpen, OpenScreen,
-};
+use soulshale_protocol::packets::play::clientbound::{MountScreenOpen, OpenScreen};
 use soulshale_world::entity::EntityId;
 
-use super::{ClickContext, MenuState};
+use super::{ClickContext, MenuSlots, MenuState};
 use crate::actions::{Game, PlayerActions};
-use crate::advancements::award::Award;
+use crate::block::chest_loot::Looter;
 use crate::block::container as blocks;
-use crate::inventory::{Drop, PlayerInventory};
+use crate::inventory::crafting::CraftingSlots;
+use crate::inventory::{Crafted, Drop, PlayerInventory};
 use crate::item::{self, ItemStack};
 use crate::level::{BlockEntity, Level};
 use crate::recipe::{CookingKind, CraftingInput};
 use crate::sink::PacketSink;
-use crate::state::advancements::trigger::Event;
+use crate::state::Entities;
 
+mod closing;
 pub mod data;
 mod detached;
+pub(crate) use closing::close_opened;
+use closing::give_back;
+pub use closing::{close, close_as};
 mod leave;
-pub use leave::{close_leaving, close_on_leave};
+pub(crate) use leave::drop_inventory_menu;
+pub use leave::{close_dead, close_leaving, close_on_leave};
 mod kind;
 pub mod plugin;
 pub mod remote;
@@ -45,8 +50,8 @@ pub use data::{
 pub use kind::MenuKind;
 pub use plugin::{
     SharedContainer, SharedItems, click, close_any_for, close_for, close_for_as, craft_prepare_now,
-    cursor, open_menu_item, open_menu_size, open_plugin, open_shared, plugin_kind, set_cursor,
-    set_title, with_open_menu,
+    cursor, menu_item, open_menu_item, open_menu_size, open_placeless, open_plugin, open_shared,
+    plugin_kind, set_cursor, set_title, with_open_menu,
 };
 
 pub(crate) use crate::state::menu::container::PreparedMenu;
@@ -151,19 +156,66 @@ pub struct ContainerView<'a> {
     /// Both are in the level instead (`Entities::acting`): the plugins' handlers read
     /// and change them during the menu's events.
     pub acting: bool,
+    /// Whether the handlers of the event may close the menu or open another one: the caller looks
+    /// at [`Self::replaced`] after it.
+    pub may_change: bool,
+    /// They did: [`Self::menu`] is what is open now ([`ContainerMenu::is_none`]: nothing but the
+    /// player's own inventory).
+    pub replaced: bool,
+    /// The menu is laid back into the inventory.
+    laid: bool,
+    /// It is of an event of the player's own inventory ([`with_own_menu`]).
+    own: bool,
 }
 
-/// `getSlot(slot).getItem()` of an open container menu.
+impl<'a> ContainerView<'a> {
+    /// The view of `menu`, which is out of `inv`, for events.
+    fn of(menu: &'a mut ContainerMenu, inv: &'a mut PlayerInventory, level: &'a mut Level) -> Self {
+        ContainerView {
+            own: menu.is_none(),
+            menu,
+            inv,
+            level,
+            player_pos: Vec3::default(),
+            xp: None,
+            random: None,
+            acting: false,
+            may_change: false,
+            replaced: false,
+            laid: false,
+        }
+    }
+}
+
+/// Runs `f`, an event of the player's own inventory menu, whose handlers may open a menu, which is
+/// in `inv` afterwards ([`ContainerView::replaced`]).
+pub(crate) fn with_own_menu<R>(
+    inv: &mut PlayerInventory,
+    level: &mut Level,
+    f: impl FnOnce(&mut ContainerView<'_>) -> R,
+) -> R {
+    let mut menu = no_menu();
+    let mut view = ContainerView::of(&mut menu, inv, level);
+    view.may_change = true;
+    let result = f(&mut view);
+    if !menu.is_none() {
+        inv.container = Some(Box::new(menu));
+    }
+    result
+}
+
+/// `getSlot(slot).getItem()` of an open container menu. An event may lend the entities apart from
+/// their level.
 fn slot_item<'a>(
     menu: &'a ContainerMenu,
     inv: &'a PlayerInventory,
-    level: &'a Level,
+    (level, ents): (&'a Level, &'a Entities),
     slot: usize,
 ) -> &'a ItemStack {
     match menu.source(slot) {
-        Some(Source::Container(i)) => container_item(menu, inv, level, i),
+        Some(Source::Container(i)) => container_item(menu, inv, (level, ents), i),
         Some(Source::Inv(i)) => inv.get(i),
-        // A plugin's crafter menu has no result: its `local` slots are the grid.
+        // The `local` slots of a plugin's crafter menu are the grid.
         Some(Source::CrafterResult) if menu.plugin => &menu.preview,
         Some(Source::CrafterResult) => menu.local.first().unwrap_or(&ItemStack::EMPTY),
         None => &ItemStack::EMPTY,
@@ -171,6 +223,13 @@ fn slot_item<'a>(
 }
 
 impl ContainerView<'_> {
+    /// Runs `f` with the player's inventory in the level next to its living data, where the
+    /// handlers of the events `f` fires read it; this menu itself stays out of it.
+    pub(super) fn lend_level<R>(&mut self, f: impl FnOnce(&mut Level) -> R) -> R {
+        let menu = Some(self.menu.out());
+        crate::hooks::acting::with_inventory(self.inv, self.level, menu, f)
+    }
+
     /// The player's experience ([`Self::xp`], or in the level: [`Self::acting`]).
     pub(super) fn experience(&self) -> Option<&crate::state::survival::player::Experience> {
         match self.level.entities.acting.as_deref() {
@@ -218,25 +277,22 @@ impl ContainerView<'_> {
         let info = super::MenuEventInfo {
             player,
             key: self.menu.kind.name(),
-            flags: if self.menu.plugin {
-                crate::hooks::codes::menu_flag::PLUGIN
-            } else {
-                0
-            },
+            flags: (u32::from(self.menu.plugin) * menu_flag::PLUGIN)
+                | (u32::from(self.may_change) * menu_flag::CHANGES),
             // The level is read through the lent view itself.
             world: crate::hooks::HookWorld::NONE,
         };
         let guarded = (self.menu.session != 0 || self.menu.shared.is_some())
-            && hooks.wants(
-                if input
+            // A drag over one slot is a click.
+            && (hooks.wants(crate::hooks::EventKind::InventoryClick)
+                || input
                     == soulshale_protocol::packets::play::serverbound::ContainerInput::QuickCraft
-                {
-                    crate::hooks::EventKind::InventoryDrag
-                } else {
-                    crate::hooks::EventKind::InventoryClick
-                },
-            );
-        let allowed = super::click_event(self, hooks, info, slot, button, input);
+                    && hooks.wants(crate::hooks::EventKind::InventoryDrag));
+        let allowed = super::click_event(data, self, hooks, info, slot, button, input);
+        // A click never goes on in another menu than the one it was made in.
+        if self.replaced {
+            return false;
+        }
         // As Paper, the click runs on the slots and cursor as the handlers left them (it reads
         // them live), not on a copy from before the event; only a menu whose block storage
         // changed under it is skipped.
@@ -249,10 +305,10 @@ impl ContainerView<'_> {
         if !allowed {
             return false;
         }
-        if self.menu.kind != MenuKind::Crafting || slot != 0 || self.menu.plugin {
+        if self.menu.kind != MenuKind::Crafting || slot != 0 {
             return true;
         }
-        super::craft_item_event(
+        let allowed = super::craft_item_event(
             data,
             hooks,
             info,
@@ -268,7 +324,8 @@ impl ContainerView<'_> {
             slot,
             button,
             input,
-        )
+        );
+        allowed && !self.replaced
     }
 
     /// After [`Self::click_events`] (`writes` was [`Level::plugin_writes`] before): whether the
@@ -285,7 +342,7 @@ impl ContainerView<'_> {
         // The handlers change entities at once, without counting it as a block write.
         let entity = matches!(
             self.menu.storage,
-            Storage::Entity(_) | Storage::Merchant(_) | Storage::Mount(_)
+            Storage::Entity(_) | Storage::Merchant(_) | Storage::Mount(_) | Storage::Player(..)
         );
         writes == self.level.plugin_writes() && !(entity && self.level.entities.acting.is_some())
             || !detached::changed(self.menu, self.level)
@@ -297,7 +354,7 @@ impl ContainerView<'_> {
 fn container_item<'a>(
     menu: &'a ContainerMenu,
     inv: &'a PlayerInventory,
-    level: &'a Level,
+    (level, ents): (&'a Level, &'a Entities),
     i: usize,
 ) -> &'a ItemStack {
     let empty = &ItemStack::EMPTY;
@@ -330,11 +387,10 @@ fn container_item<'a>(
                 .and_then(|items| items.get(i))
                 .unwrap_or(empty)
         }
-        Storage::Player(id, ender) if level.entities.menu_slots.0 == Some((id, ender)) => {
-            level.entities.menu_slots.1.get(i).unwrap_or(empty)
+        Storage::Player(id, ender) if ents.menu_slots.0 == Some((id, ender)) => {
+            ents.menu_slots.1.get(i).unwrap_or(empty)
         }
-        Storage::Player(id, ender) => level
-            .entities
+        Storage::Player(id, ender) => ents
             .player(id)
             .and_then(|owner| {
                 if ender {
@@ -346,9 +402,8 @@ fn container_item<'a>(
             .unwrap_or(empty),
         Storage::Ender(_) => inv.ender_chest.get(i).unwrap_or(empty),
         Storage::Local | Storage::Merchant(_) => menu.local.get(i).unwrap_or(empty),
-        Storage::Mount(id) => super::mount::mount_item_in(level, id, i),
-        Storage::Entity(id) => level
-            .entities
+        Storage::Mount(id) => super::mount::mount_item_in(ents, id, i),
+        Storage::Entity(id) => ents
             .container_items(id)
             .and_then(|items| items.get(i))
             .unwrap_or(empty),
@@ -422,19 +477,20 @@ impl ContainerView<'_> {
         game_data: Option<&soulshale_gamedata::GameData>,
         result: ItemStack,
     ) -> ItemStack {
-        if self.menu.plugin || self.menu.preparing {
+        if self.menu.preparing {
             return result;
         }
         let Some(hooks) = self.level.hooks_for(crate::hooks::EventKind::CraftPrepare) else {
             return result;
         };
         self.menu.preparing = true;
+        let menu = (self.menu.kind.name(), 0);
         let new = super::craft_prepare_event_lent(
             game_data,
             &*hooks,
             self.menu.player,
             self,
-            0,
+            menu,
             |view| {
                 let menu = &*view.menu;
                 (
@@ -491,39 +547,6 @@ impl ContainerView<'_> {
 }
 
 impl ContainerView<'_> {
-    /// `BeaconMenu.updateEffects`: new powers paid with the payment slot's item.
-    pub fn update_beacon(&mut self, primary: Option<i32>, secondary: Option<i32>) -> bool {
-        if self.menu.kind == MenuKind::Beacon && self.menu.storage == Storage::Local {
-            use crate::block::beacon;
-            use soulshale_item::effect::MobEffect;
-            let (primary, secondary) = (
-                primary.and_then(MobEffect::from_id),
-                secondary.and_then(MobEffect::from_id),
-            );
-            let Some(payment) = self.menu.local.first_mut().filter(|s| !s.is_empty()) else {
-                return false;
-            };
-            let [levels, first, second] = self.menu.data.as_mut_slice() else {
-                return false;
-            };
-            if !beacon::validate_effects(primary, secondary, *levels) {
-                return false;
-            }
-            *first = beacon::encode_effect(beacon::filter(primary));
-            *second = beacon::encode_effect(beacon::filter(secondary));
-            payment.shrink(1);
-            return true;
-        }
-        let Storage::Block(pos) = self.menu.storage else {
-            return false;
-        };
-        let Some(payment) = self.menu.local.get_mut(0) else {
-            return false;
-        };
-        let player = self.menu.player;
-        crate::block::beacon::update_effects(self.level, pos, player, payment, primary, secondary)
-    }
-
     /// `clickMenuButton`: whether the button did something.
     pub fn button(
         &mut self,
@@ -546,12 +569,8 @@ impl ContainerView<'_> {
         item: u16,
         count: i32,
     ) {
-        /// The most experience a plugin may give.
-        const MAX_XP: i64 = 100_000;
-        if count > 0 && item != 0 {
-            let stat = crate::stats::Stat::of(crate::stats::StatType::Crafted, item);
-            self.inv.awards.push(Award::Stat(stat, count));
-        }
+        // Also when nothing is left to count, as Vanilla.
+        CraftingSlots::award(self, item, count);
         let Storage::Block(pos) = self.menu.storage else {
             return;
         };
@@ -570,93 +589,60 @@ impl ContainerView<'_> {
                 .filter(|id| d.recipes.cooking.iter().any(|r| r.id == *id))
                 .collect()
         });
-        // Bukkit's `FurnaceExtractEvent`: plugins may change the (summed) experience.
-        if let Some(hooks) = self
-            .level
-            .hooks_for(crate::hooks::EventKind::FurnaceExtract)
-        {
-            let mut rewards = crate::block::furnace::pop_experience(self.level, pos);
-            let taken = if item == 0 || count <= 0 {
-                ItemStack::EMPTY
-            } else {
-                ItemStack::new(item, count)
-            };
-            let mut ev = crate::hooks::Event {
-                entity: self.menu.player,
-                pos,
-                state: Some(self.level.block(pos)),
-                item: crate::hooks::item_snbt(&taken),
-                value: rewards.iter().map(|&x| i64::from(x)).sum(),
-                ..crate::hooks::Event::new(crate::hooks::EventKind::FurnaceExtract)
-            };
-            hooks.event(crate::hooks::HookWorld::of(self.level), &mut ev);
-            rewards = vec![i32::try_from(ev.value.clamp(0, MAX_XP)).unwrap_or(0)];
-            let at = self.player_pos;
-            let cause = crate::output::orb_cause(xp_orb_reason::FURNACE, 0, self.menu.player);
-            for xp in rewards {
-                self.level.award_experience_by(at, xp, cause);
-            }
-        } else {
-            let cause = crate::output::orb_cause(xp_orb_reason::FURNACE, 0, self.menu.player);
-            let player_pos = self.player_pos;
-            self.level.with_orb_cause(cause, |level| {
-                crate::block::furnace::award_experience(level, pos, player_pos);
-            });
-        }
-        if !known.is_empty() {
-            self.inv.awards.push(Award::Recipes(known.clone()));
-            for id in known {
-                self.inv
-                    .awards
-                    .push(Award::Trigger(Event::RecipeCrafted(id, items.clone())));
-            }
-        }
-    }
-
-    /// `ResultSlot.onTake` of the crafting table.
-    fn take_crafted(
-        &mut self,
-        game_data: Option<&soulshale_gamedata::GameData>,
-        taken: &ItemStack,
-        ctx: ClickContext,
-        drops: &mut Vec<Drop>,
-    ) {
+        self.furnace_experience(pos, item, count);
         let Some(data) = game_data else {
             return;
         };
-        let grid: Vec<ItemStack> = self.menu.local.get(1..10).unwrap_or_default().to_vec();
-        let input = CraftingInput::of(3, 3, &grid);
-        let recipe = data.recipes.crafting_for_in(&input, &|m| {
-            crate::map::info(self.level, m).map(|i| i.scale)
-        });
-        let counted = if std::mem::take(&mut self.menu.quick_crafted) {
-            &ItemStack::EMPTY
+        for id in known {
+            self.award_recipe(
+                data,
+                Crafted {
+                    recipe: Some(id),
+                    ingredients: items.clone(),
+                    unlocked: None,
+                },
+            );
+        }
+    }
+
+    /// `getRecipesToAwardAndPopExperience` with an event per used recipe, whose handlers may
+    /// change its experience, the furnace and the inventory: Paper's `FurnaceExtractEvent` of
+    /// the `count` items taken, its `BlockExpEvent` where the slot counted none (a number key).
+    fn furnace_experience(&mut self, pos: BlockPos, item: u16, count: i32) {
+        use crate::hooks::EventKind;
+        let player = self.menu.player;
+        let at = self.player_pos;
+        let cause = crate::output::orb_cause(xp_orb_reason::FURNACE, 0, player);
+        let counted = count > 0 && item != 0;
+        let kind = if counted {
+            EventKind::FurnaceExtract
         } else {
-            taken
+            EventKind::BlockExp
         };
-        self.inv.crafted.push(crate::inventory::crafted(
-            game_data,
-            counted,
-            recipe,
-            grid.clone(),
-        ));
-        let remaining = data.recipes.remainders(recipe, &input);
-        for y in 0..input.height {
-            for x in 0..input.width {
-                let slot = x + input.left + (y + input.top) * 3;
-                let replacement = remaining
-                    .get(x + y * input.width)
-                    .cloned()
-                    .unwrap_or_default();
-                crate::inventory::take_ingredient(
-                    game_data,
-                    self,
-                    1 + slot,
-                    replacement,
-                    ctx,
-                    drops,
-                );
-            }
+        let Some(hooks) = self.level.hooks_for(kind) else {
+            self.lend_level(|level| {
+                level.with_orb_cause(cause, |level| {
+                    crate::block::furnace::award_experience(level, pos, at);
+                });
+            });
+            return;
+        };
+        for reward in crate::block::furnace::pop_experience(self.level, pos) {
+            let xp = if counted {
+                let mut ev = crate::hooks::Event {
+                    entity: player,
+                    pos,
+                    state: Some(self.level.block(pos)),
+                    item: crate::hooks::event_item(&ItemStack::new(item, count)),
+                    value: i64::from(reward),
+                    ..crate::hooks::Event::new(kind)
+                };
+                hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, self);
+                crate::block::furnace::event_experience(&ev)
+            } else {
+                super::crafting::block_exp(&*hooks, self, reward)
+            };
+            self.lend_level(|level| level.award_experience_by(at, xp, cause));
         }
     }
 }
@@ -681,6 +667,30 @@ pub struct Opener {
     pub infinite: bool,
     /// The player left: what the menu holds drops instead of going back into the inventory.
     pub disconnected: bool,
+    /// The player is dead: what it pays a merchant drops, the rest goes back into the emptied
+    /// inventory of the body.
+    pub dead: bool,
+    /// The player died in the close event or a plugin closes the menu of a dead one: everything
+    /// the menu holds drops, as the inventory goes with the dead body at the respawn.
+    pub drops_all: bool,
+    /// The player's `enchantmentSeed`, which an enchanting table's menu starts with.
+    pub enchantment_seed: i32,
+    /// `Player.getLuck()`, for the loot table of what it opens.
+    pub luck: f32,
+}
+
+impl Opener {
+    fn of(p: &crate::state::PlayerData) -> Opener {
+        Opener {
+            spectator: p.game_mode == soulshale_config::GameMode::Spectator,
+            infinite: p.game_mode == soulshale_config::GameMode::Creative,
+            disconnected: false,
+            dead: p.survival.is_dead_or_dying(),
+            drops_all: p.survival.is_dead_or_dying(),
+            enchantment_seed: p.survival.xp.seed,
+            luck: crate::mob::attack::luck(&p.survival),
+        }
+    }
 }
 
 /// `ServerPlayer.openMenu`: closes the open menu, opens the requested one and sends it.
@@ -693,11 +703,13 @@ pub fn open(
     sink: &dyn PacketSink,
 ) {
     inv.prepared = None;
-    // As plugins hear of it on Paper, the lock decides before the open menu closes, which stays
-    // when the block does not open.
+    // As plugins hear of it on Paper, the lock decides and the loot is made before the open menu
+    // closes, which stays when the block does not open.
     if inv.container.is_some()
-        && blocks_of(request.storage)[0].is_some()
-        && level.hooks_for(crate::hooks::EventKind::MenuLock).is_some()
+        && (blocks_of(request.storage)[0].is_some()
+            && level.wants_hook(crate::hooks::EventKind::MenuLock)
+            || level.wants_hook(crate::hooks::EventKind::LootGenerate)
+                && has_loot(level, request.storage))
         && !prepare_with(inv, level, &request, who, 0, sink)
     {
         if who.spectator {
@@ -708,34 +720,57 @@ pub fn open(
     open_with(inv, level, request, who, drops, sink, None);
 }
 
+/// Whether the loot of a container can be rolled for `looter` now
+/// ([`crate::block::chest_loot::ready`]).
+pub(crate) fn loot_ready(level: &mut Level, storage: Storage, looter: Option<Looter>) -> bool {
+    let mut ready = true;
+    for pos in blocks_of(storage).into_iter().flatten() {
+        ready &= crate::block::chest_loot::ready(level, pos, looter);
+    }
+    ready
+}
+
+/// The block entities of `storage` ([`Level::block_entity_identity`]).
+pub(crate) fn identities(level: &Level, storage: Storage) -> [Option<u32>; 2] {
+    blocks_of(storage).map(|pos| pos.and_then(|pos| level.block_entity_identity(pos)))
+}
+
+/// Whether `storage` still has a loot table to roll.
+fn has_loot(level: &Level, storage: Storage) -> bool {
+    use crate::block::chest_loot;
+    let mut blocks = blocks_of(storage).into_iter().flatten();
+    blocks.any(|p| chest_loot::has_loot(level, p))
+        || matches!(storage, Storage::Entity(id) if chest_loot::entity_has_loot(level, id))
+}
+
 /// The loot of a container that opens for `player`, `false` for a spectator, who opens none
 /// that still has its loot table (`RandomizableContainerBlockEntity.canOpen`, `createMenu` of
-/// container minecarts and chest boats).
+/// container minecarts and chest boats). `inv` has the menu the player still sees.
 fn unpack_loot(
+    inv: &mut PlayerInventory,
     level: &mut Level,
     storage: Storage,
     player: Option<EntityId>,
-    spectator: bool,
+    who: Opener,
     sink: &dyn PacketSink,
 ) -> bool {
     use crate::block::chest_loot;
-    let blocks = blocks_of(storage);
-    if spectator
-        && (blocks
-            .iter()
-            .flatten()
-            .any(|&p| chest_loot::has_loot(level, p))
-            || matches!(storage, Storage::Entity(id) if chest_loot::entity_has_loot(level, id)))
-    {
+    let looter = player.map(|player| Looter {
+        player,
+        luck: who.luck,
+    });
+    if who.spectator && has_loot(level, storage) {
         spectator_cant_open(sink);
         return false;
     }
-    for p in blocks.into_iter().flatten() {
-        chest_loot::unpack(level, p, player);
-    }
-    if let Storage::Entity(id) = storage {
-        chest_loot::unpack_entity(level, id, player);
-    }
+    crate::hooks::acting::with_inventory(inv, level, None, |level| {
+        for p in blocks_of(storage).into_iter().flatten() {
+            chest_loot::unpack(level, p, looter);
+        }
+        if let Storage::Entity(id) = storage {
+            chest_loot::unpack_entity(level, id, looter);
+        }
+    });
     true
 }
 
@@ -793,13 +828,21 @@ impl OpenEvent {
     }
 }
 
-/// The new menu of `request` with the window id `id`; `plugin_items` makes it a plugin menu
-/// whose container slots are these (the menu's own) stacks.
+/// Where the container slots of a plugin's menu come from.
+enum PluginSlots<'a> {
+    /// The menu's own stacks.
+    Own(Vec<ItemStack>),
+    /// A container it shares with other menus.
+    Shared(&'a std::sync::Arc<SharedContainer>),
+}
+
+/// The new menu of `request` with the window id `id` for a player with this
+/// `enchantment_seed`; `plugin_slots` makes it a plugin menu with these container slots.
 fn built_menu(
     level: &Level,
     request: &MenuRequest,
-    id: i32,
-    plugin_items: Option<Vec<ItemStack>>,
+    (id, enchantment_seed): (i32, i32),
+    plugin_slots: Option<PluginSlots<'_>>,
 ) -> ContainerMenu {
     let kind = request.menu;
     let player = request
@@ -807,26 +850,83 @@ fn built_menu(
         .and_then(|id| level.entities.store.get(id))
         .map_or(0, |entity| entity.uuid());
     let slots = kind.container_slots() + 36;
-    let plugin = plugin_items.is_some();
-    let local = plugin_items.unwrap_or_else(|| initial_slots(kind));
-    let data = match kind {
+    let plugin = plugin_slots.is_some();
+    let (local, shared) = match plugin_slots {
+        Some(PluginSlots::Own(items)) => (items, None),
+        Some(PluginSlots::Shared(shared)) => (Vec::new(), Some(std::sync::Arc::clone(shared))),
+        None => (initial_slots(kind), None),
+    };
+    let data = match kind.shown() {
         // `DataSlot.standalone()` starts at 0; a changed input sets -1.
         MenuKind::Stonecutter | MenuKind::Loom | MenuKind::Anvil | MenuKind::Smithing => vec![0],
-        MenuKind::Enchantment => vec![0, 0, 0, 0, -1, -1, -1, -1, -1, -1],
+        MenuKind::Enchantment => vec![0, 0, 0, enchantment_seed, -1, -1, -1, -1, -1, -1],
         _ if plugin => vec![0; kind.data_count()],
         _ => Vec::new(),
     };
     ContainerMenu {
-        state: MenuState::new(id, slots, kind.data_count()),
-        kind,
         storage: request.storage,
         pos: request.pos,
         block: request.block,
         opened_on: opened_on(level, request.storage),
         local,
+        data,
+        plugin,
+        player,
+        opener: request.player,
+        shared,
+        ..bare_menu(MenuState::new(id, slots, kind.data_count()), kind)
+    }
+}
+
+impl ContainerMenu {
+    /// Whether this stands for a menu that is elsewhere ([`no_menu`]).
+    pub(crate) fn is_none(&self) -> bool {
+        self.state.container_id < 0
+    }
+
+    /// What handlers read of it while it is out of the inventory.
+    pub(crate) fn out(&self) -> crate::state::acting::MenuOut {
+        crate::state::acting::MenuOut {
+            kind: self.kind.name(),
+            carried: self.state.carried.clone(),
+        }
+    }
+
+    /// The slot of a player that the menu slot `slot` shows: whose (`None`: the viewer's), whether
+    /// of its ender chest, and its index there. `None` for a slot of the menu's own, of a block or
+    /// of an entity, and of a player in another world.
+    pub fn shown_slot(&self, slot: usize) -> Option<(Option<EntityId>, bool, usize)> {
+        let i = match self.source(slot)? {
+            Source::Inv(i) => return Some((None, false, i)),
+            Source::Container(i) if !detached::independent(self, i) => i,
+            _ => return None,
+        };
+        match self.storage {
+            Storage::Ender(_) => Some((None, true, i)),
+            Storage::Player(id, ender) if self.remote.is_none() => Some((Some(id), ender, i)),
+            _ => None,
+        }
+    }
+}
+
+/// What stands for a menu that is elsewhere: it has no slots and no carried stack.
+fn no_menu() -> ContainerMenu {
+    bare_menu(MenuState::new(-1, 0, 0), MenuKind::Generic { rows: 0 })
+}
+
+/// A menu of `kind` without anything in it.
+fn bare_menu(state: MenuState, kind: MenuKind) -> ContainerMenu {
+    ContainerMenu {
+        state,
+        kind,
+        storage: Storage::Local,
+        pos: BlockPos::new(0, 0, 0),
+        block: soulshale_data::block::ids::AIR,
+        opened_on: [None; 2],
+        local: Vec::new(),
         result_updates: Vec::new(),
         preparing: false,
-        data,
+        data: Vec::new(),
         item_name: None,
         repair_item_count_cost: 0,
         only_renaming: false,
@@ -834,14 +934,15 @@ fn built_menu(
         last_input: ItemStack::EMPTY,
         recipes: Vec::new(),
         last_sound: 0,
-        quick_crafted: false,
+        remove_count: 0,
         crafter_grid: Vec::new(),
         crafter_seen: Vec::new(),
         may_build: true,
         merchant: super::merchant::MerchantMenu::default(),
-        plugin,
-        player,
-        opener: request.player,
+        plugin: false,
+        placeless: false,
+        player: 0,
+        opener: None,
         shared: None,
         shared_version: 0,
         pending_action: None,
@@ -849,12 +950,12 @@ fn built_menu(
         session: 0,
         reachable: true,
         preview: ItemStack::EMPTY,
+        laid_back: 0,
         remote: None,
     }
 }
 
-/// [`open`]; `plugin_items` makes it a plugin menu whose container slots are these (the
-/// menu's own) stacks.
+/// [`open`]; `plugin_slots` makes it a plugin menu with these container slots.
 fn open_with(
     inv: &mut PlayerInventory,
     level: &mut Level,
@@ -862,7 +963,7 @@ fn open_with(
     who: Opener,
     drops: &mut Vec<Drop>,
     sink: &dyn PacketSink,
-    plugin_items: Option<Vec<ItemStack>>,
+    plugin_slots: Option<PluginSlots<'_>>,
 ) {
     let level_data = level.game_data_arc().cloned();
     if inv.container.is_some() {
@@ -872,7 +973,10 @@ fn open_with(
     inv.container_counter = inv.container_counter % 100 + 1;
     let id = inv.container_counter;
     let prepared = inv.prepared.take().filter(|p| p.storage == request.storage);
-    let menu = built_menu(level, &request, id, plugin_items);
+    let mut menu = built_menu(level, &request, (id, who.enchantment_seed), plugin_slots);
+    // The handlers of its first events have the container's stacks before them.
+    plugin::pull(&mut menu);
+    menu.state.hashes = std::sync::Arc::clone(&inv.menu.hashes);
     let (kind, opener) = (menu.kind, menu.opener);
     let open_event = OpenEvent {
         player: menu.player,
@@ -887,9 +991,13 @@ fn open_with(
     if !unlocked && who.spectator {
         spectator_cant_open(sink);
     }
-    if !unlocked || !unpack_loot(level, request.storage, opener, who.spectator, sink) {
-        inv.container.take_if(|m| m.state.container_id == id);
+    // The player gets the menu only after its loot is there.
+    let menu = inv.container.take_if(|m| m.state.container_id == id);
+    if !unlocked || !unpack_loot(inv, level, request.storage, opener, who, sink) {
         return;
+    }
+    if menu.is_some() {
+        inv.container = menu;
     }
     match prepared.and_then(|p| p.crafter) {
         Some((result, seen)) => {
@@ -914,7 +1022,7 @@ fn open_with(
     };
     // The menu's constructor counts the viewer (`container.startOpen`).
     for pos in menu.viewed().into_iter().flatten() {
-        crate::hooks::acting::with_inventory(inv, level, true, |level| {
+        crate::hooks::acting::with_inventory(inv, level, Some(menu.out()), |level| {
             blocks::start_open(level, pos, who.spectator, menu.opener);
         });
     }
@@ -966,28 +1074,25 @@ pub fn open_requests(level: &mut Level, requests: Vec<MenuRequest>) {
     if requests.is_empty() {
         return;
     }
-    let mut players = level.entities.lend_players();
-    let mut drops: Vec<(Vec3, Drop)> = Vec::new();
+    let mut drops: Vec<(EntityId, Drop)> = Vec::new();
     let mut opened = Vec::new();
     for request in requests {
         let Some(player) = request.player else {
             continue;
         };
-        let Some(row) = level.entities.player_row(player) else {
+        // The others stay: the handlers of the events read them.
+        let Some(mut taken) = level.entities.take_player(player) else {
             continue;
         };
-        let pos = level
-            .entities
-            .store
-            .get(player)
-            .map_or(Vec3::default(), |e| e.pos());
-        let Some(p) = players.get_mut(row) else {
-            continue;
-        };
+        let p = &mut taken.data;
         let who = Opener {
             spectator: p.game_mode == soulshale_config::GameMode::Spectator,
             infinite: p.game_mode == soulshale_config::GameMode::Creative,
             disconnected: false,
+            dead: false,
+            drops_all: false,
+            enchantment_seed: p.survival.xp.seed,
+            luck: crate::mob::attack::luck(&p.survival),
         };
         let sink = std::sync::Arc::clone(&p.connection.sink);
         let mut out = Vec::new();
@@ -1001,10 +1106,10 @@ pub fn open_requests(level: &mut Level, requests: Vec<MenuRequest>) {
                 sink.as_ref(),
             );
         });
-        drops.extend(out.into_iter().map(|d| (pos, d)));
+        level.entities.return_player(taken);
+        drops.extend(out.into_iter().map(|d| (player, d)));
         opened.push(player);
     }
-    level.entities.restore_players(players);
     // The menu's slots reach the inventory's listener as it opens.
     if level
         .entities
@@ -1015,8 +1120,8 @@ pub fn open_requests(level: &mut Level, requests: Vec<MenuRequest>) {
             Game::check_inventory_in(level, player);
         }
     }
-    for (pos, drop) in drops {
-        crate::block::drops::spawn_item(level, pos, drop.stack, Vec3::default(), 40, None);
+    for (player, drop) in drops {
+        Game::drop_in_level(level, player, drop);
     }
 }
 
@@ -1028,37 +1133,75 @@ fn with_player<R>(
     player: EntityId,
     f: impl FnOnce(&mut PlayerInventory, &mut Level, Opener, Vec3, &mut Vec<Drop>, &dyn PacketSink) -> R,
 ) -> Option<R> {
-    let target = open_container(level, player).map(|m| m.storage);
-    with_player_target(level, player, target, f)
-}
-fn with_player_target<R>(
-    level: &mut Level,
-    player: EntityId,
-    target: Option<Storage>,
-    f: impl FnOnce(&mut PlayerInventory, &mut Level, Opener, Vec3, &mut Vec<Drop>, &dyn PacketSink) -> R,
-) -> Option<R> {
-    let row = level.entities.player_row(player)?;
-    let pos = level.entities.store.get(player).map(|e| e.pos())?;
-    let mut players = level.entities.lend_players();
-    let mut drops = Vec::new();
-    let result = plugin::with_owner(level, &mut players, row, target, |p, level| {
-        let who = Opener {
-            spectator: p.game_mode == soulshale_config::GameMode::Spectator,
-            infinite: p.game_mode == soulshale_config::GameMode::Creative,
-            disconnected: false,
-        };
-        let sink = std::sync::Arc::clone(&p.connection.sink);
-        p.acting(level, player, |p, level| {
-            f(&mut p.inventory, level, who, pos, &mut drops, sink.as_ref())
-        })
+    let (mut f, mut result) = (Some(f), None);
+    with_player_dyn(level, player, &mut |inv, level, who, pos, drops, sink| {
+        if let Some(f) = f.take() {
+            result = Some(f(inv, level, who, pos, drops, sink));
+        }
     });
-    level.entities.restore_players(players);
-    // A handler may have teleported the player.
-    let pos = level.entities.store.get(player).map_or(pos, |e| e.pos());
-    for drop in drops {
-        crate::block::drops::spawn_item(level, pos, drop.stack, Vec3::default(), 40, None);
-    }
     result
+}
+
+/// What [`with_player`] runs on the player.
+type OnPlayer<'a> =
+    dyn FnMut(&mut PlayerInventory, &mut Level, Opener, Vec3, &mut Vec<Drop>, &dyn PacketSink) + 'a;
+
+/// [`with_player`], compiled once for all its callers; runs `f` once, or not at all when the
+/// player is not in the level.
+fn with_player_dyn(level: &mut Level, player: EntityId, f: &mut OnPlayer<'_>) {
+    let Some(pos) = level.entities.store.get(player).map(|e| e.pos()) else {
+        return;
+    };
+    // The others stay: the handlers read them, also the one whose inventory the menu shows.
+    let Some(mut taken) = level.entities.take_player(player) else {
+        return;
+    };
+    let p = &mut taken.data;
+    let mut drops = Vec::new();
+    let who = Opener::of(p);
+    let sink = std::sync::Arc::clone(&p.connection.sink);
+    p.acting(level, player, |p, level| {
+        f(&mut p.inventory, level, who, pos, &mut drops, sink.as_ref());
+    });
+    level.entities.return_player(taken);
+    for drop in drops {
+        Game::drop_in_level(level, player, drop);
+    }
+}
+
+/// Bukkit's `PrepareItemCraftEvent` of the open crafter menus whose slots changed
+/// (`CrafterMenu.slotChanged`), ahead of the broadcast that takes the players out of the level:
+/// its handlers read and change them all. A result that a plugin wrote asks again once it is
+/// computed anew: the broadcast itself asks nobody ([`ContainerView::asked`]). `only`: these
+/// players, all without.
+pub fn prepare_crafters(level: &mut Level, only: Option<&[EntityId]>) {
+    if !level.wants_hook(crate::hooks::EventKind::CraftPrepare) {
+        return;
+    }
+    let players = level.entities.lend_players();
+    let open: Vec<EntityId> = players
+        .rows()
+        .0
+        .iter()
+        .zip(0u32..)
+        .filter(|&(id, row)| {
+            only.is_none_or(|ids| ids.contains(id))
+                && players
+                    .get(row)
+                    .and_then(|p| p.inventory.container.as_ref())
+                    .is_some_and(|menu| menu.kind == MenuKind::Crafter)
+        })
+        .map(|(&id, _)| id)
+        .collect();
+    level.entities.restore_players(players);
+    for player in open {
+        with_player(level, player, |inv, level, _, pos, _, _| {
+            with_view(inv, level, pos, None, None, |view| {
+                view.trigger_slot_listeners();
+                view.trigger_slot_listeners();
+            });
+        });
+    }
 }
 
 /// `containerMenu.broadcastChanges()` of `ServerPlayer.tick`, at the player's place in the
@@ -1067,6 +1210,7 @@ fn with_player_target<R>(
 /// inventory triggers; what entities later in the walk or block entities change in the
 /// container goes out with the next tick's walk, as in Vanilla.
 pub fn broadcast_container_slots(level: &mut Level, player: EntityId) {
+    prepare_crafters(level, Some(&[player]));
     let Some(row) = level.entities.player_row(player) else {
         return;
     };
@@ -1085,8 +1229,10 @@ pub fn broadcast_container_slots(level: &mut Level, player: EntityId) {
             Some(random),
             |view| {
                 let kind = view.menu.kind;
-                super::broadcast_slot_changes(view, sink.as_ref(), |slot| {
-                    shows_container(kind, slot)
+                view.asked(|view| {
+                    super::broadcast_slot_changes(view, sink.as_ref(), |slot| {
+                        shows_container(kind, slot)
+                    });
                 });
             },
         );
@@ -1125,153 +1271,17 @@ pub fn with_view<R>(
     plugin::pull(&mut menu);
     let result = {
         let mut view = ContainerView {
-            menu: &mut menu,
-            inv,
-            level,
             player_pos,
             xp,
             random,
-            acting: false,
+            ..ContainerView::of(&mut menu, inv, level)
         };
         f(&mut view)
     };
-    inv.container = Some(menu);
+    if !menu.is_none() {
+        inv.container = Some(menu);
+    }
     Some(result)
-}
-
-/// `closeContainer` (`sink` given: the server closes it and tells the client) and
-/// `doCloseContainer` (the client closed it): `removed` runs, the inventory menu takes over
-/// what the client knows of the inventory slots.
-pub fn close(
-    inv: &mut PlayerInventory,
-    level: &mut Level,
-    who: Opener,
-    drops: &mut Vec<Drop>,
-    sink: Option<&dyn PacketSink>,
-) {
-    let why = match sink {
-        _ if who.disconnected => menu_flag::PLAYER_LEFT,
-        None => menu_flag::CLIENT,
-        Some(_) => 0,
-    };
-    close_as(inv, level, who, drops, sink, why);
-}
-
-/// [`close`] for the reason `why`, bits of [`crate::hooks::codes::menu_flag`] its event has.
-pub fn close_as(
-    inv: &mut PlayerInventory,
-    level: &mut Level,
-    mut who: Opener,
-    drops: &mut Vec<Drop>,
-    sink: Option<&dyn PacketSink>,
-    why: u32,
-) {
-    let Some(mut menu) = inv.container.take() else {
-        return;
-    };
-    if !matches!(
-        menu.pending_action,
-        Some(crate::state::menu::container::PendingAction::Closing)
-    ) && let Some(hooks) = level.hooks_for(crate::hooks::EventKind::InventoryClose)
-    {
-        let mut ev = menu_event(&menu, crate::hooks::EventKind::InventoryClose);
-        ev.pos = menu.pos;
-        ev.flags |= why;
-        if menu.remote.is_none() {
-            detached::refresh(&mut menu, level);
-        }
-        plugin::pull(&mut menu);
-        let player = menu.player;
-        let mut view = ContainerView {
-            menu: &mut menu,
-            inv,
-            level,
-            player_pos: Vec3::default(),
-            xp: None,
-            random: None,
-            acting: false,
-        };
-        hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, &mut view);
-        // `hasInfiniteMaterials` of what goes back is read live.
-        if let Some(acting) = level.entities.acting.as_deref() {
-            who.infinite = acting.game_mode() == soulshale_config::GameMode::Creative;
-        }
-    }
-    if let Some(sink) = sink {
-        sink.send(&ContainerCloseClientbound {
-            container_id: menu.state.container_id,
-        });
-    }
-    // `AbstractContainerMenu.removed`: the carried stack goes back.
-    let carried = std::mem::take(&mut menu.state.carried);
-    give_back(inv, carried, who, drops);
-    // `ChestMenu.removed` etc.: one viewer less.
-    for pos in menu.viewed().into_iter().flatten() {
-        if detached::can_stop(&menu, level, pos) {
-            crate::hooks::acting::with_inventory(inv, level, true, |level| {
-                blocks::stop_open(level, pos, who.spectator, menu.opener);
-            });
-        }
-    }
-    // `stopOpen` of a chest minecart or chest boat (hopper minecarts have none); a vehicle
-    // that is gone is heard where its menu was opened.
-    if let Storage::Entity(id) = menu.storage
-        && matches!(menu.kind, MenuKind::Generic { .. })
-        && !who.spectator
-    {
-        let at = level.entities.store.get(id).map(|e| e.pos());
-        level.game_event(
-            crate::game_events::events().container_close,
-            at.unwrap_or_else(|| crate::game_events::center(menu.pos)),
-            crate::level::game_event::GameEventContext::of(menu.opener),
-        );
-    }
-    // `CraftingMenu.removed`: the grid goes back; workstations give their inputs back.
-    if menu.kind == MenuKind::Crafting {
-        for stack in menu.local.drain(..).skip(1) {
-            give_back(inv, stack, who, drops);
-        }
-    }
-    let inputs = super::workstation::result_slot(menu.kind)
-        .or((menu.kind == MenuKind::Enchantment).then_some(2));
-    if let Some(result) = inputs {
-        let inputs: Vec<ItemStack> = menu.local.drain(..).take(result).collect();
-        for stack in inputs {
-            give_back(inv, stack, who, drops);
-        }
-    }
-    // `MerchantMenu.removed`: the merchant stops trading, the payment goes back (drops when
-    // the player left).
-    if menu.kind == MenuKind::Merchant {
-        super::merchant::removed(level, menu.storage, menu.opener);
-        for stack in menu.local.drain(..).take(2) {
-            give_back(inv, stack, who, drops);
-        }
-    }
-    // `BeaconMenu.removed`: the payment drops.
-    if menu.kind == MenuKind::Beacon {
-        for stack in menu.local.drain(..) {
-            if !stack.is_empty() {
-                drops.push(Drop {
-                    stack,
-                    thrown: false,
-                });
-            }
-        }
-    }
-    // `inventoryMenu.transferState(containerMenu)`.
-    let n = menu.kind.container_slots();
-    inv.menu.transfer_from(&menu.state, |slot| {
-        let index = match slot {
-            9..=35 => slot,
-            36..=44 => slot - 36,
-            _ => return None,
-        };
-        match index {
-            0..=8 => Some(n + 27 + index),
-            _ => Some(n + index - 9),
-        }
-    });
 }
 
 /// Only items returned or dropped on close. A result preview and the contents
@@ -1314,21 +1324,6 @@ pub fn menu_event(menu: &ContainerMenu, kind: crate::hooks::EventKind) -> crate:
         flags: u32::from(menu.plugin) * crate::hooks::codes::menu_flag::PLUGIN,
         extra: i64::from(menu.block != soulshale_data::block::ids::AIR),
         ..crate::hooks::Event::new(kind)
-    }
-}
-
-/// `dropOrPlaceInInventory`.
-fn give_back(inv: &mut PlayerInventory, stack: ItemStack, who: Opener, drops: &mut Vec<Drop>) {
-    if stack.is_empty() {
-        return;
-    }
-    if who.disconnected {
-        drops.push(Drop {
-            stack,
-            thrown: false,
-        });
-    } else {
-        inv.place_back(stack, who.infinite, drops);
     }
 }
 

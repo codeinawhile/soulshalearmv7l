@@ -188,7 +188,9 @@ decl! {
             pub title: Text,
             /// The subtitle; empty for none.
             pub subtitle: Text,
-            /// Ticks to fade in.
+            /// Ticks to fade in. Since 1.32: when this, `stay_ticks` and `fade_out_ticks` are all
+            /// negative, no times are sent and the client keeps those it has, from an earlier
+            /// title of any plugin or `/title times`, else 10, 70 and 20.
             pub fade_in_ticks: i32,
             /// Ticks to stay.
             pub stay_ticks: i32,
@@ -275,6 +277,23 @@ decl! {
             /// (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getVirtualHost`);
             /// present when `size` covers it.
             pub handshake_host: Str,
+        }
+        /// Since 1.28. A mod a client says it has (`client_mods`). The record and its texts are
+        /// valid for the call that gets it.
+        pub struct ClientMod {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Its id, `namespace:path`.
+            pub name: Str,
+            /// What the client told of it, by key; none for a mod with only its id.
+            pub properties: Items<ModProperty>,
+        }
+        /// Since 1.28. A property of a [`ClientMod`].
+        pub struct ModProperty {
+            /// Its name, `namespace:path`.
+            pub key: Str,
+            /// Its value.
+            pub value: Str,
         }
         /// A player's movement state as the server holds it (`state`). Fields marked
         /// "detailed" are only filled with [`player_flag::DETAILED`].
@@ -417,6 +436,25 @@ decl! {
             /// times from its saved data. Present when `size` covers it.
             pub last_seen: i64,
         }
+        /// Since 1.34. A player's respawn point (`respawn_point`, `set_respawn_point`), as its
+        /// data keeps it.
+        pub struct RespawnPoint {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The dimension key of its world ([`WorldInfo::dimension`](crate::worlds::WorldInfo),
+            /// e.g. `minecraft:overworld`). A point that is read may name a world that is not
+            /// loaded, or none any more.
+            pub dimension: Str,
+            /// Its block: the bed, the respawn anchor or where the player stands.
+            pub pos: BlockPos,
+            /// The yaw there, -180 to 180.
+            pub yaw: f32,
+            /// The pitch there, -90 to 90.
+            pub pitch: f32,
+            /// The player respawns there also without a bed or respawn anchor, as `/spawnpoint`
+            /// sets it.
+            pub forced: Bool,
+        }
     }
 }
 
@@ -424,7 +462,7 @@ output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
 
 interface! {
     /// Online players.
-    pub interface Players = "soulshale.players" (1, 24), export soulshale_players {
+    pub interface Players = "soulshale.players" (1, 36), export soulshale_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for
@@ -461,8 +499,11 @@ interface! {
         /// The saved data of a player (`players/data/<uuid>.dat`, or `.dat_old` when that is
         /// missing or damaged), upgraded to this version's format, after the server's queued
         /// writes of it: uncompressed NBT with a named root compound. For an online player it
-        /// is the last save, not the live state. [`status::NOT_FOUND`] when the player has
-        /// none. Reads the file on the calling thread.
+        /// is the last save, not the live state. That save may still be on its way to the file,
+        /// so a server killed now can start with the one before: `data_on_disk` tells (since
+        /// 1.29). [`status::NOT_FOUND`] only when the player has none: data that is there and
+        /// cannot be read (damaged, without a readable `.dat_old`) is [`status::ERROR`]. Reads the
+        /// file on the calling thread.
         fn saved_data(plugin: PluginId, player: Uuid) -> Bytes [global];
         /// Changes the saved data of an offline player: the top-level keys of `nbt`
         /// (uncompressed, a named root compound in this version's format) replace those of the
@@ -483,9 +524,19 @@ interface! {
         fn set_advancement(ctx: Ctx, player: Uuid, advancement: Str, criterion: Str, granted: Bool) [write(player)];
         /// Since 1.1. Hides an entity from the player (non-zero) or shows it again
         /// (`Player.hideEntity` / `showEntity`), in any world, also one whose
-        /// [`super::entities::prop::VISIBLE_BY_DEFAULT`] is off. Kept with the player while it
-        /// is online; the entity leaves or enters the player's view with the next tick. Since
-        /// 1.4 a hidden player also leaves the viewer's player list, also when it joins later.
+        /// [`super::entities::prop::VISIBLE_BY_DEFAULT`] is off. Every plugin has its own say,
+        /// as in Bukkit: the entity stays hidden while any plugin hides it, so showing it ends
+        /// only the caller's hide, and one hidden by default is seen while any plugin shows it.
+        /// (Servers with a minor below 30 keep only the last call of all plugins.) What a plugin
+        /// said ends when it is turned off or reloaded, or with `clear_entity_hidden`. When a
+        /// plugin changes `VISIBLE_BY_DEFAULT`, what it said itself about the entity ends and so
+        /// does every show; the hides of the other plugins stay, also those said while the entity
+        /// was hidden by default. (Before 1.33 all of them ended.) Kept with the player while it
+        /// is online, and since 1.25 no longer than the entity: it ends when a hidden player
+        /// quits and when another entity leaves its world (unloaded and moved to another world
+        /// included). Hidden, the entity leaves the player's view at once (before 1.25 with the
+        /// next tick); shown, it enters it with the next tick. Since 1.4 a hidden player also
+        /// leaves the viewer's player list.
         fn set_entity_hidden(ctx: Ctx, player: Uuid, entity: Uuid, hidden: Bool) [write(player)];
         /// Since 1.2. Shows the player a dialog, as `/dialog show`: a registered dialog's id
         /// (e.g. `minecraft:server_links`) or an inline dialog definition as SNBT (a compound,
@@ -538,7 +589,7 @@ interface! {
         fn open_sign(ctx: Ctx, player: Uuid, pos: BlockPos, front: Bool) [write(player)];
         /// Since 1.5. When a player played, online or offline (from its saved data, read on
         /// the calling thread); [`status::NOT_FOUND`] for an offline player without saved data
-        /// (one that never played).
+        /// (one that never played), [`status::ERROR`] when it is there and cannot be read.
         fn play_times(plugin: PluginId, player: Uuid) -> PlayTimes [global];
         /// Since 1.6. Changes the player's profile name and properties (Paper's
         /// `setPlayerProfile`; `properties` a JSON array of `{"name", "value", "signature"}`,
@@ -590,7 +641,8 @@ interface! {
         /// position is corrected to it by the movement check. Nor is it told of the game mode;
         /// the other changes it learns as the server's ticks send them. Nothing changes for a
         /// player without saved data. Reads the file on the
-        /// calling thread. [`status::NOT_FOUND`] for a player not in this world.
+        /// calling thread. [`status::NOT_FOUND`] for a player not in this world,
+        /// [`status::ERROR`] for saved data that cannot be read: nothing changes then.
         fn load_data(ctx: Ctx, player: Uuid) [write(player)];
 
         /// Since 1.13. The player's own client sees the player anew (Paper's
@@ -606,9 +658,9 @@ interface! {
         /// Since 1.14. Writes the online player's data file from its live state now (Paper's
         /// `Player.saveData`, `PlayerDataStorage.save`): position, rotation, game mode and
         /// what [`load_data`](Self::load_data) reads; statistics and advancements are not part
-        /// of it. Returns after the data file has been written; while the player's world shares
-        /// unsaved changes with another world the state goes into the next joint save, which this
-        /// call requests.
+        /// of it. Returns after the data file has been written; if the player's items changed
+        /// since its last save, or its world shares unsaved changes with another one, the state
+        /// goes into a joint save of all worlds right after the tick, which this call requests.
         /// [`status::NOT_FOUND`] for a player not in this world.
         fn save_live(ctx: Ctx, player: Uuid) [write(player)];
 
@@ -638,7 +690,8 @@ interface! {
         /// moving the player. Never queues a move.
         fn move_now(ctx: Ctx, player: Uuid, to: In<Location>) [host];
         /// Since 1.19. Online players whose `VISIBLE_BY_DEFAULT` is off, before any
-        /// viewer-specific overrides. Collected in one call without world access.
+        /// viewer-specific overrides (`hidden_from` has them). Collected in one call without
+        /// world access.
         fn hidden_by_default(plugin: PluginId) -> Each<Uuid> [global];
         /// Since 1.20. The online player's current item use hand (one of `hand`, -1 if
         /// idle). Available in packet callbacks without borrowing the player's world.
@@ -683,6 +736,130 @@ interface! {
         /// it in its team's format, which is not part of the answer. Independent of
         /// `display_name`. [`status::NOT_FOUND`] for a player that is not online.
         fn list_name(plugin: PluginId, player: Uuid) -> Str [global];
+        /// Since 1.26. Everything `statistic` and `soulshale.advancements`' `progress` tell of
+        /// the player, in one call: a JSON object of `stats` (every statistic it counted, by
+        /// its criteria name: `{"minecraft.custom:minecraft.jump": 12}`) and `advancements`
+        /// (every obtained criterion with when it was obtained, in epoch milliseconds:
+        /// `{"minecraft:story/root": {"crafting_table": 1766456000000}}`), in no particular
+        /// order. For plugins that keep or compare a player's records, e.g. when it leaves.
+        /// [`status::WRONG_PHASE`] in an event of the player's own packets, which has the
+        /// player's data out of the world.
+        fn records(ctx: Ctx, player: Uuid) -> Str [read(player)];
+        /// Since 1.27. Whether the online player `viewer` may see `entity` (Bukkit's
+        /// `Player.canSee`), whatever worlds they are in: what `set_entity_hidden` told the
+        /// viewer about it, else the entity's default
+        /// ([`super::entities::prop::VISIBLE_BY_DEFAULT`]). A player always sees itself.
+        /// Distance, the invisibility effect and spectator mode do not count. The entity, its
+        /// player list entry and the locator bar follow the same rule.
+        /// [`status::NOT_FOUND`] when the viewer is not online, and for an `entity` that is
+        /// neither an online player nor one the viewer was told about: of another entity only
+        /// its world knows the default, so read the property there.
+        fn can_see(plugin: PluginId, viewer: Uuid, entity: Uuid) -> Bool [global];
+        /// Since 1.27. Everything hidden from the online player `viewer`, in one call and in no
+        /// particular order: the online players `can_see` answers 0 for, in any world, and the
+        /// other entities `set_entity_hidden` hid from it. Entities other than players that are
+        /// only hidden by default are not among them. [`status::NOT_FOUND`] when the viewer is
+        /// not online.
+        fn hidden_from(plugin: PluginId, viewer: Uuid) -> Each<Uuid> [global];
+        /// Since 1.28. The mods the online player's client says it has (`minecraft:mod_list`),
+        /// by id: a claim of the client, not checked. No element when it sent an empty list, as
+        /// a Vanilla client does. [`status::NOT_FOUND`] when it sent no list, and for a player
+        /// that is not online.
+        fn client_mods(plugin: PluginId, player: Uuid) -> Each<ClientMod> [global];
+        /// Since 1.29. Whether the player's last save (its quit, `save_live`, `save_data`, an
+        /// autosave) is on disk, so it survives a kill of the server: 0 while it waits for its
+        /// write, also while a full disk refuses it. Answers at once and never waits. To
+        /// confirm a change, read `saved_data` first and see the change in it, then ask this
+        /// until it is 1: that state, or a newer one, is on disk then. Changes an online player
+        /// made since its last save are in neither, and the save of a player that quits is
+        /// queued before `online` stops listing it. It is about the player's data alone: chunks
+        /// are saved on their own after `/save-off`. With a `player-data` store of a plugin, 1
+        /// means that the store took the write.
+        fn data_on_disk(plugin: PluginId, player: Uuid) -> Bool [global];
+        /// Since 1.30. What the plugins other than the caller told the online player `viewer`
+        /// about `entity` with `set_entity_hidden`: 0 when one of them hides it, 1 when they only
+        /// show it, -1 when none said anything. For a plugin that keeps its own say itself, also
+        /// while a `set_entity_hidden` of it waits for the player's world; `can_see` has the
+        /// outcome of all. [`status::NOT_FOUND`] when the viewer is not online.
+        fn told_by_others(plugin: PluginId, viewer: Uuid, entity: Uuid) -> i32 [global];
+        /// Since 1.31. Where the online player's compass points (Bukkit's
+        /// `Player.getCompassTarget`): what its client was last told, the server's spawn or a
+        /// plugin's `set_compass_target`. `pos` is a block position. A lodestone compass points
+        /// to its lodestone instead. [`status::NOT_FOUND`] for a player that is not online or
+        /// whose client was not told yet (before its join event), and when the target's world
+        /// is not loaded any more.
+        fn compass_target(plugin: PluginId, player: Uuid) -> Location [global];
+        /// Since 1.31. Points the online player's compass to the block of `to` at once
+        /// (Bukkit's `Player.setCompassTarget`); in another world than `to.world` the compass
+        /// spins. Not saved. As on Paper it lasts until the client is told the spawn again: when
+        /// the player respawns or changes its world, with `refresh`, and with
+        /// `/setworldspawn`. Set it again in the events of those.
+        /// [`status::INVALID_ARGUMENT`] for a location that is not finite or whose world is not
+        /// loaded, [`status::NOT_FOUND`] for a player that is not online.
+        fn set_compass_target(plugin: PluginId, player: Uuid, to: In<Location>) [global];
+        /// Since 1.31. Points the online player's compass to the server's spawn again.
+        /// [`status::NOT_FOUND`] for a player that is not online.
+        fn reset_compass_target(plugin: PluginId, player: Uuid) [global];
+        /// Since 1.33. Takes back what the caller told the player about `entity` with
+        /// `set_entity_hidden`; nothing to take back is fine. The player then sees it as the
+        /// other plugins and its default say. For a plugin that only ends its own hide, such as
+        /// an area protection when somebody leaves the area: `set_entity_hidden` with 0 would
+        /// show the player also somebody whom another plugin hides by default.
+        fn clear_entity_hidden(ctx: Ctx, player: Uuid, entity: Uuid) [write(player)];
+        /// Since 1.34. The player's respawn point (Bukkit's `Player.getRespawnLocation`, without
+        /// a look at the place): one element, none for a player without one. Loads no chunk;
+        /// `worlds.respawn_position` tells whether the bed or anchor is still there.
+        fn respawn_point(ctx: Ctx, player: Uuid) -> Each<RespawnPoint> [read(player)];
+        /// Since 1.34. Sets the player's respawn point (Bukkit's `Player.setRespawnLocation`),
+        /// in any loaded world. The place is taken as it is and no chunk is loaded: without
+        /// `forced` a bed or charged respawn anchor has to be there when the player respawns.
+        /// The yaw is wrapped to -180 to 180, the pitch cut to -90 to 90.
+        ///
+        /// Plugins get `PLAYER_SPAWN_CHANGE` first
+        /// ([`spawn_change_cause::OTHER`](crate::events::spawn_change_cause)), and may refuse or
+        /// move the point; the player is told only when one of them wants it.
+        /// [`status::INVALID_ARGUMENT`] when one refused it, and for a place that is not finite
+        /// or beyond 30 million blocks; [`status::NOT_FOUND`] for a world that is not loaded and
+        /// a player not in this world.
+        fn set_respawn_point(ctx: Ctx, player: Uuid, point: In<RespawnPoint>) [write(player)];
+        /// Since 1.34. Clears the player's respawn point, also one in a world that is gone: it
+        /// respawns at the server's spawn. Plugins get `PLAYER_SPAWN_CHANGE` first, as for
+        /// `set_respawn_point` and with `spawn_cleared`; nothing happens without a point.
+        fn clear_respawn_point(ctx: Ctx, player: Uuid) [write(player)];
+        /// Since 1.35. The language of an online player's client as it last reported it, in the
+        /// form [`Translations::pattern`](crate::translations::Translations::pattern) takes
+        /// (`en_us`, `de_at`; Paper's `Player.locale`). Empty for a player whose client reported
+        /// none, such as a fake player.
+        fn locale(plugin: PluginId, player: Uuid) -> Str [global];
+        /// Since 1.36. Saves the player soon, without waiting, for a plugin that must know that
+        /// a change is on disk (a payment in items). Returns a number: once the event
+        /// [`PLAYERS_SAVED`](crate::events::event::PLAYERS_SAVED) has it or a higher one in
+        /// `upto`, the player as it was at the call, or newer, survives a kill of the server.
+        ///
+        /// Always all worlds and players are saved together, as they are at one moment, so an
+        /// item that went from a chest to the player is in one of them. The save begins after
+        /// the tick and at most once a second for all plugins; calls in between share the next
+        /// one and may get the same number. It works after `/save-off` too. When the disk
+        /// refuses the write no event comes: the server tries again in growing steps up to 32
+        /// seconds, and a later number answers for this one. Statistics, advancements and the
+        /// saved data of worlds are not part of it.
+        ///
+        /// From any thread. What a plugin changed on the player's or chest's world before the
+        /// call is saved with it, not what still waits for its turn in another world or in a
+        /// task. A player that just left is saved as it left; the call does not check that the
+        /// player exists. On another thread than the server's the event may come before the
+        /// call returns: keep the highest `upto` and compare with it as well.
+        ///
+        /// With a `player-data` store of a plugin there is no save at one moment: every world
+        /// and player is saved on its own, and the event comes once the worlds are written and
+        /// the store took the players. A kill before it can then leave an item twice or not at all.
+        ///
+        /// The numbers count from 1 at each start of the server and mean nothing after it. If
+        /// the server stops or is killed before the event, the plugin sees none: a stop saves
+        /// everything, after a kill the change may be there or not. So keep a note of your own
+        /// before the change, a mark with the player (its persistent data), and compare both
+        /// at the next start.
+        fn save_soon(plugin: PluginId, player: Uuid) -> u64 [global];
     }
 }
 

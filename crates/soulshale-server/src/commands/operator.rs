@@ -25,6 +25,21 @@ use crate::world::WorldId;
 /// `Permissions.COMMANDS_GAMEMASTER`.
 const GAMEMASTER: u8 = 2;
 
+/// `sendGameRuleValues`: the rules the world has (`GameRules.availableRules`) and their values.
+fn game_rule_values(level: &Level) -> GameRuleValues {
+    let rules = &level.values.rules;
+    let values = RULES
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Rule(*i).enabled(level.entities.minecart_improvements))
+        .map(|(i, info)| GameRuleEntry {
+            rule: Identifier::vanilla(info.name),
+            value: Rule(i).serialize(rules.get(Rule(i))),
+        })
+        .collect();
+    GameRuleValues { values }
+}
+
 /// Handles one operator screen request of the player `id` of this world.
 pub(crate) fn handle(
     level: &mut Level,
@@ -110,8 +125,16 @@ pub(crate) fn handle(
                 let Some(value) = deserialize(rule, &value) else {
                     continue;
                 };
-                level.values.rules.set(rule, value);
-                super::survival::on_game_rule_changed(&parts, &**frame, world, rule, value);
+                // `GameRules.set`; the operators are told either way.
+                if rule.enabled(level.entities.minecart_improvements) {
+                    level.values.rules.set(rule, value);
+                    super::survival::on_game_rule_changed(&parts, &**frame, world, rule, value);
+                } else {
+                    log::warn!(
+                        "Tried to set invalid game rule '{key}' to value '{}'",
+                        rule.serialize(value)
+                    );
+                }
                 broadcast_to_operators(global, rule, value);
             }
         }
@@ -122,16 +145,7 @@ pub(crate) fn handle(
                 );
                 return;
             }
-            let rules = &level.values.rules;
-            let values = RULES
-                .iter()
-                .enumerate()
-                .map(|(i, info)| GameRuleEntry {
-                    rule: Identifier::vanilla(info.name),
-                    value: Rule(i).serialize(rules.get(Rule(i))),
-                })
-                .collect();
-            sink.send(&GameRuleValues { values });
+            sink.send(&game_rule_values(level));
         }
         AdminRequest::BlockEntityTagQuery {
             transaction_id,
@@ -208,23 +222,32 @@ fn cookie_response(
         return;
     };
     handle.run_global(move |server| {
-        let global = server.global();
-        if global
-            .plugin
-            .plugins
-            .cookie_response(uuid, &key, value.as_deref())
-        {
+        let mut asked = false;
+        server.fire_global(|plugins| {
+            asked = plugins.cookie_response(uuid, &key, value.as_deref());
+        });
+        if asked {
             return;
         }
-        if let Some((sink, _)) = global
+        if let Some((sink, _)) = server
+            .global()
             .roster
             .players
             .connection(crate::player_list::Uuid(uuid))
         {
-            sink.kick(Component::translatable(
-                "multiplayer.disconnect.unexpected_query_response",
-                vec![],
-            ));
+            crate::players::kick_asking(
+                server.global(),
+                crate::plugins::asked_kicks::AskedKick {
+                    player: uuid,
+                    sink,
+                    reason: Component::translatable(
+                        "multiplayer.disconnect.unexpected_query_response",
+                        vec![],
+                    ),
+                    cause: soulshale_abi::events::kick_cause::INVALID_COOKIE,
+                    certain: false,
+                },
+            );
         }
     });
 }
@@ -308,6 +331,7 @@ fn teleport_to_entity(
                 other,
                 pos,
                 Some((rot.y_rot, rot.x_rot)),
+                0,
                 Some(soulshale_abi::events::teleport_cause::SPECTATE),
             );
         });

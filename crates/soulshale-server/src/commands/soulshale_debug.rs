@@ -5,11 +5,11 @@ use std::time::Duration;
 use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, Parsed};
 use soulshale_command_exec::syntax::CommandId;
-use soulshale_protocol::text::style::{self, Rating};
-use soulshale_protocol::text::{ClickEvent, Component, HoverEvent};
+use soulshale_protocol::text::Component;
+use soulshale_protocol::text::style;
 
 use super::Env;
-use super::soulshale_cmd::{arg, field, name, plain, short, t, value};
+use super::soulshale_cmd::{arg, copied, field, short, t, value};
 use super::source::CommandSource;
 use crate::player_list::Uuid;
 
@@ -60,9 +60,7 @@ pub(super) fn debug(
             })
             .unwrap_or_default();
         let dimension = w.dimension().to_owned();
-        for line in debug_lines(&entry, &view, &dimension) {
-            source.send_system(&source.global(), line);
-        }
+        source.answer(&source.global(), debug_lines(&entry, &view, &dimension));
         let Some(details) = entry.details.clone() else {
             return;
         };
@@ -71,21 +69,27 @@ pub(super) fn debug(
         let _ = soulshale_platform::thread::named("Packet rates".to_owned()).spawn(move || {
             soulshale_platform::thread::sleep(Duration::from_secs(1));
             let after = (details.packets_received(), details.packets_sent());
-            source.send_system(
+            source.answer(
                 &source.global(),
-                style::text(t(
-                    "debug.packets",
-                    "Packets: %s/s in, %s/s out",
-                    vec![
-                        value(after.0.saturating_sub(before.0).to_string()),
-                        value(after.1.saturating_sub(before.1).to_string()),
-                    ],
-                ))
-                .hover(HoverEvent::ShowText(Component::text(format!(
-                    "Since joining: {} in, {} out",
-                    style::number(after.0),
-                    style::number(after.1)
-                )))),
+                [style::hover(
+                    style::joined([
+                        style::text(t(
+                            "debug.packets",
+                            "Packets: %s in per second",
+                            vec![value(after.0.saturating_sub(before.0).to_string())],
+                        )),
+                        style::text(t(
+                            "debug.packets.out",
+                            "%s out per second",
+                            vec![value(after.1.saturating_sub(before.1).to_string())],
+                        )),
+                    ]),
+                    Component::text(format!(
+                        "Since joining: {} in, {} out",
+                        style::number(after.0),
+                        style::number(after.1)
+                    )),
+                )],
             );
         });
     });
@@ -152,12 +156,11 @@ fn debug_lines(
         .unwrap_or_else(|| "unknown".to_owned());
     let ms = entry.sink.latency_ms();
     vec![
-        style::header(t("debug", "Debug of %s", vec![plain(entry.name.clone())]))
-            .hover(HoverEvent::ShowText(Component::text(format!(
-                "{}\nClick to copy the UUID",
-                entry.uuid
-            ))))
-            .click(ClickEvent::CopyToClipboard(entry.uuid.to_string())),
+        style::title(t(
+            "debug",
+            "Connection of %s",
+            vec![arg(copied(&entry.name, &entry.uuid.to_string()))],
+        )),
         style::hover(
             field(
                 "debug.client",
@@ -166,37 +169,42 @@ fn debug_lines(
             ),
             Component::text(client_text(entry.bedrock, entry.details.as_deref())),
         ),
-        style::text(t(
-            "debug.brand",
-            "Brand: %s, language: %s",
-            vec![name(brand), value(view.language.clone())],
-        )),
-        style::text(t(
-            "debug.connection",
-            "Ping: %s, address: %s",
-            vec![arg(ping_value(ms)), value(entry.ip.clone())],
-        )),
-        field("debug.world", "World", style::name(short(dimension))),
-        style::text(t(
-            "debug.view",
-            "View distance: %s (client %s, server %s)",
-            vec![
-                value(view.view.to_string()),
-                plain(view.client_view.to_string()),
-                plain(view.server_view.to_string()),
-            ],
-        )),
+        style::joined([
+            field("debug.brand", "Brand", style::value(brand)),
+            field(
+                "debug.language",
+                "Language",
+                style::value(view.language.clone()),
+            ),
+        ]),
+        style::joined([
+            field("debug.ping", "Ping", ping_value(ms)),
+            field("debug.address", "Address", style::value(entry.ip.clone())),
+        ]),
+        field("debug.world", "World", style::value(short(dimension))),
+        style::joined([
+            field(
+                "debug.view",
+                "View distance",
+                style::value(view.view.to_string()),
+            ),
+            style::text(t(
+                "debug.view.client",
+                "client %s",
+                vec![value(view.client_view.to_string())],
+            )),
+            style::text(t(
+                "debug.view.server",
+                "server %s",
+                vec![value(view.server_view.to_string())],
+            )),
+        ]),
     ]
 }
 
-/// A ping coloured by how good it is.
+/// A ping; a slow one is red.
 pub(super) fn ping_value(ms: u32) -> Component {
-    let rating = match ms {
-        ..150 => Rating::Good,
-        150..300 => Rating::Fair,
-        _ => Rating::Bad,
-    };
-    style::rated(format!("{ms} ms"), rating)
+    style::measured(format!("{ms} ms"), ms >= 300)
 }
 
 #[cfg(test)]

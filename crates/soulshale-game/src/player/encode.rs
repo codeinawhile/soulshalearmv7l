@@ -151,13 +151,28 @@ pub(crate) fn entity_data(
     all: bool,
 ) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(16);
+    entity_items(&mut out, entity, entities, all);
+    if out.is_empty() {
+        return None;
+    }
+    out.push(0xFF);
+    Some(out)
+}
+
+/// The items of [`entity_data`] without the terminator.
+pub(super) fn entity_items(
+    out: &mut Vec<u8>,
+    entity: &EntityRef<'_>,
+    entities: &Entities,
+    all: bool,
+) {
     // `setSharedFlagOnFire`: clients also see the fire of `HasVisualFire`.
     let visual_fire = entity
         .flags()
         .contains(soulshale_world::entity::EntityFlags::VISUAL_FIRE);
     let flags = entity.flags().shared_byte() | u8::from(visual_fire);
     if all || flags != 0 {
-        item(&mut out, data_id::SHARED_FLAGS, serializer::BYTE, |o| {
+        item(out, data_id::SHARED_FLAGS, serializer::BYTE, |o| {
             o.push(flags);
         });
     }
@@ -169,15 +184,15 @@ pub(crate) fn entity_data(
     if let Some(player) = player {
         let air = player.survival.air;
         if all || air != crate::survival::player::MAX_AIR {
-            item(&mut out, data_id::AIR_SUPPLY, serializer::INT, |o| {
+            item(out, data_id::AIR_SUPPLY, serializer::INT, |o| {
                 write_varint(o, air);
             });
         }
     }
-    let name = custom_name(entities, entity);
+    let name = crate::entity_fields::custom_name(entities, entity.id());
     if all || name.is_some() {
         item(
-            &mut out,
+            out,
             data_id::CUSTOM_NAME,
             serializer::OPTIONAL_COMPONENT,
             |o| {
@@ -193,18 +208,13 @@ pub(crate) fn entity_data(
             .flags()
             .contains(soulshale_world::entity::EntityFlags::NAME_VISIBLE);
     if all || name_visible {
-        item(&mut out, 3, serializer::BOOLEAN, |o| {
+        item(out, 3, serializer::BOOLEAN, |o| {
             o.push(u8::from(name_visible));
         });
     }
-    let silent = entities
-        .decor(entity.id())
-        .map(|d| d.silent)
-        .or_else(|| entities.mob(entity.id()).map(|m| m.silent))
-        .or_else(|| entities.player(entity.id()).map(|p| p.survival.silent))
-        .unwrap_or(false);
+    let silent = crate::entity_fields::silent(entities, entity.id());
     if all || silent {
-        item(&mut out, 4, serializer::BOOLEAN, |o| {
+        item(out, 4, serializer::BOOLEAN, |o| {
             o.push(u8::from(silent));
         });
     }
@@ -212,70 +222,67 @@ pub(crate) fn entity_data(
         .flags()
         .contains(soulshale_world::entity::EntityFlags::NO_GRAVITY);
     if all || no_gravity {
-        item(&mut out, 5, serializer::BOOLEAN, |o| {
+        item(out, 5, serializer::BOOLEAN, |o| {
             o.push(u8::from(no_gravity));
         });
     }
     let pose = entity.pose();
     if all || pose != Pose::Standing {
-        item(&mut out, data_id::POSE, serializer::POSE, |o| {
+        item(out, data_id::POSE, serializer::POSE, |o| {
             write_varint(o, pose_id(pose));
         });
     }
-    let frozen = match player {
-        Some(p) => p.survival.ticks_frozen,
-        None => entities.mob(entity.id()).map_or(0, |m| m.ticks_frozen),
-    };
+    let frozen = crate::entity_fields::ticks_frozen(entities, entity.id());
     if all || frozen != 0 {
-        item(&mut out, data_id::TICKS_FROZEN, serializer::INT, |o| {
+        item(out, data_id::TICKS_FROZEN, serializer::INT, |o| {
             write_varint(o, frozen);
         });
     }
     if let Some(player) = player {
-        player_entity_data(&mut out, player, entity, entities, all);
+        player_entity_data(out, player, entity, entities, all);
     }
     if let Some(mob) = entities.mob(entity.id()) {
-        mob_entity_data(&mut out, mob, entity, entities, all);
+        mob_entity_data(out, mob, entity, entities, all);
     }
     if let Some(special) = entities.special(entity.id()) {
-        crate::mob::boss::special::entity_data(&mut out, special, all);
+        crate::mob::boss::special::entity_data(out, special, all);
     }
     if let Some(d) = entities.decor(entity.id()) {
-        crate::decoration::entity_data(&mut DataWriter::new(&mut out, all), d);
+        crate::decoration::entity_data(&mut DataWriter::new(out, all), d);
     }
     if let Some(b) = entities.boat(entity.id()) {
-        boat_data(&mut out, b, all);
+        boat_data(out, b, all);
     }
     if let Some(m) = entities.minecart(entity.id()) {
-        minecart_data(&mut out, m, all);
+        minecart_data(out, m, all);
     }
     if let Some(orb) = entities.experience_orb(entity.id())
         && (all || orb.value != 0)
     {
-        item(&mut out, data_id::ORB_VALUE, serializer::INT, |o| {
+        item(out, data_id::ORB_VALUE, serializer::INT, |o| {
             write_varint(o, orb.value);
         });
     }
     if let Some(d) = entities.missile(entity.id()) {
-        crate::mob::fam::missile_encode(&mut DataWriter::new(&mut out, all), d);
+        crate::mob::fam::missile_encode(&mut DataWriter::new(out, all), d);
     }
     if let Some(arrow) = entities.arrow(entity.id()) {
-        arrow_data(&mut out, arrow, entity, all);
+        arrow_data(out, arrow, entity, all);
     }
     if let Some(cloud) = entities.cloud(entity.id()) {
-        cloud_data(&mut out, cloud, all);
+        cloud_data(out, cloud, all);
     }
     if entity.kind() == ids::TNT
         && let Some(tnt) = entities.primed_tnt(entity.id())
     {
-        tnt_data(&mut out, tnt, all);
+        tnt_data(out, tnt, all);
     }
     if entity.kind() == ids::ITEM
         && let Some(data) = entities.item(entity.id())
         && (all || !data.stack.is_empty())
     {
         item(
-            &mut out,
+            out,
             data_id::ITEM_ENTITY_ITEM,
             serializer::ITEM_STACK,
             |o| {
@@ -283,40 +290,6 @@ pub(crate) fn entity_data(
             },
         );
     }
-    if out.is_empty() {
-        return None;
-    }
-    out.push(0xFF);
-    Some(out)
-}
-
-/// The custom name of an entity for [`entity_data`].
-#[inline]
-fn custom_name<'a>(entities: &'a Entities, entity: &EntityRef<'_>) -> Option<&'a [u8]> {
-    entities
-        .mob(entity.id())
-        .and_then(|m| m.custom_name.as_deref())
-        .or_else(|| {
-            entities
-                .boat(entity.id())
-                .and_then(|b| b.custom_name.as_deref())
-        })
-        .or_else(|| {
-            entities
-                .minecart(entity.id())
-                .and_then(|m| m.custom_name.as_deref())
-        })
-        .or_else(|| crate::decoration::custom_name(entities, entity.id()))
-        .or_else(|| {
-            entities
-                .cloud(entity.id())
-                .and_then(|c| c.custom_name.as_deref())
-        })
-        .or_else(|| {
-            entities
-                .item(entity.id())
-                .and_then(|i| i.custom_name.as_deref())
-        })
 }
 
 /// The mob items of [`entity_data`].
@@ -336,6 +309,22 @@ fn mob_entity_data(
     let as_player = entities.npc_player(entity.id()).is_some();
     let riptide = entities.plugin_riptide(entity.id());
     mob_data(out, mob, arrows, all, (as_player, riptide));
+}
+
+/// Whether the player with this id uses an item, for its own client.
+pub(crate) fn using_item(
+    network_id: i32,
+    using: Option<crate::player::using::UsingItem>,
+) -> SetEntityData {
+    let mut items = Vec::new();
+    item(&mut items, data_id::LIVING_FLAGS, serializer::BYTE, |o| {
+        o.push(crate::player::using::living_flags(using));
+    });
+    items.push(0xFF);
+    SetEntityData {
+        entity_id: network_id,
+        items: RawBytes(items),
+    }
 }
 
 /// The player items of [`entity_data`].
@@ -483,6 +472,12 @@ fn arrow_data(
 /// The area effect cloud items of [`entity_data`].
 #[inline]
 fn cloud_data(out: &mut Vec<u8>, cloud: &crate::effect::cloud::CloudData, all: bool) {
+    // Every cloud in sight encodes its particle in every tick: the id is looked up once.
+    static ENTITY_EFFECT: std::sync::LazyLock<i32> = std::sync::LazyLock::new(|| {
+        soulshale_data::registry::PARTICLE_TYPE
+            .id(names::particle_type::ENTITY_EFFECT)
+            .map_or(0, i32::from)
+    });
     if all || cloud.radius != 3.0 {
         item(out, 8, serializer::FLOAT, |o| {
             o.extend_from_slice(&cloud.radius.to_be_bytes());
@@ -493,22 +488,18 @@ fn cloud_data(out: &mut Vec<u8>, cloud: &crate::effect::cloud::CloudData, all: b
             o.push(u8::from(cloud.waiting));
         });
     }
-    let particle_id = |name: &str| {
-        soulshale_data::registry::PARTICLE_TYPE
-            .id(name)
-            .map_or(0, i32::from)
-    };
-    // `PowerParticleOption` of `dragon_breath`, else `ColorParticleOption` of
-    // `entity_effect`; the default is white.
-    let color = cloud.particle_color();
-    if cloud.dragon_breath {
+    if let Some(particle) = &cloud.custom_particle {
         item(out, 10, serializer::PARTICLE, |o| {
-            write_varint(o, particle_id(names::particle_type::DRAGON_BREATH));
-            o.extend_from_slice(&1.0_f32.to_be_bytes());
+            write_varint(o, particle.kind);
+            o.extend_from_slice(&particle.options);
         });
-    } else if all || color != -1 {
+        return;
+    }
+    // `ColorParticleOption` of `entity_effect`; the default is white.
+    let color = cloud.particle_color();
+    if all || color != -1 {
         item(out, 10, serializer::PARTICLE, |o| {
-            write_varint(o, particle_id(names::particle_type::ENTITY_EFFECT));
+            write_varint(o, *ENTITY_EFFECT);
             o.extend_from_slice(&color.to_be_bytes());
         });
     }
@@ -596,7 +587,10 @@ fn mob_data(
             o.extend_from_slice(&mob.health.to_be_bytes());
         });
     }
-    effect_data(out, &mob.effects, all);
+    // `ArmorStand.updateInvisibilityStatus` replaces what shows a stand's effects.
+    if mob.kind != Kind::ArmorStand {
+        effect_data(out, &mob.effects, all);
+    }
     arrow_count(out, arrows, all);
     let flags =
         u8::from(mob.no_ai) | (u8::from(mob.left_handed) << 1) | (u8::from(mob.aggressive) << 2);
@@ -686,6 +680,7 @@ fn mob_data(
         ),
         Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken => {
             boolean(out, data_id::KIND_16, mob.baby);
+            boolean(out, data_id::KIND_17, mob.age_locked);
             match mob.kind {
                 Kind::Sheep => {
                     let color = crate::mob::fam::classic::sheep(mob).color;
@@ -798,6 +793,23 @@ fn hurting_projectile_power(entities: &Entities, entity: EntityId) -> Option<f64
     }
 }
 
+/// The owner of a `Projectile` and the UUID it was loaded with; `None` for other entities.
+fn projectile_owner(
+    entities: &Entities,
+    entity: EntityId,
+) -> Option<(Option<EntityId>, Option<u128>)> {
+    use crate::mob::missile::MissileKind;
+    if let Some(a) = entities.arrow(entity) {
+        return Some((a.owner, a.owner_uuid));
+    }
+    if let Some(m) = entities.missile(entity) {
+        // They have an owner, but are no projectiles: their packet does not name it.
+        let own = matches!(m.kind, MissileKind::EvokerFangs | MissileKind::EyeOfEnder);
+        return (!own).then_some((m.owner, m.owner_uuid));
+    }
+    crate::mob::boss::special::spawn_owner(entities.special(entity)?)
+}
+
 /// The `add_entity` data of a spawning entity (`getAddEntityPacket`).
 #[inline]
 fn add_entity_data(entities: &Entities, message: &Message, hanging: Option<(i32, Vec3)>) -> i32 {
@@ -809,16 +821,10 @@ fn add_entity_data(entities: &Entities, message: &Message, hanging: Option<(i32,
                 .map(|f| i32::from(f.state.0))
         })
         .or_else(|| {
-            let owner = entities.arrow(message.entity)?.owner?;
-            Some(entities.store.get(owner)?.network_id().0)
-        })
-        .or_else(|| {
-            let owner = entities.missile(message.entity)?.owner?;
-            Some(entities.store.get(owner)?.network_id().0)
-        })
-        .or_else(|| {
-            let special = entities.special(message.entity)?;
-            let owner = crate::mob::boss::special::spawn_owner(special)?;
+            // `Projectile.getAddEntityPacket`: `getOwner` also finds the owner a loaded
+            // projectile only knows by its UUID.
+            let (owner, uuid) = projectile_owner(entities, message.entity)?;
+            let owner = crate::mob::missile::resolve_owner(entities, owner, uuid)?;
             Some(entities.store.get(owner)?.network_id().0)
         })
         .unwrap_or(0)

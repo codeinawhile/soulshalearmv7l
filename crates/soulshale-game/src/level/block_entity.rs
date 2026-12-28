@@ -25,12 +25,17 @@ use crate::block::bell::Bell;
 use crate::block::lectern::Lectern;
 use crate::block::sculk::SculkSensor;
 
+mod capture;
+pub use capture::stored_block_entity;
+mod chunk_tags;
 mod item_components;
+mod missing;
 mod nbt;
 mod order;
 mod pass;
 mod runtime;
 mod update;
+pub use chunk_tags::{ChunkTag, add_stored_chunk_tags, chunk_tags_wire, live_chunk_tags};
 pub use item_components::*;
 pub use nbt::*;
 
@@ -62,29 +67,34 @@ impl Kept {
     fn pruned(kept: Kept) -> Option<Box<Kept>> {
         (!kept.components.is_empty() || !kept.foreign.is_empty()).then(|| Box::new(kept))
     }
+
+    /// Adds them to the block entity's saved data.
+    fn add_to(&self, nbt: &mut Compound) {
+        if !self.components.is_empty() {
+            nbt.insert("components", Tag::Compound(self.components.clone()));
+        }
+        nbt.insert_all(&self.foreign);
+    }
 }
 
 /// Whether a key of saved block entity data is one another server or a mod adds and Vanilla
 /// never reads: Bukkit's persistent data (`PublicBukkitValues`), keys with a `Bukkit.`, `Paper.`
-/// or `Spigot.` prefix and mod data ([`crate::state::entities::mod_data_key`]). Soulshale keeps them
-/// on the block entity and saves them again.
+/// or `Spigot.` prefix (but the records of a container's loot, which it saves itself) and mod
+/// data ([`crate::state::entities::mod_data_key`]). Soulshale keeps them on the block entity and
+/// saves them again.
 pub fn foreign_key(key: &str) -> bool {
     key == "PublicBukkitValues"
         || key.starts_with("Bukkit.")
-        || key.starts_with("Paper.")
+        || key.starts_with("Paper.") && key != crate::state::block::loot::RECORDS_KEY
         || key.starts_with("Spigot.")
         || crate::state::entities::mod_data_key(key)
 }
 
 /// The foreign keys ([`foreign_key`]) of saved block entity data; empty compounds are dropped.
 fn foreign_of(nbt: &Compound) -> Compound {
-    let mut out = Compound::new();
-    for (key, value) in nbt.iter() {
-        if foreign_key(key) && !matches!(value, Tag::Compound(c) if c.is_empty()) {
-            out.insert(key, value.clone());
-        }
-    }
-    out
+    nbt.filtered(|key, value| {
+        foreign_key(key) && !matches!(value, Tag::Compound(c) if c.is_empty())
+    })
 }
 
 impl BlockEntities {
@@ -358,14 +368,8 @@ impl BlockEntities {
 
     /// Adds what the block entity at `pos` keeps (components, foreign keys) to its saved data.
     fn add_kept(&self, pos: BlockPos, nbt: &mut Compound) {
-        let Some(kept) = self.entry(pos).and_then(|e| e.kept.as_deref()) else {
-            return;
-        };
-        if !kept.components.is_empty() {
-            nbt.insert("components", Tag::Compound(kept.components.clone()));
-        }
-        for (key, value) in kept.foreign.iter() {
-            nbt.insert(key, value.clone());
+        if let Some(kept) = self.entry(pos).and_then(|e| e.kept.as_deref()) {
+            kept.add_to(nbt);
         }
     }
 
@@ -392,6 +396,11 @@ impl BlockEntities {
             .get(&chunk)
             .into_iter()
             .flat_map(|entries| entries.iter().map(|(&pos, e)| (pos, &e.entity)))
+    }
+
+    /// How many live block entities a chunk has.
+    pub fn len_in_chunk(&self, chunk: ChunkPos) -> usize {
+        self.chunks.get(&chunk).map_or(0, FxHashMap::len)
     }
 
     /// Marks a chunk whose block entity data changed (written back on save).
@@ -431,13 +440,21 @@ impl BlockEntities {
     /// what one keeps set. Scans the change sequence of every block entity.
     pub(crate) fn cut_chunks(&self) -> Vec<ChunkPos> {
         let mut out: Vec<ChunkPos> = self.touched.iter().copied().collect();
-        for (chunk, entries) in &self.chunks {
-            let written = self.written_seq.get(chunk).copied().unwrap_or(0);
-            if !self.touched.contains(chunk) && entries.values().any(|e| e.changed > written) {
-                out.push(*chunk);
-            }
-        }
+        out.extend(
+            self.chunks
+                .keys()
+                .filter(|c| !self.touched.contains(c) && self.unwritten(**c)),
+        );
         out
+    }
+
+    /// Whether the block entities of `chunk` changed since they were last written
+    /// ([`Self::cut_chunks`]).
+    pub(crate) fn unwritten(&self, chunk: ChunkPos) -> bool {
+        let written = self.written_seq.get(&chunk).copied().unwrap_or(0);
+        self.touched.contains(&chunk)
+            || (self.chunks.get(&chunk))
+                .is_some_and(|entries| entries.values().any(|e| e.changed > written))
     }
 }
 
@@ -711,6 +728,30 @@ impl Level {
         self.block_entities.remove(pos)
     }
 
+    /// Rolls the loot table of the container `old` at `pos` whose stacks drop.
+    fn roll_dropped(&mut self, old: BlockState, pos: BlockPos) {
+        if crate::block::container::kind_of(old.block())
+            != Some(crate::block::container::Kind::ShulkerBox)
+            && !crate::block::chest_loot::reads_unrolled(self, pos)
+        {
+            crate::block::chest_loot::unpack(self, pos, None);
+        }
+    }
+
+    /// [`Self::block_entity_removed`]'s loot while the block at `pos` still stands: the handlers of
+    /// its event find the container.
+    pub(super) fn roll_before_removal(&mut self, pos: BlockPos, new: BlockState, flags: u32) {
+        if flags & super::update::SKIP_BLOCK_ENTITY_SIDEEFFECTS != 0
+            || !crate::block::chest_loot::has_loot(self, pos)
+        {
+            return;
+        }
+        let old = self.block(pos);
+        if old.block() != new.block() && !keeps_block_entity(old, new) {
+            self.roll_dropped(old, pos);
+        }
+    }
+
     /// The block entity part of `LevelChunk.setBlockState` before `affectNeighborsAfterRemoval`:
     /// the old block's block entity goes when the block changes.
     pub(super) fn block_entity_removed(
@@ -729,12 +770,8 @@ impl Level {
             if side_effects {
                 // `preRemoveSideEffects`, while the block entity is still there:
                 // `Containers.dropContents` reads the stacks, which rolls a loot table first
-                // (shulker boxes drop nothing here).
-                if crate::block::container::kind_of(old.block())
-                    != Some(crate::block::container::Kind::ShulkerBox)
-                {
-                    crate::block::chest_loot::unpack(self, pos, None);
-                }
+                // (shulker boxes drop nothing here, a crafter reads its slots without the loot).
+                self.roll_dropped(old, pos);
                 if let Some(entity) = self.block_entities.get(pos).cloned() {
                     let mut immediate = crate::block::drops::BreakDrops::default();
                     let drops = drops.unwrap_or(&mut immediate);
@@ -754,14 +791,13 @@ impl Level {
                         crate::block::creaking_heart::remove_protector(self, pos, None);
                     }
                     if let BlockEntity::Furnace(_) = entity {
-                        let at = crate::block::furnace::center(pos);
                         let cause = crate::output::orb_cause(
                             crate::hooks::codes::xp_orb_reason::FURNACE,
                             0,
                             0,
                         );
                         self.with_orb_cause(cause, |level| {
-                            crate::block::furnace::award_experience(level, pos, at);
+                            crate::block::furnace::drop_experience(level, pos);
                         });
                     }
                 }
@@ -923,28 +959,12 @@ impl Level {
         if kind == u16::MAX || modelled(state) {
             return None;
         }
-        let mut nbt = self
+        let stored = self
             .chunks
             .chunk(pos.chunk())
-            .and_then(|c| c.block_entities.iter().find(|d| d.pos == pos).cloned())
-            .filter(|d| d.kind == Some(kind))
-            .and_then(|d| {
-                let mut input = &d.nbt[..];
-                let mut budget = soulshale_nbt::Budget::record(input.len());
-                match soulshale_nbt::read::read_network(&mut input, &mut budget) {
-                    Ok(Some(Tag::Compound(c))) => Some(c),
-                    _ => None,
-                }
-            })
-            .unwrap_or_default();
-        let id = soulshale_data::registry::BLOCK_ENTITY_TYPE
-            .name(kind)
-            .unwrap_or(names::fluid::EMPTY);
-        nbt.insert("id", Tag::String(id.to_owned()));
-        nbt.insert("x", Tag::Int(pos.x));
-        nbt.insert("y", Tag::Int(pos.y));
-        nbt.insert("z", Tag::Int(pos.z));
-        Some(nbt)
+            .and_then(|c| c.block_entities.iter().find(|d| d.pos == pos))
+            .filter(|d| d.kind == Some(kind));
+        Some(capture::with_metadata(stored, kind, pos))
     }
 
     /// `BlockEntity.loadWithComponents(nbt)`, `setChanged` and `sendBlockUpdated` of the block
@@ -1069,6 +1089,7 @@ impl Level {
         } else {
             self.block_entities.touch(chunk);
         }
+        self.create_missing_block_entities(chunk);
     }
 
     /// Writes the live block entities of a chunk into its stored list: live ones replace
@@ -1083,32 +1104,12 @@ impl Level {
     /// The block entity list [`Level::write_block_entities`] writes into `chunk`: `None` if
     /// the chunk keeps none. Reads only, so a save point works it out on several threads.
     pub(super) fn block_entity_list(&self, chunk: ChunkPos) -> Option<Vec<BlockEntityData>> {
-        let stored = self.chunks.stored_block_entities(chunk)?.to_vec();
-        let mut list: Vec<BlockEntityData> = stored
-            .into_iter()
-            .filter(|data| {
-                let state = self.block(data.pos);
-                data.kind == Some(state.block().info().block_entity) && !modelled(state)
-            })
-            .collect();
+        let mut list = self.stored_only(chunk)?;
         for (pos, entity) in self.block_entities.in_chunk(chunk) {
-            let state = self.block(pos);
-            let mut nbt = save(entity, state, pos);
+            let mut nbt = save(entity, self.block(pos), pos);
             self.listener_uuids(entity, &mut nbt);
             self.block_entities.add_kept(pos, &mut nbt);
-            let mut bytes = Vec::new();
-            if soulshale_nbt::write::write_stored_compound(&nbt, &mut bytes).is_err() {
-                continue;
-            }
-            let kind = match nbt.get("id") {
-                Some(Tag::String(id)) => soulshale_data::registry::BLOCK_ENTITY_TYPE.id(id),
-                _ => None,
-            };
-            list.push(BlockEntityData {
-                pos,
-                kind,
-                nbt: bytes.into(),
-            });
+            list.extend(capture::record(pos, &nbt));
         }
         Some(list)
     }
@@ -1135,6 +1136,9 @@ impl Level {
     /// The chunk runtime's tick (`Chunks::tick`) with the block entities of chunks that unload
     /// written back first and those of chunks that became live loaded.
     pub fn tick_chunk_runtime(&mut self) {
+        self.close_all_unloaded();
+        self.hold_unloaded();
+        let ended = self.linger();
         let mut chunks = std::mem::take(&mut self.chunk_scratch);
         chunks.clear();
         self.chunks.unloading_next_tick(&mut chunks);
@@ -1144,17 +1148,7 @@ impl Level {
         soulshale_world::chunks::Chunks::tick_with_unloads(
             self,
             |level| &mut level.chunks,
-            |level, ready| {
-                if let Some(hooks) = level.hooks_for(crate::hooks::EventKind::ChunkUnload) {
-                    for &chunk in ready {
-                        let mut ev = crate::hooks::Event {
-                            pos: BlockPos::new(chunk.x, 0, chunk.z),
-                            ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkUnload)
-                        };
-                        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
-                    }
-                }
-            },
+            Level::chunk_unload_events,
         );
         for &chunk in &chunks {
             if !self.chunks.is_loaded_full(chunk) {
@@ -1164,7 +1158,67 @@ impl Level {
         chunks.clear();
         self.finish_promotions(&mut chunks, crate::hooks::LentWrites::World);
         self.apply_visibility();
+        self.end_linger(&ended);
         self.chunk_scratch = chunks;
+    }
+
+    /// Fires `CHUNK_UNLOAD` for the chunks about to unload; returns whether handlers ran. As on
+    /// Paper they read and change the chunk's blocks and containers, and what they change is
+    /// saved with it.
+    fn chunk_unload_events(&mut self, ready: &[ChunkPos]) -> bool {
+        let Some(hooks) = self.hooks_for(crate::hooks::EventKind::ChunkUnload) else {
+            return false;
+        };
+        for &chunk in ready {
+            if !self.chunks.unload_untold(chunk) {
+                continue;
+            }
+            self.with_hidden_chunk(chunk, |level| {
+                let mut ev = crate::hooks::Event {
+                    pos: BlockPos::new(chunk.x, 0, chunk.z),
+                    ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkUnload)
+                };
+                let mut lent = crate::hooks::LentLevel {
+                    writes: crate::hooks::LentWrites::World,
+                    ..crate::hooks::LentLevel::of(level)
+                };
+                hooks.event_level(&mut lent, &mut ev);
+            });
+            self.chunks.note_unload_told(chunk);
+            self.write_block_entities(chunk);
+        }
+        true
+    }
+
+    /// Fires [`player_chunks`] with each chunk readable, also when it is about to unload.
+    ///
+    /// [`player_chunks`]: crate::gameplay_actions::player_chunks
+    pub fn player_chunk_events(
+        &mut self,
+        hooks: &dyn crate::hooks::GameHooks,
+        uuid: u128,
+        chunks: &[(ChunkPos, bool)],
+    ) {
+        for chunk in chunks {
+            self.with_hidden_chunk(chunk.0, |level| {
+                let world = crate::hooks::HookWorld::of(level);
+                let chunk = std::slice::from_ref(chunk);
+                crate::gameplay_actions::player_chunks(hooks, world, uuid, chunk);
+            });
+        }
+    }
+
+    /// Runs `f` with a loaded chunk that is no longer accessible opened for reads and writes
+    /// ([`Chunks::open_hidden`]): the handlers of the events about its unload.
+    ///
+    /// [`Chunks::open_hidden`]: soulshale_world::chunks::Chunks::open_hidden
+    pub fn with_hidden_chunk<R>(&mut self, chunk: ChunkPos, f: impl FnOnce(&mut Self) -> R) -> R {
+        let opened = self.chunks.open_hidden(chunk);
+        let result = f(self);
+        if let Some(level) = opened {
+            self.chunks.close_hidden(chunk, level);
+        }
+        result
     }
 
     /// Lets chunks a player waits for go live between ticks ([`Chunks::promote_between_ticks`])
@@ -1191,9 +1245,11 @@ impl Level {
     ///
     /// [`Chunks::apply_tickets_between_ticks`]: soulshale_world::chunks::Chunks::apply_tickets_between_ticks
     pub fn apply_tickets_between_ticks(&mut self) {
+        let ended = self.linger();
         self.chunks.apply_tickets_between_ticks();
         self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
         self.apply_visibility();
+        self.end_linger(&ended);
         self.post_process();
     }
 
@@ -1201,48 +1257,18 @@ impl Level {
     /// worker before the world is attached, so leave notifications to the usual owner.
     pub fn prepare_chunk_runtime(&mut self) {
         self.chunks.prepare_tick();
-        let mut prepared = std::mem::take(&mut self.prepared_chunks);
-        self.activate_promoted(&mut prepared);
-        self.prepared_chunks = prepared;
+        self.prepare_promoted();
     }
 
-    fn activate_promoted(&mut self, chunks: &mut Vec<ChunkPos>) {
+    pub(super) fn activate_promoted(&mut self, chunks: &mut Vec<ChunkPos>) {
         let start = chunks.len();
         self.chunks.take_promoted(chunks);
         for &chunk in &chunks[start..] {
             self.take_generation_entities(chunk);
             self.load_block_entities(chunk);
         }
-    }
-
-    /// Fires `CHUNK_LOAD` for chunks that became live (`flags` 1: generated now); the
-    /// handlers' writes within `writes` apply at once, as on Paper. The chunk runtime's tick,
-    /// the promotions between ticks and the loads plugins ask for run no action that depends
-    /// on the world and lend [`crate::hooks::LentWrites::World`]; a synchronous load inside a
-    /// running game action ([`Level::load_chunk`]) lends the chunks' plugin data only.
-    pub(super) fn finish_promotions(
-        &mut self,
-        chunks: &mut Vec<ChunkPos>,
-        writes: crate::hooks::LentWrites,
-    ) {
-        if !self.prepared_chunks.is_empty() {
-            std::mem::swap(chunks, &mut self.prepared_chunks);
-        }
-        self.activate_promoted(chunks);
-        let Some(hooks) = self.hooks_for(crate::hooks::EventKind::ChunkLoad) else {
-            return;
-        };
-        for &chunk in chunks.iter() {
-            let mut ev = crate::hooks::Event {
-                pos: BlockPos::new(chunk.x, 0, chunk.z),
-                flags: u32::from(self.chunks.generated_now(chunk)),
-                ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkLoad)
-            };
-            let mut lent = crate::hooks::LentLevel {
-                writes,
-                ..crate::hooks::LentLevel::of(self)
-            };
-            hooks.event_level(&mut lent, &mut ev);
+        for chunk in self.chunks.take_patched() {
+            self.create_missing_block_entities(chunk);
         }
     }
 
@@ -1263,7 +1289,23 @@ impl Level {
     pub fn save_on(&mut self, flush: bool, fork: &Fork<'_>) {
         if flush {
             self.load_pending_entities();
+            self.store_waiting_entities();
         }
+        self.write_records(fork);
+        self.chunks.save_all(flush);
+    }
+
+    /// Saves what a joint cut ([`Level::save_cut`]) left out, of a world that goes: the light, the
+    /// chunks still being generated, the positions and timers since. What players could have
+    /// moved is as the cut has it, and no plugin is asked: the caller ran
+    /// [`Level::unload_hidden`] before the cut, and nothing changed the world since.
+    pub fn save_rest(&mut self) {
+        self.write_records(&super::tiles::inline_fork);
+        self.chunks.save_all(true);
+    }
+
+    /// Writes every record back into its chunk.
+    fn write_records(&mut self, fork: &Fork<'_>) {
         let mut chunks: Vec<ChunkPos> = self.block_entities.chunks.keys().copied().collect();
         chunks.extend(self.block_entities.touched.iter().copied());
         chunks.sort_unstable_by_key(|c| (c.x, c.z));
@@ -1285,7 +1327,7 @@ impl Level {
         }
         self.write_all_entities(fork);
         self.write_all_poi();
-        self.chunks.save_all(flush);
+        self.note_written_back();
     }
 
     /// The full ones of `chunks` as they are now, with their live block entities, entities and

@@ -26,6 +26,7 @@ use soulshale_chunk::slots::{DensitySource, PluginDensity};
 use soulshale_worldgen::density::{
     DensityCompiler, DensityFunction, DensityParser, FnId, Program, SamplerContext,
 };
+use soulshale_worldgen::parts::SharedParts;
 use soulshale_worldgen::settings::NoiseGeneratorSettings;
 use soulshale_worldgen::template::StructureTemplateManager;
 use soulshale_worldgen::volume::DensityVolume;
@@ -85,7 +86,7 @@ fn generator(densities: &[PluginDensity]) -> Result<TerrainGenerator, String> {
         spec(&source),
         settings,
         SEED,
-        Arc::new(StructureTemplateManager::new(packs)),
+        &SharedParts::new(Arc::new(StructureTemplateManager::new(packs))),
     )
     .map_err(|e| e.to_string())
 }

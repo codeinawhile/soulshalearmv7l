@@ -22,6 +22,57 @@ decl! {
             /// Double click: collects the stack.
             PICKUP_ALL = 6,
         }
+        /// Since 1.65. What a click does ([`ClickEvent::action`]). Later versions may add numbers.
+        pub mod click_action: u32 {
+            /// None of these; readers treat a number they do not know as this one.
+            UNKNOWN = 0,
+            /// Nothing.
+            NOTHING = 1,
+            /// The slot's stack goes on the cursor.
+            PICKUP_ALL = 2,
+            /// The slot holds more than it may, by more than one item.
+            PICKUP_SOME = 3,
+            /// Half of the slot's stack goes on the cursor.
+            PICKUP_HALF = 4,
+            /// The slot holds one item more than it may.
+            PICKUP_ONE = 5,
+            /// The cursor's stack goes into the slot.
+            PLACE_ALL = 6,
+            /// Some of the cursor's stack goes into the slot.
+            PLACE_SOME = 7,
+            /// One item of the cursor goes into the slot.
+            PLACE_ONE = 8,
+            /// The slot's stack and the cursor's change places.
+            SWAP_WITH_CURSOR = 9,
+            /// The cursor's stack drops.
+            DROP_ALL_CURSOR = 10,
+            /// One item of the cursor drops.
+            DROP_ONE_CURSOR = 11,
+            /// The slot's stack drops.
+            DROP_ALL_SLOT = 12,
+            /// One item of the slot drops.
+            DROP_ONE_SLOT = 13,
+            /// The stack goes to the other part of the menu.
+            MOVE_TO_OTHER_INVENTORY = 14,
+            /// The slot's stack and the key's change places.
+            HOTBAR_SWAP = 15,
+            /// A copy of the stack goes on the cursor (creative).
+            CLONE_STACK = 16,
+            /// The cursor collects items of its kind.
+            COLLECT_TO_CURSOR = 17,
+            /// A stack of the slot's bundle goes on the cursor.
+            PICKUP_FROM_BUNDLE = 18,
+            /// The slot's stack goes into the cursor's bundle.
+            PICKUP_ALL_INTO_BUNDLE = 19,
+            /// Some of the slot's stack goes into the cursor's bundle.
+            PICKUP_SOME_INTO_BUNDLE = 20,
+            /// A stack of the cursor's bundle goes into the slot.
+            PLACE_FROM_BUNDLE = 21,
+            /// The cursor's stack goes into the slot's bundle.
+            PLACE_ALL_INTO_BUNDLE = 22,
+            /// Some of the cursor's stack goes into the slot's bundle.
+            PLACE_SOME_INTO_BUNDLE = 23,
+        }
         /// Drag types ([`DragEvent::drag`]).
         pub mod drag_type: u32 {
             /// The stack is split evenly.
@@ -47,6 +98,10 @@ decl! {
             /// Since 1.48. `INVENTORY_CLOSE`: the menu cannot stay open: its block, entity or world is
             /// gone or out of reach, or the player is dead.
             UNUSABLE = 32,
+            /// Since 1.76. `INVENTORY_CLICK`, `INVENTORY_CLOSE`: `inventories.close_menu` and the
+            /// calls that open a menu act at once, for this player. The click is over then. A menu
+            /// opened inside the close closes with it. Without it they answer `WRONG_OWNER`.
+            CHANGES = 64,
         }
         /// Recipe books, Vanilla's `RecipeBookType` ids.
         pub mod recipe_book: u32 {
@@ -137,8 +192,12 @@ decl! {
             pub cursor: ItemStack,
             /// Bits of [`menu_flag`].
             pub flags: u32,
+            /// Since 1.65. One of [`click_action`]: what the click does to the slot and the cursor
+            /// as they are before the handlers run; it stays when a handler changes them.
+            pub action: u32,
         }
-        /// `INVENTORY_DRAG`.
+        /// `INVENTORY_DRAG`: the end of a drag over two slots or more. Since 1.53 a drag over one
+        /// slot is the click it is run as (`INVENTORY_CLICK`).
         pub struct DragEvent {
             /// Header; cancellable.
             pub header: EventHeader,
@@ -146,14 +205,19 @@ decl! {
             pub player: Uuid,
             /// The menu type.
             pub menu_type: Str,
-            /// The slots.
+            /// The slots; since 1.53 only those that take some of the cursor's stack.
             pub slots: Items<i32>,
             /// One of [`drag_type`].
             pub drag: u32,
-            /// The cursor's stack.
+            /// The cursor's stack before the drag.
             pub cursor: ItemStack,
             /// Bits of [`menu_flag`].
             pub flags: u32,
+            /// Since 1.53. The stack of each of `slots` after the drag.
+            pub results: Items<ItemStack>,
+            /// Since 1.53. What is left on the cursor after the drag; changeable (write another
+            /// stack, which the host copies, or change this one).
+            pub rest: ItemStack,
         }
         /// `CRAFT_PREPARE`.
         pub struct CraftPrepareEvent {
@@ -168,6 +232,10 @@ decl! {
             pub result: ItemStack,
             /// Since 1.43. Bits of [`craft_prepare`].
             pub flags: u32,
+            /// Since 1.84. The menu type: `minecraft:inventory` for the 2 × 2 grid of the player's
+            /// own inventory, `minecraft:crafting` for a crafting table, `minecraft:crafter_3x3`
+            /// for a crafter.
+            pub menu_type: Str,
         }
         /// `CRAFT_ITEM`.
         pub struct CraftEvent {
@@ -183,6 +251,11 @@ decl! {
             pub click: u32,
             /// The click's button.
             pub button: i32,
+            /// Since 1.65. One of [`click_action`], see [`ClickEvent::action`].
+            pub action: u32,
+            /// Since 1.84. The menu type: `minecraft:inventory` for the 2 × 2 grid of the player's
+            /// own inventory, `minecraft:crafting` for a crafting table.
+            pub menu_type: Str,
         }
         /// `ANVIL_PREPARE`.
         pub struct AnvilPrepareEvent {
@@ -211,6 +284,8 @@ decl! {
             pub input: ItemStack,
             /// The result; changeable.
             pub result: ItemStack,
+            /// Since 1.58. The recipe; empty for a campfire's item without one.
+            pub recipe: Str,
         }
         /// `FURNACE_BURN`.
         pub struct FuelBurnEvent {
@@ -240,20 +315,68 @@ decl! {
             /// The experience; changeable.
             pub experience: i32,
         }
-        /// `INVENTORY_MOVE_ITEM`.
+        /// `BLOCK_EXP`. Since 1.65.
+        pub struct BlockExpEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The world.
+            pub world: WorldHandle,
+            /// The block.
+            pub pos: BlockPos,
+            /// The player who takes the result ([`Uuid::NIL`] when the block goes).
+            pub player: Uuid,
+            /// The experience; changeable.
+            pub experience: i32,
+        }
+        /// `INVENTORY_MOVE_ITEM`: a hopper, hopper minecart or dropper moves one item. Since 1.72
+        /// also a crafter that puts a stack it crafted (the result, then each remainder) into the
+        /// container in front: cancelled, the stack drops there; its ingredients are used up either
+        /// way. Since 1.75 also a copper golem (`entity`) that takes a stack out of a chest or puts
+        /// it into one: cancelled, the items stay where they are and the golem looks for another
+        /// container. Since 1.102 also a jukebox under a chest that swaps its disc for the next
+        /// one in the chest: before the swap one event for the disc from the chest into the jukebox
+        /// (`pushed` 0), then, if the jukebox holds one, another for that disc into the chest
+        /// (`pushed` 1). Cancelling either stops the whole swap: the jukebox goes on as if the chest
+        /// had no other disc, and asks again 8 ticks later at the earliest. Nothing moves either
+        /// when a handler changed one of the two places.
         pub struct ItemMoveEvent {
             /// Header; cancellable.
             pub header: EventHeader,
             /// The world.
             pub world: WorldHandle,
-            /// The source container's centre.
+            /// The source container's centre; the golem's place when a copper golem puts items down.
             pub from: Vec3,
-            /// The target container's centre.
+            /// The target container's centre; the golem's place when a copper golem takes items.
             pub to: Vec3,
             /// The hopper minecart ([`Uuid::NIL`] for a hopper).
             pub minecart: Uuid,
-            /// The stack moved.
+            /// The stack moved. Since 1.53 changeable: write another stack, which the host
+            /// copies and puts into the target. A hopper gives one item for it; a dropper keeps
+            /// its item then, so there is one item more, unless `takes_own` says otherwise. Not
+            /// changeable for a copper golem or a jukebox.
+            /// Later handlers read what earlier ones set.
             pub item: ItemStack,
+            /// Since 1.72. Whether the source moves it (a hopper, dropper or crafter that puts it
+            /// into the target), not a hopper that takes it out of the source. For a copper golem:
+            /// it puts the items into the target; for a jukebox: its own disc goes into the chest.
+            pub pushed: Bool,
+            /// Since 1.75. The copper golem that moves the items ([`Uuid::NIL`] for none).
+            pub entity: Uuid,
+            /// Since 1.76. The entity the source container belongs to: a chest or hopper minecart
+            /// or a chest boat ([`Uuid::NIL`] for a block).
+            pub from_entity: Uuid,
+            /// Since 1.76. The entity the target container belongs to ([`Uuid::NIL`] for a block);
+            /// for a hopper minecart that takes an item the same as `minecart`.
+            pub to_entity: Uuid,
+            /// Since 1.85. Replaces `item`: a list of one stack, which the host copies during the
+            /// call, or an empty one for no item. The effect is that of another stack in `item`.
+            pub item_out: *const ItemsOut,
+            /// Since 1.100. Changeable. Whether a dropper gives one item for another stack in
+            /// `item`, as a hopper always does: the other stack is its own item changed. It gives
+            /// nothing when that stack does not fit whole, and with no item in `item` its own is
+            /// gone. 0 at first: the dropper keeps its item. Without another stack, and for all
+            /// other sources, it has no effect. The Rust SDK's `set_item` sets it.
+            pub takes_own: Bool,
         }
         /// `ENCHANT_ITEM`.
         pub struct EnchantEvent {
@@ -261,14 +384,24 @@ decl! {
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
-            /// The enchanting table.
+            /// The enchanting table; in a menu a plugin opened without one, the player's block.
             pub pos: BlockPos,
-            /// The item.
+            /// The item. Since 1.53 changeable (write another stack, which the host copies, or
+            /// change this one); a changed item is put into its slot even when the event is
+            /// cancelled.
             pub item: ItemStack,
-            /// The level cost.
+            /// The level cost: the levels the player must have (the button takes 1 to 3 of them).
+            /// Since 1.53 changeable; above the player's level nothing is enchanted.
             pub cost: i32,
             /// The enchantments as SNBT.
+            /// Later handlers read what earlier ones set.
             pub enchantments: Str,
+            /// Since 1.53. The button (0 to 2).
+            pub button: i32,
+            /// Since 1.53. Replaces the enchantments, as SNBT like `enchantments`; with none
+            /// nothing is enchanted. Since 1.53 the event also fires with no `enchantments`
+            /// (plugins changed the offers), so that handlers can add some.
+            pub enchantments_out: *const TextOut,
         }
         /// `BREW`.
         pub struct BrewEvent {
@@ -279,6 +412,7 @@ decl! {
             /// The brewing stand.
             pub pos: BlockPos,
             /// The results.
+            /// Later handlers read what earlier ones set.
             pub results: Items<ItemStack>,
             /// Replaces the results.
             pub results_out: *const ItemsOut,
@@ -310,7 +444,7 @@ decl! {
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
-            /// The enchanting table.
+            /// The enchanting table; in a menu a plugin opened without one, the player's block.
             pub pos: BlockPos,
             /// The item.
             pub item: ItemStack,
@@ -390,7 +524,12 @@ decl! {
             /// The recipe.
             pub recipe: Str,
             /// The result; changeable.
+            /// Later handlers read what earlier ones set.
             pub result: ItemStack,
+            /// Since 1.85. Replaces `result`: a list of one stack, which the host copies during
+            /// the call, or an empty one for no result: the crafter then fails and keeps its
+            /// ingredients.
+            pub result_out: *const ItemsOut,
         }
         /// Since 1.5. `INVENTORY_CREATIVE`.
         pub struct CreativeSlotEvent {
@@ -420,14 +559,15 @@ decl! {
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
-            /// The merchant.
+            /// The merchant ([`Uuid::NIL`] for a plugin's merchant).
             pub merchant: Uuid,
             /// The trade's index.
             pub index: i32,
             /// The trade as Vanilla's offer SNBT (`buy`, `buyB`, `sell`, `uses`, `maxUses`,
             /// `rewardExp`, `xp`, `priceMultiplier`, `specialPrice`, `demand`).
             pub trade: Str,
-            /// Whether the trade gives experience; changeable.
+            /// Whether the trade gives experience (at first not with a plugin's merchant);
+            /// changeable.
             pub reward_exp: Bool,
             /// Whether the trade counts as a use; changeable.
             pub increase_uses: Bool,
@@ -443,6 +583,7 @@ decl! {
             /// The trade's index (the next one for a new trade).
             pub index: i32,
             /// The trade as Vanilla's offer SNBT ([`PlayerTradeEvent::trade`]).
+            /// Later handlers read what earlier ones set.
             pub trade: Str,
             /// Replaces the trade (offer SNBT).
             pub trade_out: *const TextOut,
@@ -484,6 +625,7 @@ decl! {
             /// The index selected.
             pub index: i32,
             /// The recipe or banner pattern selected.
+            /// Later handlers read what earlier ones set.
             pub key: Str,
             /// Replaces the selection with another recipe or pattern of the menu's list.
             pub key_out: *const TextOut,
@@ -494,7 +636,7 @@ decl! {
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
-            /// The beacon.
+            /// The beacon; in a menu a plugin opened without one, the player's block.
             pub pos: BlockPos,
             /// The primary effect ([`key::NONE`] for none); changeable.
             pub primary: Key,
@@ -537,7 +679,7 @@ decl! {
             pub header: EventHeader,
             /// The player.
             pub player: Uuid,
-            /// The lectern.
+            /// The lectern; in a menu a plugin opened over its own container, the player's block.
             pub pos: BlockPos,
             /// The book; changeable for `LECTERN_INSERT`.
             pub book: ItemStack,

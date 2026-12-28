@@ -35,6 +35,7 @@ pub(crate) mod portal;
 pub(crate) mod presence;
 pub(crate) mod profile;
 pub(crate) mod raid;
+pub(crate) mod ridden;
 pub(crate) mod survival;
 pub(crate) mod trident;
 pub(crate) mod using;
@@ -51,6 +52,7 @@ impl callback::WorldTypes for callback::World {
     type Survival = survival::player::Survival;
     type Env<'a> = context::Env<'a>;
     type MobContext = context::MobContext;
+    type Stand = player::lent::Stand;
 
     fn entities(level: &Level) -> &Entities {
         &level.entities

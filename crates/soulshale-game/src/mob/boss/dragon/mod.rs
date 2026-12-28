@@ -15,12 +15,12 @@ pub mod path;
 pub mod phase;
 #[cfg(test)]
 pub(crate) mod sim_tests;
+pub(crate) mod walls;
 
 use soulshale_base::jcast;
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_chunk::HeightmapKind;
-use soulshale_data::block::BlockState;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_world::entity::{EntityFlags, EntityId};
 
@@ -106,6 +106,7 @@ impl Default for State {
             graph: None,
             hit_part: None,
             health_before: 0.0,
+            death_experience: None,
         }
     }
 }
@@ -358,7 +359,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
             ydd = (ydd / horizontal_dist).clamp(f64::from(-max), f64::from(max));
         }
         let v = t.velocity();
-        t.set_velocity(Vec3::new(v.x, v.y + ydd * 0.1, v.z));
+        t.set_velocity(v + Vec3::new(0.0, ydd * 0.1, 0.0));
         let yr = soulshale_base::math::wrap_degrees_f(y_rot(t));
         set_y_rot(t, yr);
         let aim = (target - t.pos()).normalize();
@@ -486,13 +487,8 @@ fn move_parts(t: &mut Tick<'_, '_>) {
             f64::from((cc1 * 1.5 + cc * dd) * cc_tilt),
         );
     }
-    let mut removed = Vec::new();
-    let mut in_wall = false;
-    for part in [HEAD, NECK, BODY] {
-        let b = st_ref(t).part_box(part);
-        in_wall |= check_walls(t, b, &mut removed);
-    }
-    st(t).in_wall = in_wall;
+    let parts = [HEAD, NECK, BODY].map(|part| st_ref(t).part_box(part));
+    st(t).in_wall = walls::check_walls(t, parts);
     if st_ref(t).in_fight {
         update_fight(t);
     }
@@ -656,67 +652,6 @@ fn hurt_touching(t: &mut Tick<'_, '_>, area: Aabb) {
     }
 }
 
-/// `checkWalls(box)`: breaks what is not dragon-immune (with `mobGriefing`), else reports the
-/// wall. `removed` holds the blocks this tick already broke (they count as air).
-fn check_walls(t: &mut Tick<'_, '_>, b: Aabb, removed: &mut Vec<BlockPos>) -> bool {
-    let (x0, y0, z0) = (
-        soulshale_base::math::floor(b.min_x),
-        soulshale_base::math::floor(b.min_y),
-        soulshale_base::math::floor(b.min_z),
-    );
-    let (x1, y1, z1) = (
-        soulshale_base::math::floor(b.max_x),
-        soulshale_base::math::floor(b.max_y),
-        soulshale_base::math::floor(b.max_z),
-    );
-    let tags = crate::block::block_tags();
-    let griefing = t.env.rules.bool(Rule::MOB_GRIEFING);
-    let mut hit_wall = false;
-    let mut destroyed = false;
-    for x in x0..=x1 {
-        for y in y0..=y1 {
-            for z in z0..=z1 {
-                let pos = BlockPos::new(x, y, z);
-                if removed.contains(&pos) {
-                    continue;
-                }
-                let state = t.level.block(pos);
-                if state.is_air() || tags.dragon_transparent.contains(state) {
-                    continue;
-                }
-                if griefing && !tags.dragon_immune.contains(state) {
-                    // `removeBlock(pos, false)`: the block becomes the fluid it holds; it
-                    // only counts as destroyed when that changes the block (a water source
-                    // stays water).
-                    let fluid: BlockState = state.fluid_state().block_state();
-                    if fluid != state {
-                        t.cx.actions.push(WorldAction::SetBlock(
-                            pos,
-                            fluid,
-                            crate::level::update::ALL,
-                        ));
-                        removed.push(pos);
-                        destroyed = true;
-                    }
-                } else {
-                    hit_wall = true;
-                }
-            }
-        }
-    }
-    if destroyed {
-        let r = &mut t.mob().random;
-        let random_pos = BlockPos::new(
-            x0 + r.next_int_bounded(x1 - x0 + 1),
-            y0 + r.next_int_bounded(y1 - y0 + 1),
-            z0 + r.next_int_bounded(z1 - z0 + 1),
-        );
-        t.cx.actions
-            .push(WorldAction::LevelEvent(2008, random_pos, 0));
-    }
-    hit_wall
-}
-
 /// `EnderDragon.tickDeath`: rises for 200 ticks, drops its experience, then the fight learns
 /// of the kill and it is gone.
 pub fn tick_death(t: &mut Tick<'_, '_>) -> bool {
@@ -735,12 +670,10 @@ pub fn tick_death(t: &mut Tick<'_, '_>) -> bool {
         r.next_float();
         r.next_float();
     }
-    let xp = if fight(t).is_some_and(|f| !f.previously_killed) {
-        12_000
-    } else {
-        500
-    };
-    let drops = t.env.rules.bool(Rule::MOB_DROPS);
+    // Plugins were asked with the rule already applied.
+    let set = st_ref(t).death_experience;
+    let xp = set.unwrap_or_else(|| full_experience(t.ents, t.cx, t.id));
+    let drops = set.is_some() || t.env.rules.bool(Rule::MOB_DROPS);
     #[allow(clippy::cast_possible_truncation, reason = "Java's primitive cast")]
     if death_time > 150 && death_time % 5 == 0 && drops {
         let pos = t.pos();
@@ -774,10 +707,50 @@ pub fn tick_death(t: &mut Tick<'_, '_>) -> bool {
     true
 }
 
+/// Where a dying dragon's experience is saved, as Paper names it.
+const EXPERIENCE_TAG: &str = "Bukkit.expToDrop";
+
+/// The experience of the dragon `id`: the first one of a fight gives far more.
+fn full_experience(ents: &Entities, cx: &MobContext, id: EntityId) -> i32 {
+    let in_fight = ents
+        .mob(id)
+        .and_then(|m| m.boss.dragon())
+        .is_some_and(|s| s.in_fight);
+    match cx.dragon_fight.filter(|_| in_fight) {
+        Some(fight) if !fight.previously_killed => 12_000,
+        _ => 500,
+    }
+}
+
+/// The experience the plugins' death event starts with.
+pub fn death_experience(ents: &Entities, env: &Env<'_>, cx: &MobContext, id: EntityId) -> i32 {
+    if env.rules.bool(Rule::MOB_DROPS) {
+        full_experience(ents, cx, id)
+    } else {
+        0
+    }
+}
+
+/// The experience the dragon drops while it dies.
+pub fn set_death_experience(ents: &mut Entities, id: EntityId, experience: i32) {
+    if let Some(s) = ents.mob_mut(id).and_then(|m| m.boss.dragon_mut()) {
+        s.death_experience = Some(experience);
+    }
+}
+
 /// `EnderDragon.kill`: no killing blow and no dying phase; the dragon is removed at once
 /// (`KILLED`, `ENTITY_DIE`) and its fight learns of the kill (`updateDragon`,
-/// `setDragonKilled`). `false` when `id` is no dragon.
-pub fn kill(ents: &mut Entities, cx: &mut MobContext, id: EntityId) -> bool {
+/// `setDragonKilled`). `false` when `id` is no dragon or plugins let it live on.
+pub fn kill(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    cx: &mut MobContext,
+    id: EntityId,
+) -> bool {
+    if !kill_event(level, ents, env, cx, id) {
+        return false;
+    }
     let Some(e) = ents.store.get(id) else {
         return false;
     };
@@ -793,7 +766,7 @@ pub fn kill(ents: &mut Entities, cx: &mut MobContext, id: EntityId) -> bool {
     let Some(in_fight) = m.boss.dragon().map(|s| s.in_fight) else {
         return false;
     };
-    m.removed = true;
+    m.remove_for(crate::gameplay_actions::remove_cause::DEATH);
     cx.discarded.push(id);
     cx.actions
         .push(WorldAction::Level(super::warden::LevelAction::GameEvent {
@@ -810,6 +783,44 @@ pub fn kill(ents: &mut Entities, cx: &mut MobContext, id: EntityId) -> bool {
         cx.dragon_events.push(DragonEvent::Killed { uuid });
     }
     true
+}
+
+/// The plugins' event of [`kill`]: silent, with no drops. Whether the dragon still dies.
+fn kill_event(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    cx: &MobContext,
+    id: EntityId,
+) -> bool {
+    use crate::mob::combat::dying;
+    let wanted = ents.hooks_for(crate::hooks::EventKind::EntityDying);
+    if wanted.is_none() || ents.mob(id).is_none_or(|m| m.boss.dragon().is_none()) {
+        return true;
+    }
+    let Some(sound) = dying::sound(level.game_data(), ents, id, false) else {
+        return true;
+    };
+    let source = DamageSource::of(env.types.generic_kill);
+    let experience = death_experience(ents, env, cx, id);
+    let drops = Vec::new();
+    let asked = dying::ask(
+        Some(level),
+        ents,
+        env,
+        id,
+        &source,
+        drops,
+        experience,
+        sound,
+    );
+    let Some(dying) = asked else {
+        return true;
+    };
+    if !dying.cancelled {
+        dying::drop_all(ents, env, id, &dying);
+    }
+    !dying.cancelled
 }
 
 /// `EnderDragon.hurt(part, source, damage)` up to `reallyHurt`: the damage the living entity
@@ -1045,6 +1056,9 @@ pub fn save(s: &State, out: &mut Compound) {
         "sitting_damage_received",
         Tag::Float(s.sitting_damage_received),
     );
+    if let Some(experience) = s.death_experience {
+        out.insert(EXPERIENCE_TAG, Tag::Int(experience));
+    }
 }
 
 pub fn load(s: &mut State, tag: &Compound) {
@@ -1057,6 +1071,11 @@ pub fn load(s: &mut State, tag: &Compound) {
         .and_then(Tag::as_i64)
         .and_then(|v| i32::try_from(v).ok())
         .unwrap_or(0);
+    s.death_experience = tag
+        .get(EXPERIENCE_TAG)
+        .and_then(Tag::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .filter(|_| s.phase == Phase::Dying);
     s.sitting_damage_received = match tag.get("sitting_damage_received") {
         Some(Tag::Float(f)) if f.is_finite() => *f,
         _ => 0.0,

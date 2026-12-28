@@ -25,6 +25,10 @@ const ALLOWED: &[(&str, &str)] = &[
         "the plugin's own lock, held for its calls by design, and its wait registry, held for \
          no call",
     ),
+    (
+        "crates/soulshale-plugin-host/src/stop.rs",
+        "the state of the stop watch, which a condition variable needs, held for no call",
+    ),
 ];
 
 /// Whether `line` names a plain `Mutex` or `RwLock` (not a checked one), outside a comment.

@@ -24,17 +24,24 @@ pub struct Frame {
     pub(crate) operator: crate::operator::OperatorState,
     /// The shared state the commands run against.
     pub(crate) global: Arc<Global>,
+    /// The players' records, for a plugin's call that saves one inside a step.
+    player_store: soulshale_storage::player_data::PlayerDataStore,
     /// This frame itself, for work handed to other worlds and threads.
     this: Weak<Frame>,
 }
 
 impl Frame {
     /// A frame of `global` with the operator tools' state and no handle yet.
-    pub(crate) fn new(global: &Arc<Global>, operator: crate::operator::OperatorState) -> Arc<Self> {
+    pub(crate) fn new(
+        global: &Arc<Global>,
+        operator: crate::operator::OperatorState,
+        player_store: soulshale_storage::player_data::PlayerDataStore,
+    ) -> Arc<Self> {
         Arc::new_cyclic(|this| Self {
             handle: OnceLock::new(),
             operator,
             global: Arc::clone(global),
+            player_store,
             this: this.clone(),
         })
     }
@@ -59,6 +66,17 @@ impl Frame {
         self.handle
             .get()
             .is_some_and(|handle| handle.run_in_world(world, task))
+    }
+
+    /// [`Frame::run_in_world`] for work that belongs to one save point with what its caller did
+    /// before ([`crate::held_commands`]).
+    pub(crate) fn run_held(
+        &self,
+        world: WorldId,
+        task: impl FnOnce(&mut ServerWorld) + Send + 'static,
+    ) -> bool {
+        let turn = self.global.held_commands.hold(world, Box::new(task));
+        self.run_in_world(world, move |w| turn.run(w))
     }
 
     /// Asks the server to stop after the current tick (`/stop`).

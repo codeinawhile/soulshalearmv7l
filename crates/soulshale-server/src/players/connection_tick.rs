@@ -1,5 +1,6 @@
 //! The connection tick of a world's players (`ServerGamePacketListenerImpl.tick`).
 
+use soulshale_command_exec::CommandFrame as _;
 use soulshale_data::names;
 use soulshale_game::level::Level;
 use soulshale_game::player::{self, Body};
@@ -9,6 +10,16 @@ use super::{LATENCY_UPDATE_TICKS, WorldPlayers};
 use crate::compute::Compute;
 use crate::global::Global;
 use crate::player_list::{PlayerEntry, Uuid};
+
+/// The end of the connection of a player who was in the game.
+pub(crate) fn closed(entry: &PlayerEntry) -> crate::plugins::ClosedConnection<'_> {
+    crate::plugins::ClosedConnection {
+        player: entry.uuid.0,
+        name: &entry.name,
+        ip: &entry.ip,
+        joined: true,
+    }
+}
 
 impl crate::world::ServerWorld {
     /// The start of the players' connection tick ([`WorldPlayers::tick_connections`]): the
@@ -35,14 +46,16 @@ impl crate::world::ServerWorld {
     ) {
         for entry in self.unlist_left(global, frame) {
             crate::plugins::holding(global, self, || {
-                crate::plugins::connection_close(&**frame, &entry, None);
+                crate::plugins::connection_close(&**frame, &closed(&entry), None);
             });
         }
         let players = &global.roster.players;
-        for uuid in std::mem::take(&mut self.players.unlisted) {
+        for (uuid, listed) in std::mem::take(&mut self.players.unlisted) {
             // Back already: its new entry replaced the old one at the clients.
             if !players.contains(Uuid(uuid)) {
-                players.broadcast(&player::player_info_remove(uuid), None);
+                let remove =
+                    soulshale_protocol::SharedPacket::of(&player::player_info_remove(uuid));
+                players.broadcast_all_to(&[remove], |to| listed.contains(&to));
             }
         }
     }
@@ -59,8 +72,17 @@ impl crate::world::ServerWorld {
             crate::scoreboard::left(&global.parts(), uuid);
             crate::client_views::left(&**frame, uuid, reconfigured);
             global.systems.game.bossbars().player_disconnected(uuid);
+            let listed = global.roster.players.listed_at(Uuid(uuid));
+            if reconfigured {
+                let logins = &global.roster.logins;
+                (global.roster.players).with(Uuid(uuid), |entry| logins.reconfigures(entry));
+            }
             if let Some(entry) = global.roster.players.remove(Uuid(uuid)) {
-                self.players.unlisted.push(uuid);
+                self.players.unlisted.push((uuid, listed));
+                // Off the list first: nobody grants it anything any more.
+                if !reconfigured {
+                    global.plugin.plugins.drop_player_grants(uuid);
+                }
                 if !reconfigured {
                     closed.push(entry);
                 }
@@ -84,8 +106,9 @@ impl WorldPlayers {
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
         compute: &Compute,
+        gear: &mut Vec<crate::survival::GearUpdate>,
     ) {
-        self.tick_players(level, global, frame, world);
+        self.tick_players(level, global, frame, world, gear);
         crate::progress::tick_location(
             level,
             global,
@@ -182,26 +205,26 @@ impl WorldPlayers {
         world: crate::world::WorldId,
         floating: Vec<EntityId>,
     ) {
-        use soulshale_game::player::{Kick, float_tick};
+        use soulshale_game::player::float_tick;
         for id in floating {
             let tick = float_tick(level, id);
             let Some(player) = level.entities.player_mut(id) else {
                 continue;
             };
-            let Some(Kick(reason)) =
-                tick.and_then(|t| player.connection.movement.floating.tick(&t))
-            else {
+            let Some(kick) = tick.and_then(|t| player.connection.movement.floating.tick(&t)) else {
                 continue;
             };
             let Some(uuid) = level.entities.store.get(id).map(|e| e.uuid()) else {
                 continue;
             };
-            if let Some(reason) = crate::plugins::player_kick(
-                &global.plugin.plugins,
-                u32::from(world.0),
-                uuid,
-                *reason,
-            ) {
+            let cause = if level.entities.vehicle_of(id).is_some() {
+                soulshale_abi::events::kick_cause::FLYING_VEHICLE
+            } else {
+                soulshale_abi::events::kick_cause::FLYING
+            };
+            if let Some(reason) =
+                frame.player_kick((world, Some(&mut *level)), uuid, *kick.reason, cause)
+            {
                 if global
                     .plugin
                     .plugins

@@ -81,11 +81,12 @@ fn two_slots(
     Ok((id, a, b))
 }
 
-/// The source stays intact while the spawn event runs. After it returns, both
-/// the slot and the new entity must still hold the stacks we checked.
+/// The source stays intact while the spawn event runs. After it returns, the slot must still
+/// hold the stack we checked and the new entity a stack (the one of the spawn data or what a
+/// handler made of it).
 pub(super) struct SlotDrop {
     source: ItemStack,
-    item: ItemStack,
+    count: i32,
 }
 
 impl SlotDrop {
@@ -106,11 +107,10 @@ impl SlotDrop {
         let Some(soulshale_nbt::Tag::Compound(stack)) = nbt.get("Item") else {
             return Err(refused());
         };
-        let item = soulshale_game::inventory::stack_from_nbt(stack);
-        if item.count != n || !source.same_item_same_components(&item) {
+        if soulshale_game::inventory::stack_from_nbt(stack).is_empty() {
             return Err(refused());
         }
-        Ok(Self { source, item })
+        Ok(Self { source, count: n })
     }
 
     pub(super) fn commit(
@@ -120,11 +120,8 @@ impl SlotDrop {
         replace: impl FnOnce(&mut Level, &ItemStack, ItemStack) -> bool,
     ) -> Result<u128> {
         let drop = entity(&level.entities, uuid)?;
-        let rest = self.source.with_count(self.source.count - self.item.count);
-        if level
-            .entities
-            .item(drop)
-            .is_none_or(|d| *d.stack != self.item)
+        let rest = self.source.with_count(self.source.count - self.count);
+        if level.entities.item(drop).is_none_or(|d| d.stack.is_empty())
             || !replace(level, &self.source, rest)
         {
             level.entities.despawn_unspawned(drop);
@@ -151,12 +148,24 @@ pub(super) fn drop_slot(
     let slot = EntitySlot::Inventory(slot as usize);
     let source = items::slot_get(entities, id, slot);
     let drop = SlotDrop::prepare(source, expected, count, nbt)?;
-    let uuid = super::entity_ops::spawn_entity(w, names::entity_type::ITEM, pos, nbt, true)
-        .map_err(Error::code)?;
+    let uuid = super::entity_ops::spawn_entity(w, names::entity_type::ITEM, pos, nbt, true)?;
     let level = w.0.level_mut();
     drop.commit(level, uuid, |level, source, rest| {
-        items::slot_get(&level.entities, id, slot) == *source
-            && items::slot_put(level, id, slot, rest, false)
+        let EntitySlot::Inventory(i) = slot else {
+            return false;
+        };
+        // The items come off the stack that lies there: a use of it goes on with the rest.
+        let p = level.entities.player(id);
+        let marks = p.map(|p| p.inventory.slot_marks(i));
+        let put = items::slot_get(&level.entities, id, slot) == *source
+            && items::slot_put(level, id, slot, rest, false);
+        if put
+            && let Some(marks) = marks
+            && let Some(p) = level.entities.player_mut(id)
+        {
+            p.inventory.note_kept(i, marks, false);
+        }
+        put
     })?;
     soulshale_game::player::send_inventory(&mut level.entities, id);
     Ok(uuid)
@@ -205,7 +214,7 @@ pub(super) fn take_into(
     (container, container_slot): (u64, u32),
     count: u32,
 ) -> Result<u32> {
-    let shared = stacks.containers.get(container)?;
+    let shared = stacks.containers.called(container)?;
     let entities = w.0.entities();
     let id = entity(entities, holder)?;
     let a = entity_slot(entities, id, slot)?;
@@ -216,8 +225,8 @@ pub(super) fn take_into(
         .get(container_slot as usize)
         .ok_or_else(|| Error::invalid("the container has no such slot"))?;
     let source = items::slot_get(entities, id, a);
-    let n = movable(&source, cell, count);
-    if n == 0 {
+    let n = movable(&source, cell, count).min(shared.room_for(&source).saturating_sub(cell.count));
+    if n <= 0 {
         return Ok(0);
     }
     let (rest, target) = moved(&source, cell, n);

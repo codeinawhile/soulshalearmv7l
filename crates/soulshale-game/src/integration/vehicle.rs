@@ -1,9 +1,9 @@
 use crate::actions::{Game, VehicleActions};
 use crate::item::ItemStack;
-use crate::state::Entities;
 use crate::state::context::{Env, MobContext};
 use crate::state::damage::DamageSource;
 use crate::state::vehicle::BoatData;
+use crate::state::{Entities, Level};
 use soulshale_base::{Aabb, Vec3};
 use soulshale_world::chunks::Chunks;
 use soulshale_world::entity::{EntityId, NetworkIds};
@@ -47,11 +47,11 @@ impl VehicleActions for Game {
         crate::vehicle::player_controlled(ents, id)
     }
     #[inline(always)]
-    fn push_apart(ents: &mut Entities, boat: EntityId, other: EntityId) {
-        crate::vehicle::push_apart(ents, boat, other);
+    fn push_apart(level: &Level, ents: &mut Entities, boat: EntityId, other: EntityId) {
+        crate::vehicle::push_apart(level, ents, boat, other);
     }
     #[inline(always)]
-    fn spawn_boat(
+    fn make_boat(
         ents: &mut Entities,
         network_ids: &NetworkIds,
         uuid: u128,
@@ -59,6 +59,6 @@ impl VehicleActions for Game {
         y_rot: f32,
         data: BoatData,
     ) -> EntityId {
-        crate::vehicle::spawn_boat(ents, network_ids, uuid, pos, y_rot, data)
+        crate::vehicle::make_boat(ents, network_ids, uuid, pos, y_rot, data)
     }
 }

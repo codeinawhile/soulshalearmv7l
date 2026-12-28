@@ -1,0 +1,84 @@
+{
+  "description": "A villager at night beside a player who throws bread: resting starts before going to the wanted item, as the behaviours of one priority run in the order of the activity map (#132 seed 20831015).",
+  "tier": "fast",
+  "time": 18000,
+  "difficulty": "easy",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 1,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        14.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:iron_chestplate",
+          1
+        ],
+        [
+          1,
+          "minecraft:snowball",
+          16
+        ],
+        [
+          35,
+          "minecraft:bone_meal",
+          8
+        ],
+        [
+          12,
+          "minecraft:bread",
+          8
+        ]
+      ],
+      "food": 18
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:villager",
+      "pos": [
+        15.5,
+        -60,
+        7.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 388953,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "packet",
+      "entity": "p",
+      "packet": "container_click",
+      "data": "0000000c01040000",
+      "what": "ContainerClick { container_id: 0, state_id: 0, slot: 12, button: 1, input: Throw, changed: [], carried: HashedStack { item: None } }"
+    }
+  ]
+}

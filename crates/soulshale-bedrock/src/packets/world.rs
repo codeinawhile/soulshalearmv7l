@@ -67,7 +67,11 @@ pub fn read_auth_input_extra(body: &[u8], v: &Version) -> Result<AuthInputExtra>
         }
     }
     if read_optional_flag(&mut r, v)? {
-        extra.vehicle_rotation = Some([r.f32()?, r.f32()?]);
+        let rotation = [r.f32()?, r.f32()?];
+        if !rotation.iter().all(|v| v.is_finite()) {
+            return Err(io::Error::Invalid("vehicle rotation"));
+        }
+        extra.vehicle_rotation = Some(rotation);
     }
     Ok(extra)
 }
@@ -662,8 +666,11 @@ pub fn map_item_data(map_id: i64, u: &MapUpdate<'_>) -> Vec<u8> {
             }
             out.push(1);
             io::write_len(&mut out, colors.len());
-            for c in colors {
-                out.extend_from_slice(&c.to_le_bytes());
+            for &c in colors {
+                // Pixels are RGBA on the wire, unlike the decoration colours above (ARGB as a
+                // little-endian integer).
+                let [b, g, r, a] = c.to_le_bytes();
+                out.extend_from_slice(&[r, g, b, a]);
             }
         }
         None => out.extend_from_slice(&[0; 5]),

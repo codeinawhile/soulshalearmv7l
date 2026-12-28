@@ -21,6 +21,7 @@ soulshale_abi::soulshale_data!(crate::api::generate::host_interface {
     global DataGlobal, read DataRead, write DataWrite, host DataHost;
 });
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::PoisonError;
@@ -32,6 +33,41 @@ use crate::api::{Error, HostCall, Result, keys};
 
 /// Largest plugin config read.
 const MAX_CONFIG: u64 = 1024 * 1024;
+
+/// A plugin's loaded config.
+#[derive(Debug)]
+pub(crate) struct Config {
+    table: toml::Table,
+    /// The file as it was loaded or saved last.
+    text: String,
+    /// The keys set since then, none of them within another one.
+    changed: BTreeSet<Vec<String>>,
+}
+
+impl Config {
+    /// The path `key` has a new value.
+    fn note(&mut self, key: Vec<String>) {
+        if (1..=key.len()).any(|n| key.get(..n).is_some_and(|k| self.changed.contains(k))) {
+            return;
+        }
+        let within: Vec<Vec<String>> = self
+            .changed
+            .range(key.clone()..)
+            .take_while(|k| k.starts_with(&key))
+            .cloned()
+            .collect();
+        for k in &within {
+            self.changed.remove(k);
+        }
+        self.changed.insert(key);
+    }
+
+    /// `text` with the values that were set.
+    fn applied(&self, text: &str) -> std::result::Result<String, String> {
+        let changed = self.changed.iter().map(Vec::as_slice);
+        soulshale_toml::set(text, changed, &self.table)
+    }
+}
 
 impl Plugin {
     /// Loads `config.toml` of the plugin's data folder, written from `defaults` first when it
@@ -54,8 +90,12 @@ impl Plugin {
             ));
         }
         match read_config(&path, self.parent.is_some()) {
-            Ok(table) => {
-                *self.config.lock().unwrap_or_else(PoisonError::into_inner) = Some(table);
+            Ok((table, text)) => {
+                *self.config.lock().unwrap_or_else(PoisonError::into_inner) = Some(Config {
+                    table,
+                    text,
+                    changed: BTreeSet::new(),
+                });
                 Ok(())
             }
             Err(e) => {
@@ -72,9 +112,10 @@ impl Plugin {
         f: impl FnOnce(&toml::Value) -> Result<R>,
     ) -> Result<R> {
         let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
-        let table = config
+        let table = &config
             .as_ref()
-            .ok_or_else(|| Error::new(status::WRONG_PHASE, "the config is not loaded"))?;
+            .ok_or_else(|| Error::new(status::WRONG_PHASE, "the config is not loaded"))?
+            .table;
         let mut parts = key.split('.');
         let first = parts.next().and_then(|k| table.get(k));
         match parts.try_fold(first, |v, k| Some(v.and_then(|v| v.get(k)))) {
@@ -86,13 +127,12 @@ impl Plugin {
     /// Sets a dotted key of the loaded config to a value given in TOML.
     pub(crate) fn config_set(&self, key: &str, value: &str) -> Result<()> {
         // A TOML value parses as the value of a one-key document.
-        let value = format!("v = {value}")
-            .parse::<toml::Table>()
+        let value = soulshale_toml::parse(&format!("v = {value}"))
             .ok()
             .and_then(|mut doc| doc.remove("v"))
             .ok_or_else(|| Error::invalid("the value is no TOML value"))?;
         let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
-        let table = config
+        let config = config
             .as_mut()
             .ok_or_else(|| Error::new(status::WRONG_PHASE, "the config is not loaded"))?;
         let parts: Vec<&str> = key.split('.').collect();
@@ -100,7 +140,7 @@ impl Plugin {
             .split_last()
             .filter(|_| parts.iter().all(|p| !p.is_empty()))
             .ok_or_else(|| Error::invalid("invalid config key"))?;
-        let mut at = table;
+        let mut at = &mut config.table;
         for part in path {
             let entry = at
                 .entry((*part).to_owned())
@@ -111,46 +151,92 @@ impl Plugin {
             at = next;
         }
         at.insert((*last).to_owned(), value);
+        config.note(parts.iter().map(|p| (*p).to_owned()).collect());
         Ok(())
     }
 
-    /// Writes a config file. A child plugin writes to its folder itself: there a new file
-    /// takes the place of whatever has the name, so a link is not followed.
+    /// Writes a config file: a new file takes the place of the old one, so a reader never sees
+    /// half of it. A child plugin writes to its folder itself: there whatever has the name
+    /// goes, so a link is not followed.
     fn config_write(&self, path: &Path, text: &str) -> std::io::Result<()> {
         use soulshale_platform::fs;
-        if self.parent.is_none() {
-            return fs::write(path, text);
+        if self.parent.is_some() {
+            return replace_file(path, text);
         }
-        let new = path.with_extension("toml.new");
-        let _ = fs::remove_file(&new);
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&new)?;
-        file.write_all(text.as_bytes())?;
-        drop(file);
-        fs::rename(&new, path)
+        let path = crate::canonical(path);
+        match replace_file(&path, text) {
+            // A folder that takes no new file, or a file that is a mount of its own.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+                ) =>
+            {
+                fs::write(&path, text)
+            }
+            result => result,
+        }
     }
 
-    /// Writes the loaded config to `config.toml`.
+    /// Writes the values that were set to `config.toml`. What the owner changed in the file
+    /// since it was loaded stays.
     pub(crate) fn config_save(&self) -> Result<()> {
-        let text = {
-            let config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
-            let table = config
-                .as_ref()
-                .ok_or_else(|| Error::new(status::WRONG_PHASE, "the config is not loaded"))?;
-            toml::to_string_pretty(table).map_err(|e| Error::new(status::ERROR, e.to_string()))?
-        };
         let path = self.data_dir.join("config.toml");
+        // Held while writing: one save after the other.
+        let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+        let config = config
+            .as_mut()
+            .ok_or_else(|| Error::new(status::WRONG_PHASE, "the config is not loaded"))?;
+        let on_disk = read_config(&path, self.parent.is_some())
+            .ok()
+            .filter(|(_, text)| !text.is_empty())
+            .and_then(|(_, text)| config.applied(&text).ok());
+        // The file is gone or broken: as it was before.
+        let text = match on_disk {
+            Some(text) => text,
+            None => config
+                .applied(&config.text)
+                .map_err(|e| Error::new(status::ERROR, e))?,
+        };
         self.config_write(&path, &text).map_err(|e| {
             log::error!("[{}] Cannot write {}: {e}", self.id(), path.display());
             Error::new(status::ERROR, format!("cannot write the config: {e}"))
-        })
+        })?;
+        config.text = text;
+        config.changed.clear();
+        Ok(())
     }
 }
 
-/// Reads a config; `plain`: only a file that is no link.
-fn read_config(path: &Path, plain: bool) -> std::result::Result<toml::Table, String> {
+/// Puts a new file with `text` in the place of `path`, with the permissions of the old one.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    use soulshale_platform::fs;
+    let new = path.with_extension("toml.new");
+    let _ = fs::remove_file(&new);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&new)
+        .and_then(|mut file| {
+            // Before the text: it may hold a password only the owner may read.
+            if let Ok(old) = fs::symlink_metadata(path)
+                && old.is_file()
+            {
+                // Not every file system has permissions.
+                let _ = fs::set_permissions(&new, old.permissions());
+            }
+            file.write_all(text.as_bytes())?;
+            drop(file);
+            fs::rename(&new, path)
+        });
+    if written.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    written
+}
+
+/// Reads a config: its values and its text; `plain`: only a file that is no link.
+fn read_config(path: &Path, plain: bool) -> std::result::Result<(toml::Table, String), String> {
     use std::io::Read as _;
     let file = if plain {
         soulshale_platform::fs::open_plain(path)
@@ -159,14 +245,14 @@ fn read_config(path: &Path, plain: bool) -> std::result::Result<toml::Table, Str
     };
     let file = match file {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(toml::Table::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(e.to_string()),
     };
     let mut text = String::new();
     file.take(MAX_CONFIG)
         .read_to_string(&mut text)
         .map_err(|e| e.to_string())?;
-    text.parse().map_err(|e: toml::de::Error| e.to_string())
+    Ok((soulshale_toml::parse(&text)?, text))
 }
 
 /// The error of a config value of another type.
@@ -250,6 +336,10 @@ impl DataHost for HostCall<'_> {
 
     fn modify_registry(&self, spec: &RegistryModifierSpec) -> Result<()> {
         self.inner.add_registry_modifier(self.plugin, spec)
+    }
+
+    fn defer_data_pack(&self, name: &str) -> Result<()> {
+        self.inner.defer_data_pack(self.plugin, name)
     }
 
     fn game(&self, out: &mut dyn FnMut(&GameInfo)) -> Result<()> {

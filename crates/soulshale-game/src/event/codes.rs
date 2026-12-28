@@ -22,6 +22,13 @@ macro_rules! codes {
 }
 
 codes! {
+    /// What the water of a breaking potion does to an entity besides hurting it.
+    pub mod potion_water {
+        /// It puts out the burning entity.
+        EXTINGUISH = 1,
+        /// It gives the axolotl air.
+        REHYDRATE = 2,
+    }
     /// Hands.
     pub mod hand {
         /// The main hand.
@@ -42,6 +49,20 @@ codes! {
         TARGET = 8,
         /// Stop moving.
         STOP = 16,
+    }
+
+    /// What sets a player's respawn point (`SpawnChange::cause`).
+    pub mod spawn_change_cause {
+        /// None of the others.
+        OTHER = 0,
+        /// The player uses a bed.
+        BED = 1,
+        /// The player uses a respawn anchor.
+        RESPAWN_ANCHOR = 2,
+        /// `/spawnpoint`.
+        COMMAND = 3,
+        /// Its bed or anchor is missing at a respawn: the point is cleared.
+        RESPAWN = 4,
     }
 
     /// Which Vanilla goals `clear_goals` removes.
@@ -346,6 +367,7 @@ codes! {
         UNLEASH_ENTITY = 7,
         /// `ExpBottleEvent`: the bottle `entity` breaks and drops `value` experience
         /// (changeable); `flags` 1 shows the effect (changeable); `other` the entity hit.
+        /// Since 1.59 `flags` 2 when it hit the block `pos` at face `cause` (`Direction` index).
         EXP_BOTTLE = 8,
         /// `FireworkExplodeEvent`: the firework `entity` is about to explode. Cancellable.
         FIREWORK_EXPLODE = 9,
@@ -442,7 +464,9 @@ codes! {
         OPEN_SIGN = 34,
         /// Since 1.10. Bukkit's `LingeringPotionSplashEvent`: the lingering potion `entity`
         /// broke and made the area effect cloud `other` (`holder`: the entity it hit).
-        /// Cancellable: the cloud goes again.
+        /// Cancellable: the cloud goes again. Since 1.59 also of a potion without effects, with
+        /// the cloud not in the world yet: `flags` 1 when it hit the block `pos` at face `cause`
+        /// (`Direction` index), 2 keeps a cloud without effects (changeable, not set at first).
         LINGERING_SPLASH = 35,
         /// Since 1.11. Paper's `PlayerAttackEntityCooldownResetEvent`: the player `entity`
         /// attacks `other` and its attack cooldown is about to start again; `amount` the
@@ -540,6 +564,13 @@ codes! {
         /// (changeable, not negative): one fell out, or an arrow hit it. Cancellable: the
         /// count stays (a falling-out starts its countdown again).
         ARROW_BODY_COUNT = 58,
+        /// Since 1.79. The player `entity` is about to jab with `item` in its main hand, a
+        /// spear or another `piercing_weapon`. Comes once, before the targets are looked for;
+        /// each target then has its own `PLAYER_ATTACK_ENTITY`. Cancellable: no hit, no Lunge,
+        /// no sound or swing for others, no durability or exhaustion, and the server's attack
+        /// strength stays (the player's client shows its own swing, sound and cooldown).
+        /// Not for a spear's charge.
+        PIERCING_ATTACK = 59,
     }
 
     /// Since 1.10. Why a hanging entity breaks (`gameplay_action::HANGING_BREAK`),
@@ -577,7 +608,8 @@ codes! {
     pub mod ignite_cause {
         /// Anything else.
         UNKNOWN = 0,
-        /// Flint and steel or a fire charge used by a player.
+        /// Flint and steel or a fire charge used by a player; since 1.68 also flint and steel
+        /// in a dispenser, without a player.
         FLINT_AND_STEEL = 1,
         /// Lava.
         LAVA = 2,
@@ -591,6 +623,30 @@ codes! {
         EXPLOSION = 6,
         /// A burning projectile.
         ARROW = 7,
+        /// Since 1.68. An end crystal, which keeps the fire below it burning.
+        ENDER_CRYSTAL = 8,
+    }
+
+    /// What an explosion does to its blocks (`ExplosionBlocksEvent::effect`). Since 1.73.
+    pub mod explosion_effect {
+        /// It destroys them; all drop.
+        DESTROY = 0,
+        /// It destroys them; each drops with a chance.
+        DESTROY_WITH_DECAY = 1,
+        /// It triggers doors, buttons, levers, bells and candles, as a wind charge does.
+        TRIGGER = 2,
+    }
+
+    /// What makes something grow (`GrowthBlocksEvent::cause`). Since 1.71.
+    pub mod grow_cause {
+        /// It grows on its own.
+        RANDOM_TICK = 0,
+        /// A player's bone meal.
+        PLAYER = 1,
+        /// Bone meal in a dispenser.
+        DISPENSER = 2,
+        /// The plugin function `bone_meal`.
+        PLUGIN = 3,
     }
 
     /// The keys a player holds (`InputEvent::keys`), as the client's `player_input`
@@ -624,6 +680,16 @@ codes! {
         LEFT_CLICK_AIR = 3,
         /// Steps on a pressure plate, tripwire or farmland (the item is empty).
         PHYSICAL = 4,
+    }
+
+    /// What of a click is refused (`InteractEvent::refused`). Since 1.67.
+    pub mod click_part {
+        /// The block does nothing, the item is not used on it.
+        BLOCK = 1,
+        /// The item does nothing.
+        ITEM = 2,
+        /// With `BLOCK`: the click does not count as a use of the block.
+        PASS = 4,
     }
 
     /// What a player does with an item frame (`ItemFrameChangeEvent::action`). Since 1.30.
@@ -664,10 +730,63 @@ codes! {
         TRIDENT = 2,
         /// A command.
         COMMAND = 3,
-        /// A skeleton trap.
+        /// A skeleton trap that springs. The strike of a thunderstorm that brings the trap horse
+        /// is `WEATHER`.
         TRAP = 4,
         /// A plugin.
         CUSTOM = 5,
+    }
+
+    /// Since 1.65. What a click on a menu does (`ClickEvent::action`).
+    pub mod click_action {
+        /// None of these; readers treat a number they do not know as this one.
+        UNKNOWN = 0,
+        /// Nothing.
+        NOTHING = 1,
+        /// The slot's stack goes on the cursor.
+        PICKUP_ALL = 2,
+        /// The slot holds more than it may, by more than one item.
+        PICKUP_SOME = 3,
+        /// Half of the slot's stack goes on the cursor.
+        PICKUP_HALF = 4,
+        /// The slot holds one item more than it may.
+        PICKUP_ONE = 5,
+        /// The cursor's stack goes into the slot.
+        PLACE_ALL = 6,
+        /// Some of the cursor's stack goes into the slot.
+        PLACE_SOME = 7,
+        /// One item of the cursor goes into the slot.
+        PLACE_ONE = 8,
+        /// The slot's stack and the cursor's change places.
+        SWAP_WITH_CURSOR = 9,
+        /// The cursor's stack drops.
+        DROP_ALL_CURSOR = 10,
+        /// One item of the cursor drops.
+        DROP_ONE_CURSOR = 11,
+        /// The slot's stack drops.
+        DROP_ALL_SLOT = 12,
+        /// One item of the slot drops.
+        DROP_ONE_SLOT = 13,
+        /// The stack goes to the other part of the menu.
+        MOVE_TO_OTHER_INVENTORY = 14,
+        /// The slot's stack and the key's change places.
+        HOTBAR_SWAP = 15,
+        /// A copy of the stack goes on the cursor (creative).
+        CLONE_STACK = 16,
+        /// The cursor collects items of its kind.
+        COLLECT_TO_CURSOR = 17,
+        /// A stack of the slot's bundle goes on the cursor.
+        PICKUP_FROM_BUNDLE = 18,
+        /// The slot's stack goes into the cursor's bundle.
+        PICKUP_ALL_INTO_BUNDLE = 19,
+        /// Some of the slot's stack goes into the cursor's bundle.
+        PICKUP_SOME_INTO_BUNDLE = 20,
+        /// A stack of the cursor's bundle goes into the slot.
+        PLACE_FROM_BUNDLE = 21,
+        /// The cursor's stack goes into the slot's bundle.
+        PLACE_ALL_INTO_BUNDLE = 22,
+        /// Some of the cursor's stack goes into the slot's bundle.
+        PLACE_SOME_INTO_BUNDLE = 23,
     }
 
     /// Flags of menu events.
@@ -686,6 +805,9 @@ codes! {
         /// Since 1.48. `INVENTORY_CLOSE`: the menu cannot stay open: its block, entity or world is
         /// gone or out of reach, or the player is dead.
         UNUSABLE = 32,
+        /// `INVENTORY_CLICK`, `INVENTORY_CLOSE`: the menu closes and others open at once when a
+        /// handler asks for it.
+        CHANGES = 64,
     }
 
     /// Portals (`PortalEvent::portal`).
@@ -774,6 +896,24 @@ codes! {
         UNLOAD = 12,
         /// Anything else.
         DISCARD = 13,
+    }
+
+    /// Why a player is kicked (`KickEvent::cause`): the causes the handling of its packets has.
+    pub mod kick_cause {
+        /// A move with impossible numbers.
+        INVALID_PLAYER_MOVEMENT = 13,
+        /// A vehicle's move with impossible numbers.
+        INVALID_VEHICLE_MOVEMENT = 14,
+        /// Something a Vanilla client never does (a book too large, items dropped too fast).
+        ILLEGAL_ACTION = 15,
+        /// Illegal characters in a chat message or command.
+        ILLEGAL_CHARACTERS = 16,
+        /// A signed chat message or its acknowledgements do not fit.
+        CHAT_VALIDATION = 17,
+        /// The key of the client's chat session expired.
+        EXPIRED_PUBLIC_KEY = 18,
+        /// The key of the client's chat session is not signed by Mojang.
+        INVALID_PUBLIC_KEY = 19,
     }
 
     /// Resource pack statuses (`ResourcePackEvent::status`), Vanilla's action ids.
@@ -916,6 +1056,8 @@ codes! {
         BLOCK_BREAK = 5,
         /// A dispenser placed it primed.
         DISPENSER = 6,
+        /// Since 1.75. A plugin (the action `SULFUR_CUBE_IGNITE`).
+        PLUGIN = 7,
     }
 
     /// Since 1.4. What `EntityToggleEvent::toggle` toggles.
@@ -964,6 +1106,16 @@ codes! {
         LEASHED_GONE = 3,
         /// Anything else.
         UNKNOWN = 4,
+    }
+
+    /// When clients show a player picking an item up (`PickupEvent::animation`).
+    pub mod pickup_animation {
+        /// When it takes the item.
+        WITH_PICKUP = 0,
+        /// Also when the event is cancelled.
+        ALWAYS = 1,
+        /// Never.
+        NEVER = 2,
     }
 
     /// Flags of `VehicleCollisionEvent::flags`.

@@ -690,6 +690,11 @@ pub fn pick_up_item(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         .and_then(|id| t.ents.raids.get(id))
         .is_some_and(|r| r.leader(wave).is_some());
     if active && !has_leader && is_ominous_banner(level_data, &stack) {
+        if equipment::pickup_event(t, item, true) != equipment::PickupAnswer::Take
+            || t.ents.item(item).is_none_or(|d| *d.stack != stack)
+        {
+            return false;
+        }
         let current = t.mob_ref().equipment.get(EquipmentSlot::Head).clone();
         let chance = t.mob_ref().equipment.drop_chance(EquipmentSlot::Head);
         if !current.is_empty() && (t.mob().random.next_float() - 0.1).max(0.0) < chance {
@@ -710,7 +715,7 @@ pub fn pick_up_item(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         crate::equip::tick_set_item_slot(t, EquipmentSlot::Head, stack.clone());
         equipment::take(t, item, stack.count);
         if !t.cx.discarded.contains(&item) {
-            t.cx.discarded.push(item);
+            t.cx.discard_for(item, crate::gameplay_actions::remove_cause::PICKUP);
         }
         let me = t.id;
         if let Some(raid) = raid_id.and_then(|id| t.ents.raids.get_mut(id)) {
@@ -735,12 +740,7 @@ pub fn pick_up_item(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
     } else {
         equipment::PickupRules::default()
     };
-    let equipped = equipment::equip_item_if_possible(t, &stack, &rules);
-    if equipped.is_empty() {
-        return false;
-    }
-    equipment::take(t, item, equipped.count);
-    true
+    equipment::pick_up_item(t, item, &rules)
 }
 
 /// `ObtainRaidLeaderBannerGoal.cannotPickUpBanner`.

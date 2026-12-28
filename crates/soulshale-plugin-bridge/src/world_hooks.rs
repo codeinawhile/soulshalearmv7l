@@ -9,6 +9,7 @@ use soulshale_game::hooks::{GameHooks, HookWorld, LentLevel, LentMenu, LentPlay,
 use soulshale_game::level::Level;
 use soulshale_plugin_host::PluginHost;
 use soulshale_server_state::WorldId;
+use soulshale_server_state::dimensions::Dimensions;
 use soulshale_server_state::level::SpawnReader;
 use soulshale_server_state::parts::WorldState;
 
@@ -29,6 +30,7 @@ pub struct WorldHooks {
     /// The world's slot: the world owns it through its hooks.
     slot: Arc<world_slots::WorldSlot>,
     tags: soulshale_command_exec::systems::SharedTags,
+    dimensions: Dimensions,
 }
 
 /// The world goes: the threads waiting for it get no world ([`soulshale_handover::Refused::Closed`],
@@ -82,6 +84,7 @@ impl WorldHooks {
                 generation,
             ),
             tags: plugin.tags.clone(),
+            dimensions: state.dimensions.clone(),
         }
     }
 
@@ -97,7 +100,23 @@ impl WorldHooks {
             values: &self.values,
             slot: world_slots::SlotRef::Borrowed(&self.slot),
             tags: &self.tags,
+            dimensions: &self.dimensions,
         }
+    }
+
+    /// An apply point of the level alone, whose entities change as `writes` says.
+    fn apply_writes(&self, level: &mut Level, writes: LentWrites, held: Option<u128>) {
+        let hooks = self.hooks();
+        let mut lent = LentLevel {
+            level,
+            writes,
+            player: None,
+            attributes: None,
+        };
+        let mut view = hooks.lent_view(&mut lent);
+        // Writes the view cannot make (they need the world's ports) wait for the phase.
+        view.behind = None;
+        self.slot.safe_point(&mut view, false, held);
     }
 }
 
@@ -106,8 +125,20 @@ impl GameHooks for WorldHooks {
         self.hooks().wants(kind)
     }
 
+    fn listens(&self) -> bool {
+        self.host.listens()
+    }
+
     fn watches_removal(&self, uuid: u128) -> bool {
         self.host.removal_watched(uuid)
+    }
+
+    fn sent_by_sandboxed(&self, uuid: u128, command: &str) -> bool {
+        self.host.sent_by_sandboxed(uuid, command)
+    }
+
+    fn plugin_writes(&self) -> Option<&dyn std::any::Any> {
+        Some(&self.slot.writes)
     }
 
     fn safe_point_flag(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
@@ -119,21 +150,38 @@ impl GameHooks for WorldHooks {
     }
 
     fn safe_point(&self, level: &mut Level, held: Option<u128>) {
+        self.apply_writes(level, LentWrites::WorldAndEntities, held);
+    }
+
+    fn turn_point(&self, level: &mut Level, held: u128) {
+        if !self.slot.writes.is_applying() {
+            self.apply_writes(level, LentWrites::Released, Some(held));
+        }
+    }
+
+    fn while_loading(&self, level: &mut Level, run: &mut dyn FnMut()) {
         let hooks = self.hooks();
         let mut lent = LentLevel {
             level,
-            writes: LentWrites::WorldAndEntities,
+            writes: LentWrites::PluginData,
             player: None,
             attributes: None,
         };
         let mut view = hooks.lent_view(&mut lent);
-        // Writes the view cannot make (they need the world's ports) wait for the phase.
-        view.behind = None;
-        self.slot.safe_point(&mut view, false, held);
+        self.host.hold_for_generators(&mut view, run);
     }
 
     fn event(&self, world: HookWorld<'_>, event: &mut soulshale_game::hooks::Event) {
         GameHooks::event(&self.hooks(), world, event);
+    }
+
+    fn item_damage(
+        &self,
+        world: HookWorld<'_>,
+        event: &mut soulshale_game::hooks::Event,
+        stack: &soulshale_game::item::ItemStack,
+    ) {
+        self.hooks().item_damage(world, event, stack);
     }
 
     fn event_entities(
@@ -167,11 +215,12 @@ impl GameHooks for WorldHooks {
 
     fn physics_batch(
         &self,
-        world: HookWorld<'_>,
+        level: &mut soulshale_game::level::Level,
+        read_only: bool,
         source: BlockState,
         entries: &mut [soulshale_game::hooks::PhysicsEntry],
-    ) -> bool {
-        GameHooks::physics_batch(&self.hooks(), world, source, entries)
+    ) -> Option<usize> {
+        GameHooks::physics_batch(&self.hooks(), level, read_only, source, entries)
     }
 
     fn event_lent(
@@ -209,6 +258,26 @@ impl GameHooks for WorldHooks {
         self.host.same_tick_world_tasks()
     }
 
+    fn writes_wait(&self, player: u128) -> bool {
+        self.slot.writes.waits_for(player)
+    }
+
+    fn item_use(&self, player: u128, step: soulshale_game::hooks::ItemUse<'_>) {
+        self.hooks().item_use(player, step);
+    }
+
+    fn removal_waits(&self, entity: u128) -> bool {
+        self.slot.writes.removal_waits(entity)
+    }
+
+    fn item_waits(&self, entity: u128) -> bool {
+        self.slot.writes.item_waits(entity)
+    }
+
+    fn slots_wait(&self, pos: soulshale_base::BlockPos) -> bool {
+        self.slot.writes.block_slots_wait(pos.x, pos.y, pos.z)
+    }
+
     fn entity_damage(
         &self,
         world: soulshale_game::hooks::DamageWorld<'_>,
@@ -217,8 +286,7 @@ impl GameHooks for WorldHooks {
         damage_type: &str,
         amount: f32,
         reductions: &soulshale_game::hooks::DamageReductions,
-        attacker: Option<u128>,
-        direct: Option<u128>,
+        by: &soulshale_game::hooks::DamagedBy,
     ) -> Option<f32> {
         self.hooks().entity_damage(
             world,
@@ -227,8 +295,7 @@ impl GameHooks for WorldHooks {
             damage_type,
             amount,
             reductions,
-            attacker,
-            direct,
+            by,
         )
     }
 
@@ -247,16 +314,27 @@ impl GameHooks for WorldHooks {
         self.hooks().block_place(play, player, pos, state, placed)
     }
 
-    fn bed_enter(&self, player: u128, pos: BlockPos, state: BlockState) -> bool {
-        self.hooks().bed_enter(player, pos, state)
+    fn bed_enter(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        pos: BlockPos,
+        state: BlockState,
+    ) -> bool {
+        self.hooks().bed_enter(world, player, pos, state)
     }
 
-    fn bed_leave(&self, player: u128, pos: BlockPos, state: BlockState) {
-        self.hooks().bed_leave(player, pos, state);
+    fn bed_leave(&self, world: HookWorld<'_>, player: u128, pos: BlockPos, state: BlockState) {
+        self.hooks().bed_leave(world, player, pos, state);
     }
 
-    fn spawn_change(&self, player: u128, pos: BlockPos, state: BlockState) -> bool {
-        self.hooks().spawn_change(player, pos, state)
+    fn spawn_change(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        change: &mut soulshale_game::hooks::SpawnChange,
+    ) -> bool {
+        self.hooks().spawn_change(world, player, change)
     }
 
     fn player_death(
@@ -269,6 +347,15 @@ impl GameHooks for WorldHooks {
     ) {
         self.hooks()
             .player_death(world, player, damage_type, killer, death);
+    }
+
+    fn entity_dying(
+        &self,
+        level: Option<&Level>,
+        entities: &mut Entities,
+        dying: &mut soulshale_game::hooks::Dying,
+    ) {
+        self.hooks().entity_dying(level, entities, dying);
     }
 
     fn entity_death(
@@ -291,9 +378,10 @@ impl GameHooks for WorldHooks {
         hand: u32,
         item: &soulshale_game::item::ItemStack,
         block: Option<soulshale_game::hooks::InteractBlock>,
-    ) -> bool {
+        click: soulshale_game::hooks::Click,
+    ) -> soulshale_game::hooks::Click {
         self.hooks()
-            .player_interact(world, player, action, hand, item, block)
+            .player_interact(world, player, action, hand, item, block, click)
     }
 
     fn player_interact_level(
@@ -304,9 +392,10 @@ impl GameHooks for WorldHooks {
         hand: u32,
         item: &soulshale_game::item::ItemStack,
         block: Option<soulshale_game::hooks::InteractBlock>,
-    ) -> bool {
+        click: soulshale_game::hooks::Click,
+    ) -> soulshale_game::hooks::Click {
         self.hooks()
-            .player_interact_level(lent, player, action, hand, item, block)
+            .player_interact_level(lent, player, action, hand, item, block, click)
     }
 
     fn structures_locate(

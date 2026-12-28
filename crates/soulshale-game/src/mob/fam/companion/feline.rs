@@ -409,7 +409,7 @@ pub fn cat_interact(ix: &mut Interact<'_, '_>) -> Interaction {
             .ents
             .mob_mut(ix.target)
             .is_some_and(|m| m.random.next_int_bounded(3) == 0)
-            && owner.is_none_or(|o| crate::mob::tame::tame_event(ix.ents, ix.target, o));
+            && owner.is_none_or(|o| crate::mob::tame::tame_event(ix.level, ix.ents, ix.target, o));
         if tamed {
             if let (Some(m), Some(o)) = (ix.ents.mob_mut(ix.target), owner) {
                 super::tame_by(m, o);

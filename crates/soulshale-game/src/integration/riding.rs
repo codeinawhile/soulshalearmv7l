@@ -1,7 +1,7 @@
 use crate::actions::{Game, RidingActions};
 use crate::state::context::Env;
 use crate::state::{Entities, Level, MobData};
-use soulshale_base::Vec3;
+use soulshale_base::{Aabb, Vec3};
 use soulshale_world::entity::EntityId;
 
 impl RidingActions for Game {
@@ -24,6 +24,10 @@ impl RidingActions for Game {
     #[inline(always)]
     fn eject_passengers_lent(ents: &mut Entities, level: &Level, vehicle: EntityId) {
         crate::riding::eject_passengers_lent(ents, level, vehicle);
+    }
+    #[inline(always)]
+    fn rider_hitbox(ents: &Entities, id: EntityId, aabb: Aabb) -> Aabb {
+        crate::riding::hitbox(ents, id, aabb)
     }
     #[inline(always)]
     fn leave_removed(ents: &mut Entities, level: Option<&Level>, id: EntityId) {

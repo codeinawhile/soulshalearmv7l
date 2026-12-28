@@ -9,6 +9,7 @@
 pub mod advancements;
 pub mod archetypes;
 pub mod banner;
+pub mod dispense;
 pub mod enchant;
 pub mod environment;
 pub mod explosion;

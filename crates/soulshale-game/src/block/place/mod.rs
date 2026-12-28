@@ -99,6 +99,8 @@ pub struct PlaceContext {
     /// Whether the player is sneaking (`isSecondaryUseActive`).
     pub sneaking: bool,
     pub item: ItemId,
+    /// `DirectionalPlaceContext`: the direction a dispenser without a player places in.
+    pub dispensed: Option<Direction>,
 }
 
 impl PlaceContext {
@@ -128,6 +130,7 @@ impl PlaceContext {
             x_rot,
             sneaking,
             item,
+            dispensed: None,
         };
         // `canBeReplaced` runs while `replaceClicked` is still true, so it sees the clicked
         // position as the placement position.
@@ -135,6 +138,46 @@ impl PlaceContext {
         if !ctx.replace_clicked {
             ctx.pos = clicked_pos.relative(face);
         }
+        ctx
+    }
+
+    /// `new DirectionalPlaceContext(level, pos, direction, stack, face)`: the block goes to `pos`
+    /// itself (`replace_clicked` says whether it may).
+    pub fn dispensed(
+        pos: BlockPos,
+        direction: Direction,
+        face: Direction,
+        item: ItemId,
+        level: &dyn BlockReader,
+    ) -> PlaceContext {
+        let hit = Vec3::new(
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y),
+            f64::from(pos.z) + 0.5,
+        );
+        // `getRotation`: `direction.get2DDataValue() * 90`.
+        let y_rot = match direction {
+            Direction::South => 0.0,
+            Direction::West => 90.0,
+            Direction::North => 180.0,
+            Direction::East => 270.0,
+            Direction::Down | Direction::Up => -90.0,
+        };
+        let mut ctx = PlaceContext {
+            pos,
+            clicked_pos: pos,
+            face,
+            hit,
+            inside: false,
+            replace_clicked: true,
+            y_rot,
+            y_head_rot: y_rot,
+            x_rot: 0.0,
+            sneaking: false,
+            item,
+            dispensed: Some(direction),
+        };
+        ctx.replace_clicked = can_be_replaced(level.state(pos), &ctx);
         ctx
     }
 
@@ -176,6 +219,13 @@ impl PlaceContext {
     /// `getHorizontalDirection()`: `Direction.fromYRot(player.getYRot())`.
     #[inline]
     pub fn horizontal_direction(&self) -> Direction {
+        if let Some(direction) = self.dispensed {
+            return if direction.is_horizontal() {
+                direction
+            } else {
+                Direction::North
+            };
+        }
         util::from_y_rot(f64::from(self.y_rot))
     }
 
@@ -197,6 +247,17 @@ impl PlaceContext {
 
     /// `Direction.orderedByNearest(player)`.
     pub fn ordered_by_nearest(&self) -> [Direction; 6] {
+        use Direction::{Down, East, North, South, Up, West};
+        // `DirectionalPlaceContext.getNearestLookingDirections`.
+        match self.dispensed {
+            Some(Down) => return [Down, North, East, South, West, Up],
+            Some(Up) => return [Down, Up, North, East, South, West],
+            Some(North) => return [Down, North, East, West, Up, South],
+            Some(South) => return [Down, South, East, West, Up, North],
+            Some(West) => return [Down, West, South, Up, North, East],
+            Some(East) => return [Down, East, South, Up, North, West],
+            None => {}
+        }
         let to_rad = jcast::d2f(std::f64::consts::PI / 180.0);
         let pitch = self.x_rot * to_rad;
         let yaw = -self.y_head_rot * to_rad;

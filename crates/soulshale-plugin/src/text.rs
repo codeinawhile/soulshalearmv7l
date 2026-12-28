@@ -159,7 +159,8 @@ pub fn click_callback(
         ttl_seconds,
         player: player.unwrap_or(abi::Uuid::from_u128(0)),
     };
-    let id = user.settle(crate::raw::players::click_callback(&spec))?;
+    // SAFETY: the functions match `user`, which stays valid until the host drops it.
+    let id = user.settle(unsafe { crate::raw::players::click_callback(&spec) })?;
     Ok(format!("soulshale:callback/{id}"))
 }
 
@@ -214,6 +215,12 @@ macro_rules! text {
 pub(crate) unsafe fn str<'a>(s: abi::Str) -> &'a str {
     // SAFETY: guaranteed by the caller.
     unsafe { s.to_str() }.unwrap_or_default()
+}
+
+/// A string of a record the host hands over, copied; only for use during the push.
+pub(crate) fn string(s: abi::Str) -> String {
+    // SAFETY: the host's strings are valid during the push that hands them over.
+    unsafe { str(s) }.to_owned()
 }
 
 pub(crate) fn push_json_string(out: &mut String, s: &str) {

@@ -259,9 +259,7 @@ pub fn player_will_destroy(level: &mut Level, state: BlockState, pos: BlockPos, 
             && super::tnt::may_prime(
                 level,
                 pos,
-                crate::hooks::codes::tnt_cause::BLOCK_BREAK,
-                None,
-                None,
+                super::tnt::Primer::of(crate::hooks::codes::tnt_cause::BLOCK_BREAK),
             )
         {
             super::tnt::prime(level, pos, None);

@@ -5,10 +5,12 @@
     reason = "Vanilla's numeric casts: `as` truncates like Java's primitive conversions"
 )]
 
+use std::collections::BTreeMap;
+
 use soulshale_nbt::{Compound, Tag};
 
 use super::entity::{self, namespace_id, namespaced};
-use super::{block, item, steps, text};
+use super::{block, early, item, steps, text};
 use crate::{Ctx, compound_mut, get_str, id_of, int_or, list_mut};
 
 /// The block entities whose `Items` are typed in 1.20 (`registerInventory` of the schemas).
@@ -50,6 +52,7 @@ pub(super) fn block_entity(c: &mut Compound, cx: Ctx) {
     if get_str(c, "id").is_none() {
         return;
     }
+    early::block_entity_id(c, cx);
     namespace_id(c);
     // `BlockEntityJukeboxFix` replaces `RecordItem` by a new stack made of `Record`.
     let new_record = cx.runs(1451_6)
@@ -72,6 +75,10 @@ pub(super) fn step(c: &mut Compound, key: i32) {
     namespace_id(c);
     let id = id_of(c, "id");
     match key {
+        // `BlockEntityShulkerBoxColorFix`.
+        813_0 if id == "minecraft:shulker_box" => {
+            c.remove("Color");
+        }
         1451_2 if id == "minecraft:piston" => piston(c),
         // `BlockEntityBannerColorFix`.
         1451_5 if id == "minecraft:banner" => {
@@ -277,27 +284,35 @@ fn custom_name(c: &mut Compound) {
 /// `RecipesUsed`, present even when empty.
 fn furnace_recipes(c: &mut Compound) {
     let size = int_or(c.remove("RecipesUsedSize").as_ref(), 0);
-    let mut indexes: Vec<i32> = c
-        .iter()
-        .filter_map(|(key, _)| {
-            let digits = key
-                .strip_prefix("RecipeLocation")
-                .or_else(|| key.strip_prefix("RecipeAmount"))?;
-            let i = digits.parse::<i32>().ok()?;
-            (i.to_string() == digits && (0..size).contains(&i)).then_some(i)
-        })
-        .collect();
-    indexes.sort_unstable();
-    indexes.dedup();
-    let mut used = Compound::new();
-    for i in indexes {
-        let location = c.remove(&format!("RecipeLocation{i}"));
-        let amount = int_or(c.remove(&format!("RecipeAmount{i}")).as_ref(), 0);
-        if amount > 0
-            && let Some(Tag::String(location)) = location
-        {
-            used.insert(namespaced(&location), amount);
+    let index = |key: &str, prefix: &str| {
+        let digits = key.strip_prefix(prefix)?;
+        let i = digits.parse::<i32>().ok()?;
+        (i.to_string() == digits && (0..size).contains(&i)).then_some(i)
+    };
+    // One pass over the furnace, as a hostile one may hold any number of them.
+    let mut kept = Vec::with_capacity(c.len());
+    let mut recipes: BTreeMap<i32, (Option<Tag>, Option<Tag>)> = BTreeMap::new();
+    for (key, value) in std::mem::take(c).into_entries() {
+        if let Some(i) = index(&key, "RecipeLocation") {
+            recipes.entry(i).or_default().0 = Some(value);
+        } else if let Some(i) = index(&key, "RecipeAmount") {
+            recipes.entry(i).or_default().1 = Some(value);
+        } else {
+            kept.push((key, value));
         }
     }
-    c.insert("RecipesUsed", used);
+    *c = Compound::from_entries(kept);
+    let used = recipes
+        .into_values()
+        .filter_map(|(location, amount)| {
+            let amount = int_or(amount.as_ref(), 0);
+            match location {
+                Some(Tag::String(location)) if amount > 0 => {
+                    Some((namespaced(&location), Tag::Int(amount)))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    c.insert("RecipesUsed", Compound::from_entries(used));
 }

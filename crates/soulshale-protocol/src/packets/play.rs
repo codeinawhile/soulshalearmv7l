@@ -33,15 +33,10 @@ pub mod serverbound {
     pub struct AcceptTeleportation {
         #[field(varint)]
         pub id: i32,
-        #[field(finite)]
         pub x: f64,
-        #[field(finite)]
         pub y: f64,
-        #[field(finite)]
         pub z: f64,
-        #[field(finite)]
         pub y_rot: f32,
-        #[field(finite)]
         pub x_rot: f32,
     }
 
@@ -68,16 +63,14 @@ pub mod serverbound {
         }
     }
 
-    /// `move_player_pos`. Coordinates are checked for finiteness here; the movement handler
-    /// applies Vanilla's range and speed checks.
+    /// `move_player_pos`. Any number passes here, in all movement packets: the movement handler
+    /// kicks for NaN with Vanilla's reason, of which plugins hear, and applies its range and speed
+    /// checks.
     #[derive(Debug, Clone, PartialEq, Packet)]
     #[packet(state = Play, dir = Serverbound, name = "move_player_pos", bucket = "movement")]
     pub struct MovePlayerPos {
-        #[field(finite)]
         pub x: f64,
-        #[field(finite)]
         pub y: f64,
-        #[field(finite)]
         pub z: f64,
         pub flags: MoveFlags,
     }
@@ -86,15 +79,10 @@ pub mod serverbound {
     #[derive(Debug, Clone, PartialEq, Packet)]
     #[packet(state = Play, dir = Serverbound, name = "move_player_pos_rot", bucket = "movement")]
     pub struct MovePlayerPosRot {
-        #[field(finite)]
         pub x: f64,
-        #[field(finite)]
         pub y: f64,
-        #[field(finite)]
         pub z: f64,
-        #[field(finite)]
         pub y_rot: f32,
-        #[field(finite)]
         pub x_rot: f32,
         pub flags: MoveFlags,
     }
@@ -103,9 +91,7 @@ pub mod serverbound {
     #[derive(Debug, Clone, PartialEq, Packet)]
     #[packet(state = Play, dir = Serverbound, name = "move_player_rot", bucket = "movement")]
     pub struct MovePlayerRot {
-        #[field(finite)]
         pub y_rot: f32,
-        #[field(finite)]
         pub x_rot: f32,
         pub flags: MoveFlags,
     }

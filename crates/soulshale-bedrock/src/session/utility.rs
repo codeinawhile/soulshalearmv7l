@@ -4,6 +4,8 @@
 //! The map decoration table follows GeyserMC's `mappings/map_decorations.json` (MIT,
 //! Copyright (c) 2019-2026 GeyserMC).
 
+use rustc_hash::{FxHashMap, FxHashSet};
+use soulshale_data::block::MAP_COLORS;
 use soulshale_platform::time::{Duration, Instant};
 
 use soulshale_protocol::packets::play::clientbound as pcb;
@@ -13,8 +15,9 @@ use super::Session;
 use super::inventory::MENU;
 use crate::packets::{self as bp, BookAction, MapDecoration, MapUpdate, id};
 
-/// Maps kept per session; Java sends the data of the maps the player carries.
-const MAX_MAPS: usize = 256;
+/// Maps kept per session, 16 KiB each. Java sends the maps a player carries and those of all
+/// item frames of the world, each whole only once.
+const MAX_MAPS: usize = 512;
 /// Most pages of a Java book (`WritableBookContent.MAX_PAGES`).
 const MAX_PAGES: usize = 100;
 /// Most characters of a Java page and title (`edit_book` limits).
@@ -23,21 +26,10 @@ const TITLE_CHARS: usize = 32;
 /// Book edits are sent to Java at most this often (the last one wins); signing is immediate.
 const BOOK_SEND_DELAY: Duration = Duration::from_millis(500);
 
-/// `MapColor` base colours by id (`MapColor.java`).
-const MAP_COLORS: [u32; 62] = [
-    0x000000, 0x7FB238, 0xF7E9A3, 0xC7C7C7, 0xFF0000, 0xA0A0FF, 0xA7A7A7, 0x007C00, 0xFFFFFF,
-    0xA4A8B8, 0x976D4D, 0x707070, 0x4040FF, 0x8F7748, 0xFFFCF5, 0xD87F33, 0xB24CD8, 0x6699D8,
-    0xE5E533, 0x7FCC19, 0xF27FA5, 0x4C4C4C, 0x999999, 0x4C7F99, 0x7F3FB2, 0x334CB2, 0x664C33,
-    0x667F33, 0x993333, 0x191919, 0xFAEE4D, 0x5CDBD5, 0x4A80FF, 0x00D93A, 0x815631, 0x700200,
-    0xD1B1A1, 0x9F5224, 0x95576C, 0x706C8A, 0xBA8524, 0x677535, 0xA04D4E, 0x392923, 0x876B62,
-    0x575C5C, 0x7A4958, 0x4C3E5C, 0x4C3223, 0x4C522A, 0x8E3C2E, 0x251610, 0xBD3031, 0x943F61,
-    0x5C191D, 0x167E86, 0x3A8E8C, 0x562C3E, 0x14B485, 0x646464, 0xD8AF93, 0x7FA796,
-];
-
 /// `MapColor.Brightness` modifiers: LOW, NORMAL, HIGH, LOWEST.
 const BRIGHTNESS: [u32; 4] = [180, 220, 255, 135];
 
-/// A packed Java map colour (`id << 2 | brightness`) as Bedrock's ARGB pixel; id 0 is
+/// A packed Java map colour (`id << 2 | brightness`) as an ARGB pixel; id 0 is
 /// transparent.
 pub(super) fn map_pixel(packed: u8) -> u32 {
     let base = usize::from(packed >> 2);
@@ -122,6 +114,8 @@ pub(super) struct MapCache {
     decorations: Vec<MapDecoration>,
     /// When a `map_info_request` was last answered with the whole map.
     requested: Option<soulshale_platform::time::Instant>,
+    /// [`Maps::clock`] of the last use.
+    used: u64,
 }
 
 impl Default for MapCache {
@@ -132,7 +126,46 @@ impl Default for MapCache {
             locked: false,
             decorations: Vec::new(),
             requested: None,
+            used: 0,
         }
+    }
+}
+
+/// The Java maps the client was sent, by map id.
+#[derive(Debug, Default)]
+pub(super) struct Maps {
+    maps: FxHashMap<i32, MapCache>,
+    /// Counts the uses.
+    clock: u64,
+}
+
+impl Maps {
+    /// A known map, used now.
+    fn get(&mut self, id: i32) -> Option<&mut MapCache> {
+        self.clock = self.clock.wrapping_add(1);
+        let map = self.maps.get_mut(&id)?;
+        map.used = self.clock;
+        Some(map)
+    }
+
+    /// The map `id`, used now. A new one takes the place of the one unused longest when all
+    /// places are taken, of a map in a frame (`framed`) only if there is no other.
+    fn entry(&mut self, id: i32, framed: impl FnOnce() -> FxHashSet<i32>) -> &mut MapCache {
+        if self.maps.len() >= MAX_MAPS && !self.maps.contains_key(&id) {
+            let framed = framed();
+            let oldest = self
+                .maps
+                .iter()
+                .min_by_key(|(id, m)| (framed.contains(id), m.used))
+                .map(|(&id, _)| id);
+            if let Some(old) = oldest {
+                self.maps.remove(&old);
+            }
+        }
+        self.clock = self.clock.wrapping_add(1);
+        let map = self.maps.entry(id).or_default();
+        map.used = self.clock;
+        map
     }
 }
 
@@ -207,10 +240,9 @@ impl Session {
     /// `map_item_data`: the colours go into the session's copy of the map; the changed
     /// rectangle and the decorations go to the client once it is in the world.
     pub(super) fn java_map_data(&mut self, m: &pcb::MapItemData) {
-        if !self.maps.contains_key(&m.map_id) && self.maps.len() >= MAX_MAPS {
-            self.maps.clear();
-        }
-        let map = self.maps.entry(m.map_id).or_default();
+        let world = self.world.as_ref();
+        let framed = || world.map(|w| w.frames.maps()).unwrap_or_default();
+        let map = self.maps.entry(m.map_id, framed);
         map.scale = u8::try_from(m.scale.clamp(0, 4)).unwrap_or(0);
         map.locked = m.locked;
         if let Some(list) = &m.decorations {
@@ -265,7 +297,7 @@ impl Session {
         else {
             return;
         };
-        let Some(map) = self.maps.get(&map_id) else {
+        let Some(map) = self.maps.maps.get(&map_id) else {
             return;
         };
         let pixels: Vec<u32> = match texture {
@@ -302,7 +334,7 @@ impl Session {
         let map_id = bp::read_map_info_request(body)?;
         let now = soulshale_platform::time::now();
         if let Ok(map_id) = i32::try_from(map_id)
-            && let Some(map) = self.maps.get_mut(&map_id)
+            && let Some(map) = self.maps.get(map_id)
             && map
                 .requested
                 .is_none_or(|t| now.saturating_duration_since(t) >= MAP_REQUEST_INTERVAL)
@@ -387,6 +419,51 @@ mod tests {
         assert_eq!(map_pixel(0), 0);
         assert_eq!(map_pixel(3), 0);
         assert_eq!(decoration_image(-1), None);
+    }
+
+    #[test]
+    fn map_pixels_are_rgba_and_decorations_bgra_on_the_wire() {
+        let decoration = MapDecoration {
+            image: 13,
+            rotation: 0,
+            x: 0,
+            y: 0,
+            label: String::new(),
+            color: 0xFFF9_801D,
+        };
+        let pixel = [map_pixel(6)];
+        let body = bp::map_item_data(
+            1,
+            &MapUpdate {
+                dimension: 0,
+                locked: true,
+                scale: 0,
+                decorations: Some(&[decoration]),
+                texture: Some((0, 0, 1, 1, &pixel)),
+            },
+        );
+        assert!(body.ends_with(&[0x7F, 0xB2, 0x38, 0xFF]));
+        assert!(body.windows(4).any(|w| w == [0x1D, 0x80, 0xF9, 0xFF]));
+    }
+
+    #[test]
+    fn a_full_map_cache_drops_the_map_unused_longest() {
+        let mut maps = Maps::default();
+        let last = i32::try_from(MAX_MAPS).unwrap();
+        let framed = || FxHashSet::from_iter([0, 1]);
+        for id in 0..last {
+            maps.entry(id, || unreachable!("not full"));
+        }
+        assert!(maps.get(2).is_some());
+        // 0 and 1 hang in frames, 2 was just used.
+        maps.entry(last, framed);
+        assert_eq!(maps.maps.len(), MAX_MAPS);
+        assert!([0, 1, 2, last].iter().all(|id| maps.maps.contains_key(id)));
+        assert!(!maps.maps.contains_key(&3));
+        // Only framed ones: the limit holds.
+        maps.entry(last + 1, || (0..=last).collect());
+        assert_eq!(maps.maps.len(), MAX_MAPS);
+        assert!(!maps.maps.contains_key(&0));
     }
 
     #[test]

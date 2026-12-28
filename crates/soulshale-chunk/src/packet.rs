@@ -18,6 +18,27 @@ use crate::wire::{self, write_varint};
 pub struct SectionMask(pub [u64; 4]);
 
 impl SectionMask {
+    /// The bits of this mask that are not in `other`.
+    #[inline]
+    #[must_use]
+    pub fn without(&self, other: &SectionMask) -> SectionMask {
+        SectionMask(std::array::from_fn(|i| self.0[i] & !other.0[i]))
+    }
+
+    /// The bits in both masks.
+    #[inline]
+    #[must_use]
+    pub fn and(&self, other: &SectionMask) -> SectionMask {
+        SectionMask(std::array::from_fn(|i| self.0[i] & other.0[i]))
+    }
+
+    /// The bits in either mask.
+    #[inline]
+    #[must_use]
+    pub fn or(&self, other: &SectionMask) -> SectionMask {
+        SectionMask(std::array::from_fn(|i| self.0[i] | other.0[i]))
+    }
+
     /// Sets bit `index`.
     #[inline]
     pub fn set(&mut self, index: usize) {
@@ -64,26 +85,39 @@ pub fn encode_chunk_with_light(
     chunk: &Chunk,
     block_entities: &[BlockEntityWire<'_>],
 ) {
-    encode_chunk_with_sections(out, x, z, chunk, chunk.sections(), block_entities);
+    let own = (chunk.sections(), chunk.light());
+    encode_chunk_with_sections(out, x, z, chunk, own, block_entities);
 }
 
 /// Like [`encode_chunk_with_light`], with `sections` sent instead of the chunk's own (one per
-/// section of the chunk), e.g. sections with blocks hidden from clients.
+/// section of the chunk), e.g. sections with blocks hidden from clients, and `light` instead of
+/// its light.
 pub fn encode_chunk_with_sections(
     out: &mut Vec<u8>,
     x: i32,
     z: i32,
     chunk: &Chunk,
+    (sections, light): (&[std::sync::Arc<Section>], &ChunkLight),
+    block_entities: &[BlockEntityWire<'_>],
+) {
+    out.extend_from_slice(&x.to_be_bytes());
+    out.extend_from_slice(&z.to_be_bytes());
+    encode_chunk_data(out, chunk, sections, block_entities, light_size_hint(light));
+    encode_light_data(out, light);
+}
+
+/// Appends the chunk part of `level_chunk_with_light` (`ClientboundLevelChunkPacketData`):
+/// heightmaps, section data and block entities; `extra` bytes are reserved for what follows.
+pub fn encode_chunk_data(
+    out: &mut Vec<u8>,
+    chunk: &Chunk,
     sections: &[std::sync::Arc<Section>],
     block_entities: &[BlockEntityWire<'_>],
+    extra: usize,
 ) {
     debug_assert_eq!(sections.len(), chunk.sections().len());
     let data_size: usize = sections.iter().map(|s| s.serialized_size()).sum();
-    out.reserve(
-        64 + 3 * 300 + data_size + block_entities.len() * 8 + light_size_hint(chunk.light()),
-    );
-    out.extend_from_slice(&x.to_be_bytes());
-    out.extend_from_slice(&z.to_be_bytes());
+    out.reserve(64 + 3 * 300 + data_size + block_entities.len() * 8 + extra);
 
     // Heightmaps: a map keyed by type id, in id order (EnumMap).
     let heightmaps = chunk.heightmaps();
@@ -109,8 +143,6 @@ pub fn encode_chunk_with_sections(
         write_varint(out, entity.type_id);
         out.extend_from_slice(entity.nbt);
     }
-
-    encode_light_data(out, chunk.light());
 }
 
 /// Appends the body of `light_update`: VarInt position and light data.

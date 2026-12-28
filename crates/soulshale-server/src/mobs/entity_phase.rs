@@ -125,6 +125,7 @@ impl WorldMobs {
                         reacts: &|s| level.has_entity_inside(s),
                         // Set by the item's tick where a plugin listens.
                         veto: None,
+                        harm: None,
                     },
                 )
             };
@@ -208,6 +209,17 @@ impl WorldMobs {
             match self.activation.check(&mut *ents, id) {
                 Decision::Active => {}
                 Decision::Throttled => self.cx.ai_throttled = true,
+                Decision::Rest if !mob::crowd_stands_free(level, ents, id) => {
+                    self.cx.ai_throttled = true;
+                }
+                Decision::Rest => {
+                    if !self.despawn_idle(level, ents, values.difficulty(), id)
+                        && let Some(m) = ents.mob_mut(id)
+                    {
+                        mob::crowd_rest(m);
+                    }
+                    return;
+                }
                 Decision::Inactive => {
                     if self.despawn_idle(level, ents, values.difficulty(), id) {
                         return;
@@ -262,6 +274,7 @@ impl WorldMobs {
                 &teams,
             );
             env.level = Some(level);
+            env.hook_world.level = Some(level);
             let level_ref: &Level = level;
             if think {
                 mob::think(level_ref, &mut *ents, &mut env, &mut self.cx, id);

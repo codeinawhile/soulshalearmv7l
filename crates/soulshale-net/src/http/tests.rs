@@ -3,11 +3,16 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use super::{HttpError, HttpEvent, HttpHandlers, HttpPlugins, HttpTaker, MAX_BUFFERED};
+use super::{
+    HttpError, HttpEvent, HttpHandlers, HttpPlugins, HttpTaker, MAX_BUFFERED, MAX_TAKEN_PER_IP,
+};
+use crate::limits::{IpNet, Via};
 use crate::{ConfigurationData, HttpSender, NetConfig, Network, StatusInfo};
 
 const PLUGIN: u32 = 3;
 const HEAD: &[u8] = b"GET /pack.zip HTTP/1.1\r\nHost: localhost\r\n\r\n";
+/// A handshake for the status and the status request.
+const STATUS: &[u8] = &[7, 0, 1, 1, b'a', 0x63, 0xdd, 1, 1, 0];
 const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
 
 /// A handler that takes or declines every request, answering it while it is asked.
@@ -18,6 +23,7 @@ struct Recorder {
     close: bool,
     plugins: OnceLock<Weak<HttpPlugins>>,
     seen: Mutex<Vec<(String, Vec<u8>)>>,
+    tls: Mutex<Vec<bool>>,
 }
 
 impl Recorder {
@@ -28,11 +34,22 @@ impl Recorder {
             .clone()
     }
 
-    fn note(&self, what: &str, data: &[u8]) {
+    fn tls_flags(&self) -> Vec<bool> {
+        self.tls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn note(&self, what: &str, data: &[u8], tls: bool) {
         self.seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((what.to_owned(), data.to_vec()));
+        self.tls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(tls);
     }
 }
 
@@ -42,10 +59,11 @@ impl HttpHandlers for Recorder {
         connection: u64,
         _address: SocketAddr,
         head: &[u8],
+        tls: bool,
         ask: &mut dyn FnMut(u32),
     ) -> Option<HttpTaker> {
         ask(PLUGIN);
-        self.note("Request", head);
+        self.note("Request", head, tls);
         let plugins = self.plugins.get().and_then(Weak::upgrade).expect("plugins");
         if self.answer {
             assert_eq!(plugins.write(PLUGIN, connection, ANSWER), Ok(()));
@@ -66,8 +84,9 @@ impl HttpHandlers for Recorder {
         _connection: u64,
         _address: SocketAddr,
         data: &[u8],
+        tls: bool,
     ) {
-        self.note(&format!("{event:?}"), data);
+        self.note(&format!("{event:?}"), data, tls);
     }
 }
 
@@ -77,13 +96,38 @@ fn start(
     nethernet: Option<HttpSender>,
 ) -> (Network, Arc<HttpPlugins>) {
     let plugins = Arc::new(HttpPlugins::default());
-    let _ = recorder.plugins.set(Arc::downgrade(&plugins));
-    plugins.install(Arc::<Recorder>::clone(recorder));
+    let network = start_with_tls(recorder, &plugins, nethernet, None, 1024);
     plugins.set_wanted(wanted);
+    (network, plugins)
+}
+
+/// Starts a network of `max` Java connections with `plugins`, which look for HTTP requests.
+fn start_with(
+    recorder: &Arc<Recorder>,
+    plugins: &Arc<HttpPlugins>,
+    nethernet: Option<HttpSender>,
+    max: usize,
+) -> Network {
+    start_with_tls(recorder, plugins, nethernet, None, max)
+}
+
+/// Starts a network of `max` Java connections with `plugins` and optional TLS termination.
+fn start_with_tls(
+    recorder: &Arc<Recorder>,
+    plugins: &Arc<HttpPlugins>,
+    nethernet: Option<HttpSender>,
+    http_tls: Option<super::tls::HttpTls>,
+    max: usize,
+) -> Network {
+    let _ = recorder.plugins.set(Arc::downgrade(plugins));
+    plugins.install(Arc::<Recorder>::clone(recorder));
+    plugins.set_wanted(true);
     let config = NetConfig {
         bind: ([127, 0, 0, 1], 0).into(),
         http: nethernet,
-        http_plugins: Some(Arc::clone(&plugins)),
+        http_tls: http_tls.into(),
+        http_plugins: Some(Arc::clone(plugins)),
+        max_connections: max,
         status_timeout: Duration::from_millis(500),
         ..NetConfig::default()
     };
@@ -93,7 +137,7 @@ fn start(
     let configuration = ConfigurationData::new(Vec::new(), Vec::new(), &[], &[], &tags);
     let (network, _arrivals) =
         Network::start(config, &StatusInfo::default(), configuration, None).expect("start");
-    (network, plugins)
+    network
 }
 
 /// Connects, sends `bytes` and reads until the server closes.
@@ -123,9 +167,7 @@ fn without_a_handler_http_is_read_as_minecraft() {
     client
         .set_read_timeout(Some(Duration::from_secs(10)))
         .expect("timeout");
-    client
-        .write_all(&[7, 0, 1, 1, b'a', 0x63, 0xdd, 1, 1, 0])
-        .expect("send");
+    client.write_all(STATUS).expect("send");
     let mut status = [0u8; 256];
     let n = client.read(&mut status).expect("status");
     assert!(
@@ -161,6 +203,7 @@ fn a_taken_request_is_answered() {
             ("Closed".to_owned(), Vec::new()),
         ]
     );
+    assert_eq!(recorder.tls_flags(), [false, false, false]);
     assert_eq!(plugins.open(), 0);
     network.shutdown();
 }
@@ -275,6 +318,111 @@ fn unloading_the_plugin_closes_its_connections() {
     network.shutdown();
 }
 
+/// Taken connections leave the Java connections' limits and have a pool of their own.
+#[test]
+fn taken_connections_leave_room_for_players() {
+    let recorder = Arc::new(Recorder {
+        take: true,
+        ..Recorder::default()
+    });
+    let plugins = Arc::new(HttpPlugins::with_room(3));
+    let network = start_with(&recorder, &plugins, None, 2);
+    let mut held = Vec::new();
+    for n in 1..=3 {
+        let mut client = std::net::TcpStream::connect(network.local_addr()).expect("connect");
+        client.write_all(HEAD).expect("send");
+        assert_eq!(wait_for(&recorder, n).len(), n);
+        held.push(client);
+    }
+    // One more finds the pool full; a player still gets in.
+    assert_eq!(exchange(&network, HEAD), b"");
+    assert_eq!(recorder.seen().len(), 3);
+    let mut client = std::net::TcpStream::connect(network.local_addr()).expect("connect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("timeout");
+    client.write_all(STATUS).expect("send");
+    assert!(client.read(&mut [0u8; 256]).expect("status") > 0);
+    network.shutdown();
+}
+
+/// The visitors behind a trusted proxy share its address: only the total limits them.
+#[test]
+fn trusted_proxies_are_exempt_from_the_limit_per_address() {
+    let max = 32;
+    let plugins = Arc::new(HttpPlugins::with_room(max));
+    let config = NetConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        http_plugins: Some(Arc::clone(&plugins)),
+        trusted_proxies: IpNet::parse("10.0.0.0/8").into_iter().collect(),
+        ..NetConfig::default()
+    };
+    let tags = soulshale_protocol::packets::configuration::clientbound::UpdateTags {
+        registries: Vec::new(),
+    };
+    let configuration = ConfigurationData::new(Vec::new(), Vec::new(), &[], &[], &tags);
+    let (network, _arrivals) =
+        Network::start(config, &StatusInfo::default(), configuration, None).expect("start");
+    let take = |ip: [u8; 4], n: usize| -> Vec<_> {
+        (0..n)
+            .map_while(|_| plugins.taken.admit_via(ip.into(), Via::Socket))
+            .collect()
+    };
+    let per_ip = usize::try_from(MAX_TAKEN_PER_IP).expect("limit");
+    let other = take([192, 0, 2, 1], per_ip + 1);
+    assert_eq!(other.len(), per_ip, "any other address");
+    drop(other);
+    assert_eq!(take([127, 0, 0, 1], per_ip + 1).len(), per_ip + 1);
+    assert_eq!(take([10, 0, 0, 1], max + 1).len(), max, "the total holds");
+    network.shutdown();
+}
+
+/// A connection that sends nothing, or only the first byte of a request, is closed at the
+/// handshake timeout, not at twice that.
+#[test]
+fn a_silent_connection_has_one_deadline() {
+    let recorder = Arc::new(Recorder::default());
+    let (network, _plugins) = start(&recorder, true, None);
+    for bytes in [&b""[..], b"G"] {
+        let started = std::time::Instant::now();
+        assert_eq!(exchange(&network, bytes), b"");
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(950), "{took:?}");
+    }
+    network.shutdown();
+}
+
+/// A client that takes an answer only byte by byte is closed.
+#[tokio::test]
+async fn a_client_that_hardly_reads_is_closed() {
+    use tokio::io::AsyncReadExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    let connected = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("connect");
+    let (server, _) = listener.accept().await.expect("accept");
+    let idle = Duration::from_millis(300);
+    let conn = super::HttpConn::new();
+    conn.out().queue.push_back(vec![0; MAX_BUFFERED * 8]);
+    let reader = async {
+        let (mut client, mut byte) = (connected, [0u8; 1]);
+        loop {
+            tokio::time::sleep(idle / 4).await;
+            if client.read(&mut byte).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        dropped = super::run(&conn, server, b"", idle, &|_, _| {}) => assert!(!dropped),
+        () = reader => panic!("the reader ends only with the connection"),
+        () = tokio::time::sleep(Duration::from_secs(10)) => panic!("the connection stays open"),
+    }
+}
+
 /// The events seen once there are `n`.
 fn wait_for(recorder: &Recorder, n: usize) -> Vec<(String, Vec<u8>)> {
     for _ in 0..400 {
@@ -286,3 +434,5 @@ fn wait_for(recorder: &Recorder, n: usize) -> Vec<(String, Vec<u8>)> {
     }
     recorder.seen()
 }
+
+mod tls;

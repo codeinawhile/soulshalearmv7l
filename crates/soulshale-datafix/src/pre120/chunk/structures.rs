@@ -1,9 +1,12 @@
 //! Structures of chunks: the fixes of the structure starts (`STRUCTURE_FEATURE`, from 1466 in
 //! `Level.Structures.Starts`) and of the chunk's structure lists (1920, 2970).
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use soulshale_nbt::{Compound, Tag};
 
-use super::{ensure_namespaced, refuse};
+use super::{Refusal, ensure_namespaced, refuse};
 use crate::pre120::Fix;
 use crate::{compound_mut, get_str, int_or, list, list_mut, number};
 
@@ -66,12 +69,9 @@ pub(super) fn new_village(level: &mut Compound) {
                     name
                 };
                 (name, start)
-            });
-        let mut new = Compound::new();
-        for (name, start) in starts {
-            new.insert(name, start);
-        }
-        structures.insert("Starts", new);
+            })
+            .collect();
+        structures.insert("Starts", Compound::from_entries(starts));
     }
     if let Some(references) = compound_mut(structures, "References") {
         references.remove("New_Village");
@@ -129,9 +129,10 @@ fn template_renames(start: &mut Compound) -> Fix {
     Ok(())
 }
 
-/// The piece id and template renames of a structure id of 1.13.
+/// `ChunkStructuresTemplateRenameFix.RENAMES`: the piece id and its template renames of a
+/// structure id of 1.13.
 #[allow(clippy::type_complexity, reason = "a table")]
-fn template_renames_of(
+pub(in crate::pre120) fn template_renames_of(
     structure: &str,
 ) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
     Some(match structure {
@@ -678,7 +679,7 @@ fn configured_key(key: &str, biomes: &[&str]) -> Result<String, crate::pre120::R
             .map(|(_, to)| *to);
         if let Some(mapped) = mapped {
             match matches.iter_mut().find(|(m, _)| *m == mapped) {
-                Some((_, count)) => *count += 1,
+                Some((_, count)) => *count = count.saturating_add(1),
                 None => matches.push((mapped, 1)),
             }
         }
@@ -703,6 +704,13 @@ pub(super) fn become_configured(root: &mut Compound) -> Fix {
         .map(|biome| biome.as_str().unwrap_or("").to_owned())
         .collect();
     let biomes: Vec<&str> = biomes.iter().map(String::as_str).collect();
+    // The names are looked up without regard to case: a chunk may spell one in thousands of ways,
+    // and each lookup goes through all biomes.
+    let mut known = HashMap::new();
+    let mut configured_key = |key: &str| match known.entry(key.to_lowercase()) {
+        Entry::Occupied(found) => Ok::<_, Refusal>(String::clone(found.get())),
+        Entry::Vacant(new) => Ok(new.insert(configured_key(key, &biomes)?).clone()),
+    };
     let Some(structures) = compound_mut(root, "structures") else {
         return Ok(());
     };
@@ -718,7 +726,7 @@ pub(super) fn become_configured(root: &mut Compound) -> Fix {
             if get_str(&start, "id").unwrap_or("INVALID") == "INVALID" {
                 continue;
             }
-            let key = configured_key(&key, &biomes)?;
+            let key = configured_key(&key)?;
             if new.get(&key).is_none() {
                 start.insert("id", key.as_str());
                 new.insert(key, start);
@@ -742,7 +750,7 @@ pub(super) fn become_configured(root: &mut Compound) -> Fix {
             if positions.is_empty() {
                 continue;
             }
-            let key = configured_key(&key, &biomes)?;
+            let key = configured_key(&key)?;
             match new.get_mut(&key) {
                 Some(Tag::LongArray(old)) => old.extend(positions),
                 _ => new.insert(key, positions),

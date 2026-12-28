@@ -5,9 +5,9 @@
 //! group key must be unique across both sets. Performance knobs live under `performance.*`.
 
 use crate::rule::{
-    AttackIndicator, AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages,
-    JournalCut, PluginRuntime, RedstoneImplementation, StorageLayout, UpdateChannel, VanillaOr,
-    WorldFormat,
+    AttackIndicator, AutoOr, BackupFormat, ChatColor, DisabledOr, ExtraData, HardwareClass,
+    HugePages, JournalCut, PluginRuntime, RedstoneImplementation, StorageLayout, UpdateChannel,
+    VanillaOr, WorldFormat,
 };
 use crate::rules;
 
@@ -24,8 +24,11 @@ rules! {
             /// Dimensions tick in parallel, each on its own thread (decision D2). Cross-dimension
             /// effects then apply at the end of the tick instead of immediately: an entity
             /// entering a portal from the overworld arrives one tick later, `execute in` other
-            /// dimensions runs at the end of the tick. `false` (the `vanilla` profile)
-            /// ticks the dimensions one after another in Vanilla's exact order.
+            /// dimensions runs at the end of the tick. Tick functions, load functions and
+            /// scheduled functions of data packs are not affected: they run before the dimensions
+            /// tick and reach every dimension at once, line by line, as in Vanilla. What functions
+            /// that a command block, a player, an advancement or a plugin starts leave out is under
+            /// "Commands and other dimensions". `false` (the `vanilla` profile) ticks the dimensions one after another in Vanilla's exact order.
             parallel_dimensions: bool = "parallel-dimensions", Performance, restart = true,
                 vanilla = false, balanced = true, spigot = true, performance = true;
         }
@@ -156,7 +159,8 @@ rules! {
             /// Whether each world has its own game rules, weather, time and difficulty, like on
             /// Paper, or all worlds share those of the main world, like in Vanilla. `"auto"`:
             /// shared, but separate once the server runs Java plugins (Paper or Spigot plugins
-            /// in `plugins/`); it stays separate when they are removed later. When the worlds
+            /// in `plugins/`) or a native plugin that asks for it (`separate-values = true` in
+            /// its `plugin.toml`); it stays separate when they are removed later. When the worlds
             /// become separate, each starts with the values used until then. With separate
             /// values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and
             /// `/setworldspawn` change the world they run in: the console changes the main
@@ -199,7 +203,7 @@ rules! {
             /// An existing world keeps its format unless `convert-world` is set.
             world_format: WorldFormat = "world-format", Setting, restart = true,
                 vanilla = WorldFormat::Soulshale;
-            /// Converts an existing world into `world-format` at startup, before it loads.
+            /// Converts an existing world into `world-format` before it loads.
             /// The new files are read back and compared before the old ones are removed; if
             /// that fails, the world stays as it is and the server starts with it.
             convert_world: bool = "convert-world", Setting, restart = true, vanilla = false;
@@ -208,7 +212,8 @@ rules! {
             /// only when every chunk converted, the original folder is renamed into
             /// `<level>-before-upgrade-<data version>/` and the copy takes its place. What cannot
             /// be converted safely refuses the start with a list of the chunks and changes
-            /// nothing. Off: such worlds are refused.
+            /// nothing. Single chunks from before 1.20 in a newer world are upgraded when they
+            /// load. Off: such worlds and chunks are refused.
             upgrade_old_worlds: bool = "upgrade-old-worlds", Setting, restart = true,
                 vanilla = true;
             /// After a conversion the original files are moved into
@@ -273,8 +278,11 @@ rules! {
         /// Automatic backups of the world, made in the background from a fresh save while the
         /// server runs. Vanilla has none.
         backup: BackupRules = "backup" {
-            /// Minutes between backups; disabled makes none. The first one is made one interval
-            /// after the newest backup in the folder, at the latest one interval after the start.
+            /// Minutes between backups; disabled makes none. They count from the newest unnamed
+            /// backup in the folder, without one from the first start with an interval, also
+            /// while the server is off or asleep: an overdue backup is made at the start. An
+            /// empty paused server makes one only if its worlds were used since the last one,
+            /// and wakes from its sleep for it.
             interval: DisabledOr<u32> = "interval", Setting, range = [1, 525_600],
                 vanilla = DisabledOr::Disabled;
             /// Unnamed backups kept; older ones are deleted after a new one is complete, and
@@ -389,6 +397,11 @@ rules! {
             /// Vanilla; at the start the previous file is compressed to
             /// `logs/<yyyy-MM-dd>-<n>.log.gz`. Plugins that read or share the server log need it.
             file: bool = "file", Setting, restart = true, vanilla = true;
+            /// Days the compressed logs `logs/<yyyy-MM-dd>-<n>.log.gz` are kept, counted from the
+            /// date in their name; older ones are deleted at the start and whenever a new one is
+            /// written. Other files in `logs/` are never touched. `0` keeps all of them.
+            keep_days: u32 = "keep-days", Setting, range = [0, 36_500], restart = true,
+                vanilla = 0;
         }
         /// Limits against abuse.
         security: SecurityRules = "security" {
@@ -451,6 +464,14 @@ rules! {
             /// accepts every printable ASCII character, which in offline mode or behind
             /// unsigned forwarding lets names look like selectors.
             reasonable_player_names: bool = "reasonable-player-names", Security,
+                restart = true, vanilla = false, balanced = true;
+            /// While names do not belong to Minecraft accounts (`online-mode=false`, or behind a
+            /// proxy with `proxy.online-mode = false`), a player cannot join under the name of
+            /// another player who is online, whatever the case: `steve` is refused while `Steve`
+            /// plays (`multiplayer.disconnect.name_taken`). Vanilla and Paper let both play, and
+            /// commands may then find the wrong one. The same player joining again still replaces
+            /// their old connection.
+            unique_offline_names: bool = "unique-offline-names", Security,
                 restart = true, vanilla = false, balanced = true;
         }
         /// Remote administration: RCON (`enable-rcon`, `rcon.port`, `rcon.password`) and Query
@@ -637,6 +658,14 @@ rules! {
             /// chunk packet compressed at a slower level is kept and serves every player.
             compression_level: AutoOr<u8> = "compression-level", Performance, range = [1, 12],
                 restart = true, vanilla = AutoOr::Auto;
+            /// PEM file with the certificate chain (certbot's `fullchain.pem`) for HTTPS on the game
+            /// port: plugins that answer web requests there then also answer encrypted ones.
+            /// Needs `tls-key` too; empty: no HTTPS. A relative path starts at the server folder.
+            /// `/soulshale reload config` reads both files again, for a renewed certificate.
+            tls_cert: String = "tls-cert", Setting, vanilla = String::new();
+            /// PEM file with the private key of `tls-cert` (certbot's `privkey.pem`), without a
+            /// password. Only the server's user should be able to read it.
+            tls_key: String = "tls-key", Setting, secret = true, vanilla = String::new();
         }
         /// Player info forwarding from a proxy in front of the server: Velocity "modern"
         /// forwarding (also used by `soulshale-proxy`) or `BungeeCord` "legacy" forwarding.
@@ -661,10 +690,17 @@ rules! {
             bungeeguard_tokens: Vec<String> = "bungeeguard-tokens", Setting, restart = true,
                 secret = true, vanilla = Vec::new();
             /// Addresses or networks (`"10.0.0.0/8"`) of proxies and NAT gateways: exempt from
-            /// the per-address connection limits. With `bungeecord`, forwarded data is then
-            /// only taken from them (with `velocity-secret` also set: from them or with a token).
+            /// the per-address connection limits, also those of Bedrock. With `bungeecord`,
+            /// forwarded data is then only taken from them (with `velocity-secret` also set:
+            /// from them or with a token).
             trusted_proxies: Vec<String> = "trusted-proxies", Setting, restart = true,
                 vanilla = Vec::new();
+            /// Whether the proxy checks its players' accounts (its own `online-mode`), like
+            /// Paper's `proxies.velocity.online-mode`. With forwarding on, names in commands
+            /// such as `/ban` and `/whitelist add` then stand for Minecraft accounts, also with
+            /// `online-mode=false` on this server. Off, for a proxy in offline mode: for the
+            /// offline-mode UUID of the name.
+            online_mode: bool = "online-mode", Setting, restart = true, vanilla = true;
             /// With forwarding on, also accept players who connect directly instead of through
             /// the proxy. They are authenticated with the session server only in `online-mode`;
             /// with `online-mode=false` a direct player can join under any name (a warning is
@@ -706,6 +742,14 @@ rules! {
             /// package loads. Set: only listed plugins load, each only with its pinned hash
             /// (also at a development reload); others are refused and named in the log.
             pins: String = "pins", Security, restart = true, vanilla = String::new();
+            /// Plugins the server must not run without, for example your land protection:
+            /// `required = ["WorldGuard", "my-wasm-plugin"]`. Native, WebAssembly and Java
+            /// plugins alike, by the name `/plugins` shows (or the id), whatever the case. While
+            /// one of them is not running (it did not load, crashed or was disabled, or no
+            /// plugin has the name), only operators can join, and the console says which one and
+            /// why. Players who are online stay. Empty: the server runs without a plugin that
+            /// failed, and everyone can join.
+            required: Vec<String> = "required", Security, restart = true, vanilla = Vec::new();
             /// Which build loads the plugins. The Linux release downloads and the Docker image
             /// run a static build, which cannot load libraries; it starts `soulshale-gnu` (built
             /// from the same commit against glibc) next to it in its place: `"auto"` when
@@ -848,6 +892,27 @@ rules! {
             /// is kicked (`too_many_pending_chats`).
             max_pending_messages: u32 = "max-pending-messages", Security,
                 range = [64, 65536], vanilla = 4096;
+        }
+        /// How the server's own messages look in the chat: the answers of `/soulshale` and the
+        /// restart notices. A colour is a name of the game (`"gold"`, `"dark_gray"`) or
+        /// `"#rrggbb"`. The console and the log show the same texts without colours.
+        chat_design: ChatDesignRules = "chat.design" {
+            /// The name in front of each message (`Soulshale » ...`); empty: no name.
+            name: String = "name", Setting, restart = true, vanilla = "Soulshale".to_owned();
+            /// The name, and everything that can be clicked or typed as it stands.
+            accent: ChatColor = "accent", Setting, restart = true,
+                vanilla = ChatColor::of("#e6b04a");
+            /// The `»` behind the name, the `·` between parts and the arrows of pages.
+            marks: ChatColor = "marks", Setting, restart = true,
+                vanilla = ChatColor::of("dark_gray");
+            /// The text.
+            text: ChatColor = "text", Setting, restart = true, vanilla = ChatColor::of("gray");
+            /// Numbers, names and titles in the text.
+            values: ChatColor = "values", Setting, restart = true,
+                vanilla = ChatColor::of("white");
+            /// Refusals, mistakes and values that are a problem.
+            errors: ChatColor = "errors", Setting, restart = true,
+                vanilla = ChatColor::of("red");
         }
     }
 }

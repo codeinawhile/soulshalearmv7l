@@ -25,7 +25,7 @@ use soulshale_protocol::packets::play::serverbound::{
 };
 use soulshale_protocol::sets::ClientboundPlay;
 use soulshale_protocol::types::{GameProfile, Uuid, Vec3};
-use soulshale_server::{ServerBuilder, VirtualConnection, VirtualOpener};
+use soulshale_server::{ServerBuilder, ServerHandle, VirtualConnection, VirtualOpener};
 use soulshale_test::scenario::Scenario;
 use soulshale_test::world::Execution;
 
@@ -229,6 +229,33 @@ impl Player {
     }
 }
 
+/// A server running on its own thread.
+struct Running {
+    opener: VirtualOpener,
+    handle: ServerHandle,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Running {
+    fn start(dir: &Path) -> Running {
+        let mut builder = ServerBuilder::new(dir);
+        builder.network(false);
+        let server = builder.start().expect("server starts");
+        Running {
+            opener: server.virtual_opener().expect("network"),
+            handle: server.handle(),
+            thread: std::thread::spawn(move || {
+                server.run();
+            }),
+        }
+    }
+
+    fn stop(self) {
+        self.handle.stop();
+        self.thread.join().unwrap();
+    }
+}
+
 /// The recordings of the server in `dir`, oldest first.
 fn recordings(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir.join("recordings"))
@@ -251,9 +278,22 @@ fn wait_session_end(dir: &Path, before: usize) -> PathBuf {
         {
             return last.clone();
         }
-        assert!(Instant::now() < deadline, "the session did not end");
+        if Instant::now() >= deadline {
+            enough_space(dir);
+            panic!("the session did not end");
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The server records no session with less than 1 GiB free.
+fn enough_space(dir: &Path) {
+    let free = soulshale_platform::fs::free_space(dir).unwrap_or(u64::MAX) >> 20;
+    assert!(
+        free > 1100,
+        "{free} MiB free in {}, too little to record sessions",
+        dir.display()
+    );
 }
 
 /// The entries of a recording.
@@ -361,6 +401,7 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     let dir = std::env::temp_dir().join(format!("soulshale-session-dims-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    enough_space(&dir);
     std::fs::write(
         dir.join("server.properties"),
         "view-distance=2\nlevel-type=minecraft:flat\nspawn-protection=0\nlevel-seed=1124\n",
@@ -380,17 +421,12 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
         "profile = \"vanilla\"\n[storage]\nworld-format = \"anvil\"\n[debug]\nsession-recording = true\n",
     )
     .unwrap();
-    let mut builder = ServerBuilder::new(&dir);
-    builder.network(false);
-    let server = builder.start().expect("server starts");
-    let opener = server.virtual_opener().expect("network");
-    let handle = server.handle();
-    let thread = std::thread::spawn(move || server.run());
+    let server = Running::start(&dir);
 
     // Setup: the Nether and the End get their chunks there, with air where the player flies
     // (a move into a block is rejected, and the chunks a replay loads at once may still have
     // been loading when the session's moves came), so the next sessions' snapshots hold them.
-    let mut p = Player::join(&opener);
+    let mut p = Player::join(&server.opener);
     respawn_in_place(&mut p);
     let home = p.pos;
     p.command("gamemode creative");
@@ -406,6 +442,9 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     ));
     drop(p);
     let setup = wait_session_end(&dir, 0);
+    // A returning player starts a session at most every 10 minutes, but at once after a restart.
+    server.stop();
+    let server = Running::start(&dir);
     check_respawn(&setup);
     let data = dir.join("world/dimensions/minecraft/overworld/data");
     std::fs::write(data.join("snapshot.dat"), b"published").unwrap();
@@ -413,7 +452,7 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
 
     // Overworld → Nether → overworld; then the console sends the player into the End, which
     // the recording marks untracked.
-    let mut p = Player::join(&opener);
+    let mut p = Player::join(&server.opener);
     p.fly(40, 0.1);
     p.travel("execute in minecraft:the_nether run tp @s 8.5 100 8.5");
     p.fly(30, 0.1);
@@ -422,13 +461,15 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
         home.x, home.y, home.z
     ));
     p.fly(40, -0.1);
-    handle.console(format!(
+    server.handle.console(format!(
         "execute as {NAME} in minecraft:the_end run tp @s 1000.5 70 0.5"
     ));
     p.respawned();
     p.fly(5, 0.0);
     drop(p);
     let nether = wait_session_end(&dir, 1);
+    server.stop();
+    let server = Running::start(&dir);
     let copy = nether.join("world/data");
     assert_eq!(
         std::fs::read(copy.join("snapshot.dat")).unwrap(),
@@ -437,12 +478,11 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     assert!(!copy.join("snapshot.tmp").exists());
 
     // The next session starts with the player in the End, where it left.
-    let mut p = Player::join(&opener);
+    let mut p = Player::join(&server.opener);
     p.fly(60, 0.1);
     drop(p);
     let end = wait_session_end(&dir, 2);
-    handle.stop();
-    thread.join().unwrap();
+    server.stop();
     assert_ne!(setup, nether);
 
     // One player across the changes, each with its dimension and cause.

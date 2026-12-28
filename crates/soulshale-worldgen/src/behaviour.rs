@@ -30,19 +30,13 @@ impl BlockLevel for WorldGenRegion<'_> {
     /// Generation ticks are stored with delay 0 (`WorldGenTickAccess`); a live world gets the
     /// delay.
     fn schedule_block_tick(&mut self, pos: BlockPos, block: BlockId, delay: i32) {
-        if let Some(live) = self.live_level() {
-            return live.schedule_block_tick(pos, block, delay);
-        }
-        WorldGenRegion::schedule_block_tick(self, pos, block);
+        self.schedule_block_tick_in(pos, block, delay);
     }
 
     fn schedule_fluid_tick(&mut self, pos: BlockPos, fluid: u16) {
-        if let Some(live) = self.live_level() {
-            // `Fluid.getTickDelay` of the overworld: water 5, lava 30.
-            let delay = if matches!(fluid, 3 | 4) { 30 } else { 5 };
-            return live.schedule_fluid_tick(pos, fluid, delay);
-        }
-        WorldGenRegion::schedule_fluid_tick(self, pos, fluid);
+        // `Fluid.getTickDelay` of the overworld: water 5, lava 30.
+        let delay = if matches!(fluid, 3 | 4) { 30 } else { 5 };
+        self.schedule_fluid_tick_in(pos, fluid, delay);
     }
 
     fn has_block_tick(&self, pos: BlockPos, block: BlockId) -> bool {

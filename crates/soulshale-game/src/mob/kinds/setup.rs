@@ -162,7 +162,11 @@ fn register_skeleton_goals(m: &mut MobData) {
         ),
     );
     // The constructor's `reassessWeaponGoal` (no bow yet): the melee goal.
-    g.add(4, fam::undead::skeletons::melee_goal());
+    g.add_as(
+        crate::mob::goals::number::SKELETON_MELEE,
+        4,
+        fam::undead::skeletons::melee_goal(),
+    );
 }
 
 /// `EnderMan.registerGoals` (see [`register_goals`]).

@@ -7,7 +7,7 @@ usage: pregen-ab.py <server dir> <cpus|auto> <workers,...> <radius,...> [builtin
 <server dir> holds the `soulshale` binary. Each run: fresh world (fixed seed), the server pinned
 to <cpus> (auto: one thread of each of the first five physical cores of this machine's cpuset),
 a warm-up area (radius 512 blocks around 0,0), then the measured area (square, radius R blocks
-around 1000000,1000000). One JSON line per mode, worker count and radius: chunks/s, CPU ms per
+around 1000000,1000000). One JSON line per mode, radius, worker count and profile: chunks/s, CPU ms per
 chunk (CPU time of the whole process tree), peak RSS and world size. Modes: builtin (`/soulshale
 pregen`, default) and chunky (the same areas with the Bukkit plugin Chunky, `Chunky.jar` next to
 this script, through the Open Bukkit Layer the server sets up itself; its RSS includes the JVM),
@@ -15,6 +15,7 @@ chunky<n> the same with n chunks in flight (Chunky's chunky.maxWorkingCount). Wi
 the Chunky runs install that layer build into plugins/openbukkit/ instead of the released one.
 With PREGEN_AB_GENERATOR=<name> the overworld uses the generator `plugin:<name>` of the native
 plugin `Generator.soul` next to this script.
+With PREGEN_AB_PROFILES=<name,...> every run is done once with each of these rule profiles.
 With PREGEN_AB_TRACE=1 each line also has "trace": one sample a second (`soulshale memory` and
 `soulshale status`: RSS, the memory parts, loaded chunks and entities, the chunk work counters,
 and in Chunky runs the JVM heap after the last collection and its committed size).
@@ -31,10 +32,11 @@ CHUNKY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Chunky.jar")
 GENERATOR = os.environ.get("PREGEN_AB_GENERATOR")
 ASKED = re.compile(r"pregen confirm within")
 READY = re.compile(r"Done \(|[Rr]eady|Listening|listening")
+PROFILES = os.environ.get("PREGEN_AB_PROFILES", "").split(",")
 TRACE = os.environ.get("PREGEN_AB_TRACE") == "1"
-PART = re.compile(r"• ([A-Za-z ]+): ([\d.]+) (B|KiB|MiB|GiB)$")
+PART = re.compile(r"(?:•|:| ) ([A-Za-z ]+): ([\d.]+) (B|KiB|MiB|GiB)$")
 UNIT = {"B": 1 / 2**20, "KiB": 1 / 1024, "MiB": 1, "GiB": 1024}
-WORLD = re.compile(r"• overworld: ([\d,]+) chunks, ([\d,]+) entities")
+WORLD = re.compile(r"overworld(?::| ·) ([\d,]+) chunks(?:,| ·) ([\d,]+) entities")
 WORK = re.compile(r"Chunk work since start: ([\d,]+) made full, .* ([\d,]+) unloaded before full, "
                   r"([\d,]+) full unload")
 GC = re.compile(r"(\d+)M->(\d+)M\((\d+)M\)")
@@ -97,7 +99,7 @@ def rss_mib(pid):
     for q in tree(pid):
         try:
             with open(f"/proc/{q}/status") as f:
-                total += next((int(l.split()[1]) for l in f if l.startswith("VmRSS:")), 0)
+                total += next((int(line.split()[1]) for line in f if line.startswith("VmRSS:")), 0)
         except OSError:
             pass
     return total // 1024
@@ -159,10 +161,12 @@ def commands(mode, x, z, r):
             "soulshale pregen confirm"), DONE
 
 
-def run(folder, cpus, threads, radius, mode):
+def run(folder, cpus, threads, radius, mode, profile):
     setup(folder, mode)
     env = dict(os.environ, SOULSHALE_EULA="true", SOULSHALE_COLOR="never",
                SOULSHALE_PERFORMANCE__THREADS__COMPUTE=str(threads))
+    if profile:
+        env["SOULSHALE_PROFILE"] = profile
     jvm = []
     if mode.startswith("chunky") and mode != "chunky":
         jvm.append(f"-Dchunky.maxWorkingCount={int(mode[6:])}")
@@ -208,6 +212,8 @@ def run(folder, cpus, threads, radius, mode):
     time.sleep(3)
     res = {"mode": mode, "threads": threads, "radius": radius, "cpus": cpus,
            "ready_s": round(time.monotonic() - t0, 1)}
+    if profile:
+        res["profile"] = profile
     sampling = threading.Event()
 
     def sampler():
@@ -270,7 +276,8 @@ def main():
     for mode in modes.split(","):
         for r in radii.split(","):
             for t in workers.split(","):
-                run(folder, cpus, int(t), int(r), mode)
+                for profile in PROFILES:
+                    run(folder, cpus, int(t), int(r), mode, profile)
 
 
 main()

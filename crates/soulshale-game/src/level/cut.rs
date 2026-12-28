@@ -12,6 +12,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use soulshale_base::ChunkPos;
+use soulshale_base::hash::FxHashSet;
 use soulshale_config::JournalCut;
 use soulshale_nbt::snbt::to_sorted_string;
 use soulshale_nbt::{Budget, Compound, Tag};
@@ -56,7 +57,76 @@ impl Level {
             self.save_on(false, fork);
             return;
         }
+        self.note_written_back();
         self.chunks.save_all(false);
+    }
+
+    /// Every record was written back into its chunk: the chunks saved from now on have what was
+    /// there before ([`Level::chunks_on_disk_since`]). Not those whose stored entities are still
+    /// loading while others moved in.
+    pub(super) fn note_written_back(&mut self) {
+        let mut incomplete = FxHashSet::default();
+        if self.chunks.marks_taken() {
+            incomplete = self.entities.unwritten_chunks();
+            incomplete.retain(|&chunk| self.has_entity_records(chunk));
+        }
+        self.chunks.written_back(incomplete);
+    }
+
+    /// Whether each of `chunks` is on the disk with everything that changed in it: its blocks,
+    /// its block entities, and of its entities what a journal cut would write now and what plugins
+    /// set ([`crate::state::Entities::touch`]). A kill of the server keeps it then. Loaded or not;
+    /// never waits.
+    pub fn chunks_on_disk(&self, chunks: &[ChunkPos]) -> Vec<bool> {
+        // The marks are with the entities: while a step has them, nobody can tell.
+        if self.entities.dimension.is_empty() {
+            return vec![false; chunks.len()];
+        }
+        let mut on_disk: Vec<bool> = chunks.iter().map(|&c| self.chunks.on_disk(c)).collect();
+        if on_disk.contains(&true) {
+            let unwritten = self.entities.unwritten_chunks();
+            for (on_disk, &chunk) in on_disk.iter_mut().zip(chunks) {
+                *on_disk = *on_disk
+                    && !self.block_entities.unwritten(chunk)
+                    && !(unwritten.contains(&chunk) && self.has_entity_records(chunk));
+            }
+        }
+        on_disk
+    }
+
+    /// Whether each of `chunks` is on the disk as it was at `mark` ([`Chunks::save_mark`]) or
+    /// later, or is on it as it is now ([`Level::chunks_on_disk`]). Never waits.
+    ///
+    /// [`Chunks::save_mark`]: soulshale_world::chunks::Chunks::save_mark
+    pub fn chunks_on_disk_since(&self, mark: u64, chunks: &[ChunkPos]) -> Vec<bool> {
+        let mut on_disk = self.chunks_on_disk(chunks);
+        for (on_disk, &chunk) in on_disk.iter_mut().zip(chunks) {
+            *on_disk = *on_disk || self.chunks.on_disk_since(mark, chunk);
+        }
+        on_disk
+    }
+
+    /// [`Chunks::save_from_first_change`], which sees no live entities, block entities and POI: a
+    /// chunk with an entity in it, or with a block entity or POI not written back yet, is refused.
+    ///
+    /// [`Chunks::save_from_first_change`]: soulshale_world::chunks::Chunks::save_from_first_change
+    pub fn save_chunk_from_first_change(&mut self, chunk: ChunkPos) -> Option<bool> {
+        let changed = self.block_entities.unwritten(chunk)
+            || self.entities.poi.is_dirty(chunk)
+            || !self.chunks.stored_entities(chunk).is_empty()
+            || self.unloading_roots(chunk).next().is_some();
+        if changed && self.chunks.is_loaded_full(chunk) {
+            return Some(false);
+        }
+        self.chunks.save_from_first_change(chunk)
+    }
+
+    /// Whether a mark of `chunk` can mean a record to write. An entity that crossed a hidden chunk
+    /// and left it leaves a mark, but nothing to write: the stored entities are as they were.
+    fn has_entity_records(&self, chunk: ChunkPos) -> bool {
+        self.chunks.visibility(chunk) != Visibility::Hidden
+            || self.chunks.entities_loaded(chunk)
+            || self.unloading_roots(chunk).next().is_some()
     }
 
     /// The block entity chunks with a change since their records were last written.
@@ -93,9 +163,13 @@ impl Level {
     /// chunks unloaded their entities as in a full cut.
     fn write_cut_entities(&mut self, fork: &Fork<'_>) {
         self.unload_hidden();
-        let mut chunks: Vec<ChunkPos> = self
-            .entities
-            .cut_chunks()
+        // What plugins set without items waits for a record round. Who took a mark asks for it too.
+        let changed = if self.chunks.marks_taken() {
+            self.entities.unwritten_chunks()
+        } else {
+            self.entities.cut_chunks()
+        };
+        let mut chunks: Vec<ChunkPos> = changed
             .into_iter()
             .filter(|&c| {
                 self.chunks.visibility(c) != Visibility::Hidden && self.chunks.entities_loaded(c)

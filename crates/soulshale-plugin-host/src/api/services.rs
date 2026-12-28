@@ -22,10 +22,17 @@ soulshale_abi::soulshale_services!(crate::api::generate::host_interface {
     global ServicesGlobal, read ServicesRead, write ServicesWrite, host ServicesHost;
 });
 
-use soulshale_abi::{ListSink, size_of, status};
+use std::sync::Arc;
+
+use soulshale_abi::{ListSink, block_state, size_of, status};
 
 use crate::api::{Error, HostCall, Result};
 use crate::services::{Called, check, namespace, text_of, valid_priority};
+use crate::{Shared, no_wait};
+use soulshale_abi::interop::interop_status;
+
+mod area;
+mod payments;
 
 /// The longest text `placeholder_resolve` takes, in bytes.
 const MAX_TEXT: usize = 1 << 20;
@@ -48,17 +55,55 @@ fn priority(priority: u32) -> Result<()> {
     }
 }
 
+/// The caller's question as the full record providers get: records of plugins built before 1.3
+/// end before `state`, and a block that is not named is `NONE`, also when the caller left 0.
+fn full_query(query: &ProtectionQuery) -> Result<ProtectionQuery> {
+    let size = query.size as usize;
+    if size < std::mem::offset_of!(ProtectionQuery, state) {
+        return Err(Error::invalid("the protection query is too small"));
+    }
+    let (state, entity_type) = if size >= std::mem::size_of::<ProtectionQuery>() {
+        (query.state, query.entity_type)
+    } else {
+        (0, 0)
+    };
+    Ok(ProtectionQuery {
+        size: size_of::<ProtectionQuery>(),
+        action: query.action,
+        player: query.player,
+        world: query.world,
+        pos: query.pos,
+        target: query.target,
+        state: if state == 0 { block_state::NONE } else { state },
+        entity_type,
+    })
+}
+
 fn player_ptr(player: Option<&Uuid>) -> *const Uuid {
     player.map_or(std::ptr::null(), std::ptr::from_ref)
 }
 
+/// An amount no provider is asked for.
+fn invalid_amount(amount: f64) -> bool {
+    !amount.is_finite() || amount < 0.0
+}
+
+/// A payment refused before a provider was asked.
+fn refused(reason: u32) -> EconomyResult {
+    EconomyResult {
+        size: size_of::<EconomyResult>(),
+        reason,
+        balance: f64::NAN,
+    }
+}
+
 impl HostCall<'_> {
     fn economy(&self) -> Result<Called<EconomySpec>> {
-        self.inner
-            .contracts
-            .economy
-            .first(self.inner, None)
-            .ok_or_else(|| Error::not_found("no plugin provides an economy"))
+        let found = self.inner.contracts.economy.first(self.inner, None);
+        let Called { plugin, spec, user } =
+            found.ok_or_else(|| Error::not_found("no plugin provides an economy"))?;
+        let spec = spec.spec;
+        Ok(Called { plugin, spec, user })
     }
 
     fn groups(&self) -> Result<Called<GroupsSpec>> {
@@ -95,11 +140,7 @@ impl HostCall<'_> {
         currency: &str,
         amount: f64,
     ) -> Result<EconomyResult> {
-        let mut result = EconomyResult {
-            size: size_of::<EconomyResult>(),
-            reason: economy_reason::FAILED,
-            balance: f64::NAN,
-        };
+        let mut result = refused(economy_reason::FAILED);
         let s = economy.call(|spec, user| {
             // SAFETY: the provider's function with its data; the arguments are valid for the
             // call.
@@ -126,6 +167,7 @@ impl HostCall<'_> {
     /// A transfer as a withdrawal and a deposit, for a provider without its own: the
     /// withdrawal is paid back when the deposit fails, so no money appears or vanishes.
     fn transfer(
+        &self,
         economy: &Called<EconomySpec>,
         from: Uuid,
         to: Uuid,
@@ -159,17 +201,22 @@ impl HostCall<'_> {
             amount,
         );
         let balance = match refund {
-            Ok(r) if r.reason == economy_reason::SUCCESS => r.balance,
+            Ok(r) if r.reason == economy_reason::SUCCESS => {
+                if matches!(&deposit, Err(e) if e.code == interop_status::BUSY) {
+                    return deposit;
+                }
+                r.balance
+            }
+            Err(e) if e.code == interop_status::BUSY => {
+                self.refund_later(economy, from, currency, amount);
+                f64::NAN
+            }
             _ => {
-                log::error!(
-                    "The economy took {amount} {currency} from {} for a transfer whose deposit \
-                     failed, and refused to pay it back",
-                    from.to_u128()
-                );
+                not_refunded(from, currency, amount);
                 f64::NAN
             }
         };
-        let reason = match deposit {
+        let reason = match &deposit {
             Ok(r) => r.reason,
             Err(_) => economy_reason::FAILED,
         };
@@ -179,6 +226,47 @@ impl HostCall<'_> {
             balance,
         })
     }
+
+    /// Pays back what a transfer took when the provider cannot be asked now: this thread must not
+    /// wait for it, or it waits for this thread. A background thread holds nothing anybody waits
+    /// for, so its wait for the provider ends.
+    fn refund_later(
+        &self,
+        economy: &Called<EconomySpec>,
+        account: Uuid,
+        currency: &str,
+        amount: f64,
+    ) {
+        let (plugin, user) = (Arc::clone(&economy.plugin), Arc::clone(&economy.user));
+        let (spec, currency) = (Shared(economy.spec), currency.to_owned());
+        let refund = move || {
+            let spec = spec;
+            let economy = Called {
+                plugin,
+                spec: spec.0,
+                user,
+            };
+            let kind = economy_change::DEPOSIT;
+            let zero = Uuid::from_u128(0);
+            match Self::change(&economy, kind, account, zero, &currency, amount) {
+                Ok(r) if r.reason == economy_reason::SUCCESS => {}
+                _ => not_refunded(account, &currency, amount),
+            }
+        };
+        match self.inner.server() {
+            Some(server) => server.spawn_background(Box::new(refund)),
+            None => refund(),
+        }
+    }
+}
+
+/// Tells the console of money a transfer took and could not pay back.
+fn not_refunded(account: Uuid, currency: &str, amount: f64) {
+    log::error!(
+        "The economy took {amount} {currency} from {} for a transfer whose deposit failed, and \
+         refused to pay it back",
+        account.to_u128()
+    );
 }
 
 impl ServicesHost for HostCall<'_> {
@@ -214,16 +302,20 @@ impl ServicesHost for HostCall<'_> {
         } else {
             ('%', '%')
         };
-        Ok(crate::services::replace(text, head, tail, |ns, params| {
-            self.placeholder(ns, params, player)
-        }))
+        no_wait::unless_refused(|| {
+            Ok(crate::services::replace(text, head, tail, |ns, params| {
+                self.placeholder(ns, params, player)
+            }))
+        })
     }
 
     fn placeholder_value(&self, name: &str, params: &str, player: Option<&Uuid>) -> Result<String> {
         let name =
             namespace(name).ok_or_else(|| Error::invalid("invalid placeholder namespace"))?;
-        self.placeholder(&name, params, player)
-            .ok_or_else(|| Error::not_found("nobody resolves the placeholder"))
+        no_wait::unless_refused(|| {
+            self.placeholder(&name, params, player)
+                .ok_or_else(|| Error::not_found("nobody resolves the placeholder"))
+        })
     }
 
     fn economy_register(&self, spec: &EconomySpec) -> Result<()> {
@@ -284,19 +376,31 @@ impl ServicesHost for HostCall<'_> {
             return Err(Error::invalid("the kind is not one of economy_change"));
         }
         let economy = self.economy()?;
-        if !amount.is_finite() || amount < 0.0 {
-            return Ok(EconomyResult {
-                size: size_of::<EconomyResult>(),
-                reason: economy_reason::INVALID_AMOUNT,
-                balance: f64::NAN,
-            });
+        if invalid_amount(amount) {
+            return Ok(refused(economy_reason::INVALID_AMOUNT));
         }
         match Self::change(&economy, kind, account, other, currency, amount) {
             Err(e) if kind == economy_change::TRANSFER && e.code == status::UNSUPPORTED => {
-                Self::transfer(&economy, account, other, currency, amount)
+                self.transfer(&economy, account, other, currency, amount)
             }
             result => result,
         }
+    }
+
+    fn economy_payments_register(&self, spec: &EconomyPaymentsSpec) -> Result<()> {
+        self.register_payments(spec)
+    }
+
+    fn economy_change_once(
+        &self,
+        economy: &str,
+        payment: &EconomyPayment,
+    ) -> Result<EconomyResult> {
+        self.pay(economy, payment)
+    }
+
+    fn economy_payment(&self, economy: &str, id: Uuid) -> Result<u32> {
+        self.payment(economy, id)
     }
 
     fn economy_text(&self, kind: u32, currency: &str, amount: f64) -> Result<String> {
@@ -447,23 +551,45 @@ impl ServicesHost for HostCall<'_> {
     }
 
     fn may(&self, query: &ProtectionQuery) -> Result<bool> {
-        full::<ProtectionQuery>(query.size, "the protection query is too small")?;
+        let query = full_query(query)?;
         if !(protection_action::PLACE..=protection_action::ENTER).contains(&query.action) {
             return Err(Error::invalid("the action is not one of protection_action"));
         }
-        for provider in self.inner.contracts.protection.ordered(self.inner, None) {
-            let mut answer = protection_answer::ABSTAIN;
-            let s = provider.call(|spec, user| {
-                // SAFETY: the provider's function with its data; arguments valid for the call.
-                unsafe { (spec.check)(user, query, &raw mut answer) }
-            });
-            match (s, answer) {
-                (status::OK, protection_answer::ABSTAIN) => {}
-                (status::OK, protection_answer::ALLOW) => return Ok(true),
-                _ => return Ok(false),
+        let providers = &self.inner.contracts.protection;
+        no_wait::unless_refused(|| {
+            for provider in providers.ordered_with(self.inner, None, |p| p.spec) {
+                let mut answer = protection_answer::ABSTAIN;
+                let s = provider.call(|spec, user| {
+                    // SAFETY: the provider's function with its data; arguments valid for the
+                    // call.
+                    unsafe { (spec.check)(user, &raw const query, &raw mut answer) }
+                });
+                match (s, answer) {
+                    (status::OK, protection_answer::ABSTAIN) => {}
+                    (status::OK, protection_answer::ALLOW) => return Ok(true),
+                    _ => return Ok(false),
+                }
             }
+            Ok(true)
+        })
+    }
+
+    fn protection_area_register(&self, spec: &ProtectionAreaSpec) -> Result<()> {
+        full::<ProtectionAreaSpec>(spec.size, "the protection area spec is too small")?;
+        if self.inner.contracts.add_protection_area(self.plugin, *spec) {
+            Ok(())
+        } else {
+            Err(Error::new(
+                status::DENIED,
+                "only a protection provider answers for areas",
+            ))
         }
-        Ok(true)
+    }
+
+    fn may_area(&self, query: &ProtectionAreaQuery, denied: &mut [u64]) -> Result<u32> {
+        full::<ProtectionAreaQuery>(query.size, "the protection area query is too small")?;
+        let providers = self.inner.contracts.protection.ordered(self.inner, None);
+        no_wait::unless_refused(|| area::may_area(&providers, query, denied))
     }
 
     fn providers(&self, which: u32, out: &mut dyn FnMut(&ServiceProvider)) -> Result<()> {
@@ -510,3 +636,6 @@ unsafe extern "C" fn push_name(state: *mut std::ffi::c_void, name: *const Str) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

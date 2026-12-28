@@ -23,7 +23,8 @@ type Defaults = Box<[(u16, Box<[u8]>)]>;
 /// A data pack's JSON value of the component `type_id` as NBT: the pass-through NBT components
 /// (`custom_data`, `bucket_entity_data`, `entity_data`, `block_entity_data`: `CompoundTag.CODEC`)
 /// keep Vanilla's number types ([`soulshale_nbt::json::convert`]), the others are read by their
-/// typed codec ([`soulshale_nbt::json::to_nbt`]).
+/// typed codec ([`soulshale_nbt::json::to_nbt`]). The pass-through ones may also be SNBT text
+/// (`TagParser.FLATTENED_CODEC`).
 pub fn component_json_to_nbt(type_id: u16, v: &serde_json::Value) -> Tag {
     if [
         ids::CUSTOM_DATA,
@@ -33,7 +34,9 @@ pub fn component_json_to_nbt(type_id: u16, v: &serde_json::Value) -> Tag {
     ]
     .contains(&type_id)
     {
-        soulshale_nbt::json::convert(v)
+        v.as_str()
+            .and_then(|s| soulshale_nbt::snbt::parse_compound(s).ok())
+            .map_or_else(|| soulshale_nbt::json::convert(v), Tag::Compound)
     } else {
         soulshale_nbt::json::to_nbt(v)
     }

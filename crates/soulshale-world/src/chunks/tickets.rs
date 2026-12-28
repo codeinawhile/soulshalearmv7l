@@ -64,7 +64,7 @@ impl Chunks {
         };
         let id = self.insert_from(pos, level, shape, source);
         if blocking {
-            self.run_blocking(false, |c, _| full.iter().all(|&p| c.is_full_at(p)));
+            self.run_blocking(false, &[], |c, _| full.iter().all(|&p| c.is_full_at(p)));
         }
         id
     }
@@ -103,7 +103,7 @@ impl Chunks {
             .iter()
             .map(|&pos| self.insert_ticket(pos, level, TicketShape::Square))
             .collect();
-        let reached = self.run_blocking(true, |c, system| {
+        let reached = self.run_blocking(true, positions, |c, system| {
             positions.iter().all(|pos| {
                 c.holders.contains_key(pos) || system.status(*pos).is_some_and(|s| s >= status)
             })
@@ -142,6 +142,7 @@ impl Chunks {
     /// Removes a ticket.
     pub fn remove_ticket(&mut self, id: TicketId) {
         if let Some((pos, level, shape, source)) = self.tickets.remove(&id) {
+            let changes = self.level_changes.len();
             match source {
                 Source::Player => {
                     if let Some(i) = self.player_centers.iter().position(|&p| p == pos) {
@@ -153,13 +154,28 @@ impl Chunks {
             }
             self.levels
                 .remove(pos, level, &shape, &mut self.level_changes);
+            if matches!(source, Source::Player) {
+                self.note_player_left(changes);
+            }
         }
+    }
+
+    /// Keeps the chunks that the level changes from `first` on, a player's, take from full level
+    /// ([`Chunks::left_by_players`]).
+    fn note_player_left(&mut self, first: usize) {
+        let changes = self.level_changes.get(first..).unwrap_or_default();
+        let left = changes
+            .iter()
+            .filter(|c| c.old <= FULL_LEVEL && c.new > FULL_LEVEL);
+        self.player_left.extend(left.map(|c| c.pos));
     }
 
     /// Moves a ticket to `pos` (a player changing chunk): only the chunks whose level changes
     /// are touched.
     pub fn move_ticket(&mut self, id: TicketId, pos: ChunkPos) {
         if let Some((from, level, shape, source)) = self.tickets.get_mut(&id) {
+            let changes = self.level_changes.len();
+            let player = matches!(source, Source::Player);
             match source {
                 Source::Pregen => self
                     .pregen
@@ -174,6 +190,9 @@ impl Chunks {
             self.levels
                 .shift(*from, pos, *level, shape, &mut self.level_changes);
             *from = pos;
+            if player {
+                self.note_player_left(changes);
+            }
         }
     }
 
@@ -341,6 +360,7 @@ impl Chunks {
                 self.level_changes = changes;
             }
         }
+        self.player_left.clear();
     }
 
     /// Vanilla's reads of accessible chunks (`ServerChunkCache.getChunk(x, z, FULL, true)`)
@@ -378,6 +398,9 @@ impl Chunks {
     /// Brings a chunk's holder to its current level (the lower of ticket and generation level):
     /// a full chunk's here, any other's in the chunk system.
     pub(super) fn apply_level_change(&mut self, pos: ChunkPos, system: &mut system::ChunkSystem) {
+        if self.opened.contains(&pos) {
+            return; // [`Chunks::close_hidden`] applies it
+        }
         let ticket = self.levels.level(pos);
         if self.generation_tickets.contains_key(&pos) {
             // The pyramid of a chunk being generated follows its ticket level.

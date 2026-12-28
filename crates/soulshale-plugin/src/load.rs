@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
+use soulshale_abi::data::RegistryModifierSpec;
 use soulshale_abi::{self as abi, EventHeader, Status, priority, status};
 
 use crate::ctx::Ctx;
@@ -10,6 +11,40 @@ use crate::entry::{Handover, Mode, Serialized, drop_box, guard, report};
 use crate::error::Result;
 use crate::event::{Custom, Event, EventKind};
 use crate::raw;
+use crate::text::str;
+
+type ModifyEntry = dyn Fn(&str, &str) -> Result<Option<String>> + Send + Sync;
+
+unsafe extern "C" fn modify_entry(
+    user: *mut c_void,
+    _registry: abi::Str,
+    entry: abi::Str,
+    json: abi::Str,
+    out: *const abi::TextOut,
+) -> Status {
+    guard(|| {
+        // SAFETY: `user` is the function's box; the strings and the out record are valid for
+        // the call.
+        let (f, entry, json, out) = unsafe {
+            (
+                &*user.cast::<Box<ModifyEntry>>(),
+                str(entry),
+                str(json),
+                out.as_ref(),
+            )
+        };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        let changed = f(entry, json).map(|json| {
+            if let Some(json) = json {
+                // SAFETY: the host's function takes its own state and the text for the call.
+                unsafe { (out.set)(out.state, abi::Str::new(&json), abi::text_format::JSON) };
+            }
+        });
+        report("a registry change", Some(changed))
+    })
+}
 
 /// What a plugin registers in `load`: event handlers, commands, permissions, its config,
 /// providers and services. `M` is the plugin's [`Mode`]: [`Serialized`] handlers get `&mut P`,
@@ -37,7 +72,8 @@ impl<P: Send + 'static, M: Mode<P>> Load<P, M> {
     }
 
     /// Subscribes to a plugin event by name (`myplugin:thing`), fired by any plugin with
-    /// [`Ctx::fire`].
+    /// [`Ctx::fire`]. For events published with [`Ctx::publish`] take [`Load::on_plugin_event`],
+    /// for those published with [`Ctx::publish_raw`] add [`On::genuine`].
     pub fn on_custom(&mut self, name: &str) -> Result<On<'_, P, M, Custom>> {
         let kind = self.event_kind(name)?;
         Ok(On {
@@ -69,6 +105,30 @@ impl<P: Send + 'static, M: Mode<P>> Load<P, M> {
         Ok(crate::Config::new())
     }
 
+    /// Changes entries of a data-driven registry (`minecraft:enchantment`) while the server
+    /// starts, after the data packs are merged (Paper's `RegistryEntryAddEvent`): `f` gets the
+    /// id and the JSON of `entry`, or of every entry with `None`, and returns the JSON that
+    /// replaces it, or `None` to keep it. It runs once per entry and server start, without the
+    /// plugin's state. Broken JSON and an error keep the entry.
+    pub fn modify_registry(
+        &mut self,
+        registry: &str,
+        entry: Option<&str>,
+        f: impl Fn(&str, &str) -> Result<Option<String>> + Send + Sync + 'static,
+    ) -> Result<()> {
+        let user: Handover<Box<ModifyEntry>> = Handover::new(Box::new(f));
+        let spec = RegistryModifierSpec {
+            size: abi::size_of::<RegistryModifierSpec>(),
+            registry: abi::Str::new(registry),
+            entry: abi::Str::new(entry.unwrap_or_default()),
+            run: modify_entry,
+            drop: Some(drop_box::<Box<ModifyEntry>>),
+            user: user.user(),
+        };
+        // SAFETY: the functions match `user`, which stays valid until the host drops it.
+        user.settle(unsafe { raw::data::modify_registry(&spec) })
+    }
+
     /// The key of a name, resolved once: `load.key("minecraft:gold_nugget")`.
     pub fn key(&mut self, name: &str) -> Result<crate::Key> {
         crate::Key::of(name)
@@ -88,8 +148,8 @@ type LoadOf<'l, P, M, E> = (&'l mut Load<P, M>, fn() -> E);
 #[must_use = "a subscription does nothing until `handle` registers it"]
 pub struct On<'l, P, M, E> {
     kind: u32,
-    priority: i32,
-    flags: u32,
+    pub(crate) priority: i32,
+    pub(crate) flags: u32,
     _load: PhantomData<LoadOf<'l, P, M, E>>,
 }
 
@@ -113,14 +173,43 @@ impl Priority {
     pub const MONITOR: i32 = priority::MONITOR;
 }
 
-/// A registered handler, to unsubscribe it.
+/// Whether another plugin has an armed handler for a plugin event
+/// ([`Load::event_kind`]): prepare a costly event only then. Cheap, from any thread. The plugin's
+/// own handlers do not count. [`event::HandlersChanged`](crate::event::HandlersChanged) tells of
+/// changes.
+///
+/// # Errors
+/// [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for a kind of the server;
+/// [`ErrorCode::Denied`](crate::ErrorCode::Denied) in a WebAssembly plugin for an event whose name
+/// does not begin with the plugin's id;
+/// [`ErrorCode::Unsupported`](crate::ErrorCode::Unsupported) on a server before events 1.66.
+pub fn has_handlers(kind: u32) -> Result<bool> {
+    raw::events::has_handlers(kind)
+}
+
+/// A registered handler, to unsubscribe or rest it. Only a number: when it is dropped, the handler
+/// stays until the plugin is turned off or reloaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Subscription(pub u64);
 
 impl Subscription {
-    /// Removes the handler.
+    /// Removes the handler, at any time and from any thread, also in the handler itself. No event
+    /// reaches it from then on but one that is on its way already; what it holds is dropped after
+    /// its last call.
+    ///
+    /// # Errors
+    /// [`ErrorCode::NotFound`](crate::ErrorCode::NotFound) when it was removed before.
     pub fn cancel(self) -> Result<()> {
         raw::events::unsubscribe(self.0)
+    }
+
+    /// Rests the handler (`false`) or arms it again, at any time and from any thread. While
+    /// every handler of a kind rests, the server builds no such event, as if nobody listened.
+    /// A resting handler still runs when another one of the kind is armed. An event of a plugin
+    /// ([`Load::on_plugin_event`]) reaches it in any case: resting only tells the other plugin that
+    /// nobody listens ([`has_handlers`]). Use [`Subscription::cancel`] to hear no more of it.
+    pub fn set_armed(self, armed: bool) -> Result<()> {
+        raw::events::set_armed(self.0, armed)
     }
 }
 
@@ -145,8 +234,24 @@ impl<P: Send + 'static, M: Mode<P>, E: EventKind> On<'_, P, M, E> {
         self
     }
 
+    /// Leaves out the events of the plugin's own calls without a warning in the log: for a
+    /// handler of `EntitySpawn` in a plugin that spawns entities itself. Without it such an event
+    /// does not reach the handler either, but the first of a kind is logged. Not with
+    /// [`On::nested`]. A server before events 1.84 refuses such a handler.
+    pub fn skip_own(mut self) -> Self {
+        self.flags |= abi::events::subscribe_flag::SKIP_OWN;
+        self
+    }
+
+    /// Starts the handler at rest: the server builds no event for it until
+    /// [`Subscription::set_armed`] arms it. A server before events 1.67 refuses such a handler.
+    pub fn rested(mut self) -> Self {
+        self.flags |= abi::events::subscribe_flag::RESTED;
+        self
+    }
+
     /// Registers the handler. An error it returns is logged under the plugin's name; a panic
-    /// disables the plugin.
+    /// cancels the event if it can be cancelled.
     pub fn handle<F>(self, handler: F) -> Result<Subscription>
     where
         F: Fn(M::This<'_>, &Ctx<'_>, &mut E::Event<'_>) -> Result<()> + Send + Sync + 'static,
@@ -161,11 +266,16 @@ impl<P: Send + 'static, M: Mode<P>, E: EventKind> On<'_, P, M, E> {
             drop: Some(drop_box::<F>),
             user: user.user(),
         };
-        user.settle(raw::events::subscribe(&spec)).map(Subscription)
+        // SAFETY: the functions match `user`, which stays valid until the host drops it.
+        user.settle(unsafe { raw::events::subscribe(&spec) })
+            .map(Subscription)
     }
 }
 
-unsafe extern "C" fn run_event<P, M, E, F>(
+/// # Safety
+/// `user` is a handler `F` that outlives the call; `header` is null or begins a record of the kind
+/// the host lends for the call, `ctx` its context.
+pub(crate) unsafe extern "C" fn run_event<P, M, E, F>(
     user: *mut c_void,
     ctx: abi::Ctx,
     header: *mut EventHeader,
@@ -205,6 +315,16 @@ where
             M::with(|this| handler(this, &ctx, &mut event)),
         )
     })
+}
+
+impl<P: Send + 'static, M: Mode<P>> On<'_, P, M, Custom> {
+    /// Hears only the events the plugin named before the `:` really fired: `shop:sold` of the
+    /// plugin `shop`, not what another plugin fires under that name. A server before events 1.65
+    /// refuses such a handler.
+    pub fn genuine(mut self) -> Self {
+        self.flags |= abi::events::subscribe_flag::GENUINE;
+        self
+    }
 }
 
 /// How a permission node defaults when no provider decides.

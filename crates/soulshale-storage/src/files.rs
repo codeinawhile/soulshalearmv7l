@@ -34,7 +34,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8], keep_old: bool) -> io::Result<()>
     }
     let (tmp, file) = create_temp(path)?;
     // Through the platform's positional write: a fresh file, so offset 0 is a plain write.
-    let written = fs::write_all_at(&file, bytes, 0).and_then(|()| sync(&file));
+    let written = fs::write_all_at(&file, bytes, 0).and_then(|()| {
+        if crate::new_world::synced_later(path) {
+            return Ok(());
+        }
+        sync(&file)
+    });
     // Closed before the rename: some file systems cannot rename an open file.
     drop(file);
     if let Err(e) = written {
@@ -54,7 +59,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8], keep_old: bool) -> io::Result<()>
 }
 
 /// Syncs `file`; a target that has no sync (`ENOSYS`) writes without it.
-fn sync(file: &File) -> io::Result<()> {
+pub(crate) fn sync(file: &File) -> io::Result<()> {
     match file.sync_all() {
         Err(e) if e.kind() == io::ErrorKind::Unsupported => Ok(()),
         other => other,
@@ -183,15 +188,37 @@ pub fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The first bytes of a gzip file.
+pub(crate) const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
 /// Reads a gzip-compressed named NBT file; `None` if it does not exist. A damaged file is an
 /// error and is kept as a copy ([`keep_damaged`]).
 pub fn read_gzip_nbt(path: &Path) -> io::Result<Option<Compound>> {
+    read_nbt(path, |_| Compression::Gzip)
+}
+
+/// Reads a saved data file like [`read_gzip_nbt`], also one that is not compressed, as
+/// `SavedDataStorage.readTagFromDisk` does (`idcounts.dat` before 1.14).
+pub fn read_saved_nbt(path: &Path) -> io::Result<Option<Compound>> {
+    read_nbt(path, |bytes| {
+        if bytes.starts_with(&GZIP_MAGIC) {
+            Compression::Gzip
+        } else {
+            Compression::None
+        }
+    })
+}
+
+fn read_nbt(
+    path: &Path,
+    compression: impl Fn(&[u8]) -> Compression,
+) -> io::Result<Option<Compound>> {
     let bytes = match read_limited(path, MAX_FILE) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    match decode_gzip_nbt(path, &bytes) {
+    match decode_nbt(path, &bytes, compression(&bytes)) {
         Ok(root) => Ok(Some(root)),
         Err(e) => {
             keep_damaged(path, &bytes);
@@ -202,7 +229,11 @@ pub fn read_gzip_nbt(path: &Path) -> io::Result<Option<Compound>> {
 
 /// Decodes the bytes of a gzip-compressed named NBT file read from `path`.
 pub fn decode_gzip_nbt(path: &Path, bytes: &[u8]) -> io::Result<Compound> {
-    Compression::Gzip.decompress(bytes).and_then(|raw| {
+    decode_nbt(path, bytes, Compression::Gzip)
+}
+
+fn decode_nbt(path: &Path, bytes: &[u8], compression: Compression) -> io::Result<Compound> {
+    compression.decompress(bytes).and_then(|raw| {
         soulshale_nbt::read::read_named(&mut raw.as_slice(), &mut record_budget(&raw)?).map_err(
             |e| {
                 io::Error::new(
@@ -238,7 +269,8 @@ pub fn read_gzip_nbt_or_old(path: &Path) -> io::Result<Option<Compound>> {
     }
 }
 
-pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
+/// Syncs the folder of `path`: a file created, renamed or removed there is on the disk then.
+pub fn sync_parent(path: &Path) -> io::Result<()> {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         sync_directory(dir)?;
     }

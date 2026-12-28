@@ -87,6 +87,12 @@ impl Predictions {
         self.actors.insert(actor.pos, (actor.state, actor.body));
     }
 
+    /// Forgets the block actors of a chunk.
+    pub(super) fn forget_actors(&mut self, chunk: (i32, i32)) {
+        self.actors
+            .retain(|&p, _| !super::leftovers::inside(p, chunk));
+    }
+
     /// The block actor last sent at `pos` if the block there is still `state`; a stale one is
     /// forgotten.
     pub(super) fn actor(&mut self, pos: [i32; 3], state: u32) -> Option<&[u8]> {

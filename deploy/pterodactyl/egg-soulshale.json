@@ -625,7 +625,7 @@
     },
     {
       "name": "Performance: Tick › Parallel Dimensions",
-      "description": "Dimensions tick in parallel, each on its own thread (decision D2). Cross-dimension effects then apply at the end of the tick instead of immediately: an entity entering a portal from the overworld arrives one tick later, `execute in` other dimensions runs at the end of the tick. `false` (the `vanilla` profile) ticks the dimensions one after another in Vanilla's exact order. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.tick.parallel-dimensions.",
+      "description": "Dimensions tick in parallel, each on its own thread (decision D2). Cross-dimension effects then apply at the end of the tick instead of immediately: an entity entering a portal from the overworld arrives one tick later, `execute in` other dimensions runs at the end of the tick. Tick functions, load functions and scheduled functions of data packs are not affected: they run before the dimensions tick and reach every dimension at once, line by line, as in Vanilla. What functions that a command block, a player, an advancement or a plugin starts leave out is under \"Commands and other dimensions\". `false` (the `vanilla` profile) ticks the dimensions one after another in Vanilla's exact order. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.tick.parallel-dimensions.",
       "env_variable": "SOULSHALE_PERFORMANCE__TICK__PARALLEL_DIMENSIONS",
       "default_value": "default",
       "user_viewable": true,
@@ -837,6 +837,16 @@
       "name": "Performance: Structure Searches › Dolphin Treasure Search",
       "description": "Dolphins fed with fish search the nearest treasure structure; `false` skips it. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.structure-searches.dolphin-treasure-search.",
       "env_variable": "SOULSHALE_PERFORMANCE__STRUCTURE_SEARCHES__DOLPHIN_TREASURE_SEARCH",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Performance: Structure Searches › In Background",
+      "description": "The searches run beside the world tick, which they can otherwise stop for a moment. Deviation: a container whose loot has a map opens, or gives items to a hopper, once the search is done, and a fed dolphin sets off then. The structures found are Vanilla's. `false` searches in the tick like Vanilla. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.structure-searches.in-background.",
+      "env_variable": "SOULSHALE_PERFORMANCE__STRUCTURE_SEARCHES__IN_BACKGROUND",
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
@@ -1145,7 +1155,7 @@
     },
     {
       "name": "Performance: Simulation › Max Relights Per Tick",
-      "description": "Chunks whose light is updated together after block changes, in one background job that recomputes only the cells the changes reach; the rest follows in the next job. Lower values split bursts into smaller jobs. Applies to every world. Range: 1 to 65536. Empty: soulshale.toml decides, else the profile (balanced profile: 1024). soulshale.toml: performance.simulation.max-relights-per-tick.",
+      "description": "Chunks whose light is updated together after block changes, in one background job that recomputes only the cells the changes reach; the rest follows in the next job. After very large edits (more than 262144 changed blocks) several smaller jobs run at once. Lower values split bursts into smaller jobs. Applies to every world. Range: 1 to 65536. Empty: soulshale.toml decides, else the profile (balanced profile: 1024). soulshale.toml: performance.simulation.max-relights-per-tick.",
       "env_variable": "SOULSHALE_PERFORMANCE__SIMULATION__MAX_RELIGHTS_PER_TICK",
       "default_value": "",
       "user_viewable": true,
@@ -1191,6 +1201,16 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|integer|between:1,8",
+      "field_type": "text"
+    },
+    {
+      "name": "Performance: Mobs › Crowd Interval",
+      "description": "Ticks between the full ticks of a mob in the middle of a large, dense crowd (more than about 100 mobs, one or more per block, e.g. 1,000 goats from a command block); the mobs take turns. Saves most of the mob tick of such crowds. Deviation: between its turns a cow, mooshroom, pig, sheep, chicken or goat that stands there idle, or is jammed with more than four mobs on its block, stands still, and other animals and monsters there go on with what they do without choosing anew, so the middle of a crowd spreads, turns and wanders more slowly. Mobs at the edge of a crowd (about four per block), within 4 blocks of a player, or that are hurt, fed, in love, leashed, ridden, have a target or a plugin's goal, swim, fall or are affected by a potion always tick fully, and so do villagers and raiders. Ageing, egg laying and cramming damage keep their speed. 1 = every tick (Vanilla); an odd value counts as the next even one. Applies to every world. Range: 1 to 20. Empty: soulshale.toml decides, else the profile (balanced profile: 4). soulshale.toml: performance.mobs.crowd-interval.",
+      "env_variable": "SOULSHALE_PERFORMANCE__MOBS__CROWD_INTERVAL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|between:1,20",
       "field_type": "text"
     },
     {
@@ -1885,7 +1905,7 @@
     },
     {
       "name": "Storage: Convert World",
-      "description": "Converts an existing world into `world-format` at startup, before it loads. The new files are read back and compared before the old ones are removed; if that fails, the world stays as it is and the server starts with it. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: storage.convert-world.",
+      "description": "Converts an existing world into `world-format` before it loads. The new files are read back and compared before the old ones are removed; if that fails, the world stays as it is and the server starts with it. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: storage.convert-world.",
       "env_variable": "SOULSHALE_STORAGE__CONVERT_WORLD",
       "default_value": "default",
       "user_viewable": true,
@@ -1895,7 +1915,7 @@
     },
     {
       "name": "Storage: Upgrade Old Worlds",
-      "description": "Upgrades a world last saved by Minecraft 1.12 to 1.19 at startup, before it loads, the way Vanilla's `--forceUpgrade` does. The world is upgraded into a copy; only when every chunk converted, the original folder is renamed into `<level>-before-upgrade-<data version>/` and the copy takes its place. What cannot be converted safely refuses the start with a list of the chunks and changes nothing. Off: such worlds are refused. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: storage.upgrade-old-worlds.",
+      "description": "Upgrades a world last saved by Minecraft 1.12 to 1.19 at startup, before it loads, the way Vanilla's `--forceUpgrade` does. The world is upgraded into a copy; only when every chunk converted, the original folder is renamed into `<level>-before-upgrade-<data version>/` and the copy takes its place. What cannot be converted safely refuses the start with a list of the chunks and changes nothing. Single chunks from before 1.20 in a newer world are upgraded when they load. Off: such worlds and chunks are refused. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: storage.upgrade-old-worlds.",
       "env_variable": "SOULSHALE_STORAGE__UPGRADE_OLD_WORLDS",
       "default_value": "default",
       "user_viewable": true,
@@ -2025,7 +2045,7 @@
     },
     {
       "name": "Backup: Interval",
-      "description": "Minutes between backups; disabled makes none. The first one is made one interval after the newest backup in the folder, at the latest one interval after the start. Range: 1 to 525600. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: disabled). soulshale.toml: backup.interval.",
+      "description": "Minutes between backups; disabled makes none. They count from the newest unnamed backup in the folder, without one from the first start with an interval, also while the server is off or asleep: an overdue backup is made at the start. An empty paused server makes one only if its worlds were used since the last one, and wakes from its sleep for it. Range: 1 to 525600. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: disabled). soulshale.toml: backup.interval.",
       "env_variable": "SOULSHALE_BACKUP__INTERVAL",
       "default_value": "",
       "user_viewable": true,
@@ -2257,6 +2277,16 @@
       "name": "Security: Reasonable Player Names",
       "description": "Java player names at login may only use letters, digits, `_` and `.` (Paper); others are refused (`multiplayer.disconnect.invalid_player_data`). Vanilla accepts every printable ASCII character, which in offline mode or behind unsigned forwarding lets names look like selectors. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: security.reasonable-player-names.",
       "env_variable": "SOULSHALE_SECURITY__REASONABLE_PLAYER_NAMES",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Security: Unique Offline Names",
+      "description": "While names do not belong to Minecraft accounts (`online-mode=false`, or behind a proxy with `proxy.online-mode = false`), a player cannot join under the name of another player who is online, whatever the case: `steve` is refused while `Steve` plays (`multiplayer.disconnect.name_taken`). Vanilla and Paper let both play, and commands may then find the wrong one. The same player joining again still replaces their old connection. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: security.unique-offline-names.",
+      "env_variable": "SOULSHALE_SECURITY__UNIQUE_OFFLINE_NAMES",
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
@@ -2504,6 +2534,66 @@
       "field_type": "text"
     },
     {
+      "name": "Chat: Design › Name",
+      "description": "The name in front of each message (`Soulshale » ...`); empty: no name. Empty: soulshale.toml decides, else the profile (balanced profile: Soulshale). soulshale.toml: chat.design.name.",
+      "env_variable": "SOULSHALE_CHAT__DESIGN__NAME",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Chat: Design › Accent",
+      "description": "The name, and everything that can be clicked or typed as it stands. Empty: soulshale.toml decides, else the profile (balanced profile: #e6b04a). soulshale.toml: chat.design.accent.",
+      "env_variable": "SOULSHALE_CHAT__DESIGN__ACCENT",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Chat: Design › Marks",
+      "description": "The `»` behind the name, the `·` between parts and the arrows of pages. Empty: soulshale.toml decides, else the profile (balanced profile: dark_gray). soulshale.toml: chat.design.marks.",
+      "env_variable": "SOULSHALE_CHAT__DESIGN__MARKS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Chat: Design › Text",
+      "description": "The text. Empty: soulshale.toml decides, else the profile (balanced profile: gray). soulshale.toml: chat.design.text.",
+      "env_variable": "SOULSHALE_CHAT__DESIGN__TEXT",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Chat: Design › Values",
+      "description": "Numbers, names and titles in the text. Empty: soulshale.toml decides, else the profile (balanced profile: white). soulshale.toml: chat.design.values.",
+      "env_variable": "SOULSHALE_CHAT__DESIGN__VALUES",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Chat: Design › Errors",
+      "description": "Refusals, mistakes and values that are a problem. Empty: soulshale.toml decides, else the profile (balanced profile: red). soulshale.toml: chat.design.errors.",
+      "env_variable": "SOULSHALE_CHAT__DESIGN__ERRORS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
       "name": "Movement: Too Fast Lag Compensation",
       "description": "The \"moved too quickly\" check counts the moves a client sent in real time. Vanilla allows one move's distance per move packet handled since the last tick, but counts a batch of more than 5 as a single packet: on a lagging server, or behind a link that delivers packets in bursts, a player flying fast is teleported back. Deviation: up to 20 packets of a batch count as long as the client sent no more moves than 20 per second of real time (with a burst of up to 20); a client that sends more is still counted like Vanilla. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: movement.too-fast-lag-compensation.",
       "env_variable": "SOULSHALE_MOVEMENT__TOO_FAST_LAG_COMPENSATION",
@@ -2535,7 +2625,7 @@
     },
     {
       "name": "Movement: Unsent Chunk Check",
-      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: movement.unsent-chunk-check.",
+      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. A vehicle the player steers is held in the same way. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: movement.unsent-chunk-check.",
       "env_variable": "SOULSHALE_MOVEMENT__UNSENT_CHUNK_CHECK",
       "default_value": "default",
       "user_viewable": true,
@@ -2644,8 +2734,18 @@
       "field_type": "text"
     },
     {
+      "name": "Anticheat: Digging › Delayed Break Check",
+      "description": "A block whose digging stopped too early breaks later, once the dig time is over. On, it breaks only if the player could still dig it then: in reach, inside the world border and outside the spawn protection. Otherwise the block stays (it is sent again, nothing drops), and a dig ends when the player changes the world. Vanilla checks this only when the digging starts. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: anticheat.digging.delayed-break-check.",
+      "env_variable": "SOULSHALE_ANTICHEAT__DIGGING__DELAYED_BREAK_CHECK",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Anticheat: Interaction › Immobile Check",
-      "description": "Ignores digging, placing, using items, interacting with entities, dropping and menu clicks of a dead player on the death screen or a sleeping player, like Paper. Vanilla handles them, so a client that does not respawn can still act. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: anticheat.interaction.immobile-check.",
+      "description": "Ignores digging, placing, using items, interacting with entities, dropping and menu clicks of a dead player on the death screen or a sleeping player, like Paper. The same goes for arm swings, steering a vehicle, changing the hotbar slot, creative slots, bundle and crafter slots, beacons, signs and books. Vanilla handles them, so a client that does not respawn can still act. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: anticheat.interaction.immobile-check.",
       "env_variable": "SOULSHALE_ANTICHEAT__INTERACTION__IMMOBILE_CHECK",
       "default_value": "default",
       "user_viewable": true,
@@ -2765,12 +2865,22 @@
     },
     {
       "name": "Proxy: Trusted Proxies",
-      "description": "Addresses or networks (`\"10.0.0.0/8\"`) of proxies and NAT gateways: exempt from the per-address connection limits. With `bungeecord`, forwarded data is then only taken from them (with `velocity-secret` also set: from them or with a token). Empty: soulshale.toml decides, else the profile (balanced profile: []). soulshale.toml: proxy.trusted-proxies.",
+      "description": "Addresses or networks (`\"10.0.0.0/8\"`) of proxies and NAT gateways: exempt from the per-address connection limits, also those of Bedrock. With `bungeecord`, forwarded data is then only taken from them (with `velocity-secret` also set: from them or with a token). Empty: soulshale.toml decides, else the profile (balanced profile: []). soulshale.toml: proxy.trusted-proxies.",
       "env_variable": "SOULSHALE_PROXY__TRUSTED_PROXIES",
       "default_value": "",
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Proxy: Online Mode",
+      "description": "Whether the proxy checks its players' accounts (its own `online-mode`), like Paper's `proxies.velocity.online-mode`. With forwarding on, names in commands such as `/ban` and `/whitelist add` then stand for Minecraft accounts, also with `online-mode=false` on this server. Off, for a proxy in offline mode: for the offline-mode UUID of the name. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: proxy.online-mode.",
+      "env_variable": "SOULSHALE_PROXY__ONLINE_MODE",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
       "field_type": "text"
     },
     {
@@ -2954,6 +3064,16 @@
       "field_type": "text"
     },
     {
+      "name": "Plugins: Required",
+      "description": "Plugins the server must not run without, for example your land protection: `required = [\"WorldGuard\", \"my-wasm-plugin\"]`. Native, WebAssembly and Java plugins alike, by the name `/plugins` shows (or the id), whatever the case. While one of them is not running (it did not load, crashed or was disabled, or no plugin has the name), only operators can join, and the console says which one and why. Players who are online stay. Empty: the server runs without a plugin that failed, and everyone can join. Empty: soulshale.toml decides, else the profile (balanced profile: []). soulshale.toml: plugins.required.",
+      "env_variable": "SOULSHALE_PLUGINS__REQUIRED",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
       "name": "Plugins: Runtime",
       "description": "Which build loads the plugins. The Linux release downloads and the Docker image run a static build, which cannot load libraries; it starts `soulshale-gnu` (built from the same commit against glibc) next to it in its place: `\"auto\"` when `plugins/` holds plugins (packages, Paper/Spigot jars or WebAssembly plugins), `\"gnu\"` always, `\"static\"` never (plugins are then not loaded). The archives and the image ship `soulshale-gnu`; the single Linux program downloads it from its own release. If it cannot be had, the server does not start. Other builds load plugins themselves and ignore this. default: soulshale.toml decides, else the profile (balanced profile: auto). soulshale.toml: plugins.runtime.",
       "env_variable": "SOULSHALE_PLUGINS__RUNTIME",
@@ -3015,7 +3135,7 @@
     },
     {
       "name": "Worlds: Separate Values",
-      "description": "Whether each world has its own game rules, weather, time and difficulty, like on Paper, or all worlds share those of the main world, like in Vanilla. `\"auto\"`: shared, but separate once the server runs Java plugins (Paper or Spigot plugins in `plugins/`); it stays separate when they are removed later. When the worlds become separate, each starts with the values used until then. With separate values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn` change the world they run in: the console changes the main world, `/execute in minecraft:the_nether run gamerule keep_inventory true` the Nether. Also accepts auto. default: soulshale.toml decides, else the profile (balanced profile: auto). soulshale.toml: worlds.separate-values.",
+      "description": "Whether each world has its own game rules, weather, time and difficulty, like on Paper, or all worlds share those of the main world, like in Vanilla. `\"auto\"`: shared, but separate once the server runs Java plugins (Paper or Spigot plugins in `plugins/`) or a native plugin that asks for it (`separate-values = true` in its `plugin.toml`); it stays separate when they are removed later. When the worlds become separate, each starts with the values used until then. With separate values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn` change the world they run in: the console changes the main world, `/execute in minecraft:the_nether run gamerule keep_inventory true` the Nether. Also accepts auto. default: soulshale.toml decides, else the profile (balanced profile: auto). soulshale.toml: worlds.separate-values.",
       "env_variable": "SOULSHALE_WORLDS__SEPARATE_VALUES",
       "default_value": "default",
       "user_viewable": true,
@@ -3144,6 +3264,16 @@
       "field_type": "text"
     },
     {
+      "name": "Logging: Keep Days",
+      "description": "Days the compressed logs `logs/<yyyy-MM-dd>-<n>.log.gz` are kept, counted from the date in their name; older ones are deleted at the start and whenever a new one is written. Other files in `logs/` are never touched. `0` keeps all of them. Range: 0 to 36500. Empty: soulshale.toml decides, else the profile (balanced profile: 0). soulshale.toml: logging.keep-days.",
+      "env_variable": "SOULSHALE_LOGGING__KEEP_DAYS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|between:0,36500",
+      "field_type": "text"
+    },
+    {
       "name": "Network: Compression Level",
       "description": "zlib level of compressed packets: 1 (fastest) to 9 (smallest) as in zlib, 10 to 12 smaller still but many times slower (a chunk packet takes about 15 times as long at 10 as at 4). \"auto\": level 4; while a player's connection is slower than what is sent (a slow upload), its chunk packets get the smallest of the levels 6, 9 and 10 that still compresses at least four times as fast as the connection carries the data, measured per connection: 4 to 10 % fewer bytes, and the CPU never holds the connection up. On weak hardware (`performance.hardware`) level 2 instead of 4. With a single network thread always that level. A chunk packet compressed at a slower level is kept and serves every player. Range: 1 to 12. Also accepts auto. Empty: soulshale.toml decides, else the profile (balanced profile: auto). soulshale.toml: network.compression-level.",
       "env_variable": "SOULSHALE_NETWORK__COMPRESSION_LEVEL",
@@ -3151,6 +3281,26 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string|regex:/^(?!auto[0-9])(auto)?[0-9]*$/",
+      "field_type": "text"
+    },
+    {
+      "name": "Network: Tls Cert",
+      "description": "PEM file with the certificate chain (certbot's `fullchain.pem`) for HTTPS on the game port: plugins that answer web requests there then also answer encrypted ones. Needs `tls-key` too; empty: no HTTPS. A relative path starts at the server folder. `/soulshale reload config` reads both files again, for a renewed certificate. Empty: soulshale.toml decides, else the profile (balanced profile: ). soulshale.toml: network.tls-cert.",
+      "env_variable": "SOULSHALE_NETWORK__TLS_CERT",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Network: Tls Key",
+      "description": "PEM file with the private key of `tls-cert` (certbot's `privkey.pem`), without a password. Only the server's user should be able to read it. Empty: soulshale.toml decides, else the profile (balanced profile: ). soulshale.toml: network.tls-key.",
+      "env_variable": "SOULSHALE_NETWORK__TLS_KEY",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
       "field_type": "text"
     },
     {
@@ -3275,7 +3425,7 @@
     },
     {
       "name": "Generation: Switch",
-      "description": "Lets an existing world take a changed `generator` or `engine`: new chunks come from the new one, and the terrain does not fit at the border to the chunks generated before (steps, cut caves). Off keeps what the world was created with and logs the difference. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: generation.switch.",
+      "description": "Lets an existing world take a changed `generator` or `engine`: new chunks come from the new one, and the terrain does not fit at the border to the chunks generated before (steps, cut caves). Off keeps what the world was created with and logs the difference. The worlds of the default world take it after a restart, an extra world when it is loaded the next time. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: generation.switch.",
       "env_variable": "SOULSHALE_GENERATION__SWITCH",
       "default_value": "default",
       "user_viewable": true,

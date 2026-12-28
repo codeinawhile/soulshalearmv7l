@@ -39,7 +39,9 @@ pub mod value;
 pub mod work;
 
 pub use codec::{Decode, DecodeLimited, Encode, Error, Reader, Result};
-pub use shared::{Inbound, InboundReceiver, InboundSender, Offer, SharedPacket, inbound_queue};
+pub use shared::{
+    Inbound, InboundPeek, InboundReceiver, InboundSender, Offer, SharedPacket, inbound_queue,
+};
 pub use soulshale_data::version::{PROTOCOL_VERSION, VERSION_ID};
 pub use soulshale_macros::Packet;
 

@@ -81,6 +81,8 @@ that matter most:
   `Component::translatable("myplugin.key")`: the server translates the plugin's own keys
   ([Plugin translations](docs/plugins.md#plugin-translations)); item names and lore it leaves
   as they are, as Paper does.
+- Offer what an owner may want to use or change as tools for AI agents, in an API `<plugin id>:tools`
+  ([how, and what never to offer](docs/plugins-agents.md#tools-for-ai-agents)).
 - Ask WASM plugins for the fewest capabilities; build against the SDK of the oldest supported
   Soulshale release.
 

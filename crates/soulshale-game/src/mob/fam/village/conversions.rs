@@ -104,7 +104,10 @@ pub fn zombify(t: &mut Tick<'_, '_>) -> Option<EntityId> {
 }
 
 /// `thunderHit`: a witch outside peaceful.
-pub(super) fn struck_by_lightning(t: &mut Tick<'_, '_>) -> bool {
+pub(super) fn struck_by_lightning(
+    t: &mut Tick<'_, '_>,
+    bolt: Option<soulshale_world::entity::EntityId>,
+) -> bool {
     let difficulty = t.env.difficulty;
     if difficulty == Difficulty::Peaceful {
         return false;
@@ -118,7 +121,10 @@ pub(super) fn struck_by_lightning(t: &mut Tick<'_, '_>) -> bool {
         Kind::Witch,
         false,
         false,
-        crate::hooks::codes::transform_reason::LIGHTNING,
+        crate::output::TransformCause {
+            reason: crate::hooks::codes::transform_reason::LIGHTNING,
+            bolt,
+        },
         |w| {
             crate::mob::spawn::finalize(
                 level,

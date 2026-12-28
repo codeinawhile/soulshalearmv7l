@@ -6,7 +6,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use soulshale_base::random::{LegacyRandom, RandomSource};
+use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::property::AGE;
 use soulshale_data::names;
@@ -18,6 +18,7 @@ use crate::mob::fam::{GroupData, SpawnReason};
 use crate::mob::goals::flag;
 use crate::mob::kinds::Kind;
 use crate::mob::nav::MoveKind;
+use crate::mob::spawn::BiomeSpawns;
 use crate::mob::{MobData, Tick};
 use crate::rules::Rule;
 use crate::state::Level;
@@ -136,11 +137,12 @@ pub fn apply_evil(m: &mut MobData) {
 
 /// `getRandomRabbitVariant`: white in snowy biomes, gold in deserts, else brown, salt or
 /// black.
-pub fn random_variant(ctx: &SpawnContext<'_>, r: &mut impl RandomSource) -> i32 {
+pub fn random_variant(biome: Option<&BiomeSpawns>, r: &mut impl RandomSource) -> i32 {
+    let is = |tag| biome.is_some_and(|b| b.is(tag));
     let roll = r.next_int_bounded(100);
-    if ctx.biome_is(soulshale_data::tags::biome::SPAWNS_WHITE_RABBITS) {
+    if is(soulshale_data::tags::biome::SPAWNS_WHITE_RABBITS) {
         if roll < 80 { 1 } else { 3 }
-    } else if ctx.biome_is(soulshale_data::tags::biome::SPAWNS_GOLD_RABBITS) {
+    } else if is(soulshale_data::tags::biome::SPAWNS_GOLD_RABBITS) {
         4
     } else if roll < 50 {
         0
@@ -157,7 +159,7 @@ pub fn finalize_spawn(
     ctx: &mut SpawnContext<'_>,
     random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    let variant = random_variant(ctx, random);
+    let variant = random_variant(ctx.biome, random);
     m.variant = if let GroupData::Rabbit(v) = ctx.group {
         v
     } else {
@@ -167,17 +169,16 @@ pub fn finalize_spawn(
     super::ageable_group(m, ctx, true, 1.0, random);
 }
 
-/// `getBreedOffspring`: usually a parent's type.
+/// `getBreedOffspring`: usually a parent's type, else the biome's.
 pub fn breed_offspring(
     parent: &MobData,
     partner: &MobData,
     child: &mut MobData,
-    r: &mut LegacyRandom,
+    random: &mut crate::mob::fam::BreedRandom<'_>,
 ) {
-    let ctx = SpawnContext::simple(crate::rules::Difficulty::Normal, SpawnReason::Breeding);
-    let mut v = random_variant(&ctx, r);
-    if r.next_int_bounded(20) != 0 {
-        v = if r.next_boolean() {
+    let mut v = random_variant(random.biome, random.level);
+    if random.parent.next_int_bounded(20) != 0 {
+        v = if random.parent.next_boolean() {
             partner.variant
         } else {
             parent.variant

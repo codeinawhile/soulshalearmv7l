@@ -229,7 +229,8 @@ pub fn enter_hive(t: &mut Tick<'_, '_>, hive: BlockPos) {
         data: Box::new(data),
         flower,
     });
-    t.mob().removed = true;
+    t.mob()
+        .remove_for(crate::gameplay_actions::remove_cause::ENTER_BLOCK);
 }
 
 /// `isHiveValid`.
@@ -434,6 +435,7 @@ pub(super) fn sting(t: &mut Tick<'_, '_>, target: EntityId) -> bool {
             let me = t.id;
             super::add_effect(
                 t.level.game_data(),
+                Some(t.level),
                 t.ents,
                 target,
                 MobEffect::POISON,
@@ -469,6 +471,7 @@ pub(super) fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         use_item(ix.ents, ix.player, ix.hand);
         super::add_effect(
             ix.level.game_data(),
+            Some(ix.level),
             ix.ents,
             ix.target,
             e,
@@ -990,6 +993,6 @@ pub(super) fn load(m: &mut MobData, tag: &Compound) {
 /// `Bee.jumpInLiquid`: a small push up, whether or not it can float.
 pub(super) fn jump_in_liquid(t: &mut Tick<'_, '_>) -> bool {
     let v = t.velocity();
-    t.set_velocity(Vec3::new(v.x, v.y + 0.01, v.z));
+    t.set_velocity(v + Vec3::new(0.0, 0.01, 0.0));
     true
 }

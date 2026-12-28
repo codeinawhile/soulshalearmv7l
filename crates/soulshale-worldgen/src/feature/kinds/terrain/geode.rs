@@ -67,9 +67,6 @@ pub struct GeodeFeature {
     max_gen_offset: i32,
     noise_multiplier: f64,
     invalid_blocks_threshold: i32,
-    /// `NOISE_PARAMETERS.create(new WorldgenRandom(new LegacyRandomSource(level.getSeed())))`:
-    /// the same for every placement of a world, so it is created once.
-    noise: Noise,
 }
 
 /// An optional `double` field with a default and Vanilla's range check.
@@ -105,8 +102,10 @@ fn int_provider_or(
     }
 }
 
-/// `NormalNoise.createParity(-4, 1.0)` created from `seed` as the feature does.
-fn geode_noise(seed: i64) -> Noise {
+/// `NOISE_PARAMETERS.create(new WorldgenRandom(new LegacyRandomSource(level.getSeed())))` with
+/// `NormalNoise.createParity(-4, 1.0)`: the same for every geode of a world, so it is created once
+/// ([`crate::feature::FeatureEnv`]).
+pub(crate) fn geode_noise(seed: i64) -> Noise {
     // `computeParityBaseAmplitude(-4, [1.0])`: one octave of amplitude 1.
     const PERLIN_STANDARD_DEVIATION: f64 = 0.270_224_783_124_521_1;
     const TARGET_DEVIATION: f64 = 0.333_333_333_333_333_3;
@@ -125,7 +124,7 @@ fn geode_noise(seed: i64) -> Noise {
 impl GeodeFeature {
     /// The noise of the geode's whole box at `origin` in one batch: the same values as `get`
     /// per block, in the returned volume's index order.
-    fn box_noise(&self, origin: BlockPos) -> (DensityVolume, Vec<f32>) {
+    fn box_noise(&self, geode_noise: &Noise, origin: BlockPos) -> (DensityVolume, Vec<f32>) {
         let (min, max) = (self.min_gen_offset, self.max_gen_offset);
         let size = max - min + 1;
         let volume = DensityVolume::new(
@@ -137,7 +136,7 @@ impl GeodeFeature {
             origin.z + min,
         );
         let mut noise = vec![0.0_f32; volume.len()];
-        self.noise.add_to_volume(&mut noise, &volume, 1.0, 1.0, 1.0);
+        geode_noise.add_to_volume(&mut noise, &volume, 1.0, 1.0, 1.0);
         (volume, noise)
     }
 }
@@ -212,7 +211,6 @@ impl FeatureType for GeodeFeature {
             max_gen_offset: int_or(json, "max_gen_offset", 16),
             noise_multiplier: double_in(json, "noise_multiplier", 0.05, 0.0, 1.0)?,
             invalid_blocks_threshold: int_field(json, "invalid_blocks_threshold")?,
-            noise: geode_noise(parser.random_state().seed()),
         })
     }
 
@@ -274,7 +272,7 @@ impl FeatureType for GeodeFeature {
         let cannot_replace = &self.blocks.cannot_replace;
         let can_replace = |s: BlockState| !cannot_replace.contains(s);
         let (min, max) = (self.min_gen_offset, self.max_gen_offset);
-        let (volume, box_noise) = self.box_noise(origin);
+        let (volume, box_noise) = self.box_noise(&ctx.env.geode_noise, origin);
         for z in origin.z + min..=origin.z + max {
             for y in origin.y + min..=origin.y + max {
                 for x in origin.x + min..=origin.x + max {

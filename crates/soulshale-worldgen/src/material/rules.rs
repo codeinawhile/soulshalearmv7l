@@ -14,6 +14,7 @@ use soulshale_chunk::BiomeId;
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
+use soulshale_nbt::json::{as_bool, reading};
 
 use super::condition::{BiomeSet, CondId, Condition};
 use super::rule::{OreVein, Rule, RuleId};
@@ -183,8 +184,7 @@ impl Parser<'_> {
                 }
                 let is_3d = match json.get("is_3d") {
                     None => false,
-                    Some(v) => v
-                        .as_bool()
+                    Some(v) => as_bool(v)
                         .ok_or_else(|| Error::new("noise_threshold: is_3d is not a boolean"))?,
                 };
                 let key = NoiseKey { id, is_3d };
@@ -271,7 +271,7 @@ impl Parser<'_> {
         let json: Value = serde_json::from_str(entry.json.get())
             .map_err(|e| Error::new(format!("{registry} {id}: {e}")))?;
         self.references.push(id);
-        let result = parse(self, &json);
+        let result = reading(false, || parse(self, &json));
         let id = self.references.pop().unwrap_or_default();
         result.map_err(|e| Error::new(format!("{id}: {e}")))
     }
@@ -339,9 +339,7 @@ fn int(json: &Value, name: &str) -> Result<i32, Error> {
 }
 
 fn boolean(json: &Value, name: &str) -> Result<bool, Error> {
-    field(json, name)?
-        .as_bool()
-        .ok_or_else(|| Error::new(format!("{name} is not a boolean")))
+    as_bool(field(json, name)?).ok_or_else(|| Error::new(format!("{name} is not a boolean")))
 }
 
 fn double(json: &Value, name: &str) -> Result<f64, Error> {

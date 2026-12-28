@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use soulshale_toml::kind;
 use toml::{Table, Value};
 
 mod handover;
@@ -353,7 +354,7 @@ impl Query {
             enabled: boolean(t, "enabled", d.enabled)?,
             bind: bind
                 .parse()
-                .map_err(|_| format!("query.bind must be ip:port, got {bind:?}"))?,
+                .map_err(|_| "query.bind must be ip:port".to_owned())?,
             map: string(t, "map", &d.map)?,
         };
         no_unknown(t, "query")?;
@@ -422,7 +423,7 @@ impl Bedrock {
         let bind = string(t, "bind", "0.0.0.0:19132")?;
         let bind = bind
             .parse()
-            .map_err(|_| format!("bedrock.bind must be ip:port, got {bind:?}"))?;
+            .map_err(|_| "bedrock.bind must be ip:port".to_owned())?;
         let b = Self {
             enabled: boolean(t, "enabled", d.enabled)?,
             bind,
@@ -549,8 +550,17 @@ fn int(table: &mut Table, key: &str, default: i64, min: i64, max: i64) -> Result
         None => Ok(default),
         Some(Value::Integer(v)) if (min..=max).contains(&v) => Ok(v),
         Some(v) => Err(format!(
-            "{key} must be an integer in {min}..={max}, got {v}"
+            "{key} must be an integer in {min}..={max}, got {}",
+            got(&v)
         )),
+    }
+}
+
+/// What an integer setting got instead: an integer out of range or another type.
+fn got(value: &Value) -> &'static str {
+    match value {
+        Value::Integer(_) => "one outside",
+        other => kind(other),
     }
 }
 
@@ -558,7 +568,7 @@ fn string(table: &mut Table, key: &str, default: &str) -> Result<String, String>
     match table.remove(key) {
         None => Ok(default.to_owned()),
         Some(Value::String(s)) => Ok(s),
-        Some(v) => Err(format!("{key} must be a string, got {v}")),
+        Some(v) => Err(format!("{key} must be a string, got {}", kind(&v))),
     }
 }
 
@@ -566,7 +576,7 @@ fn boolean(table: &mut Table, key: &str, default: bool) -> Result<bool, String> 
     match table.remove(key) {
         None => Ok(default),
         Some(Value::Boolean(b)) => Ok(b),
-        Some(v) => Err(format!("{key} must be true or false, got {v}")),
+        Some(v) => Err(format!("{key} must be true or false, got {}", kind(&v))),
     }
 }
 
@@ -677,9 +687,7 @@ fn servers(t: &mut Table) -> Result<Servers, String> {
             .rsplit_once(':')
             .is_none_or(|(_, p)| p.parse::<u16>().is_err())
         {
-            return Err(format!(
-                "servers.{name} must be \"host:port\", got {addr:?}"
-            ));
+            return Err(format!("servers.{name} must be \"host:port\""));
         }
         servers.insert(name, addr);
     }
@@ -689,12 +697,12 @@ fn servers(t: &mut Table) -> Result<Servers, String> {
 impl ProxyConfig {
     /// Parses a configuration file's text.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut t: Table = text.parse().map_err(|e| format!("{e}"))?;
+        let mut t = soulshale_toml::parse(text)?;
         let d = Self::default();
         let bind = string(&mut t, "bind", "0.0.0.0:25577")?;
         let bind = bind
             .parse()
-            .map_err(|_| format!("bind must be ip:port, got {bind:?}"))?;
+            .map_err(|_| "bind must be ip:port".to_owned())?;
         let try_order = match t.remove("try") {
             None => d.try_order,
             Some(v) => strings(v, "try")?,
@@ -759,21 +767,18 @@ impl ProxyConfig {
                 "legacy" => Forwarding::Legacy,
                 "bungeeguard" => Forwarding::BungeeGuard,
                 "none" => Forwarding::None,
-                other => {
-                    return Err(format!(
-                        "player-info-forwarding must be modern, legacy, bungeeguard or none, \
-                         got {other:?}"
-                    ));
+                _ => {
+                    return Err(
+                        "player-info-forwarding must be modern, legacy, bungeeguard or none".into(),
+                    );
                 }
             },
             ping_passthrough: match string(&mut t, "ping-passthrough", "disabled")?.as_str() {
                 "disabled" => PingPassthrough::Disabled,
                 "description" => PingPassthrough::Description,
                 "all" => PingPassthrough::All,
-                other => {
-                    return Err(format!(
-                        "ping-passthrough must be disabled, description or all, got {other:?}"
-                    ));
+                _ => {
+                    return Err("ping-passthrough must be disabled, description or all".into());
                 }
             },
             haproxy_protocol: boolean(&mut t, "haproxy-protocol", false)?,
@@ -783,7 +788,7 @@ impl ProxyConfig {
                     .iter()
                     .map(|c| {
                         crate::Cidr::parse(c).ok_or_else(|| {
-                            format!("haproxy-trusted: {c:?} is not an address or address/prefix")
+                            "haproxy-trusted lists addresses or address/prefix".to_owned()
                         })
                     })
                     .collect::<Result<_, _>>()?,
@@ -848,7 +853,11 @@ impl ProxyConfig {
             .then_some(("worlds.lobby", &self.worlds.lobby));
         for (what, name) in named.chain(lobby) {
             if !self.servers.contains_key(name) {
-                return Err(format!("{what} names the unknown server {name:?}"));
+                let known: Vec<_> = self.servers.keys().map(String::as_str).collect();
+                return Err(format!(
+                    "{what} names a server that is not in [servers] (there are: {})",
+                    known.join(", ")
+                ));
             }
         }
         Ok(())
@@ -907,8 +916,8 @@ impl ProxyConfig {
         Ok(config)
     }
 
-    /// Warnings for permissions given by player name: a name can pass to another player, and
-    /// without online mode anybody can join with it.
+    /// Warnings for permissions and admins given by player name: a name can pass to another
+    /// player, and without online mode anybody can join with it.
     pub fn permission_warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (command, list) in &self.permissions {
@@ -927,7 +936,31 @@ impl ProxyConfig {
                 ));
             }
         }
+        for entry in &self.admins {
+            if soulshale_protocol::types::Uuid::parse(entry).is_some() {
+                continue;
+            }
+            out.push(format!(
+                "admins names the player {entry:?}: {}; list the UUID instead",
+                if self.online_mode {
+                    "a name can pass to another player, who is then an operator on the servers"
+                } else {
+                    "without online-mode names do not count, so this entry has no effect"
+                }
+            ));
+        }
         out
+    }
+
+    /// Whether `name` stands for the account with `uuid`: a Java account's name, checked by
+    /// online mode (a version 4 UUID), or one of a Bedrock account (its XUID as UUID) that no
+    /// Java account can have, as with the default `bedrock.name-prefix`.
+    fn name_is_proven(name: &str, uuid: &str) -> bool {
+        match soulshale_protocol::types::Uuid::parse(uuid).map(|u| (u.0 >> 76) & 0xf) {
+            Some(4) => true,
+            Some(0) => !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            _ => false,
+        }
     }
 
     /// Whether the player is a proxy admin (`admins`); names count only in online mode.
@@ -935,15 +968,21 @@ impl ProxyConfig {
         self.admins.iter().any(|a| {
             a.eq_ignore_ascii_case(uuid)
                 || a.eq_ignore_ascii_case(&uuid.replace('-', ""))
-                || (self.online_mode && a.eq_ignore_ascii_case(name))
+                || (self.online_mode
+                    && a.eq_ignore_ascii_case(name)
+                    && Self::name_is_proven(name, uuid))
         })
     }
 
     /// Whether `name`/`uuid` may use `command`.
     pub fn permitted(&self, command: &str, name: &str, uuid: &str) -> bool {
         self.permissions.get(command).is_some_and(|list| {
-            list.iter()
-                .any(|p| p == "*" || p.eq_ignore_ascii_case(name) || p.eq_ignore_ascii_case(uuid))
+            list.iter().any(|p| {
+                p == "*"
+                    || p.eq_ignore_ascii_case(uuid)
+                    || (p.eq_ignore_ascii_case(name)
+                        && (!self.online_mode || Self::name_is_proven(name, uuid)))
+            })
         })
     }
 }
@@ -982,6 +1021,56 @@ fn favicon(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    /// A name counts for the account online mode checked, not for a Bedrock player who may
+    /// carry it as well.
+    #[test]
+    fn names_count_for_proven_accounts() {
+        let config = |online: bool| {
+            super::ProxyConfig::parse(&format!(
+                "online-mode = {online}\ntry = []\nadmins = [\"Boss\", \".Pocket\"]\n\
+                 [permissions]\nsend = [\"Boss\"]\n"
+            ))
+            .unwrap()
+        };
+        let java = "0af1d8b0-6f5c-4c1e-9b1e-0123456789ab";
+        let offline = "0af1d8b0-6f5c-3c1e-9b1e-0123456789ab";
+        let bedrock = "00000000-0000-0000-0009-01f0123456ab";
+        let c = config(true);
+        assert!(c.is_admin("boss", java) && c.permitted("send", "Boss", java));
+        for uuid in [offline, bedrock] {
+            assert!(!c.is_admin("Boss", uuid) && !c.permitted("send", "Boss", uuid));
+        }
+        assert!(c.is_admin(".Pocket", bedrock));
+        assert_eq!(c.permission_warnings().len(), 3);
+        let c = config(false);
+        assert!(!c.is_admin("Boss", offline) && c.permitted("send", "Boss", offline));
+    }
+
+    #[test]
+    fn errors_never_show_the_content() {
+        for line in [
+            "motd = hunter2",
+            "motd = [\"hunter2\"]",
+            "bind = \"hunter2\"",
+            "max-players = \"hunter2\"",
+            "online-mode = \"hunter2\"",
+            "player-info-forwarding = \"hunter2\"",
+            "ping-passthrough = \"hunter2\"",
+            "older-versions = \"hunter2\"",
+            "haproxy-trusted = [\"hunter2\"]",
+            "try = [\"hunter2\"]",
+            "[servers]\na = \"hunter2\"",
+            "[query]\nbind = \"hunter2\"",
+            "[bedrock]\nbind = \"hunter2\"",
+            "[worlds]\nports = \"hunter2\"",
+            "[servers.a]\naddress = \"a:1\"\non-demand.start = { http = \"hunter2\" }",
+            "[servers.a]\naddress = \"a:1\"\non-demand.start = { docker = \"hunter2/\" }",
+        ] {
+            let e = super::ProxyConfig::parse(line).expect_err(line);
+            assert!(!e.contains("hunter2"), "{line}: {e}");
+        }
+    }
+
     #[test]
     fn default_file_parses() {
         let c = super::ProxyConfig::parse(super::DEFAULT_TOML).unwrap();

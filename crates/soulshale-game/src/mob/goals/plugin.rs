@@ -23,6 +23,7 @@ use super::{NO_SLOT, Unit, Which};
 use crate::hooks::{GameHooks, GoalAction, GoalMob, PluginGoal};
 use crate::mob::brain::MemoryType;
 use crate::mob::{MobData, Tick, nav};
+use crate::rules::Difficulty;
 use crate::state::Entities;
 
 /// The most plugin goals one selector of a mob takes.
@@ -34,6 +35,7 @@ const MAX_SPEED: f64 = 100.0;
 /// How far from the origin a goal may send its mob or look (the world border's limit).
 const MAX_COORD: f64 = 3.0e7;
 
+use crate::state::mob::goals::Presence;
 pub use crate::state::mob::goals::plugin::PluginGoals;
 use crate::state::mob::goals::plugin::{MobGoals, Slot};
 
@@ -52,24 +54,13 @@ impl MobGoals {
         }
     }
 
-    fn removals_mut(&mut self, which: Which) -> &mut Vec<String> {
-        match which {
-            Which::Goals => &mut self.remove_goals,
-            Which::Targets => &mut self.remove_targets,
-        }
-    }
-
     fn is_empty(&self) -> bool {
-        self.goals.is_empty()
-            && self.targets.is_empty()
-            && self.clear == 0
-            && self.remove_goals.is_empty()
-            && self.remove_targets.is_empty()
+        self.goals.is_empty() && self.targets.is_empty()
     }
 }
 
 impl PluginGoals {
-    /// Whether no mob has plugin goals (or cleared goals waiting).
+    /// Whether no mob has plugin goals.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.mobs.is_empty()
@@ -185,6 +176,7 @@ pub fn remove(t: &mut Tick<'_, '_>, id: u64) -> bool {
         let hooks = t.level.hooks_for(EventKind::EntityTarget);
         stopped(
             hooks.as_deref(),
+            Some(t.level),
             t.ents,
             mob,
             which,
@@ -194,38 +186,57 @@ pub fn remove(t: &mut Tick<'_, '_>, id: u64) -> bool {
     true
 }
 
-/// Asks the mob's next selector tick to remove its Vanilla goals (`goal_clear` bits) as
-/// `GoalSelector.removeAllGoals` does. Returns `false` when `mob` is no mob.
-pub fn request_clear(ents: &mut Entities, mob: EntityId, which: u32) -> bool {
-    if ents.mob(mob).is_none() {
+/// Removes the Vanilla goals of a mob (`goal_clear` bits) as `GoalSelector.removeAllGoals` does;
+/// those that run stop with its next selector tick. Returns `false` when `mob` is no mob.
+pub fn clear_vanilla(ents: &mut Entities, mob: EntityId, which: u32) -> bool {
+    let Some(m) = ents.mob_mut(mob) else {
         return false;
-    }
-    let which = which & (goal_clear::GOALS | goal_clear::TARGETS);
-    if which != 0 {
-        ents.plugin_goals.mobs.entry(mob).or_default().clear |= which;
+    };
+    for (bit, which_goals) in [
+        (goal_clear::GOALS, Which::Goals),
+        (goal_clear::TARGETS, Which::Targets),
+    ] {
+        if which & bit != 0 {
+            super::removal::clear(m, which_goals);
+        }
     }
     true
 }
 
-/// Asks the mob's next selector ticks to remove its Vanilla goals with `key` (Paper's
-/// `removeGoal(mob, key)`). Returns `false` when the mob has none with that key.
-pub fn request_remove(ents: &mut Entities, mob: EntityId, key: &str) -> bool {
-    let Some(m) = ents.mob(mob) else {
-        return false;
+/// Removes the Vanilla goals of a mob with `key` (Paper's `removeGoal(mob, key)`), or only the
+/// first of them; those that run stop with its next selector tick. Returns `false` when the mob
+/// has none with that key.
+pub fn remove_vanilla(ents: &mut Entities, mob: EntityId, key: &str, only_first: bool) -> bool {
+    ents.mob_mut(mob)
+        .is_some_and(|m| super::removal::remove_key(m, key, only_first))
+}
+
+/// The selector and the [`Slot::number`](crate::state::mob::goals::Slot::number) of a
+/// [`GoalEntry::number`].
+fn slot_number(number: u32) -> Option<(Which, u16)> {
+    let which = if number.checked_sub(1)? & 1 == 0 {
+        Which::Goals
+    } else {
+        Which::Targets
     };
-    let has = |s: &super::GoalSelector| s.slots.iter().any(|g| super::vanilla_key(&g.goal) == key);
-    let (goals, targets) = (has(&m.goals), has(&m.targets));
-    if !goals && !targets {
-        return false;
-    }
-    let entry = ents.plugin_goals.mobs.entry(mob).or_default();
-    for (which, yes) in [(Which::Goals, goals), (Which::Targets, targets)] {
-        let list = entry.removals_mut(which);
-        if yes && !list.iter().any(|k| k == key) {
-            list.push(key.to_owned());
-        }
-    }
-    true
+    Some((which, u16::try_from((number - 1) / 2).ok()?))
+}
+
+/// Removes one Vanilla goal by its [`GoalEntry::number`] (`removeGoal(mob, goal)`); one that runs
+/// stops with the next selector tick. Returns `false` when the mob does not know it.
+pub fn take_vanilla(ents: &mut Entities, mob: EntityId, number: u32) -> bool {
+    slot_number(number)
+        .zip(ents.mob_mut(mob))
+        .is_some_and(|((which, number), m)| super::removal::take(m, which, number))
+}
+
+/// Adds a removed Vanilla goal back (`addGoal(mob, priority, goal)`): it comes after the mob's
+/// other Vanilla goals, before its plugin goals. One the mob has keeps its priority. Returns
+/// `false` when the mob does not know it.
+pub fn add_vanilla(ents: &mut Entities, mob: EntityId, number: u32, priority: i32) -> bool {
+    slot_number(number)
+        .zip(ents.mob_mut(mob))
+        .is_some_and(|((which, number), m)| super::removal::add_back(m, which, number, priority))
 }
 
 /// A goal of a mob as `MobGoals.getAllGoals` lists it.
@@ -235,6 +246,9 @@ pub struct GoalEntry {
     pub key: String,
     /// A plugin goal's id; 0 for a Vanilla goal.
     pub id: u64,
+    /// A Vanilla goal's number, which it keeps when a plugin removes it and adds it back; 0 for a
+    /// plugin goal.
+    pub number: u32,
     /// Its priority.
     pub priority: i32,
     /// Its `Goal.Flag` bits.
@@ -245,28 +259,51 @@ pub struct GoalEntry {
     pub target: bool,
 }
 
+/// The Vanilla goals of a selector without those a plugin removed.
+fn list_vanilla(m: &MobData, which: Which, out: &mut Vec<GoalEntry>) {
+    for s in &super::selector_of(m, which).slots {
+        if s.presence == Presence::Gone {
+            continue;
+        }
+        let Some(class) = super::class_of(m, &s.goal) else {
+            continue;
+        };
+        out.push(GoalEntry {
+            key: class.key(),
+            id: 0,
+            number: u32::from(s.number) * 2 + 1 + u32::from(which == Which::Targets),
+            priority: s.priority,
+            flags: s.goal.flags(),
+            running: s.running && s.presence == Presence::Here,
+            target: which == Which::Targets,
+        });
+    }
+}
+
+/// [`list`] of a mob that is in no world yet.
+pub fn list_prepared(m: &MobData) -> Vec<GoalEntry> {
+    let mut out = Vec::new();
+    for which in [Which::Goals, Which::Targets] {
+        list_vanilla(m, which, &mut out);
+    }
+    out
+}
+
 /// The goals of a mob: the goal selector's, then the target selector's, each with its
-/// Vanilla goals before its plugin goals. `None` when `mob` is no mob.
+/// Vanilla goals before its plugin goals, without those a plugin removed. `None` when `mob` is no
+/// mob.
 pub fn list(ents: &Entities, mob: EntityId) -> Option<Vec<GoalEntry>> {
     let m = ents.mob(mob)?;
     let plugin = ents.plugin_goals.mobs.get(&mob);
     let mut out = Vec::new();
     for which in [Which::Goals, Which::Targets] {
         let target = which == Which::Targets;
-        for s in &super::selector_of(m, which).slots {
-            out.push(GoalEntry {
-                key: super::vanilla_key(&s.goal),
-                id: 0,
-                priority: i32::from(s.priority),
-                flags: s.goal.flags(),
-                running: s.running,
-                target,
-            });
-        }
+        list_vanilla(m, which, &mut out);
         for s in plugin.map(|p| p.list(which).as_slice()).unwrap_or_default() {
             out.push(GoalEntry {
                 key: s.goal.key().to_owned(),
                 id: s.id,
+                number: 0,
                 priority: s.goal.priority(),
                 flags: flags_of(s.goal.as_ref()),
                 running: s.running,
@@ -275,47 +312,6 @@ pub fn list(ents: &Entities, mob: EntityId) -> Option<Vec<GoalEntry>> {
         }
     }
     Some(out)
-}
-
-/// The keys of the Vanilla goals of the ticking mob's selector to remove now (the request is
-/// taken).
-pub(super) fn take_removals(t: &mut Tick<'_, '_>, which: Which) -> Vec<String> {
-    if t.ents.plugin_goals.is_empty() {
-        return Vec::new();
-    }
-    let mobs = &mut t.ents.plugin_goals.mobs;
-    let Some(entry) = mobs.get_mut(&t.id) else {
-        return Vec::new();
-    };
-    let keys = std::mem::take(entry.removals_mut(which));
-    if entry.is_empty() {
-        mobs.remove(&t.id);
-    }
-    keys
-}
-
-/// Whether the Vanilla goals of the ticking mob's selector are to be cleared now (the request
-/// is taken).
-pub(super) fn take_clear(t: &mut Tick<'_, '_>, which: Which) -> bool {
-    if t.ents.plugin_goals.is_empty() {
-        return false;
-    }
-    let bit = match which {
-        Which::Goals => goal_clear::GOALS,
-        Which::Targets => goal_clear::TARGETS,
-    };
-    let mobs = &mut t.ents.plugin_goals.mobs;
-    let Some(entry) = mobs.get_mut(&t.id) else {
-        return false;
-    };
-    if entry.clear & bit == 0 {
-        return false;
-    }
-    entry.clear &= !bit;
-    if entry.is_empty() {
-        mobs.remove(&t.id);
-    }
-    true
 }
 
 /// How many plugin goals the ticking mob's selector has.
@@ -349,6 +345,7 @@ pub(super) fn unit(t: &Tick<'_, '_>, which: Which, j: usize) -> Option<Unit> {
     let s = slot(t, which, j)?;
     Some(Unit {
         running: s.running,
+        presence: Presence::Here,
         flags: flags_of(s.goal.as_ref()),
         priority: s.goal.priority(),
         interruptable: true,
@@ -407,7 +404,7 @@ pub(super) fn stop(t: &mut Tick<'_, '_>, which: Which, j: usize) {
         return;
     }
     let hooks = t.level.hooks_for(EventKind::EntityTarget);
-    stopped(hooks.as_deref(), t.ents, t.id, which, flags);
+    stopped(hooks.as_deref(), Some(t.level), t.ents, t.id, which, flags);
 }
 
 /// What a stopping plugin goal leaves behind, as Vanilla's goals do in `stop`: a moving goal
@@ -415,6 +412,7 @@ pub(super) fn stop(t: &mut Tick<'_, '_>, which: Which, j: usize) {
 /// (`TargetGoal.stop`).
 fn stopped(
     hooks: Option<&(dyn GameHooks + Send)>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     mob: EntityId,
     which: Which,
@@ -430,7 +428,7 @@ fn stopped(
         && flags & super::flag::TARGET != 0
         && target_of(ents.mob(mob)).is_some()
     {
-        change_target(hooks, ents, mob, None, target_reason::FORGET);
+        change_target(hooks, level, ents, mob, None, target_reason::FORGET);
     }
 }
 
@@ -488,6 +486,7 @@ fn act(t: &mut Tick<'_, '_>, action: &GoalAction) {
             let hooks = t.level.hooks_for(EventKind::EntityTarget);
             change_target(
                 hooks.as_deref(),
+                Some(t.level),
                 t.ents,
                 t.id,
                 target,
@@ -531,6 +530,16 @@ pub fn target_of(m: Option<&MobData>) -> Option<EntityId> {
     }
 }
 
+/// `Mob.getTarget` as a plugin reads it: `None` also while the mob remembers a target it may not
+/// attack (invulnerable, dead, a creative player, any player in a peaceful world).
+pub fn readable_target_of(
+    ents: &Entities,
+    difficulty: Difficulty,
+    mob: EntityId,
+) -> Option<EntityId> {
+    target_of(ents.mob(mob)).filter(|&t| super::is_valid_target(ents, difficulty, mob, t))
+}
+
 /// Whether `mob` may target `target` (`asValidTarget` with `canAttack`): a living mob that can
 /// be attacked or a living player in survival or adventure mode, not itself.
 pub fn valid_target(ents: &Entities, mob: EntityId, target: EntityId) -> bool {
@@ -550,6 +559,7 @@ pub fn valid_target(ents: &Entities, mob: EntityId, target: EntityId) -> bool {
 /// hooks for the event, if a plugin listens.
 pub fn change_target(
     hooks: Option<&(dyn GameHooks + Send)>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     mob: EntityId,
     target: Option<EntityId>,
@@ -574,7 +584,7 @@ pub fn change_target(
             cause: reason,
             ..crate::hooks::Event::new(EventKind::EntityTarget)
         };
-        hooks.event(crate::hooks::HookWorld::entities(ents), &mut ev);
+        hooks.event(crate::hooks::HookWorld::split(level, ents), &mut ev);
         if ev.cancelled {
             return false;
         }
@@ -602,3 +612,30 @@ pub fn change_target(
 const _: () = assert!(
     goal_flag::MOVE == 1 && goal_flag::LOOK == 2 && goal_flag::JUMP == 4 && goal_flag::TARGET == 8
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mob::Kind;
+    use crate::mob::fam::SpawnReason;
+    use crate::mob::spawn::add_mob;
+
+    #[test]
+    fn a_target_that_cannot_be_attacked_reads_as_none() {
+        let mut level = crate::level::tests::flat_level();
+        let mut add = |mob| {
+            let pos = Vec3::new(1.5, -60.0, 1.5);
+            add_mob(&mut level, mob, pos, 0.0, SpawnReason::Natural)
+        };
+        let cow = add(MobData::new(Kind::Cow, 1));
+        let mut zombie = MobData::new(Kind::Zombie, 2);
+        zombie.target = Some(cow);
+        let zombie = add(zombie);
+        let target = |ents: &Entities| readable_target_of(ents, Difficulty::Normal, zombie);
+        assert_eq!(target(&level.entities), Some(cow));
+        if let Some(mut e) = level.entities.store.get_mut(cow) {
+            e.set_flags(EntityFlags::INVULNERABLE, true);
+        }
+        assert_eq!(target(&level.entities), None);
+    }
+}

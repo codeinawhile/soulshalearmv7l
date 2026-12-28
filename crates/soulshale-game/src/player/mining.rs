@@ -3,7 +3,7 @@
 
 use soulshale_data::block::{BlockState, flags as block_flags};
 
-use super::play::{Actor, GameData, MINING_ATTRIBUTES, equipment_attribute};
+use super::play::{Actor, GameData, MINING_ATTRIBUTES};
 use crate::inventory::PlayerInventory;
 use crate::item;
 
@@ -21,31 +21,27 @@ pub fn destroy_progress(
 ) -> f32 {
     let attribute = |i: usize, base: f64| {
         let name = MINING_ATTRIBUTES.get(i).copied().unwrap_or_default();
-        let value = match actor.own_mining.and_then(|o| o.get(i).copied()) {
-            // The own modifiers join the equipment's (`AttributeInstance.calculateValue`).
-            Some((own_base, add, multiplied_base, multiplied_total)) => {
-                let mut modifiers = vec![(0, add), (1, multiplied_base)];
-                if multiplied_total != 1.0 {
-                    modifiers.push((2, multiplied_total - 1.0));
-                }
-                for slot in super::encode::EQUIPMENT_SLOTS {
-                    item::attribute_modifiers(
-                        Some(data),
-                        inventory.equipment(slot),
-                        slot,
-                        name,
-                        &mut modifiers,
-                    );
-                }
-                let value =
-                    item::attribute_value(own_base.unwrap_or(base), &modifiers, f64::MIN, f64::MAX);
-                item::attribute_id(name)
-                    .and_then(|id| u8::try_from(id).ok())
-                    .map(crate::effect::attribute::Attribute)
-                    .map_or(value, |a| a.sanitize(value))
+        // The own modifiers join the equipment's (`AttributeInstance.calculateValue`).
+        let own = actor.own_mining.and_then(|o| o.get(i).copied());
+        let mut modifiers = Vec::new();
+        if let Some((_, add, multiplied_base, multiplied_total)) = own {
+            modifiers.extend([(0, add), (1, multiplied_base)]);
+            if multiplied_total != 1.0 {
+                modifiers.push((2, multiplied_total - 1.0));
             }
-            None => equipment_attribute(Some(data), inventory, name, base),
-        };
+        }
+        for slot in super::encode::EQUIPMENT_SLOTS {
+            item::attribute_modifiers(
+                Some(data),
+                inventory.equipment(slot),
+                slot,
+                name,
+                &mut modifiers,
+            );
+        }
+        let base = own.and_then(|(base, ..)| base).unwrap_or(base);
+        let (min, max) = (actor.mining_limits.get(i).copied()).unwrap_or((f64::MIN, f64::MAX));
+        let value = item::attribute_value(base, &modifiers, min, max);
         #[allow(
             clippy::cast_possible_truncation,
             clippy::as_conversions,

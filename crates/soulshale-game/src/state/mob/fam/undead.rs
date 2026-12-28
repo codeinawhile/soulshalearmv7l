@@ -144,6 +144,8 @@ pub(crate) mod cubes {
         /// `MAX_FUSE`: the fuse it was primed with (client data).
         pub max_fuse: i32,
         pub push_sound_cooldown: i32,
+        /// The UUID of who lit the fuse, 0 for nobody (not saved).
+        pub(crate) lighter: [u8; 16],
         /// `permanentlyInvulnerable`: set when primed.
         pub invulnerable: bool,
         /// `lastEquipmentItems[BODY]`: the body item the last equipment check saw.

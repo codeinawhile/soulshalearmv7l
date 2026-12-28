@@ -11,6 +11,7 @@
 //!   components.
 pub mod attribute;
 pub mod instance;
+pub mod limits;
 pub mod potion;
 
 pub use instance::EffectInstance;

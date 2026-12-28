@@ -74,6 +74,9 @@ fn set_in_ground_time(d: &mut MissileData, v: i32) {
 }
 
 fn sound(t: &mut MissileTick<'_, '_>, pos: Vec3, s: &str, volume: f32, pitch: f32) {
+    if crate::entity_fields::silent(t.ents, t.id) {
+        return;
+    }
     let seed = crate::output::sound_seed(&t.level.seeds);
     play_sound(
         t.env.out,
@@ -222,7 +225,7 @@ fn flight_rotation(movement: Vec3, returning: bool) -> (f32, f32) {
 /// pitch of the hit ground sound; everything else draws from the level random.
 pub fn tick(t: &mut MissileTick<'_, '_>) {
     let id = t.id;
-    let Some(mut d) = t.ents.missile(id).cloned() else {
+    let Some(mut d) = t.ents.missile(id).map(crate::state::cut::lent_copy) else {
         return;
     };
     if d.kind != MissileKind::Trident {
@@ -258,6 +261,8 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
                 drop_pickup_item(t, &d, pos);
             }
             d.removed = true;
+            t.cx.discard_causes
+                .insert(t.id, crate::gameplay_actions::remove_cause::DROP);
         } else if !player && pos.distance_to_sqr(eye).sqrt() < width + 1.0 {
             d.removed = true;
         } else {
@@ -456,7 +461,7 @@ fn find_hit(
         let Some(oe) = t.ents.store.get(other) else {
             return;
         };
-        let m = crate::mob::missile::margin(d.life);
+        let m = crate::mob::missile::margin(d.tick_count);
         let grown = oe.aabb().inflate(m, m, m);
         if let Some(f) = segment_box(from, to, &grown) {
             let hit = from + (to - from) * f;
@@ -546,7 +551,7 @@ pub(crate) fn forced_hit(t: &mut MissileTick<'_, '_>, target: EntityId, at: Vec3
         .ents
         .missile(t.id)
         .filter(|d| d.kind == MissileKind::Trident)
-        .cloned()
+        .map(crate::state::cut::lent_copy)
     else {
         return false;
     };
@@ -746,6 +751,7 @@ mod tests {
                     rocket_hand: Vec3::ZERO,
                     network_id: 0,
                     lives: 0,
+                    luck: 0.0,
                 })
             }
         }
@@ -763,6 +769,7 @@ mod tests {
         *d.item = ItemStack::new(soulshale_data::item::ids::TRIDENT.0, 1);
         let network_ids = std::sync::Arc::clone(level.network_ids_arc());
         let trident = crate::mob::missile::spawn(
+            None,
             &mut level.entities,
             &network_ids,
             7,

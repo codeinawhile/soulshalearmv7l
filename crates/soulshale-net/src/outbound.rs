@@ -13,6 +13,7 @@ use crate::urgent::Urgent;
 mod session;
 mod tick_gate;
 pub(crate) use session::Session;
+use soulshale_base::log_limit::LogLimit;
 use soulshale_multiversion::ClientboundHalf;
 use soulshale_protocol::compress::Codec;
 use soulshale_protocol::frame::{
@@ -39,6 +40,8 @@ pub(crate) enum Out {
     Batch(Vec<u8>, Option<usize>, BatchMark),
     /// An encoded packet body the listeners of the packet tap do not see.
     Untapped(Vec<u8>),
+    /// As [`Out::Untapped`], for the play state only: dropped once that has ended.
+    Playing(Vec<u8>),
     /// Compression on from here (after `login_acknowledged`).
     Compression(i32),
     /// Encryption with this key and IV from here on (the 26.4 login).
@@ -84,7 +87,7 @@ impl Out {
     /// The bytes this message counts against the connection's outbound limit.
     fn queued(&self) -> usize {
         match self {
-            Out::Body(body) | Out::Untapped(body) => charge(body.len()),
+            Out::Body(body) | Out::Untapped(body) | Out::Playing(body) => charge(body.len()),
             Out::Shared(packet) => charge(packet.len()),
             Out::Batch(frames, ..) => frames.len(),
             _ => 0,
@@ -116,6 +119,8 @@ pub struct Outbound {
     session: Option<Arc<Session>>,
     queued: Arc<AtomicUsize>,
     max_bytes: usize,
+    /// [`crate::NetConfig::degrade_oversized_packets`].
+    degrade: bool,
     closed: Arc<AtomicBool>,
     /// The last compression threshold queued ([`NO_COMPRESSION`] = off).
     threshold: Arc<AtomicUsize>,
@@ -180,6 +185,7 @@ impl Outbound {
         max_bytes: usize,
         connection: u64,
         gate: Option<Arc<TickGate>>,
+        degrade: bool,
     ) -> (Self, OutReceiver, Arc<AtomicUsize>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
@@ -209,6 +215,7 @@ impl Outbound {
                 session: None,
                 queued: Arc::clone(&queued),
                 max_bytes,
+                degrade,
                 closed,
                 threshold: Arc::new(AtomicUsize::new(NO_COMPRESSION)),
                 buffers,
@@ -238,6 +245,14 @@ impl Outbound {
             Out::Batch(..) => bytes,
             _ => charge(bytes),
         };
+        let (msg, bytes) = if self.degrade && bytes >= oversized::LARGE {
+            match self.fit(msg, bytes) {
+                Some(fitting) => fitting,
+                None => return true,
+            }
+        } else {
+            (msg, bytes)
+        };
         let total = self
             .queued
             .fetch_add(bytes, Ordering::Relaxed)
@@ -258,6 +273,36 @@ impl Outbound {
             self.flushes.wake();
         }
         sent
+    }
+
+    /// `msg` of `bytes` without the large item data of entities that would fill more than half
+    /// of the outbound limit: many of them shown at once are no client that reads too slowly.
+    /// `None`: nothing is left of it.
+    fn fit(&self, msg: Out, bytes: usize) -> Option<(Out, usize)> {
+        let queued = self.queued.load(Ordering::Relaxed);
+        let room = (self.max_bytes / 2).saturating_sub(queued);
+        if bytes <= room {
+            return Some((msg, bytes));
+        }
+        let (msg, left_out) = match msg {
+            Out::Body(body) if oversized::large_items(&body) => (None, 1),
+            Out::Shared(packet) if oversized::large_items(packet.body()) => (None, 1),
+            Out::Batch(frames, threshold, mark) => {
+                match oversized::without_large(&frames, threshold, room) {
+                    Some((kept, n)) => {
+                        let bytes = kept.len();
+                        let kept = Out::Batch(kept, threshold, mark);
+                        ((bytes > 0).then_some((kept, bytes)), n)
+                    }
+                    None => (Some((Out::Batch(frames, threshold, mark), bytes)), 0),
+                }
+            }
+            msg => (Some((msg, bytes)), 0),
+        };
+        if left_out > 0 {
+            log::debug!("Left out the items of {left_out} entities: too large to send at once");
+        }
+        msg
     }
 
     /// Writes what is queued; from the first call on, the connection writes only on these
@@ -300,6 +345,13 @@ impl Outbound {
             self.flushes.notify.notify_one();
         }
         sent
+    }
+
+    /// As [`Self::send_untapped`], for a body of the play state: it is dropped when that has
+    /// ended before the body's turn, and always waits for that turn.
+    pub(crate) fn send_playing(&self, body: Vec<u8>) -> bool {
+        let n = body.len();
+        self.push(Out::Playing(body), n)
     }
 
     /// Shows the listeners of `tap` a received packet of this connection with `f`, in the
@@ -351,6 +403,12 @@ impl Outbound {
     pub fn is_congested(&self) -> bool {
         self.congested.load(Ordering::Relaxed)
             || self.queued.load(Ordering::Relaxed) >= self.max_bytes / CONGESTED_SHARE
+    }
+
+    /// The bytes queued for the connection and not written yet, and how many may be before it
+    /// is closed.
+    pub fn backlog(&self) -> (usize, usize) {
+        (self.queued_bytes(), self.max_bytes)
     }
 
     /// Queues a shared packet.
@@ -549,6 +607,7 @@ impl OutTap {
                 self.state = state;
                 None
             }
+            Out::Playing(body) => (self.state == State::Play).then_some(Out::Untapped(body)),
             Out::Player(player, address) => {
                 self.peer.player = player;
                 self.peer.address = Some(address);
@@ -706,6 +765,8 @@ struct Wire {
     play: bool,
     /// [`crate::NetConfig::degrade_oversized_packets`].
     degrade: bool,
+    /// The warnings about packets this client was not sent.
+    warnings: LogLimit,
 }
 
 /// Writes `body`, or handles it as [`oversized`] when it cannot be framed. Returns false when
@@ -716,17 +777,21 @@ fn write_body(
     body: &[u8],
     play: bool,
     degrade: bool,
+    warnings: &mut LogLimit,
 ) -> bool {
     if encoder.body(body, buf).is_ok() {
         return true;
     }
-    match oversized::decide(body, play, degrade) {
+    match oversized::decide(body, play, degrade, warnings) {
         Oversized::Skip => true,
         Oversized::Close => false,
         Oversized::Split(parts) => {
             for part in &parts {
                 if encoder.body(part, buf).is_err() {
-                    log::warn!("Left out a slot of {} bytes: too large to send", part.len());
+                    warnings.warn(
+                        "Left out slots: too large to send",
+                        format_args!("Left out a slot of {} bytes: too large to send", part.len()),
+                    );
                 }
             }
             true
@@ -735,8 +800,11 @@ fn write_body(
 }
 
 /// Whether the connection stays open after a translated packet of `body` could not be framed.
-fn translated_oversized(body: &[u8], play: bool, degrade: bool) -> bool {
-    !matches!(oversized::decide(body, play, degrade), Oversized::Close)
+fn translated_oversized(body: &[u8], play: bool, degrade: bool, warnings: &mut LogLimit) -> bool {
+    !matches!(
+        oversized::decide(body, play, degrade, warnings),
+        Oversized::Close
+    )
 }
 
 /// Logs a packet the multi-version layer could not translate for the client (it is dropped).
@@ -790,15 +858,17 @@ impl Wire {
             adapter,
             play,
             degrade,
+            warnings,
         } = self;
         let (play, degrade) = (*play, *degrade);
+        warnings.flush();
         match msg {
             Out::Body(body) | Out::Untapped(body) => match adapter.as_mut() {
                 Some(a) => {
                     let mut open = match a.translate(&body) {
                         Ok(Some(t)) => {
                             encoder.body(t, buf).is_ok()
-                                || translated_oversized(&body, play, degrade)
+                                || translated_oversized(&body, play, degrade, warnings)
                         }
                         Ok(None) => true,
                         Err(e) => {
@@ -811,14 +881,14 @@ impl Wire {
                     }
                     open
                 }
-                None => write_body(encoder, buf, &body, play, degrade),
+                None => write_body(encoder, buf, &body, play, degrade, warnings),
             },
             Out::Shared(p) => {
                 if let Some(a) = adapter.as_mut() {
                     let mut open = match a.translate_shared(&p) {
                         Some(t) => {
                             encoder.body(t, buf).is_ok()
-                                || translated_oversized(p.body(), play, degrade)
+                                || translated_oversized(p.body(), play, degrade, warnings)
                         }
                         None => true,
                     };
@@ -866,7 +936,7 @@ impl Wire {
                             encoder.frame(frame, buf);
                             true
                         }
-                        _ => write_body(encoder, buf, p.body(), play, degrade),
+                        _ => write_body(encoder, buf, p.body(), play, degrade, warnings),
                     }
                 }
             }
@@ -905,7 +975,7 @@ impl Wire {
                 *adapter = Some(a);
                 true
             }
-            Out::State(_) | Out::Player(..) | Out::Wake => true,
+            Out::State(_) | Out::Player(..) | Out::Playing(_) | Out::Wake => true,
             Out::Close | Out::Detach(_) => false,
         }
     }
@@ -1045,6 +1115,7 @@ pub(crate) async fn tcp_writer(
         adapter: None,
         play: false,
         degrade: hold.degrade,
+        warnings: LogLimit::default(),
     };
     let congested = Arc::clone(&rx.congested);
     let mut closing = Closing {
@@ -1274,6 +1345,7 @@ pub(crate) async fn virtual_writer(
                 | Out::Resume(_)
                 | Out::State(_)
                 | Out::Player(..)
+                | Out::Playing(_)
                 | Out::Wake => continue,
                 Out::Close | Out::Detach(_) => break 'messages,
             };

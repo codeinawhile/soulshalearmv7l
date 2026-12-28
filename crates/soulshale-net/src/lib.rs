@@ -19,6 +19,7 @@ mod ending;
 pub mod handover;
 pub mod http;
 mod limits;
+mod mods;
 mod outbound;
 mod oversized;
 mod player;
@@ -45,7 +46,8 @@ pub use auth::{
 pub use bodies::{BodyReceiver, BodySender, body_channel};
 pub use config::{
     ConfigureHook, ConfigureRequest, Hooks, HttpHandoff, HttpReceiver, HttpSender, IdleHook,
-    NetConfig, RateLimit, ResourcePackInfo, StatusAnswer, StatusHook, StatusRequest,
+    KickCause, KickHook, NetConfig, RateLimit, ResourcePackInfo, StatusAnswer, StatusHook,
+    StatusRequest,
 };
 pub use configuration::{ConfigurationData, network_tags};
 pub use conn::rand_bytes;
@@ -54,13 +56,14 @@ pub use limits::{
     AddressMap, Admission, ConnectionGuard, ConnectionLimiter, ConnectionLimits, IpNet, Slot,
     ip_key,
 };
+pub use mods::ClientMods;
 pub use outbound::{Outbound, TickGate};
 pub use player::{ClientDetails, Injector, Joined, Latency, LoginCheck};
 pub use resource_packs::{CLIENT_VERSION_CHANNEL, FILE as RESOURCE_PACKS_FILE, ResourcePacks};
 pub use soulshale_protocol::{Inbound, SharedPacket};
-pub use status::{StatusCache, StatusInfo};
+pub use status::{MAX_STATUS, StatusCache, StatusInfo, status_fits};
 
-use soulshale_protocol::text::{Component, style};
+use soulshale_protocol::text::{Component, NamedColor, style};
 use soulshale_protocol::types::{GameProfile, Uuid};
 use std::net::SocketAddr;
 
@@ -252,6 +255,7 @@ impl VirtualOpener {
             self.shared.config.max_outbound_bytes,
             connection,
             self.shared.config.tick_gate.clone(),
+            self.shared.config.degrade_oversized_packets,
         );
         let sent = out.sent_log();
         let mut conn = conn::Conn::virtual_(
@@ -492,6 +496,9 @@ impl Network {
             authenticator.unwrap_or_else(|| Arc::new(SessionServer::new(config.auth_timeout)));
         let (joins, joined) = std::sync::mpsc::sync_channel(config.max_pending_joins);
         let (logins, login_checks) = std::sync::mpsc::sync_channel(config.max_pending_joins);
+        if let Some(plugins) = &config.http_plugins {
+            plugins.trust(&config.trusted_proxies);
+        }
         let shared = Arc::new(Shared {
             status: StatusCache::new(status),
             keys,
@@ -560,7 +567,10 @@ impl Network {
         let accept = runtime
             .spawn(accept_loop(listener, Arc::clone(&shared)))
             .abort_handle();
-        log::info!("Listening on {}", style::console(style::VALUE, local_addr));
+        log::info!(
+            "Listening on {}",
+            style::console(NamedColor::White, local_addr)
+        );
         Ok((
             Self {
                 runtime,
@@ -625,9 +635,9 @@ impl Network {
     pub fn start_rcon(
         &self,
         config: rcon::RconConfig,
-        runner: rcon::RconRunner,
+        connect: rcon::RconConnect,
     ) -> std::io::Result<SocketAddr> {
-        self.runtime.block_on(rcon::bind(config, runner))
+        self.runtime.block_on(rcon::bind(config, connect))
     }
 
     /// Starts the Query listener (`enable-query`); returns the bound address.
@@ -660,6 +670,11 @@ impl Network {
         }
     }
 
+    /// [`NetConfig::http_tls`], to replace the certificate.
+    pub fn http_tls(&self) -> &http::tls::SharedHttpTls {
+        &self.shared.config.http_tls
+    }
+
     /// [`NetConfig::tick_gate`].
     pub fn tick_gate(&self) -> Option<&Arc<TickGate>> {
         self.shared.config.tick_gate.as_ref()
@@ -682,6 +697,9 @@ impl Network {
     /// The returned guard disconnects the players that have not joined yet with a message
     /// if it is dropped (the server failed to start); [`Adoption::finish`] ends it.
     pub fn adopt(&self, mut package: handover::Package) -> Adoption {
+        for lost in &package.lost {
+            log::error!("Lost a player at the restart, the others stay connected: {lost}");
+        }
         let connections = std::mem::take(&mut package.connections);
         if !connections.is_empty() {
             log::info!(
@@ -732,6 +750,7 @@ impl Network {
             connections,
             started,
             bedrock: None,
+            lost: Vec::new(),
         }
     }
 
@@ -800,6 +819,7 @@ fn open_tcp(
         shared.config.max_outbound_bytes,
         connection,
         shared.config.tick_gate.clone(),
+        shared.config.degrade_oversized_packets,
     );
     tokio::spawn(outbound::tcp_writer(
         write,
@@ -847,7 +867,7 @@ fn serve(
     shared: &Arc<Shared>,
     tunnel: u32,
 ) {
-    let guard = match shared.limiter.admit_or_wait(addr.ip()) {
+    let guard = match shared.limiter.admit_or_wait(addr.ip(), via(tunnel)) {
         limits::Admission::Admitted(guard) => guard,
         // The pending pool is full for its address group (a burst of logins): wait for room
         // with the socket unread instead of closing it, at most as long as a handshake may
@@ -869,6 +889,23 @@ fn serve(
     start(socket, addr, shared, guard, tunnel);
 }
 
+/// How the address of a connection is known that came through the tunnel's relay connection
+/// `tunnel` (0: not through the tunnel).
+fn via(tunnel: u32) -> limits::Via {
+    if tunnel == 0 {
+        limits::Via::Socket
+    } else {
+        limits::Via::Tunnel
+    }
+}
+
+/// The time until `deadline` (none: as good as no limit).
+fn time_left(deadline: Option<tokio::time::Instant>) -> std::time::Duration {
+    deadline.map_or(std::time::Duration::MAX, |at| {
+        at.saturating_duration_since(tokio::time::Instant::now())
+    })
+}
+
 /// Starts the tasks of an admitted connection.
 fn start(
     socket: soulshale_platform::net::TcpStream,
@@ -877,6 +914,8 @@ fn start(
     guard: ConnectionGuard,
     tunnel: u32,
 ) {
+    // One deadline for everything before the handshake, whoever reads the first bytes.
+    let deadline = tokio::time::Instant::now().checked_add(shared.config.status_timeout);
     // Read once: a connection keeps what it started with while handlers come and go.
     let plugins = shared
         .config
@@ -884,51 +923,101 @@ fn start(
         .as_ref()
         .filter(|p| p.wanted())
         .cloned();
+    // Not through the tunnel: its relay carries Minecraft only.
+    let http_tls = (plugins.is_some() && tunnel == 0)
+        .then(|| shared.config.http_tls.get())
+        .flatten();
     if shared.config.http.is_none() && plugins.is_none() {
         let (read, out) = open_tcp(shared, socket, addr, guard.slot());
-        let conn = conn::Conn::tcp(Arc::clone(shared), addr, read, out, guard);
+        let conn = conn::Conn::tcp(Arc::clone(shared), addr, read, out, guard, deadline);
         conn.details.set_tunnel(tunnel);
         tokio::spawn(conn.run());
         return;
     }
     let shared = Arc::clone(shared);
+    let tls_enabled = http_tls.is_some();
     tokio::spawn(async move {
-        if starts_with_http(&socket, shared.config.status_timeout).await {
-            match plugins {
-                Some(plugins) => http::serve(shared, socket, addr, guard, plugins).await,
+        let sniff = tokio::select! {
+            sniff = sniff_first_bytes(&socket, time_left(deadline), tls_enabled) => sniff,
+            () = guard.evicted() => return,
+        };
+        let visit = |guard| http::Visit {
+            addr,
+            via: via(tunnel),
+            guard,
+            deadline,
+        };
+        match sniff {
+            Sniff::Http => match plugins {
+                Some(plugins) => http::serve(shared, socket, visit(guard), plugins).await,
                 None => http::decline(&shared, socket, addr, Vec::new(), guard),
+            },
+            Sniff::Tls => {
+                if let (Some(plugins), Some(tls)) = (plugins, http_tls) {
+                    http::serve_tls(shared, socket, visit(guard), plugins, tls).await;
+                }
             }
-            return;
+            Sniff::Minecraft => {
+                let (read, out) = open_tcp(&shared, socket, addr, guard.slot());
+                let conn = conn::Conn::tcp(Arc::clone(&shared), addr, read, out, guard, deadline);
+                conn.details.set_tunnel(tunnel);
+                conn.run().await;
+            }
         }
-        let (read, out) = open_tcp(&shared, socket, addr, guard.slot());
-        let conn = conn::Conn::tcp(Arc::clone(&shared), addr, read, out, guard);
-        conn.details.set_tunnel(tunnel);
-        conn.run().await;
     });
 }
 
-/// Whether a connection starts with `GET `, `HEAD` or `POST`, without reading it. No Minecraft
-/// connection does: its second byte would be packet id 0x45 or 0x4f of the handshake (0x00) or
-/// of the legacy ping (0xfe). A client that sends nothing in time is left to the Minecraft
-/// timeouts.
-async fn starts_with_http(
+/// The longest pause between two looks at a connection that sent only its first byte.
+const SNIFF_POLL_MAX: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// What the first two bytes of a connection to the game port say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sniff {
+    Minecraft,
+    Http,
+    Tls,
+}
+
+/// Tells a connection that starts with `GET `, `HEAD` or `POST`, or with a TLS handshake (only
+/// looked for when `tls_enabled`), from a Minecraft one, without reading it. No Minecraft
+/// connection starts so: its second byte would be packet id 0x45, 0x4f or 0x03 of the handshake
+/// (0x00) or of the legacy ping (0xfe). A client that sends nothing in time is left to the
+/// Minecraft timeouts.
+async fn sniff_first_bytes(
     socket: &soulshale_platform::net::TcpStream,
     wait: std::time::Duration,
-) -> bool {
+    tls_enabled: bool,
+) -> Sniff {
     let sniff = async {
         let mut head = [0u8; 2];
+        let mut wait = std::time::Duration::from_millis(5);
         loop {
             match socket.peek(&mut head).await {
-                Ok(n) if n >= 2 => return matches!(&head, b"GE" | b"HE" | b"PO"),
-                Ok(1) if matches!(head[0], b'G' | b'H' | b'P') => {
-                    // The second byte is still on its way.
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                Ok(n) if n >= 2 => {
+                    if matches!(&head, b"GE" | b"HE" | b"PO") {
+                        return Sniff::Http;
+                    }
+                    if tls_enabled && head == [0x16, 0x03] {
+                        return Sniff::Tls;
+                    }
+                    return Sniff::Minecraft;
                 }
-                _ => return false,
+                Ok(1)
+                    if matches!(head[0], b'G' | b'H' | b'P')
+                        || (tls_enabled && head[0] == 0x16) =>
+                {
+                    // The second byte is still on its way. The socket stays readable meanwhile,
+                    // so look again now and then, ever less often.
+                    tokio::time::sleep(wait).await;
+                    wait = wait.saturating_mul(2).min(SNIFF_POLL_MAX);
+                }
+                _ => return Sniff::Minecraft,
             }
         }
     };
-    tokio::time::timeout(wait, sniff).await.unwrap_or(false)
+    tokio::time::timeout(wait, sniff)
+        .await
+        .unwrap_or(Sniff::Minecraft)
 }
 
 #[cfg(test)]
@@ -996,10 +1085,56 @@ mod tests {
             let (server, _) = listener.accept().await.unwrap();
             client.write_all(first).await.unwrap();
             assert_eq!(
-                super::starts_with_http(&server, Duration::from_secs(5)).await,
+                super::sniff_first_bytes(&server, Duration::from_secs(5), false).await
+                    == super::Sniff::Http,
                 http,
                 "{first:?}"
             );
         }
+    }
+
+    /// TLS `ClientHello` bytes are only classified as TLS when TLS is enabled, and remain
+    /// disjoint from Minecraft handshakes.
+    #[tokio::test]
+    async fn tls_is_told_apart_only_when_enabled() {
+        let cases: [(&[u8], bool, super::Sniff); 4] = [
+            (&[0x16, 0x03, 0x01, 0x00], true, super::Sniff::Tls),
+            (&[0x16, 0x03, 0x01, 0x00], false, super::Sniff::Minecraft),
+            // Minecraft handshake of length 22 (0x16) has packet id 0x00 next.
+            (&[0x16, 0x00, 0x01], true, super::Sniff::Minecraft),
+            (b"GET / HTTP/1.1\r\n", true, super::Sniff::Http),
+        ];
+        for (first, tls_enabled, expected) in cases {
+            let listener = soulshale_platform::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .unwrap();
+            let mut client =
+                soulshale_platform::net::TcpStream::connect(listener.local_addr().unwrap())
+                    .await
+                    .unwrap();
+            let (server, _) = listener.accept().await.unwrap();
+            client.write_all(first).await.unwrap();
+            assert_eq!(
+                super::sniff_first_bytes(&server, Duration::from_secs(5), tls_enabled).await,
+                expected,
+                "{first:?} (tls_enabled={tls_enabled})"
+            );
+        }
+        // Split TLS ClientHello header across two packets.
+        let listener = soulshale_platform::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        let mut client =
+            soulshale_platform::net::TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        client.write_all(&[0x16]).await.unwrap();
+        let sniff = tokio::spawn(async move {
+            super::sniff_first_bytes(&server, Duration::from_secs(5), true).await
+        });
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        client.write_all(&[0x03, 0x01]).await.unwrap();
+        assert_eq!(sniff.await.unwrap(), super::Sniff::Tls);
     }
 }

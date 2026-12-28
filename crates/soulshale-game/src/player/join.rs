@@ -261,19 +261,24 @@ pub fn send_level_info(
 /// `ClientboundSetDefaultSpawnPositionPacket` with the server's spawn (`getRespawnData`: in
 /// the overworld, the first of the levels).
 pub fn send_spawn_position(sink: &dyn PacketSink, level: &LevelInfo) {
-    let (spawn, yaw) = level.spawn;
     sink.send(&SetDefaultSpawnPosition {
         pos: GlobalPos {
             dimension: level.levels.first().unwrap_or(&level.dimension).clone(),
-            pos: BlockPos {
-                x: soulshale_base::math::floor(spawn.x),
-                y: soulshale_base::math::floor(spawn.y),
-                z: soulshale_base::math::floor(spawn.z),
-            },
+            pos: spawn_block(level),
         },
-        yaw,
+        yaw: level.spawn.1,
         pitch: 0.0,
     });
+}
+
+/// The block [`send_spawn_position`] tells.
+pub fn spawn_block(level: &LevelInfo) -> BlockPos {
+    let (spawn, _) = level.spawn;
+    BlockPos {
+        x: soulshale_base::math::floor(spawn.x),
+        y: soulshale_base::math::floor(spawn.y),
+        z: soulshale_base::math::floor(spawn.z),
+    }
 }
 
 /// One tab list entry of an online player.

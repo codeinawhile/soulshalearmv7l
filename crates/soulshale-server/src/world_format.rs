@@ -3,18 +3,22 @@
 //!
 //! New worlds get `storage.world-format` (the own format by default). An existing world keeps
 //! the format it was found in, Anvil for every imported Vanilla, Paper or Spigot world, unless
-//! `storage.convert-world` converts it before it loads.
+//! `storage.convert-world` converts it before it loads. An own-format world into which Anvil
+//! files were copied is converted the same way ([`copied`] tells the operator).
 
 use soulshale_platform::time::UNIX_EPOCH;
 use std::path::{Path, PathBuf};
 
 use soulshale_chunk::slots::WorldInfo;
 use soulshale_config::{Config, RegionFileCompression};
+use soulshale_storage::OldChunks;
 use soulshale_storage::format::{self, ConvertSettings, ConvertStats};
 use soulshale_storage::{Compression, WorldFormat, WorldLayout};
 
 use crate::dimensions::Dimensions;
 use crate::server::StartError;
+
+mod copied;
 
 /// The configured format of new worlds.
 pub(crate) fn configured(config: &Config) -> WorldFormat {
@@ -29,6 +33,18 @@ pub(crate) fn layout(config: &Config) -> WorldLayout {
     match config.server.storage.layout {
         soulshale_config::StorageLayout::Vanilla => WorldLayout::Vanilla,
         soulshale_config::StorageLayout::Spigot => WorldLayout::Spigot,
+    }
+}
+
+/// Where a dimension of the world in the server folder `dir` is until its layout is settled.
+pub(crate) fn stored_dir(
+    config: &Config,
+    dir: &Path,
+) -> impl Fn(&str) -> Result<PathBuf, StartError> {
+    move |dimension| {
+        let level_name = &config.properties.level_name;
+        soulshale_storage::layout::stored_dir(dir, level_name, layout(config), dimension)
+            .map_err(|e| StartError::Io(format!("world layout of \"{level_name}\": {e}")))
     }
 }
 
@@ -90,22 +106,30 @@ pub(crate) fn plan_in(
     {
         soulshale_storage::files::refuse_links(folder).map_err(error)?;
     }
-    let backup = convert_settings(config, dir, 1).backup;
+    let backup = backup_dir(config, dir);
     if let format::Interrupted::Pending(to) =
         format::finish_interrupted(dir, &level_dir, dimension_dirs, backup.as_deref())
             .map_err(error)?
         && (!config.server.storage.convert_world || wanted != to)
     {
         return Err(StartError::Io(format!(
-            "world {level_name}: incomplete conversion; resume with soulshale convert --to {} before opening",
-            to.name()
+            "world \"{level_name}\": the conversion of its files was interrupted. Nothing is lost. \
+             To finish it, run `soulshale convert --to {to}`, or set storage.world-format = \
+             \"{to}\" and storage.convert-world = true and start the server again",
+            to = to.name()
         )));
     }
     let found = format::detect(&level_dir, dimension_dirs).map_err(error)?;
     if found == Some(WorldFormat::Soulshale) {
+        format::adopt_names(&level_dir, dimension_dirs).map_err(error)?;
         // An own-format world of an older version: records are upgraded as they are saved.
         format::stamp_current(&level_dir).map_err(error)?;
     }
+    let mut remaining = if found == Some(WorldFormat::Soulshale) {
+        format::remaining(dir, &level_dir, dimension_dirs).map_err(error)?
+    } else {
+        format::Remaining::default()
+    };
     let plan = match found {
         None => {
             if wanted == WorldFormat::Soulshale {
@@ -119,7 +143,9 @@ pub(crate) fn plan_in(
         }
         Some(found) if found == wanted => FormatPlan {
             format: found,
-            convert_to: None,
+            convert_to: (config.server.storage.convert_world
+                && (remaining.files > 0 || remaining.pending))
+                .then_some(found),
         },
         Some(found) if config.server.storage.convert_world => FormatPlan {
             format: found,
@@ -153,16 +179,13 @@ pub(crate) fn plan_in(
         }
     };
     format::sync_hint(&level_dir, plan.format).map_err(error)?;
-    if plan.format == WorldFormat::Soulshale {
-        let stray: usize = dimension_dirs
-            .iter()
-            .map(|d| format::count_files(d, WorldFormat::Anvil))
-            .sum();
-        if stray > 0 {
-            log::warn!(
-                "World \"{level_name}\" is in the own format but has {stray} Anvil region files; conflicting region groups stay locked"
-            );
+    if found == Some(WorldFormat::Soulshale) {
+        let converting = plan.convert_to.is_some();
+        if plan.convert_to == Some(WorldFormat::Anvil) {
+            // The .mca files are in the wanted format already.
+            remaining.files = 0;
         }
+        copied::report(dir, level_name, dimension_dirs, &remaining, converting);
     }
     Ok(plan)
 }
@@ -186,20 +209,30 @@ pub(crate) fn new_world_seed(level_dir: &Path, level_seed: &str) -> i64 {
     seed
 }
 
-/// The conversion settings of the configuration.
-pub(crate) fn convert_settings(config: &Config, dir: &Path, threads: usize) -> ConvertSettings {
-    let backup = config.server.storage.keep_converted_files.then(|| {
+/// The folder the original files of a conversion that starts now are moved into, if kept.
+fn backup_dir(config: &Config, dir: &Path) -> Option<PathBuf> {
+    config.server.storage.keep_converted_files.then(|| {
         let now = soulshale_platform::time::wall()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         dir.join("world-format-backup").join(now.to_string())
-    });
+    })
+}
+
+/// The conversion settings of the configuration.
+fn convert_settings(
+    config: &Config,
+    dir: &Path,
+    threads: usize,
+    old_chunks: OldChunks,
+) -> ConvertSettings {
     ConvertSettings {
         threads,
         anvil_compression: anvil_compression(config),
         level: i32::from(config.server.storage.compression_level),
-        backup,
+        backup: backup_dir(config, dir),
         light: Some(offline_light()),
+        old_chunks,
     }
 }
 
@@ -223,14 +256,23 @@ pub(crate) fn convert_on_start(
     dir: &Path,
     level_name: &str,
     infos: &[WorldInfo],
+    world_gen: &crate::world_setup::WorldGen,
     threads: usize,
 ) -> WorldFormat {
     let Some(to) = plan.convert_to else {
         return plan.format;
     };
-    let settings = convert_settings(config, dir, threads);
+    let old_chunks = world_gen.old_chunks(config, infos.iter().map(|i| i.dimension.as_str()));
+    let settings = convert_settings(config, dir, threads, old_chunks);
     match format::convert_world(dir, &dir.join(level_name), infos, to, &settings) {
         Ok(_) => to,
+        Err(e) if plan.format == to => {
+            log::error!(
+                "Couldn't convert the .mca files of world \"{level_name}\": {e}; the server uses \
+                 them as they are"
+            );
+            to
+        }
         Err(e) => {
             log::error!(
                 "Couldn't convert world \"{level_name}\" to the {} format: {e}; it stays in the \
@@ -248,7 +290,14 @@ pub(crate) struct Offline {
     pub(crate) config: Config,
     pub(crate) level_name: String,
     pub(crate) infos: Vec<WorldInfo>,
+    old_chunks: OldChunks,
     _lock: crate::server::WorldLock,
+}
+
+impl Offline {
+    fn settings(&self, dir: &Path) -> ConvertSettings {
+        convert_settings(&self.config, dir, threads(), self.old_chunks.clone())
+    }
 }
 
 pub(crate) fn open_offline(dir: &Path) -> Result<Offline, StartError> {
@@ -264,7 +313,7 @@ pub(crate) fn open_offline(dir: &Path) -> Result<Offline, StartError> {
     let lock = crate::server::lock_world(&level_dir)?;
     crate::server::recover_world(dir, &level_dir)?;
     let properties = &config.properties;
-    let packs = crate::net::load_world_packs(
+    let mut packs = crate::net::load_world_packs(
         &crate::net::VanillaPack::Download,
         dir,
         &level_dir,
@@ -275,16 +324,18 @@ pub(crate) fn open_offline(dir: &Path) -> Result<Offline, StartError> {
     )?;
     crate::world_setup::install_facts(packs.as_ref())?;
     // The dimensions of the data packs and `world_gen_settings.dat`, like a start.
-    let dimensions = crate::world_setup::WorldGen::load(&level_dir)?
+    let mut world_gen = crate::world_setup::WorldGen::load(&level_dir)?
         .unwrap_or_else(crate::world_setup::WorldGen::empty)
-        .bake(packs.as_ref())
-        .dimensions(packs.as_ref());
+        .bake(packs.as_ref());
+    world_gen.name_types(packs.as_mut(), stored_dir(&config, dir))?;
     let layout = layout(&config);
+    let dimensions = world_gen.dimensions(packs.as_ref(), &[]);
+    let old_chunks = world_gen.old_chunks(&config, dimensions.names());
     let dimension_dirs: Vec<PathBuf> = dimensions
         .names()
         .map(|d| layout.dimension_dir(dir, &level_name, d))
         .collect();
-    let backup = convert_settings(&config, dir, 1).backup;
+    let backup = backup_dir(&config, dir);
     format::finish_interrupted(dir, &level_dir, &dimension_dirs, backup.as_deref())
         .map_err(|e| StartError::Io(format!("world \"{level_name}\": {e}")))?;
     let infos = dimensions
@@ -303,6 +354,7 @@ pub(crate) fn open_offline(dir: &Path) -> Result<Offline, StartError> {
         config,
         level_name,
         infos,
+        old_chunks,
         _lock: lock,
     })
 }
@@ -321,13 +373,28 @@ pub fn convert_world(dir: &Path, to: Option<WorldFormat>) -> Result<ConvertStats
     let error =
         |e: std::io::Error| StartError::Io(format!("world \"{}\": {e}", offline.level_name));
     if format::detect(&level_dir, &dirs).map_err(error)? == Some(to) {
-        return Err(StartError::Io(format!(
-            "world \"{}\" is in the {} format already",
-            offline.level_name,
-            to.name()
-        )));
+        let remaining = match to {
+            WorldFormat::Soulshale => format::remaining(dir, &level_dir, &dirs).map_err(error)?,
+            WorldFormat::Anvil => format::Remaining::default(),
+        };
+        if remaining.files == 0 && !remaining.pending {
+            let mut text = format!("it is in the {} format already", to.name());
+            if !remaining.doubled.is_empty() {
+                text = copied::doubled(dir, &remaining.doubled);
+            } else if !remaining.broken.is_empty() {
+                text = remaining.broken.join("\n");
+            }
+            return Err(StartError::Io(format!(
+                "world \"{}\": {text}",
+                offline.level_name
+            )));
+        }
+        for reason in &remaining.broken {
+            log::error!("{reason}");
+        }
+        copied::report(dir, &offline.level_name, &dirs, &remaining, true);
     }
-    let settings = convert_settings(&offline.config, dir, threads());
+    let settings = offline.settings(dir);
     format::convert_world(dir, &level_dir, &offline.infos, to, &settings).map_err(error)
 }
 
@@ -364,7 +431,7 @@ pub fn export_world(
             levels.push(level);
         }
     }
-    let mut settings = convert_settings(&offline.config, dir, threads());
+    let mut settings = offline.settings(dir);
     settings.anvil_compression = Compression::Deflate;
     settings.backup = None;
     format::export_world(dir, &levels, &offline.infos, target, to, &settings).map_err(error)
@@ -384,6 +451,6 @@ pub fn upgrade_world(dir: &Path) -> Result<ConvertStats, StartError> {
             offline.level_name
         )));
     }
-    let settings = convert_settings(&offline.config, dir, threads());
+    let settings = offline.settings(dir);
     format::upgrade_world(dir, &level_dir, &offline.infos, &settings).map_err(error)
 }

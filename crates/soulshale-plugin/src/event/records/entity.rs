@@ -72,7 +72,8 @@ impl<'a> EntityDamageEvent<'a> {
         self.raw.attacker
     }
 
-    ///  The entity that hit directly (the projectile; `Uuid::NIL` for none).
+    ///  The entity that hit directly (the projectile, since 1.68 also the lightning bolt of
+    ///  any victim and the ender pearl; `Uuid::NIL` for none).
     pub fn direct(&self) -> abi::Uuid {
         self.raw.direct
     }
@@ -112,6 +113,38 @@ impl<'a> EntityDamageEvent<'a> {
     ///  to three quarters (Bukkit's `HARD_HAT` modifier).
     pub fn helmet(&self) -> bool {
         self.raw.helmet != 0
+    }
+
+    ///  Since 1.57. The damage of the last hit while its cool-down keeps this one from
+    ///  dealing it again (`invulnerableTime`; Bukkit's `INVULNERABILITY_REDUCTION`
+    ///  modifier): only what is above it counts. 0 outside the cool-down and for
+    ///  damage that bypasses it.
+    pub fn last_hurt(&self) -> f32 {
+        self.raw.last_hurt
+    }
+
+    ///  Since 1.70. Whether a block deals the damage (`source`): a cactus, a berry bush,
+    ///  magma, fire, lava, a campfire, pointed dripstone, a conduit, or a bed or respawn
+    ///  anchor that exploded.
+    pub fn has_source(&self) -> bool {
+        self.raw.has_source != 0
+    }
+
+    ///  Since 1.70. That block.
+    pub fn source(&self) -> abi::BlockPos {
+        self.raw.source
+    }
+
+    ///  Since 1.70. Its state; what it was for a bed or respawn anchor, which is gone.
+    ///  `block_state::NONE` without a block or when unknown.
+    pub fn source_state(&self) -> abi::BlockState {
+        self.raw.source_state
+    }
+
+    ///  Since 1.73. The type of `direct`, which can be gone, as an end crystal is;
+    ///  `key::NONE` for none.
+    pub fn direct_kind(&self) -> abi::Key {
+        self.raw.direct_kind
     }
 }
 
@@ -221,7 +254,8 @@ impl<'a> EntitySpawnEvent<'a> {
         self.raw.at
     }
 
-    ///  The parent or spawner entity, `Uuid::NIL` for none.
+    ///  The parent or spawner entity, `Uuid::NIL` for none. Since 1.75 also the player who
+    ///  uses a spawn egg (`SPAWN_ITEM_USE`; for a baby from an egg used on a mob that mob).
     pub fn parent(&self) -> abi::Uuid {
         self.raw.parent
     }
@@ -284,6 +318,7 @@ impl<'a> EntityDropsEvent<'a> {
     }
 
     ///  The drops (a player's: its inventory).
+    ///  Later handlers read what earlier ones set.
     pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
         self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
     }
@@ -386,17 +421,20 @@ impl<'a> ExplodeEvent<'a> {
         self.raw.world
     }
 
-    ///  Its source entity, `Uuid::NIL` for a block.
+    ///  Its source entity, `Uuid::NIL` for none: a block exploded, or a plugin made an
+    ///  explosion without a source.
     pub fn source(&self) -> abi::Uuid {
         self.raw.source
     }
 
-    ///  The block that exploded (a bed or respawn anchor), when the source is no entity.
+    ///  Without a source entity the block that exploded (a bed or respawn anchor), else the
+    ///  block at the centre.
     pub fn source_pos(&self) -> abi::BlockPos {
         self.raw.source_pos
     }
 
-    ///  That block's state, `block_state::NONE` for an entity source.
+    ///  The state of the bed or respawn anchor that exploded, else `block_state::NONE`:
+    ///  also for an explosion of a plugin without a source, where no block exploded.
     pub fn source_state(&self) -> abi::BlockState {
         self.raw.source_state
     }
@@ -406,7 +444,9 @@ impl<'a> ExplodeEvent<'a> {
         self.raw.center
     }
 
-    ///  The radius; changeable.
+    ///  The radius; changeable. Since 1.67 0 for the blocks an ender dragon flies
+    ///  through: they drop nothing but what is in them. With a radius set here each drops
+    ///  with a chance of 1 / radius; more blocks do not go.
     pub fn radius(&self) -> f32 {
         self.raw.radius
     }
@@ -487,6 +527,16 @@ impl<'a> PickupEvent<'a> {
     pub fn count(&self) -> u32 {
         self.raw.count
     }
+
+    ///  Since 1.61. One of `pickup_animation`; changeable, read for a player only.
+    pub fn animation(&self) -> u32 {
+        self.raw.animation
+    }
+
+    /// Changes `animation`.
+    pub fn set_animation(&mut self, value: u32) {
+        self.raw.animation = value;
+    }
 }
 
 ///  `ENTITY_TAME`.
@@ -530,7 +580,8 @@ impl<'a> TameEvent<'a> {
     }
 }
 
-///  `ENTITY_BREED`.
+///  `ENTITY_BREED`. Since 1.75 also turtles, frogs and sniffers, whose mother gets an egg
+///  instead of a child.
 ///
 /// The record of [`EntityBreed`](super::super::EntityBreed).
 #[derive(Debug)]
@@ -560,7 +611,7 @@ impl<'a> BreedEvent<'a> {
         self.raw
     }
 
-    ///  The child (not yet added).
+    ///  The child (not yet added); `Uuid::NIL` for turtles, frogs and sniffers.
     pub fn child(&self) -> abi::Uuid {
         self.raw.child
     }
@@ -645,6 +696,41 @@ impl<'a> PortalEvent<'a> {
     pub fn set_to(&mut self, value: abi::Location) {
         self.raw.to = value;
     }
+
+    ///  Since 1.82. `ENTITY_PORTAL` of a nether portal: how many blocks around `to` an
+    ///  exit portal is searched (128, into the Nether 16); changeable. The server takes at
+    ///  most 512; below 0 none is found. 0 for the other portals and kinds.
+    pub fn search_radius(&self) -> i32 {
+        self.raw.search_radius
+    }
+
+    /// Changes `search_radius`.
+    pub fn set_search_radius(&mut self, value: i32) {
+        self.raw.search_radius = value;
+    }
+
+    ///  Since 1.82. `ENTITY_PORTAL` of a nether portal: how many blocks around `to` a new
+    ///  exit portal looks for a free place (16); changeable. The server takes at most 128;
+    ///  without a free place it is built at `to`. 0 for the other portals and kinds.
+    pub fn creation_radius(&self) -> i32 {
+        self.raw.creation_radius
+    }
+
+    /// Changes `creation_radius`.
+    pub fn set_creation_radius(&mut self, value: i32) {
+        self.raw.creation_radius = value;
+    }
+
+    ///  Since 1.82. `ENTITY_PORTAL` of a nether portal: whether a new exit portal is built
+    ///  when none is found; changeable. Without either the entity stays where it is.
+    pub fn may_create(&self) -> bool {
+        self.raw.may_create != 0
+    }
+
+    /// Changes `may_create`.
+    pub fn set_may_create(&mut self, value: bool) {
+        self.raw.may_create = abi::Bool::from(value);
+    }
 }
 
 ///  `ENTITY_TRANSFORM`.
@@ -700,6 +786,17 @@ impl<'a> TransformEvent<'a> {
     ///  One of `transform_reason`.
     pub fn reason(&self) -> u32 {
         self.raw.reason
+    }
+
+    ///  Since 1.75. `LIGHTNING`: the bolt that struck it (`Uuid::NIL` for none).
+    pub fn lightning(&self) -> abi::Uuid {
+        self.raw.lightning
+    }
+
+    ///  Since 1.75. `LIGHTNING`: who threw the trident that called the bolt
+    ///  (`Uuid::NIL` for none).
+    pub fn thrower(&self) -> abi::Uuid {
+        self.raw.thrower
     }
 }
 
@@ -1153,12 +1250,13 @@ impl<'a> ChangeBlockEvent<'a> {
         self.raw.world
     }
 
-    ///  The entity.
+    ///  The entity. Since 1.75 `Uuid::NIL` for a dispenser that waxes the block with a
+    ///  honeycomb.
     pub fn entity(&self) -> abi::Uuid {
         self.raw.entity
     }
 
-    ///  Its type.
+    ///  Its type (`key::NONE` for none).
     pub fn kind(&self) -> abi::Key {
         self.raw.kind
     }
@@ -1283,7 +1381,7 @@ impl<'a> ProjectileHitEvent<'a> {
 
 ///  `POTION_SPLASH`. Since 1.3.
 ///
-/// The record of [`PotionSplash`](super::super::PotionSplash), [`AreaEffectCloudApply`](super::super::AreaEffectCloudApply).
+/// The record of [`PotionSplash`](super::super::PotionSplash), [`AreaEffectCloudApply`](super::super::AreaEffectCloudApply), [`PotionWaterSplash`](super::super::PotionWaterSplash).
 #[derive(Debug)]
 pub struct PotionSplashEvent<'a> {
     raw: &'a mut abi::events::PotionSplashEvent,
@@ -1331,5 +1429,31 @@ impl<'a> PotionSplashEvent<'a> {
     ///  entity out).
     pub fn intensities(&mut self) -> &mut [f64] {
         self.lent.items_mut(self.raw.intensities)
+    }
+
+    ///  Since 1.59. The entity the potion hit (`Uuid::NIL` for a block or none).
+    pub fn hit(&self) -> abi::Uuid {
+        self.raw.hit
+    }
+
+    ///  Since 1.59. The block the potion hit.
+    pub fn pos(&self) -> abi::BlockPos {
+        self.raw.pos
+    }
+
+    ///  Since 1.59. Its state (`block_state::NONE` when the potion hit no block).
+    pub fn state(&self) -> abi::BlockState {
+        self.raw.state
+    }
+
+    ///  Since 1.59. The face hit, one of `face`.
+    pub fn face(&self) -> u32 {
+        self.raw.face
+    }
+
+    ///  Since 1.59. `POTION_WATER_SPLASH`: bits of `potion_water` in the order of
+    ///  `entities`; changeable. Empty for the other kinds.
+    pub fn water(&mut self) -> &mut [u32] {
+        self.lent.items_mut(self.raw.water)
     }
 }

@@ -63,7 +63,10 @@ fn survival_nbt_round_trip() {
     s.last_death = Some(("minecraft:overworld".to_owned(), BlockPos::new(1, -60, 2)));
     let mut nbt = Compound::new();
     s.save(&mut nbt);
-    let back = Survival::load(&nbt);
+    let back = Survival::load(
+        &nbt,
+        &soulshale_item::effect::limits::AttributeLimits::default(),
+    );
     assert_eq!(back.health, 7.5);
     assert_eq!(back.food.food_level, 13);
     assert_eq!(back.air, 120);
@@ -78,15 +81,47 @@ fn survival_nbt_round_trip() {
 fn keep_inventory_override_is_saved() {
     for keep in [true, false] {
         let s = Survival {
+            health: 0.0,
             keep_inventory_override: Some(keep),
+            death_levels: LevelFate::Keep,
             ..Survival::default()
         };
         let mut nbt = Compound::new();
         s.save(&mut nbt);
-        assert_eq!(Survival::load(&nbt).keep_inventory_override, Some(keep));
+        assert_eq!(
+            Survival::load(
+                &nbt,
+                &soulshale_item::effect::limits::AttributeLimits::default()
+            )
+            .keep_inventory_override,
+            Some(keep)
+        );
+        assert_eq!(
+            Survival::load(
+                &nbt,
+                &soulshale_item::effect::limits::AttributeLimits::default()
+            )
+            .death_levels,
+            LevelFate::Keep
+        );
+        // Files of earlier versions kept them for a player who lives again.
+        nbt.insert("Health", Tag::Float(20.0));
+        let lives = Survival::load(
+            &nbt,
+            &soulshale_item::effect::limits::AttributeLimits::default(),
+        );
+        assert_eq!(lives.keep_inventory_override, None);
+        assert_eq!(lives.death_levels, LevelFate::WithInventory);
         // Respawned, the choice is gone and so is its key.
-        s.respawned(false).save(&mut nbt);
-        assert_eq!(Survival::load(&nbt).keep_inventory_override, None);
+        s.respawned(false, false).save(&mut nbt);
+        assert_eq!(
+            Survival::load(
+                &nbt,
+                &soulshale_item::effect::limits::AttributeLimits::default()
+            )
+            .keep_inventory_override,
+            None
+        );
     }
 }
 
@@ -102,9 +137,12 @@ fn invulnerable_and_silent_tags_are_saved() {
     };
     let mut nbt = Compound::new();
     s.save(&mut nbt);
-    let back = Survival::load(&nbt);
+    let back = Survival::load(
+        &nbt,
+        &soulshale_item::effect::limits::AttributeLimits::default(),
+    );
     assert!(back.invulnerable && back.silent);
-    let back = s.respawned(false);
+    let back = s.respawned(false, false);
     assert!(back.invulnerable && back.silent);
     assert_eq!((back.max_air, back.max_damage_cooldown), (Some(200), 4));
 }
@@ -310,8 +348,25 @@ fn new_player_saves_xp_seed_zero_and_load_draws_one() {
     let mut nbt = Compound::new();
     Survival::default().save(&mut nbt);
     assert_eq!(nbt.get("XpSeed"), Some(&Tag::Int(0)));
-    let drawn: Vec<i32> = (0..4).map(|_| Survival::load(&nbt).xp.seed).collect();
+    let drawn: Vec<i32> = (0..4)
+        .map(|_| {
+            Survival::load(
+                &nbt,
+                &soulshale_item::effect::limits::AttributeLimits::default(),
+            )
+            .xp
+            .seed
+        })
+        .collect();
     assert!(drawn.iter().any(|&s| s != 0), "{drawn:?}");
     nbt.insert("XpSeed", Tag::Int(12345));
-    assert_eq!(Survival::load(&nbt).xp.seed, 12345);
+    assert_eq!(
+        Survival::load(
+            &nbt,
+            &soulshale_item::effect::limits::AttributeLimits::default()
+        )
+        .xp
+        .seed,
+        12345
+    );
 }

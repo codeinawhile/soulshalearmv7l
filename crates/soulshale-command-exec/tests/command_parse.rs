@@ -435,3 +435,39 @@ fn trailing_whitespace_is_rejected_like_vanilla() {
         assert!(command(input).is_some(), "{input:?} should parse");
     }
 }
+
+/// `max_minecart_speed` belongs to the `minecart_improvements` experiment: the command and its
+/// completion have the rule in such a world only.
+#[test]
+fn minecart_speed_rule_needs_its_experiment() {
+    use soulshale_command_exec::syntax::ServerCommands;
+    for minecart_improvements in [false, true] {
+        let mut d = Dispatcher::new();
+        syntax::register_server(
+            &mut d,
+            ServerCommands {
+                minecart_improvements,
+                ..ServerCommands::default()
+            },
+        );
+        let runs = |line: &str| parse(&d, line, 4).is_ok();
+        for rule in ["max_minecart_speed", "minecraft:max_minecart_speed"] {
+            for (value, valid) in [
+                ("", true),
+                (" 1", true),
+                (" 1000", true),
+                (" 0", false),
+                (" 1001", false),
+            ] {
+                let line = format!("gamerule {rule}{value}");
+                assert_eq!(runs(&line), valid && minecart_improvements, "{line}");
+            }
+        }
+        assert!(runs("gamerule max_entity_cramming 5"));
+        let offered = d.suggest("gamerule max_mine", &Level(4));
+        assert_eq!(
+            offered.list.iter().any(|s| s.text == "max_minecart_speed"),
+            minecart_improvements
+        );
+    }
+}

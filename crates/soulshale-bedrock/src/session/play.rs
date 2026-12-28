@@ -9,6 +9,7 @@ use soulshale_protocol::packets::play::clientbound::{self as pcb, GameMode};
 use soulshale_protocol::packets::play::serverbound::{self as psb, DigAction, Hand};
 use soulshale_protocol::types::BlockPos;
 
+use super::item_use::Click;
 use super::{EYE, Entity, Session, f3, rid, uid};
 use crate::data::{Blocks, WATERLOGGED};
 use crate::entity::{pet, shared};
@@ -43,6 +44,9 @@ fn bedrock_block(blocks: &Blocks, state: i32) -> u32 {
 
 /// Blocks from the player at which a waypoint known only by its direction is placed.
 const WAYPOINT_FAR: f64 = 1000.0;
+
+/// The window id of `container_close` for a window the client did not show.
+const WINDOW_REFUSED: u8 = u8::MAX;
 
 impl Session {
     /// Bedrock runtime id of a Java entity id (the own player keeps the id of its first join).
@@ -93,13 +97,17 @@ impl Session {
             .is_some_and(|w| w.game_mode == GameMode::Creative);
         for a in actions {
             let breaking = self.world.as_ref().and_then(|w| w.breaking);
-            let frame = self
-                .world
-                .as_ref()
-                .and_then(|w| w.frames.get(&a.pos).copied());
+            let frame = self.world.as_ref().and_then(|w| w.frames.at(a.pos));
             match a.action {
                 // Hitting a frame block hits the Java item frame.
                 action::START_BREAK if frame.is_some() => self.attack(frame.unwrap_or(0)),
+                // The client removed it; the server tells if it is really gone.
+                action::PREDICT_DESTROY_BLOCK if frame.is_some() => {
+                    if let Some(w) = &mut self.world {
+                        w.breaking = None;
+                    }
+                    self.show_frame(a.pos);
+                }
                 // Hitting a lectern with a book takes the book on Bedrock: the Java lectern
                 // menu's take button (`LecternMenu` button 3) once the menu opens.
                 action::START_BREAK
@@ -194,10 +202,7 @@ impl Session {
                 if let Ok(h) = u8::try_from(hotbar) {
                     self.select_hotbar(h);
                 }
-                let frame = self
-                    .world
-                    .as_ref()
-                    .and_then(|w| w.frames.get(&pos).copied());
+                let frame = self.world.as_ref().and_then(|w| w.frames.at(pos));
                 match action {
                     // A frame block is the Java item frame entity.
                     0 if frame.is_some() => {
@@ -209,28 +214,21 @@ impl Session {
                             using_secondary_action: sneaking,
                         });
                     }
-                    2 if frame.is_some() => self.attack(frame.unwrap_or(0)),
+                    2 if frame.is_some() => {
+                        self.attack(frame.unwrap_or(0));
+                        self.show_frame(pos);
+                    }
                     0 if (0..6).contains(&face) => {
                         self.interacted = true;
                         self.note_use(super::container::Used::Block(pos));
-                        let sequence = self.next_sequence();
-                        let click = click.map(|c| c.clamp(0.0, 1.0));
-                        self.java_send(&psb::UseItemOn {
-                            hand: Hand::MainHand,
-                            pos: java_pos(pos),
-                            face,
-                            cursor_x: click[0],
-                            cursor_y: click[1],
-                            cursor_z: click[2],
-                            inside: false,
-                            world_border_hit: false,
-                            sequence,
-                        });
-                        self.offhand_after_block_use(sequence, pos, face, click);
+                        let at = click.map(|c| c.clamp(0.0, 1.0));
+                        self.use_on_block(Click { pos, face, at }, repeat, &held);
                     }
                     0 | 1 => {
                         self.interacted = true;
-                        self.use_in_air(repeat, &held);
+                        if !self.click_done() {
+                            self.use_in_air(repeat, &held);
+                        }
                     }
                     2 => {
                         let creative = self
@@ -283,6 +281,20 @@ impl Session {
         if self.try_stab() {
             return;
         }
+        // No Java client can aim at these: the server would kick for them.
+        let kind = self.world.as_ref().and_then(|w| w.entities.get(&java));
+        if kind.is_some_and(|e| {
+            [
+                "minecraft:item",
+                "minecraft:experience_orb",
+                "minecraft:arrow",
+                "minecraft:spectral_arrow",
+                "minecraft:trident",
+            ]
+            .contains(&java_type_name(e.java_type))
+        }) {
+            return;
+        }
         self.reset_attack_strength();
         let mut body = Vec::with_capacity(8);
         soulshale_protocol::codec::write_varint(
@@ -326,19 +338,27 @@ impl Session {
             let pos = [w.pos[0], w.pos[1], w.pos[2]].map(crate::num::floor_i32);
             let own = uid(w.entity_id);
             self.send(id::CONTAINER_OPEN, &bp::container_open(0, -1, pos, own));
-            self.inventory_open = true;
         }
         Ok(())
     }
 
-    /// `container_close` from the client.
+    /// `container_close` from the client. It waits for the server's answer to a close of its
+    /// own, also of a window the server closed at the same moment; its answer to a close of the
+    /// server needs none.
     pub(super) fn container_close(&mut self, body: &[u8]) -> crate::io::Result<()> {
-        let window = bp::read_container_close(body)?;
-        if window != 0 && self.client_closed(window) {
+        let (window, answer) = bp::read_container_close(body)?;
+        if answer {
+            return Ok(());
+        }
+        // A window the client could not show (the chat was open): the one opened last.
+        let shown = match window {
+            WINDOW_REFUSED => self.shown_window().unwrap_or(window),
+            _ => window,
+        };
+        if shown != 0 && self.client_closed(shown) {
             return Ok(());
         }
         if window == 0 {
-            self.inventory_open = false;
             self.java_send(&psb::ContainerClose { container_id: 0 });
         }
         self.send(id::CONTAINER_CLOSE, &bp::container_close(window, -1, false));
@@ -644,11 +664,6 @@ fn painting_center(block: [i32; 3], direction: u8, w: i32, h: i32) -> [f32; 3] {
 }
 
 /// All Bedrock flags of a known entity.
-/// The Bedrock flags of the own player's entity data.
-pub(super) fn own_actor_flags(e: &Entity) -> i64 {
-    actor_flags(e, true, false)
-}
-
 fn actor_flags(e: &Entity, player: bool, tnt: bool) -> i64 {
     let mut fl = base_flags(e.flags, player);
     if !player && let Some(l) = look_of(e, java_type_name(e.java_type)) {

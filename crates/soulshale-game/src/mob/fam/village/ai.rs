@@ -20,7 +20,7 @@ use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::EntityId;
 
 use super::villager::{self as v, profession, vs};
-use crate::mob::brain::behavior::{self as bh, FamBehavior, Shape, Spec, present};
+use crate::mob::brain::behavior::{self as bh, FamBehavior, LookFilter, Shape, Spec, present};
 use crate::mob::brain::memory::MemoryStatus as S;
 
 use crate::mob::brain::{
@@ -96,15 +96,24 @@ fn full_look() -> (i32, Spec) {
     (
         5,
         Spec::run_one(vec![
-            (Spec::look_at_entity(Some(is_cat), 8.0), 8),
-            (Spec::look_at_entity(Some(is_villager), 8.0), 2),
-            (Spec::look_at_entity(Some(is_player), 8.0), 2),
-            (Spec::look_at_entity(Some(is_creature), 8.0), 1),
-            (Spec::look_at_entity(Some(is_water_creature), 8.0), 1),
-            (Spec::look_at_entity(Some(is_axolotls), 8.0), 1),
-            (Spec::look_at_entity(Some(is_underground_water), 8.0), 1),
-            (Spec::look_at_entity(Some(is_water_ambient), 8.0), 1),
-            (Spec::look_at_entity(Some(is_monster), 8.0), 1),
+            (Spec::look_at_entity(LookFilter::Where(is_cat), 8.0), 8),
+            (Spec::look_at_entity(LookFilter::Where(is_villager), 8.0), 2),
+            (Spec::look_at_entity(LookFilter::Player, 8.0), 2),
+            (Spec::look_at_entity(LookFilter::Where(is_creature), 8.0), 1),
+            (
+                Spec::look_at_entity(LookFilter::Where(is_water_creature), 8.0),
+                1,
+            ),
+            (Spec::look_at_entity(LookFilter::Where(is_axolotls), 8.0), 1),
+            (
+                Spec::look_at_entity(LookFilter::Where(is_underground_water), 8.0),
+                1,
+            ),
+            (
+                Spec::look_at_entity(LookFilter::Where(is_water_ambient), 8.0),
+                1,
+            ),
+            (Spec::look_at_entity(LookFilter::Where(is_monster), 8.0), 1),
             (Spec::do_nothing(30, 60), 2),
         ]),
     )
@@ -115,8 +124,8 @@ fn minimal_look() -> (i32, Spec) {
     (
         5,
         Spec::run_one(vec![
-            (Spec::look_at_entity(Some(is_villager), 8.0), 2),
-            (Spec::look_at_entity(Some(is_player), 8.0), 2),
+            (Spec::look_at_entity(LookFilter::Where(is_villager), 8.0), 2),
+            (Spec::look_at_entity(LookFilter::Player, 8.0), 2),
             (Spec::do_nothing(30, 60), 8),
         ]),
     )
@@ -1067,7 +1076,7 @@ mod tests {
             SpawnReason::Command,
         );
         with_tick(&mut level, id, 0, |t| {
-            let look = Spec::look_at_entity(Some(is_monster), 8.0);
+            let look = Spec::look_at_entity(LookFilter::Where(is_monster), 8.0);
             let spec = BrainSpec {
                 sensors: vec![SensorKind::NearestLivingEntities],
                 activities: vec![ActivitySpec::new(Activity::Idle, 0, vec![look])],

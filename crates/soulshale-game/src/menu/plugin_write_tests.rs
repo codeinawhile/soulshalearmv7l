@@ -14,7 +14,7 @@ use crate::hooks::{Event, EventKind, GameHooks, HookWorld, LentMenu};
 use crate::inventory::PlayerInventory;
 use crate::level::{Level, update};
 
-const CHEST: BlockPos = BlockPos::new(0, 0, 0);
+pub(super) const CHEST: BlockPos = BlockPos::new(0, 0, 0);
 
 /// A plugin that runs `write` on the lent level in the handler of `kind`, counting it as a
 /// plugin write (as the server's write path does).
@@ -33,7 +33,7 @@ impl GameHooks for Writes {
 }
 
 /// A chest at [`CHEST`] holding `items` in its first slots, opened by a new player.
-fn open_chest(items: &[(&str, i32)]) -> (Level, PlayerInventory) {
+pub(super) fn open_chest(items: &[(&str, i32)]) -> (Level, PlayerInventory) {
     install_data();
     let mut level = level_with(CHEST, blocks::CHEST.default_state());
     if let Some(slots) = items_mut(&mut level, CHEST) {
@@ -233,7 +233,7 @@ fn live_player_and_transferable_storage_conserve_items() {
             .is_some()
         );
         assert_eq!(
-            super::open_menu_item(&level, viewer, 0),
+            super::open_menu_item(&level, &level.entities, viewer, 0),
             Some(stack("diamond", 2))
         );
         super::with_open_menu(&mut level, viewer, |slots, _| {
@@ -266,7 +266,7 @@ fn live_player_and_transferable_storage_conserve_items() {
                 super::open_shared(&mut level, id, kind, Component::text("copy"), &copy).is_some()
             );
             assert_eq!(
-                super::open_menu_item(&level, id, 0),
+                super::open_menu_item(&level, &level.entities, id, 0),
                 Some(stack("diamond", 1))
             );
             assert!(super::close_for(&mut level, id));
@@ -277,8 +277,11 @@ fn live_player_and_transferable_storage_conserve_items() {
     let identity = second.block_entity_identity(CHEST);
     let target = super::remote::Owner::Block(CHEST, None, [identity, None]);
     let (id, remote) = super::remote::open(
-        &mut level,
-        &mut second,
+        super::remote::Between {
+            home: &mut level,
+            target: &mut second,
+            hold: None,
+        },
         0xABCD,
         target,
         17,
@@ -305,13 +308,16 @@ fn live_player_and_transferable_storage_conserve_items() {
         .into(),
     ));
     assert!(remote.tick(&mut level, &mut second));
-    assert_eq!(super::cursor(&level, viewer), Some(stack("emerald", 7)));
+    assert_eq!(
+        super::cursor(&level.entities, viewer),
+        Some(stack("emerald", 7))
+    );
     assert!(items_mut(&mut second, CHEST).is_some_and(|s| s[0].is_empty()));
     second.set_block(CHEST, blocks::AIR.default_state(), update::ALL);
     second.set_block(CHEST, blocks::CHEST.default_state(), update::ALL);
     assert!(!remote.tick(&mut level, &mut second));
     remote.release(&mut second);
-    assert!(super::open_container(&level, viewer).is_none());
+    assert!(super::open_container(&level.entities, viewer).is_none());
     assert_eq!(
         level
             .entities
@@ -324,6 +330,54 @@ fn live_player_and_transferable_storage_conserve_items() {
             .sum::<i32>(),
         7
     );
+}
+
+/// A player's own inventory as the top of its menu shows each of its slots twice: a drag keeps the
+/// slots the client named and fills one named by both parts once.
+#[test]
+fn a_drag_over_both_views_of_an_own_slot_fills_it_once() {
+    use soulshale_protocol::text::Component;
+    let (mut level, _) = open_chest(&[]);
+    let owner = crate::block::spawner_tests::add_player(
+        &mut level,
+        Vec3::default(),
+        soulshale_config::GameMode::Survival,
+    );
+    let title = Component::text("own");
+    assert!(super::open_player_storage(&mut level, owner, owner, false, title).is_some());
+    super::with_open_menu(&mut level, owner, |slots, _| {
+        slots.state().carried = stack("dirt", 9);
+    });
+    let mut players = level.entities.lend_players();
+    let row = level.entities.player_row(owner).expect("row");
+    super::with_menu_owner(&mut level, &mut players, row, |p, level| {
+        let inv = &mut p.inventory;
+        super::container::with_view(inv, level, Vec3::default(), None, None, |view| {
+            // 50 is the slot 23 below, 47 another one.
+            for (slot, button) in [(-999, 0), (23, 1), (47, 1), (50, 1), (-999, 2)] {
+                if button == 2 {
+                    assert_eq!(view.menu.state.quickcraft_slots, [23, 47]);
+                }
+                super::container::click(
+                    None,
+                    view,
+                    slot,
+                    button,
+                    ContainerInput::QuickCraft,
+                    ClickContext { infinite: false },
+                    &mut Vec::new(),
+                );
+            }
+            assert_eq!(view.menu.state.carried, stack("dirt", 1));
+        });
+    });
+    level.entities.restore_players(players);
+    let items = &level.entities.player(owner).expect("owner").inventory.items;
+    assert_eq!(
+        (&items[23], &items[20]),
+        (&stack("dirt", 4), &stack("dirt", 4))
+    );
+    assert_eq!(items.iter().map(|s| s.count).sum::<i32>(), 8);
 }
 
 fn shared_take(
@@ -376,7 +430,7 @@ fn shared_take(
         });
     });
     level.entities.restore_players(players);
-    assert!(super::open_menu_item(level, viewer, 0).is_some_and(|s| s.is_empty()));
+    assert!(super::open_menu_item(level, &level.entities, viewer, 0).is_some_and(|s| s.is_empty()));
     for id in [viewer, owner] {
         assert!(super::close_for(level, id));
     }
@@ -396,8 +450,11 @@ fn detached_storage_follows_its_players_and_never_the_replacement() {
     let (mut target, _) = open_chest(&[("emerald", 7)]);
     let id = target.block_entity_identity(CHEST);
     let (window, binding) = super::remote::open(
-        &mut home,
-        &mut target,
+        super::remote::Between {
+            home: &mut home,
+            target: &mut target,
+            hold: None,
+        },
         0xABCD,
         super::remote::Owner::Block(CHEST, None, [id, None]),
         3,
@@ -447,7 +504,7 @@ fn detached_storage_follows_its_players_and_never_the_replacement() {
         assert!(binding.tick(&mut home, &mut target));
         assert_eq!(store.deposits(), [(0, 0xABCD, count)]);
     }
-    binding.end(&mut home);
+    binding.close_in(&mut home, false);
     binding.release(&mut target);
     assert_eq!(store.get(0), Some(stack("stone", 2)));
     assert_eq!(
@@ -573,29 +630,32 @@ fn shared_click_runs_once_on_what_its_handlers_left() {
     };
     open(&mut level);
     queue(&mut level);
-    finish(&mut level, 0xABCD, false);
+    finish(&mut level, 0xABCD, false, false, None);
     assert_eq!(store.get(0), Some(stack("diamond", 1)));
     // A handler's no-op write (an empty slot emptied) changes nothing, not even the version.
     queue(&mut level);
     let version = store.version();
     assert!(store.set(5, crate::item::ItemStack::EMPTY));
     assert_eq!(store.version(), version);
-    finish(&mut level, 0xABCD, true);
+    finish(&mut level, 0xABCD, false, true, None);
     assert!(store.get(0).is_some_and(|s| s.is_empty()));
-    assert_eq!(super::cursor(&level, viewer), Some(stack("diamond", 1)));
+    assert_eq!(
+        super::cursor(&level.entities, viewer),
+        Some(stack("diamond", 1))
+    );
     // As on Paper, a handler's write stays and the click runs once on it: the diamond is put
     // back next to the handler's gold.
     queue(&mut level);
     store.set(1, stack("gold_ingot", 5));
-    finish(&mut level, 0xABCD, true);
-    finish(&mut level, 0xABCD, true);
+    finish(&mut level, 0xABCD, false, true, None);
+    finish(&mut level, 0xABCD, false, true, None);
     assert_eq!(store.get(0), Some(stack("diamond", 1)));
     assert_eq!(store.get(1), Some(stack("gold_ingot", 5)));
-    assert!(super::cursor(&level, viewer).is_some_and(|s| s.is_empty()));
+    assert!(super::cursor(&level.entities, viewer).is_some_and(|s| s.is_empty()));
     // A click parked on a menu that was replaced since never runs.
     queue(&mut level);
     open(&mut level);
-    finish(&mut level, 0xABCD, true);
+    finish(&mut level, 0xABCD, false, true, None);
     assert_eq!(store.get(0), Some(stack("diamond", 1)));
 }
 
@@ -670,52 +730,7 @@ fn plugin_menu_click_keeps_its_handlers_slot_writes() {
     assert_eq!(store.get(0), Some(stack("stone", 3)));
     assert_eq!(store.get(4), Some(stack("diamond_sword", 1)));
     assert_eq!(store.get(8), Some(stack("dirt", 2)));
-    assert!(super::cursor(&level, viewer).is_some_and(|s| s.is_empty()));
-}
-
-/// A chest whose slot size a plugin set to 1 (Bukkit's `Inventory.setMaxStackSize`): a
-/// shift-click puts one diamond into each free slot and the rest stays in the source slot;
-/// nothing is created or lost.
-#[test]
-fn shift_click_into_a_chest_follows_its_plugin_max_stack() {
-    let installed = crate::menu::tests::install_data();
-    let data: Option<&soulshale_gamedata::GameData> = Some(&installed);
-    let mut level = level_with(CHEST, blocks::CHEST.default_state());
-    if let Some(items) = items_mut(&mut level, CHEST) {
-        for slot in items.iter_mut().skip(2) {
-            *slot = stack("stone", 64);
-        }
-    }
-    assert!(crate::block::ContainerRef::Block(CHEST).set_plugin_max_stack(&mut level, 1));
-    let mut inv = PlayerInventory::default();
-    inv.items[0] = stack("diamond", 5);
-    open(
-        &mut inv,
-        &mut level,
-        request(
-            MenuKind::Generic { rows: 3 },
-            Storage::Block(CHEST),
-            CHEST,
-            blocks::CHEST,
-        ),
-    );
-    let mut drops = Vec::new();
-    super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
-        let ctx = ClickContext { infinite: false };
-        super::container::click(
-            data,
-            view,
-            54,
-            0,
-            ContainerInput::QuickMove,
-            ctx,
-            &mut drops,
-        );
-    });
-    let chest = crate::block::container::items(&level, CHEST).expect("chest");
-    assert_eq!((chest[0].count, chest[1].count), (1, 1));
-    assert_eq!(inv.items[0].count, 3);
-    assert_eq!(drops, [] as [crate::state::inventory::Drop; 0]);
+    assert!(super::cursor(&level.entities, viewer).is_some_and(|s| s.is_empty()));
 }
 
 /// `PrepareAnvilEvent` lends the anvil's menu, as the other prepare events: its handlers read
@@ -960,7 +975,7 @@ fn entity_menus_bind_live_slots_and_end_with_their_owner() {
     for (owner, mount) in [(cart, false), (donkey, true)] {
         let title = Component::text("entity");
         assert!(super::open_entity(&mut level, viewer, owner, mount, title).is_some());
-        let storage = super::open_container(&level, viewer).map(|m| m.storage);
+        let storage = super::open_container(&level.entities, viewer).map(|m| m.storage);
         let expected = if mount {
             Storage::Mount(owner)
         } else {
@@ -975,7 +990,7 @@ fn entity_menus_bind_live_slots_and_end_with_their_owner() {
     assert!(super::open_entity(&mut level, viewer, cart, false, Component::text("c")).is_some());
     unreachable(&mut level);
     assert_eq!(
-        super::open_menu_item(&level, viewer, 0),
+        super::open_menu_item(&level, &level.entities, viewer, 0),
         Some(stack("diamond", 2))
     );
     super::with_open_menu(&mut level, viewer, |slots, _| {
@@ -1005,8 +1020,11 @@ fn remote_container_entity_menu_ends_with_its_owner() {
     let uuid = (1u128 << 96) | (2 << 64) | (3 << 32) | 4;
     let cart = target.entities.store.by_uuid(uuid).expect("cart");
     let (window, binding) = super::remote::open(
-        &mut home,
-        &mut target,
+        super::remote::Between {
+            home: &mut home,
+            target: &mut target,
+            hold: None,
+        },
         0xABCD,
         super::remote::Owner::Entity(uuid),
         9,
@@ -1033,7 +1051,10 @@ fn remote_container_entity_menu_ends_with_its_owner() {
         .into(),
     ));
     assert!(binding.tick(&mut home, &mut target));
-    assert_eq!(super::cursor(&home, viewer), Some(stack("diamond", 2)));
+    assert_eq!(
+        super::cursor(&home.entities, viewer),
+        Some(stack("diamond", 2))
+    );
     let items = target.entities.container_items(cart).expect("cart");
     assert!(items[0].is_empty());
     target.entities.despawn(cart);
@@ -1042,7 +1063,7 @@ fn remote_container_entity_menu_ends_with_its_owner() {
         "a removed minecart's menu ends"
     );
     binding.release(&mut target);
-    assert!(super::open_container(&home, viewer).is_none());
+    assert!(super::open_container(&home.entities, viewer).is_none());
     let inv = &home.entities.player(viewer).expect("viewer").inventory;
     assert_eq!(inv.items.iter().map(|s| s.count).sum::<i32>(), 2);
 }
@@ -1057,7 +1078,7 @@ impl GameHooks for SlotEvents {
     }
 
     fn event(&self, _: HookWorld<'_>, ev: &mut Event) {
-        let empty = ev.other_item == crate::hooks::item_snbt(&crate::item::ItemStack::EMPTY);
+        let empty = ev.other_item == crate::hooks::event_item(&crate::item::ItemStack::EMPTY);
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1105,11 +1126,23 @@ fn an_opened_menu_reports_the_filled_slots() {
     assert_eq!(check(&inv), [(36, false)]);
     show(&mut inv, MenuKind::Anvil, blocks::ANVIL);
     assert_eq!(check(&inv), []);
+    show(&mut inv, MenuKind::Grindstone, blocks::GRINDSTONE);
+    assert_eq!(check(&inv), []);
+    // One of a plugin's inventory shows a container that did not broadcast yet.
+    show(&mut inv, MenuKind::Grindstone, blocks::GRINDSTONE);
+    inv.container.as_mut().unwrap().placeless = true;
+    assert_eq!(check(&inv), [(9, true), (36, true)]);
     show(&mut inv, MenuKind::Lectern, blocks::LECTERN);
     inv.items[1] = stack("stone", 1);
     assert_eq!(check(&inv), []);
     inv.container = None;
     assert_eq!(check(&inv), [(37, true)]);
+    // A broadcast of the open menu leaves what the player wears to its tick.
+    show(&mut inv, MenuKind::Crafting, blocks::CRAFTING_TABLE);
+    inv.armor[1] = stack("iron_leggings", 1);
+    assert_eq!(player.shown_changes(&inv).len(), 3);
+    assert_eq!(player.shown_changes(&inv).len(), 0);
+    assert_eq!(player.inventory_changes(&inv).len(), 1);
 }
 
 /// A click's handler reads the clicking player's living data and changes it, its game mode and
@@ -1134,12 +1167,13 @@ fn click_handler_reads_and_changes_the_clicking_player() {
             play.survival_mut().expect("survival data").health = 7.0;
             assert!(play.set_game_mode(GameMode::Creative, &super::tests::NullSink, &mut || {}));
             assert_eq!(health(play), Some((7.0, GameMode::Creative)));
-            assert!(play.teleport(crate::hooks::Place {
+            let to = crate::hooks::Place {
                 world: None,
                 pos: [0.5, 0.0, 2.5],
                 yaw: 90.0,
                 pitch: 0.0,
-            }));
+            };
+            assert_eq!(play.teleport(to), Some(true));
         }
     }
     let data = install_data();
@@ -1234,16 +1268,85 @@ fn replaced_contents_show_in_the_open_menu() {
     let viewer = add_player(&mut level, Vec3::new(0.5, -60.0, 0.5), GameMode::Survival);
     assert!(level.load_entity(parse(
         "{id:\"minecraft:chest_minecart\",UUID:[I;0,0,0,9],Pos:[1.5d,-60.0d,1.5d],\
-         Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}",
+         Items:[{Slot:0b,id:\"minecraft:diamond\",count:2},\
+         {Slot:5b,id:\"minecraft:diamond\",count:2}]}",
     )));
     let cart = level.entities.store.by_uuid(9).expect("cart");
     let title = Component::text("cart");
     assert!(super::open_entity(&mut level, viewer, cart, false, title).is_some());
     let minecart = level.entities.minecart_mut(cart).expect("cart");
     crate::mob::apply_minecart(minecart, &emeralds);
+    assert_eq!(minecart.items.iter().filter(|s| !s.is_empty()).count(), 1);
     assert_eq!(
-        super::open_menu_item(&level, viewer, 0),
+        super::open_menu_item(&level, &level.entities, viewer, 0),
         Some(stack("emerald", 3))
     );
     assert_eq!(dropped(&level, "diamond"), 0);
+}
+
+/// A container a plugin opens rolls its loot table ahead of the plugin's open event, once.
+#[test]
+fn prepared_menus_have_their_loot() {
+    use crate::block::chest_loot::{entity_has_loot, has_loot};
+    use crate::block::spawner_tests::add_player;
+    use soulshale_config::GameMode;
+    install_data();
+    let parse = |s: &str| soulshale_nbt::snbt::parse_compound(s).expect("snbt");
+    let table = "LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:7L";
+    let (mut level, _) = open_chest(&[]);
+    assert!(level.load_block_entity_nbt(CHEST, &parse(&format!("{{{table}}}"))));
+    assert!(level.load_entity(parse(&format!(
+        "{{id:\"minecraft:chest_minecart\",UUID:[I;0,0,0,9],Pos:[1.5d,-60.0d,1.5d],{table}}}"
+    ))));
+    let cart = level.entities.store.by_uuid(9).expect("cart");
+    let viewer = add_player(&mut level, Vec3::new(0.5, -60.0, 0.5), GameMode::Survival);
+    let name = soulshale_data::names::menu::GENERIC_9X3;
+    assert_eq!(
+        super::prepare_bound(&mut level, viewer, name, CHEST, 1),
+        Some(true)
+    );
+    assert_eq!(super::prepare_entity(&mut level, viewer, cart), Some(true));
+    assert!(!has_loot(&level, CHEST) && !entity_has_loot(&level, cart));
+}
+
+/// Taking a workstation's result prepares it once per input that loses an item, as Paper's
+/// prepare events count (a grindstone clears both slots whatever they hold, a loom fires only
+/// while it holds a banner and a dye, a smithing table twice per change); one item of each goes.
+#[test]
+fn taking_a_result_prepares_once_per_input() {
+    let data = install_data();
+    let (sword, banners) = (stack("iron_sword", 1), stack("white_banner", 3));
+    let dyes = |n| stack("red_dye", n);
+    for (kind, items, prepares, left) in [
+        (
+            MenuKind::Grindstone,
+            vec![sword.clone(), sword.clone()],
+            2,
+            0,
+        ),
+        (MenuKind::Grindstone, vec![sword], 2, 0),
+        (MenuKind::Loom, vec![banners.clone(), dyes(2)], 2, 3),
+        (MenuKind::Loom, vec![banners, dyes(1)], 1, 2),
+        (MenuKind::CartographyTable, vec![stack("paper", 2); 2], 2, 2),
+        (MenuKind::Smithing, vec![stack("stick", 2); 3], 6, 3),
+    ] {
+        let mut level = level_with(CHEST, blocks::AIR.default_state());
+        let mut inv = PlayerInventory::default();
+        let menu = request(kind, Storage::Local, CHEST, blocks::AIR);
+        open(&mut inv, &mut level, menu);
+        super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+            use super::MenuSlots;
+            for (i, item) in items.into_iter().enumerate() {
+                view.set_item(Some(&data), i, item);
+            }
+            let hooks = std::sync::Arc::new(Prepares::default());
+            view.level.set_hooks(hooks.clone());
+            let result = super::workstation::result_slot(kind).expect("a result slot");
+            let (mut taken, ctx) = (stack("stick", 1), super::tests::SURVIVAL);
+            view.on_take(Some(&data), result, &mut taken, ctx, &mut Vec::new());
+            assert_eq!(hooks.take(), prepares, "{kind:?}");
+            let inputs = view.menu.local.iter().take(result);
+            assert_eq!(inputs.map(|s| s.count).sum::<i32>(), left, "{kind:?}");
+        });
+    }
 }

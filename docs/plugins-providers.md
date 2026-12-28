@@ -12,6 +12,10 @@ its `steps` say which of the server's own steps still run (biomes, caves, decora
 structures, mobs) and which the plugin does. Generators run on many threads at once and get
 whole chunks as arrays of numeric block state ids (`BlockState::parse(..).0`).
 
+Trims leave the worlds of a plugin's generator alone, also of one with `replace`: chunks made again
+might differ. Your own plugin may
+[remove chosen chunks](plugins-worlds.md#worlds-of-your-own-generator) there.
+
 ```rust
 slots::generator("flat", false, |_world| {
     Ok(Box::new(Flat { layers: vec![BlockState::parse("bedrock")?.0] }) as Box<dyn ChunkGenerator>)
@@ -34,11 +38,31 @@ answers through default methods; each is made only when chosen:
   that type.
 - `.existing_block_entities()`: `Population::existing()` lists the block entities the areas hold
   (type, position, network NBT); the server copies them out for every call.
+- `.populates()`: `populates(chunk_x, chunk_z)` says whether the populate step has something to do for
+  a chunk. The server asks before it copies the 3×3 area, which is most of the cost of an empty
+  populate step, so a generator that decorates few chunks pays only for those
+  (`soulshale.slots` 1.16; older servers run the step for all chunks).
+- `.standalone_chunks()`: no chunk of the generator reaches into another one: each step writes only
+  its own chunk and makes the same of it whenever it runs, whatever the chunks around it hold. The
+  server then does not save the unfinished chunks at the edge of the generated area, which take a good
+  part of the space in worlds with few visited places; they are made again when somebody comes near.
+  Finished chunks are saved as always. What a step still writes into a finished chunk beside its own is
+  dropped, so that it never comes back over what players built there. It has no effect with the built-in decorations or structures
+  and in a world with a populator, as those reach over chunk borders (`soulshale.slots` 1.18; older
+  servers save the unfinished chunks).
 - `.spawn()`: `spawn` names the column where the spawn search of a new world starts (Vanilla's
   generator origin, the role of Bukkit's `getFixedSpawnLocation`), for example dry land the
   generator knows of. The server searches that chunk first, then the chunks around it, for a
   column a player can spawn on. Without it, or when `spawn` returns `None`, the search starts
   at chunk 0, 0.
+- `.areas()`: plugins may generate chunks of its worlds
+  [apart from them](plugins-worlds.md#generating-chunks-apart-from-a-world). The world's instance is
+  then also called for chunks that never enter the world, on threads of other plugins, and again for
+  chunks the world has. So what it makes may depend only on the seed and the position, and it must
+  not count, note or announce the chunks it is called for. An error for such a chunk ends that area
+  and the world goes on. One in `biomes_at`, `feature_factors` or a density function also ends the
+  other areas of that world, because they share its answers.
+  Without `.areas()` such requests are refused (`soulshale.slots` 1.17).
 
 In the populate step, `GenChunkView::structures()` lists the boxes (lowest and highest block) of
 the structure pieces that reach the area, also in its chunks whose structures the server
@@ -192,8 +216,39 @@ fn carver_rules(&self) -> Vec<(String, f32, Option<u32>)> {
 }
 ```
 
-`slots::populator(stage, f)` adds blocks after a stage of every world's generation.
+`slots::populator(stage, f)` adds blocks after a stage of every world's generation:
+`gen_stage::AFTER_SURFACE` after the terrain, surface, bedrock and caves, `gen_stage::AFTER_FEATURES`
+after the decorations. In the world of a plugin generator it runs after the generator's own steps of
+that stage (its populate step too), also when the generator uses none of the server's steps, as a
+Bukkit `BlockPopulator` does. Which of the server's steps run stays the generator's choice.
+Populators run in the order they were registered, on many threads at once and also while a handler of
+your plugin runs, even in a `serialized` plugin: the handler may be waiting for that very chunk.
+They also run for chunks a plugin generates
+[apart from a world](plugins-worlds.md#generating-chunks-apart-from-a-world), so a populator can be
+called for a chunk that never enters the world, and again for one that is there already. For those
+chunks a `serialized` plugin's populator does wait until no other code of the plugin runs.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
+
+`slots::Populator` registers one for chosen worlds only (`soulshale.slots` 1.19):
+
+```rust
+Populator::at(gen_stage::AFTER_FEATURES)
+    .when(|world| world.name() == "plots")
+    .register(|_world, chunks| decorate(chunks))?;
+```
+
+`when` is asked once each time a world loads, before its first chunk, with the world's name,
+dimension, UUID and seed. All other worlds generate exactly as without the populator, and as fast.
+If the question fails, the populator does not run in that world, and the console says so.
+
+A chest, a sign or another block with a block entity that a generator or populator writes gets a new,
+empty one. To fill it, use `Population::block_entity`, or furnish the chunk when it is there: a
+handler of `ChunkLoad` writes blocks, block entities and entities at once, so add what needs no
+neighbours in it when `generated()` is set. Do not schedule a task for it: a pregenerated chunk may
+unload again before the task runs, and `generated()` comes only once.
+
+Biomes of the biome step get Vanilla's uneven borders, with the plugin's own terrain too. A cell
+changed in a later step sets its 4×4×4 blocks.
 
 Blocks a generator writes are stored as they are. Water or lava it places next to air would
 stay still, and fences, walls or vines would keep the shape they were written with, so
@@ -206,7 +261,18 @@ population, not in the biome step (`soulshale.slots` 1.7).
 
 `slots::permission_provider(|player, node| Permission::Allow)` answers every permission check
 of the server; `Permission::Undefined` leaves the decision to the node's default. One plugin
-provides it.
+provides it. Answer `Allow` and `Deny` only for what somebody set (also through a wildcard or a
+group) and `Undefined` for everything else: other plugins ask with `Player::permission_state` whether
+a node was set. When you cannot tell, for example because an offline player is not loaded, answer
+`Permission::Unknown` (commands 1.19). The node's default decides as for `Undefined`, and only plugins
+that ask for the difference see it ([Permissions](plugins-commands.md#permissions)). An older server
+would deny on this answer, so the SDK sends it `Undefined`; with `raw::slots::permissions` do that
+yourself. A provider that keeps defaults of its own
+answers `ALLOW_BY_DEFAULT` or `DENY_BY_DEFAULT` (`raw::slots::permissions`, commands 1.10; an older
+server takes both as a denial).
+`slots::permission_provider_at` also gets where the player runs the checked command.
+After its own data changed, the provider calls `soulshale_plugin::permissions_changed`
+([Permissions](plugins-commands.md#permissions)), so that other plugins and the command trees follow.
 
 ## Player data store
 
@@ -224,6 +290,14 @@ statistics and advancements (UTF-8 JSON).
   nothing is written over its record. A join waits for `read`, so answer fast or from a cache.
 - At shutdown the plugins' `disable` comes first, then the players are saved; the store keeps
   answering until `close`, which comes once after the last write.
+- While the server stops it waits up to 20 seconds for one call, then it goes on and tries the write
+  again for 30 seconds. A record the store never confirmed does not count as saved: the console says
+  so, the exit code is 1, and the player's last state is kept in
+  `<world>/soulshale/unconfirmed-players-<time>/players/`, in Vanilla's file layout. The files are written as
+  soon as a read or write of the store fails, so they are also there after a kill, and are deleted
+  when the store confirms the record; the console names the folder. A call that never returns is
+  only given up while the server stops. The server never reads these files itself, as the store may have taken the record after all. `close` is left out
+  while a call still runs.
 
 ## Standard contracts
 
@@ -243,9 +317,9 @@ answers `NotFound` when no plugin provides the contract.
 | Contract | Provide | Use |
 |---|---|---|
 | Placeholders | `register_placeholders(namespace, priority, \|player, params\| ...)` | `resolve_placeholders(player, text)`, `placeholder(namespace, params, player)` |
-| Economy | `register_economy(priority, impl EconomyProvider)` | `Economy::balance`, `deposit`, `withdraw`, `transfer`, `format`, `currency_name`, `has_account`, `create_account` |
+| Economy | `register_economy(priority, impl EconomyProvider)`, with numbered payments `register_numbered_economy(priority, impl NumberedEconomyProvider)` | `Economy::balance`, `deposit`, `withdraw`, `transfer`, `format`, `currency_name`, `has_account`, `create_account`; with a number `plugin`, `withdraw_once`, `deposit_once`, `transfer_once`, `payment` |
 | Groups | `register_groups(priority, impl GroupsProvider)`, `groups_changed(holder)` | `Groups::of`, `all`, `primary`, `prefix`, `suffix`, `meta`, `value`; `on_groups_changed` |
-| Protection | `register_protection(priority, impl ProtectionProvider)` | `may(player, action, world, pos)` |
+| Protection | `register_protection(priority, impl ProtectionProvider)`, with answers for boxes `register_area_protection(priority, impl AreaProtectionProvider)` | `may(player, action, world, pos)`, with the block or kind of entity `may_subject(player, action, subject, world, pos)`, for a box `may_area(player, action, world, area, denied)` |
 
 ```rust
 use soulshale_plugin::services::{self, Action, Economy, ServicePriority};
@@ -269,7 +343,8 @@ if services::may(Some(player), Action::Break, world, pos)? { /* ... */ }
   no account, invalid amount, limit, failed), with the balance afterwards when known. Negative
   and non-finite amounts are refused before the provider is asked. A provider without its own
   `transfer` gets a withdrawal and a deposit; when the deposit fails, the withdrawal is paid
-  back.
+  back. To know after a crash whether a payment was made, see
+  [Payments with a number](#payments-with-a-number).
 - **Groups**: a player's groups (primary first), every group, and prefix, suffix and meta values
   of players and groups, per world (empty: everywhere). It adds to the
   [permission provider](#permission-provider), which still answers permission checks. A groups
@@ -278,12 +353,261 @@ if services::may(Some(player), Action::Break, world, pos)? { /* ... */ }
 - **Protection**: `may` asks the providers by priority until one allows or denies; without an
   answer (and without providers) the action is allowed, and a provider that fails denies. The
   actions are placing, breaking, using a block, damaging an entity and entering a position.
-  Providers only answer; protecting the blocks (cancelling events) stays their own work.
+  Providers only answer; protecting the blocks (cancelling events) stays their own work. What
+  the question is about can be named too, see
+  [The block and the kind of entity](#the-block-and-the-kind-of-entity). For boxes of blocks see
+  [Protection of areas](#protection-of-areas).
+
+### When a provider is at work
+
+A provider may be busy on another thread: a WebAssembly plugin does one thing at a time, others have
+locks of their own. A call then waits. That is fine, except on a thread that one of your handlers waits
+for: both could wait forever. Put the calls in `calls::no_wait` there
+([Threads of your own](plugins-calls.md#threads-of-your-own)). They answer `Busy` instead, and the
+provider did nothing. The same holds for `has_permission`, `permission_state` and
+`permission_states`.
+
+- **Transfers:** after `Busy` both accounts are as they were.
+- **Protection and placeholders:** `Busy` when one of the providers could not be asked, never half an
+  answer. Without `no_wait` a provider that fails denies.
+- **Your own provider** never waits for a thread, a task or a world when `calls::must_not_wait()` is
+  `true`. Return an error with `ErrorCode::Busy` before you change anything.
+
+Paper plugins answer on the calling thread, as on Paper.
 
 With the Open Bukkit Layer, the contracts connect to Paper plugins in both directions: a native
 economy, groups provider and placeholders serve Vault and PlaceholderAPI users, and Vault
 economies and groups, PlaceholderAPI expansions and WorldGuard regions answer native plugins.
 Without a native provider, Paper plugins behave exactly as on Paper.
+
+### Payments with a number
+
+The economy and the plugin that sells save their data separately. After a crash one may know of a
+purchase and the other not. A payment with a number (`soulshale.services` 1.4) is made at most once,
+and you can ask later what became of it:
+
+```rust
+use soulshale_plugin::services::{Economy, PaymentState, Refusal};
+
+// The plugin that keeps the money, such as "bank". Write it down with the number.
+let economy = Economy::plugin()?;
+let outcome = Economy::withdraw_once(&economy, id, player, "", 250.0)?;
+if outcome.is_done() { /* hand over the goods and store `id` with them */ }
+// The same number again pays nothing:
+let again = Economy::withdraw_once(&economy, id, player, "", 250.0)?;
+assert_eq!(again.refused, Some(Refusal::AlreadyDone));
+
+match Economy::payment(&economy, id)? {
+    PaymentState::Saved => { /* made, and still made after a kill */ }
+    PaymentState::Pending => { /* made, but not on disk yet: keep your note */ }
+    PaymentState::No => { /* not made, for certain */ }
+    PaymentState::Unknown => { /* nobody can say: repeat nothing */ }
+}
+```
+
+The number is any UUID you choose for this one payment, a random one for example. `economy` is the id of
+the plugin whose economy pays. Only this one is asked, also when another economy answers by now: another
+one does not know the number, so it would say `No` and pay a second time.
+
+- **A refused payment** (too little money, no account) leaves its number free, so you can try again
+  with it.
+- **`InvalidArgument`:** a payment with this number was made, but of another kind, account, currency or
+  amount. Nothing was paid.
+- **`Unsupported`:** the economy has no payments with a number, or not of this kind. Nothing was paid,
+  and `payment` answers `Unknown`. The server never makes a payment without the number instead, because
+  a second try would then charge twice, and never splits a transfer in two. Vault economies (with the
+  Open Bukkit Layer) are among them.
+- **`NotFound`:** the plugin has no economy now. Nothing was paid, and `payment` answers `Unknown`.
+- **`Busy`, `Disabled`:** nothing was paid.
+- **`Unclear`:** the economy failed, perhaps after it had paid. Ask `payment`, or pay again with the same
+  number.
+
+**A purchase that survives a crash:**
+
+1. Write a note with the number and the economy to your own file, outside the tick.
+2. In one callback: `withdraw_once`, hand over the goods, and store the number with them: in the
+   player's persistent data, or in your own record of what was sold.
+3. Delete the note when the goods are on disk (`OfflinePlayer::data_on_disk` for a player's data) and
+   the payment is `Saved`.
+
+After a crash, look at every note that is left, once the server has started: before that the economy may
+not be there yet. "Made" is `Saved` or `Pending`:
+
+| Payment | Number with the goods | What to do |
+|---|---|---|
+| `No` | no | Delete the note. |
+| made | no | Hand over the goods. |
+| `No` | yes | `withdraw_once` with the same number, or take the goods back. |
+| made | yes | Done. |
+| `Unknown` | either | Repeat nothing and tell the administrator. |
+
+For a sale it is the other way round: take the goods and store the number, wait until that is on disk
+([`Player::save_soon`](plugins-events.md#know-when-a-player-is-saved)), and only then call
+`deposit_once`.
+
+**Before the economy plugin is removed, settle open payments.** Without it they stay `Unknown`. While it
+is installed it still answers for them, also when another economy has taken over. Economies keep numbers
+for at least 30 days: settle notes before that, and do not ask for older numbers.
+
+**An economy** offers this with `register_numbered_economy` and the two functions of
+`NumberedEconomyProvider`:
+
+```rust
+impl NumberedEconomyProvider for Bank {
+    fn pay(&self, id: Uuid, payment: &NumberedPayment<'_>) -> Result<Outcome> {
+        // One lock from looking for the number until it is noted.
+        let mut books = self.books.lock();
+        if let Some(made) = books.payments.get(&id) {
+            if !made.is(payment) {
+                return Err(Error::new(ErrorCode::InvalidArgument, "another payment has this number"));
+            }
+            return Ok(Outcome::refused(Refusal::AlreadyDone, None));
+        }
+        // Checks everything first; a refused payment changes nothing and notes nothing.
+        books.book(id, payment)
+    }
+
+    fn payment(&self, id: Uuid) -> PaymentState {
+        self.books.lock().state(id)
+    }
+}
+```
+
+The server keeps no numbers. What it tells other plugins is what the economy promises:
+
+- **Once, also at the same time.** Two threads may come with the same number: one is paid, the other
+  gets `AlreadyDone`.
+- **The number is saved in the same write as the balances:** in one file that is replaced as a whole, or
+  in one transaction of a database. After a kill both are there or neither is. Two files cannot promise
+  that.
+- **`Saved` means on disk:** after an `fsync`, or a commit that waits for one. A `Saved` payment is there
+  after a kill or a power cut. A `Pending` one may be gone, and then the answer is `No`.
+- **`No` is certain.** While the numbers are not loaded or cannot be read, answer `Unknown`, and an error
+  to `pay`.
+- **Kind, accounts, currency and amount** (as given, before rounding) are kept with the number, **for at
+  least 30 days** after the payment.
+- **A transfer is one step.** An economy that cannot do that answers `Unsupported` before it changes
+  anything.
+- **`Unsupported`, `InvalidArgument` and `Busy` only when nothing changed.** The payer reads them as "not
+  paid". Every other error reaches it as `Unclear`.
+- **Registering again keeps the books.** Payments may still run in the old provider, so give the new one
+  the same balances, numbers and lock.
+
+On a server without `soulshale.services` 1.4 `register_numbered_economy` fails with `Unsupported`;
+`register_economy` works there.
+
+### The block and the kind of entity
+
+`may_subject` (`soulshale.services` 1.3) is `may` with a `Subject`: the block that is used or broken,
+or the one to be placed, and the type of the entity that is hit or used. With it a provider can tell
+a chest from a door, and an animal from a monster or a player:
+
+```rust
+use soulshale_plugin::services::{self, Action, Subject};
+
+let chest = Subject::new().state(state);
+if services::may_subject(Some(player), Action::Interact, chest, world, pos)? { /* open it */ }
+let cow = Subject::new().entity_type(Key::of("cow")?);
+if services::may_subject(Some(player), Action::Damage(uuid), cow, world, pos)? { /* hit it */ }
+```
+
+`Interact` can name an entity as well: one to ride, a chest minecart, an item frame. The server looks
+nothing up, because `may` works on any thread and it cannot know a block that is yet to be placed.
+So name what you know. A provider reads it in `check_subject`, a method of `ProtectionProvider` that
+calls `check` unless the provider has its own:
+
+```rust
+fn check_subject(&self, player: Option<Uuid>, action: Action, subject: Subject, world: World, pos: BlockPos) -> Protection {
+    match (action, subject.state) {
+        (Action::Interact, Some(state)) if self.containers.contains(&state) => self.check_chest(player, world, pos),
+        // Not named, by an older plugin for example: the kind is unknown.
+        _ => self.check(player, action, world, pos),
+    }
+}
+```
+
+In the ABI a block that is not named is `block_state::NONE` (0, air, counts as that too) and an entity
+type that is not named is 0. Providers always get the full record, also from plugins built before 1.3.
+
+**A question reserves nothing.** Two plugins, or one that asks for many blocks in a row, may all hear
+"allowed" before the first block is there. A provider that limits a number, for example 16 hoppers per
+chunk, still counts when the block is placed.
+
+### Protection of areas
+
+A plugin that changes many blocks asks for a whole box instead of each block: `may_area`
+(`soulshale.services` 1.2) answers `Allow` (everywhere in the box), `Deny` (nowhere) or `Mixed`.
+`AreaAction::Edit` asks for breaking and placing at once: a block is allowed when both are. Like
+`may` it is a question, it enforces nothing, and the asking plugin decides for whom it asks (not
+for the console, for example). It reads no world and works on any thread, several at once.
+
+The question comes from tools that change many blocks at once for a player, and a provider may be
+stricter here than in `may`: it can let a player build by hand and still refuse editing tools. So an
+editor asks `may_area` for small edits too, and only `may_area`, not `may` for the same blocks as well.
+
+Ask for the whole selection first, without a mask; mostly that settles it. On `Mixed` ask again for
+each chunk column while you compute that chunk, and only where that is `Mixed` too with a mask of
+the denied blocks:
+
+```rust
+use soulshale_plugin::services::{AreaAction, AreaAnswer, DeniedBlocks, may_area};
+
+// On one of the plugin's own threads or in a background task, `denied` is reused:
+let mut denied = DeniedBlocks::new();
+if may_area(Some(player), AreaAction::Edit, world, column, None)? == AreaAnswer::Mixed {
+    may_area(Some(player), AreaAction::Edit, world, column, Some(&mut denied))?;
+    // then leave out each block with denied.contains(pos)
+}
+```
+
+**Never ask for a mask on a tick.** A provider without area answers is asked for every block: with a
+mask of the largest size (131,072 blocks, a chunk column 512 blocks high) and `Edit` that is up to
+262,144 calls of the provider. Without a mask it is asked for boxes of up to 4096 blocks, above that
+the answer is `Mixed`. WorldGuard through the Open Bukkit Layer has area answers.
+
+A provider answers for boxes with `register_area_protection`: `check_area` gets the box, always for
+`Place` or `Break`, and says `Abstain`, `Allow` or `Deny` for all of it, or `Mixed` with the parts in
+`blocks`, which is `None` when nobody wants them:
+
+```rust
+impl AreaProtectionProvider for Claims {
+    fn check_area(
+        &self,
+        player: Option<Uuid>,
+        _action: Action,
+        world: World,
+        area: BlockBox,
+        blocks: Option<&mut AreaBlocks<'_>>,
+    ) -> AreaProtection {
+        // The claims of others that reach into the box, from your own index:
+        let foreign = self.foreign_claims(player, world, area);
+        if foreign.is_empty() {
+            return AreaProtection::Abstain;
+        }
+        if let Some(blocks) = blocks {
+            for claim in foreign {
+                blocks.deny(claim); // only the part inside the box counts
+            }
+        }
+        AreaProtection::Mixed
+    }
+}
+```
+
+It may be stricter than `check`, which `may` still asks, but never more lenient: it denies every
+block that `check` denies (to abstain is not enough, the next provider may allow it) and allows only
+blocks that `check` allows. A provider without rules of its own for editing tools gives the same
+answers as `check`.
+
+There is one exception, for a player who holds a permission the administrator gives for editing tools
+(to edit inside the claims of others, for example): there `check_area` may abstain where `check` denies.
+It abstains instead of allowing, so that the providers after it still count. A provider without area
+answers cannot offer this, because it is asked with `check` for each block.
+
+Per block the rule is that of `may`: by priority until a provider allows or denies, allowed when none
+does. A provider that fails or answers nonsense denies the blocks that were still open. In the ABI a
+mask has one bit per block, the lowest bit of the first word first, in the order of block arrays over a box:
+`((y - min.y) * size_z + (z - min.z)) * size_x + (x - min.x)`.
 
 ## Audio
 
@@ -355,3 +679,44 @@ if let Some((greeter, 1)) = unsafe { soulshale_plugin::find_service::<Greeter>("
 
 A service has a name and a version its provider chooses; consumers check the version before
 they use the table. List `depends` or `soft-depends` in `plugin.toml` so the provider loads first.
+
+### Functions other plugins call
+
+A C table only works between native plugins, and only as long as its provider stays loaded.
+`soulshale.interop` connects plugins of every kind, native, WebAssembly and Java, and either
+side can be turned off or reloaded at any time. With an SDK, use its safe API:
+[Functions other plugins call](plugins-calls.md). This is the C ABI all of them build on; its rules:
+
+- A plugin **offers** an API under its own id (`shop` or `shop:orders`) with a version and named
+  functions (`offer`). Others **find** a function by name and version (`find`) and get a number
+  for it. When the API goes away the number answers `NOT_FOUND`: find it again. `apis` lists what
+  is there, and the events `PLUGIN_API_ADDED` and `PLUGIN_API_REMOVED` tell of changes.
+- `call` runs the function at once, on the caller's thread, and it may use the world the caller's
+  callback has. `call_later` runs it as a task of its plugin and hands the answer to a callback,
+  exactly once, after 30 seconds at the latest.
+- Requests and answers are bytes, at most 1 MiB. **No handles** go across: an item travels as data,
+  so as a copy. Whoever hands one over removes it on its side first.
+- **What an error means:** `BUSY`, `DENIED`, `DISABLED`, `NOT_FOUND` and `LIMIT` say that the
+  function did not run. `BUSY` is the answer to two plugins that wait for each other. `UNCLEAR` says
+  that the function failed in the middle or its plugin went away: what it was asked to do may have
+  happened, so do not simply try again. The server never repeats a call.
+- **`NO_WAIT`** (interop 1.1, `CallRequest.flags`) is for a thread that a callback of your plugin
+  waits for. The server cannot see that wait. With the flag, a `call` ends with `BUSY` when a plugin
+  it needs is at work on another thread. The calls and published events the function makes on this
+  thread follow the same rule, and the function sees the flag in `FunctionCall.flags`.
+- **`no_wait`** (interop 1.2) runs a function of yours under the same rule. It also covers permission
+  checks and the [standard contracts](#when-a-provider-is-at-work). `must_not_wait` tells a provider
+  that it is asked this way. Handlers of the game's events and commands you run still wait.
+- The provider learns from the server who calls; no plugin can pretend to be another one.
+- Each function is **open** or **restricted**. It matters for plugins in a sandbox (WebAssembly):
+  a restricted function needs the right `plugins.call.<name of the API>` or, for all APIs of the
+  plugin, `plugins.call.<id>`. So does every function of another sandboxed plugin that has rights
+  the caller lacks. A refusal and the console name the command that gives the narrower right. A
+  function whose plugin does not say what it is, is restricted.
+- A layer that hosts plugins sets a child to `ENABLING` (hosting 1.6) before its `enable`. From then
+  on the child may call others; its own functions are called once it is `ENABLED`. An older server
+  refuses that state: the child stays `LOADING` and calls others only after its `enable`.
+
+`events.publish` (events 1.65) fires a plugin event whose name begins with the plugin's own id
+(`shop:sold`). A handler with the flag `GENUINE` hears only events the named plugin really fired.
+The header `soulshale.h` describes every function and record.

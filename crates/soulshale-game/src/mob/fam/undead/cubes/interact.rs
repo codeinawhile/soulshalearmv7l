@@ -5,6 +5,9 @@ use super::{
     ArchetypeItems, Traits, can_explode, cs, cs_mut, has_body_item, is_primed, prime,
     register_goals, set_speed, sulfur_is_food, swallowable,
 };
+use crate::block::tnt::Primer;
+use crate::effect::attribute::Attribute;
+use crate::hooks::codes::tnt_cause;
 use crate::item::{EquipmentSlot, ItemStack};
 use crate::mob::animal::Interaction;
 use crate::mob::equipment;
@@ -66,7 +69,8 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             // The "TNT explosions are disabled" overlay message is not sent (as for TNT).
             return Interaction::Pass;
         }
-        prime(ix.level, ix.ents, ix.env, ix.target, false);
+        let by = Primer::of(tnt_cause::PLAYER).by(Some(ix.player));
+        prime(ix.level, ix.ents, ix.env, ix.target, false, by);
         // 26.4: the item's use sound at the cube's block (`FlintAndSteelItem.playSound`,
         // `FireChargeItem.playSound`), pitched with the level random.
         let at = ix.ents.store.get(ix.target).map_or(Vec3::ZERO, |e| e.pos());
@@ -242,8 +246,8 @@ pub fn dispense_swallow(level: &mut Level, pos: BlockPos, stack: &mut ItemStack)
 }
 
 /// `FlintAndSteelDispenseItemBehavior.tryIgniteExplosiveEntities`: the first sulfur cube in the
-/// block at `pos` that can explode lights its fuse.
-pub fn dispense_ignite(level: &mut Level, pos: BlockPos) -> bool {
+/// block at `pos` that can explode lights its fuse, set off by the `dispenser`.
+pub fn dispense_ignite(level: &mut Level, pos: BlockPos, dispenser: BlockPos) -> bool {
     let found: Vec<EntityId> = cubes_in(level, pos)
         .into_iter()
         .filter(|&id| level.entities.mob(id).is_some_and(can_explode))
@@ -252,7 +256,8 @@ pub fn dispense_ignite(level: &mut Level, pos: BlockPos) -> bool {
         return false;
     };
     crate::level::mob_env::with_mob_env(level, |level, ents, env, _| {
-        prime(level, ents, env, first, false);
+        let by = Primer::of(tnt_cause::DISPENSER).block(dispenser);
+        prime(level, ents, env, first, false, by);
     });
     true
 }
@@ -345,16 +350,19 @@ fn bucket(ix: &mut Interact<'_, '_>, pos: Vec3) -> Interaction {
     crate::mob::animal::fill_held_unlimited(ix.ents, ix.env, ix.player, ix.hand, stack);
     crate::mob::tame::drop_leash(ix.ents, ix.env, ix.target, true);
     if let Some(m) = ix.ents.mob_mut(ix.target) {
-        m.removed = true;
+        m.remove_for(crate::gameplay_actions::remove_cause::PICKUP);
     }
     ix.cx.discarded.push(ix.target);
     Interaction::Success
 }
 
-/// Sulfur cubes swallow blocks lying around (`pickUpItem`); the others pick nothing up.
+/// Sulfur cubes swallow blocks lying around (`pickUpItem`).
 pub fn pick_up_items(t: &mut Tick<'_, '_>) {
     let m = t.mob_ref();
-    if m.kind != Kind::SulfurCube || has_body_item(m) || m.baby || !m.is_alive() {
+    if m.kind != Kind::SulfurCube {
+        return equipment::pick_up_any(t);
+    }
+    if has_body_item(m) || m.baby || !m.is_alive() {
         return;
     }
     if cs(m).is_some_and(|c| c.pickup_timer > 0) {
@@ -374,6 +382,7 @@ pub fn pick_up_items(t: &mut Tick<'_, '_>) {
         if d.pickup_delay > 0
             || !swallowable(t.level.game_data(), &d.stack)
             || t.cx.discarded.contains(&id)
+            || t.ents.item_waits(id)
         {
             continue;
         }
@@ -445,13 +454,28 @@ fn apply_archetypes(
             }
         }
     }
-    let value = crate::item::attribute_value;
-    m.attrs.knockback_resistance = value(base.knockback_resistance, &kb, -2.0, 1.0);
-    m.attrs.explosion_knockback_resistance =
-        value(base.explosion_knockback_resistance, &ekb, 0.0, 1.0);
-    m.attrs.friction_modifier = value(base.friction_modifier, &friction, 0.0, 2048.0);
-    m.attrs.air_drag_modifier = value(base.air_drag_modifier, &drag, 0.0, 2048.0);
-    traits.bounciness = value(traits.bounciness, &bounce, 0.0, 1.0);
+    let limits = &m.effects.modifiers;
+    let value = |base: f64, modifiers: &[(u8, f64)], attribute: Attribute| {
+        let (min, max) = limits.range(attribute);
+        crate::item::attribute_value(base, modifiers, min, max)
+    };
+    m.attrs.knockback_resistance = value(
+        base.knockback_resistance,
+        &kb,
+        Attribute::KNOCKBACK_RESISTANCE,
+    );
+    m.attrs.explosion_knockback_resistance = value(
+        base.explosion_knockback_resistance,
+        &ekb,
+        Attribute::EXPLOSION_KNOCKBACK_RESISTANCE,
+    );
+    m.attrs.friction_modifier = value(
+        base.friction_modifier,
+        &friction,
+        Attribute::FRICTION_MODIFIER,
+    );
+    m.attrs.air_drag_modifier = value(base.air_drag_modifier, &drag, Attribute::AIR_DRAG_MODIFIER);
+    traits.bounciness = value(traits.bounciness, &bounce, Attribute::BOUNCINESS);
     cs_mut(m).traits = traits;
 }
 

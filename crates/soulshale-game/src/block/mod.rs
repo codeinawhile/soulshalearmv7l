@@ -22,6 +22,8 @@ pub(crate) mod brushable;
 pub(crate) mod bubble;
 pub(crate) mod cake;
 pub(crate) mod campfire;
+#[cfg(test)]
+mod cancelled_change_tests;
 pub(crate) mod cauldron;
 pub(crate) mod chest_loot;
 pub(crate) mod composter;
@@ -41,6 +43,7 @@ pub(crate) mod fire;
 pub(crate) mod fluid;
 pub(crate) mod furnace;
 pub(crate) mod geyser;
+mod growing;
 pub(crate) mod growth;
 pub(crate) mod hook_events;
 pub(crate) mod hopper;
@@ -48,14 +51,18 @@ pub(crate) mod interact;
 pub(crate) mod jukebox;
 pub(crate) mod lectern;
 pub(crate) mod lock;
+#[cfg(test)]
+mod machine_event_tests;
 pub(crate) mod note;
 pub(crate) mod piston;
 pub(crate) mod place;
+pub(crate) mod placed;
 pub(crate) mod plate;
 #[cfg(test)]
 mod plugin_data_tests;
 pub(crate) mod portal;
 pub(crate) mod pot;
+pub(crate) mod probe;
 pub(crate) mod projectile_hit;
 pub(crate) mod rail;
 pub(crate) mod redstone;
@@ -66,12 +73,15 @@ pub(crate) mod sculk_vibration;
 pub(crate) mod sensor;
 pub(crate) mod shelf;
 pub(crate) mod sign;
+#[cfg(test)]
+mod source_block_tests;
 pub(crate) mod spawner;
 #[cfg(test)]
 pub(crate) mod spawner_tests;
 mod spread;
 pub(crate) mod technical;
 pub(crate) mod tnt;
+pub(crate) mod transform;
 use crate::actions::{Game, MobActions};
 
 pub use soulshale_gamedata::transformer;
@@ -81,12 +91,14 @@ pub(crate) mod tripwire;
 pub(crate) mod vault;
 pub(crate) mod weather;
 
+pub use crate::state::block::loot::Loot;
 pub use bed::BedRule;
 pub use beehive::{hive, is_smokey_pos, release_bees_forced};
 pub use bell::attempt_to_ring;
 pub use bonemeal::{apply as bonemeal_apply, grow_crop};
 pub use brewing::{BREW_TIME, RECIPE_TIME_KEY};
 pub use campfire::STOPPED_KEY;
+pub use chest_loot::{loot_mut, loot_ref};
 pub use composter::load_providers;
 pub use contact::push_up_deferred;
 pub use container::{
@@ -101,8 +113,10 @@ pub use falling::{
 };
 pub use fire::{Infiniburn, ignite_odds};
 pub use furnace::COOK_SPEED_KEY;
+pub use growing::GrowthCause;
 pub use hook_events::fire as hook_events_fire;
 pub use jukebox::{JukeboxSong, eject as jukebox_eject, start_playing, stop_playing};
+pub use lectern::{book as lectern_book, set_slot as set_lectern_book};
 pub use lock::can_open as unlocks;
 pub use piston::collision_boxes_at;
 pub use plate::{PlatesAhead, check_inside_blocks, count_entities, is_living, plates_ahead};
@@ -121,10 +135,12 @@ pub use spawner::SpawnerEnv;
 pub use technical::command_block::{
     CommandOutcome, CommandRun, CommandRunner, install_local_offset,
 };
+pub use technical::placement::{Placement, PlacementDraft};
+pub use technical::sent_key;
 pub use technical::templates::PlaceSettings;
 pub use technical::test_block::{BlockBasedTest, Failure};
 pub use technical::test_instance;
-pub use tree::{TreeFeatures, place_feature};
+pub use tree::{PlanError, TreeFeatures, place_feature};
 pub use trial_spawner::{TrialConfig, TrialConfigs, tick_item_spawner};
 pub use weather::Climate;
 

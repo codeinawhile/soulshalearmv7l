@@ -53,7 +53,6 @@ pub(super) fn dismount_to(
             entities: Some(ents),
             player: None,
             attributes: None,
-            held: None,
         };
         let cause = crate::hooks::codes::teleport_cause::DISMOUNT;
         let place = Game::teleport_event(Some(hooks), world, passenger, cause, to);

@@ -11,9 +11,9 @@ use soulshale_command::{
 };
 use soulshale_data::names;
 use soulshale_data::registry::{DATA_COMPONENT_TYPE, HolderSetRef, ITEM, qualify};
-use soulshale_game::entities::Entities;
 use soulshale_game::inventory::SADDLE;
 use soulshale_game::item::{self, ItemStack};
+use soulshale_game::level::Level;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::codec::Reader;
 use soulshale_protocol::components::ids as component_ids;
@@ -251,10 +251,12 @@ fn check(test: &ItemTest, env: &Env<'_>) -> Result<ItemCheck, CommandError> {
                 | names::data_component_type::JUKEBOX_PLAYABLE
                 | names::data_component_type::VILLAGER_VARIANT => {
                     let json = serde_json::json!({
-                        "predicates": { name.as_str(): crate::nbt_json::nbt_to_json(value) }
+                        "predicates": { name.as_str(): soulshale_nbt::json::inline(value) }
                     });
-                    let p = soulshale_game::advancements::predicate::ItemPredicate::parse(&json)
-                        .map_err(|_| bad())?;
+                    let p = soulshale_nbt::json::reading_nbt(|| {
+                        soulshale_game::advancements::predicate::ItemPredicate::parse(&json)
+                    })
+                    .map_err(|_| bad())?;
                     if !p.is_supported() {
                         return Err(unsupported(&format!("item predicate {name}")));
                     }
@@ -390,13 +392,13 @@ pub fn accepted_items_of(
 /// stack; `max` < 0 removes all.
 fn clear_player(
     data: Option<&soulshale_gamedata::GameData>,
-    entities: &mut Entities,
+    level: &mut Level,
     id: EntityId,
     accepted: &ItemFilter,
     counting: bool,
     max: i32,
 ) -> i32 {
-    let Some(player) = entities.player_mut(id) else {
+    let Some(player) = level.entities.player_mut(id) else {
         return 0;
     };
     let mut count = 0i32;
@@ -426,7 +428,9 @@ fn clear_player(
     inventory.craft.iter_mut().for_each(&mut take);
     take(inventory.carried_mut());
     if !counting {
-        sync_inventory(entities, id);
+        // `ClearInventoryCommands` calls `inventoryMenu.slotsChanged` after it.
+        soulshale_game::menu::MenuSlots::inventory_slots_changed(inventory, data);
+        sync_inventory(level, id);
     }
     count
 }
@@ -446,35 +450,21 @@ pub fn clear(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     let counting = max == 0;
     let mut tracker = Tracker::<Component>::default();
     for player in &players {
-        let count = if let Some((mut level, id)) = env.target_level(player) {
-            let level = &mut *level;
+        let here = env.in_target(player, |level, id| {
             let data = level.game_data_arc().cloned();
-            clear_player(
-                data.as_deref(),
-                &mut level.entities,
-                id,
-                &accepted,
-                counting,
-                max,
-            )
-        } else {
+            clear_player(data.as_deref(), level, id, &accepted, counting, max)
+        });
+        let count = here.unwrap_or_else(|| {
             if !counting {
                 let accepted = accepted.clone();
                 on_player(env, player, move |level, id| {
                     let data = level.game_data_arc().cloned();
-                    clear_player(
-                        data.as_deref(),
-                        &mut level.entities,
-                        id,
-                        &accepted,
-                        false,
-                        max,
-                    );
+                    clear_player(data.as_deref(), level, id, &accepted, false, max);
                 });
             }
             0
-        };
-        tracker.track(&player.display(env.global), count);
+        });
+        tracker.track_with(|| player.display(env.global), count);
     }
     if tracker.total() == 0 {
         return Err(match tracker.pick(true) {

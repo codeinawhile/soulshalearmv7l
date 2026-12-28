@@ -19,9 +19,12 @@ use crate::api::{self, Caller, Error, Owned, Result, World};
 use crate::context::CallCtx;
 use crate::lockcheck::CheckedMutex;
 use crate::serial_lock::SerialLock;
-use crate::{Handover, Plugin, PluginHost, ServerHost, WorldTask, crash, entry, timing};
+use crate::{Handover, Plugin, PluginHost, ServerHost, WorldTask, entry};
 
-const WORLD: WorldHandle = WorldHandle {
+#[path = "route_generator_tests.rs"]
+mod generators;
+
+pub(crate) const WORLD: WorldHandle = WorldHandle {
     index: 1,
     generation: 1,
 };
@@ -62,6 +65,14 @@ impl Owned for Lent {
 /// The plugin API of a mock world: every function answers as the world does not implement it.
 macro_rules! no_functions {
     ($t:ty) => {
+        impl api::EntitiesRead for $t {}
+        no_functions_but_entity_reads!($t);
+    };
+}
+
+/// [`no_functions`] for a mock world that answers reads of entities.
+macro_rules! no_functions_but_entity_reads {
+    ($t:ty) => {
         impl api::AdvancementsRead for $t {}
         impl api::AiRead for $t {}
         impl api::AiWrite for $t {}
@@ -72,7 +83,6 @@ macro_rules! no_functions {
         impl api::ChunksRead for $t {}
         impl api::ChunksWrite for $t {}
         impl api::CommandsWrite for $t {}
-        impl api::EntitiesRead for $t {}
         impl api::EntitiesWrite for $t {}
         impl api::InventoriesRead for $t {}
         impl api::InventoriesWrite for $t {}
@@ -89,6 +99,7 @@ macro_rules! no_functions {
         impl api::RecipesWrite for $t {}
         impl api::StructuresRead for $t {}
         impl api::StructuresWrite for $t {}
+        impl api::WorldgenRead for $t {}
         impl api::WorldsRead for $t {}
         impl api::WorldsWrite for $t {}
     };
@@ -111,6 +122,7 @@ impl Owned for Step<'_> {
     fn owns(&self, subject: &Subject) -> bool {
         let index = self.handle.index;
         matches!(*subject, Subject::World(w) | Subject::Block(w, _) if w.index == index)
+            || is_player_in(subject, index)
     }
 
     fn missing_write(&self) -> Error {
@@ -134,7 +146,7 @@ impl soulshale_handover::Lend for Views {
 /// A server whose owners lend the view of a step first, then the whole world when asked for
 /// it; it records each handover as (world index, whole asked).
 #[derive(Default)]
-struct Server {
+pub(crate) struct Server {
     asked: CheckedMutex<Vec<(u32, bool)>>,
     /// How long each handover takes, in microseconds.
     micros: AtomicU64,
@@ -144,10 +156,14 @@ struct Server {
     published: AtomicU64,
     /// The tokens of the chunk requests made ([`ServerHost::request_chunk`]).
     chunk_requests: CheckedMutex<Vec<u64>>,
+    /// The holds ended ([`ServerHost::release_chunks`]).
+    released: CheckedMutex<Vec<u64>>,
     /// [`WORLD`] was unloaded: it has no current handle.
     unloaded: AtomicBool,
     /// [`OTHER`] has a current handle too.
     two_worlds: bool,
+    /// Who waits for the changes of plugins taken ([`ServerHost::change_plugin`]).
+    pub(crate) changes: CheckedMutex<Vec<crate::ChangeReply>>,
 }
 
 impl Handover for Server {
@@ -228,7 +244,7 @@ impl ServerHost for Server {
         false
     }
 
-    fn plugin_disabled(&self, _plugin: &str) {}
+    fn plugin_disabled(&self, _plugin: &str, _number: u32) {}
 
     fn is_operator(&self, _player: u128) -> bool {
         false
@@ -242,6 +258,10 @@ impl ServerHost for Server {
         Some(self)
     }
 
+    fn tick_time_left(&self, _: WorldHandle, own: bool) -> std::result::Result<u64, abi::Status> {
+        Ok(if own { 1 } else { 2 })
+    }
+
     fn request_chunk(
         &self,
         request: crate::ChunkRequest<'_>,
@@ -251,6 +271,24 @@ impl ServerHost for Server {
             .expect("requests")
             .push(request.token);
         Ok(())
+    }
+
+    /// Refuses a change of the plugin that asks itself.
+    fn change_plugin(
+        &self,
+        caller: &Caller<'_>,
+        change: crate::Change<'_>,
+        reply: crate::ChangeReply,
+    ) -> Result<()> {
+        if change == crate::Change::Off(caller.id()) {
+            return Err(Error::new(status::DENIED, "itself"));
+        }
+        self.changes.lock().expect("changes").push(reply);
+        Ok(())
+    }
+
+    fn release_chunks(&self, _world: u32, tokens: Vec<u64>, _unload: bool) {
+        self.released.lock().expect("released").extend(tokens);
     }
 }
 
@@ -281,7 +319,15 @@ impl api::DataGlobal for Server {}
 impl api::HostingGlobal for Server {}
 impl api::InventoriesGlobal for Server {}
 impl api::MenuStorageGlobal for Server {}
-impl api::ItemsGlobal for Server {}
+impl api::ItemsGlobal for Server {
+    fn copy(&self, _: &Caller<'_>, stack: abi::ItemStack) -> Result<abi::ItemStack> {
+        Ok(stack)
+    }
+
+    fn to_nbt(&self, _: &Caller<'_>, _: abi::ItemStack) -> Result<Vec<u8>> {
+        Ok(entity_edit_tests::helmet())
+    }
+}
 impl api::MapsGlobal for Server {}
 impl api::NetworkGlobal for Server {}
 impl api::PlayersGlobal for Server {}
@@ -289,12 +335,15 @@ impl api::RecipesGlobal for Server {}
 impl api::SchedulerGlobal for Server {}
 impl api::ScoreboardGlobal for Server {}
 impl api::ServerGlobal for Server {}
+impl api::AiGlobal for Server {}
 impl api::EntitiesGlobal for Server {}
 impl api::StructuresGlobal for Server {}
+impl api::TranslationsGlobal for Server {}
+impl api::BackupsGlobal for Server {}
 impl api::TrimGlobal for Server {}
 
 /// A host with one plugin (a child entry: nothing to load) and the test server.
-fn host() -> (PluginHost, Arc<Plugin>, Arc<Server>) {
+pub(crate) fn host() -> (PluginHost, Arc<Plugin>, Arc<Server>) {
     host_with(Server::default())
 }
 
@@ -336,42 +385,34 @@ pub(crate) fn plugin_named(
             .len(),
     )
     .unwrap_or(u32::MAX);
+    let manifest = crate::loader::Manifest {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        version: "0".to_owned(),
+        api: (abi::ABI_MAJOR, abi::ABI_MINOR),
+        library: String::new(),
+        depends: Vec::new(),
+        soft_depends: Vec::new(),
+        threading: crate::loader::Threading::Concurrent,
+        uses: Vec::new(),
+        provides: Vec::new(),
+        description: String::new(),
+        authors: Vec::new(),
+        website: String::new(),
+        sleep_safe: false,
+        separate_values: false,
+    };
+    let abi_id = (u32::from(inner.index) << 16) | local;
+    let info = entry::Entry::child(0);
     let plugin = Arc::new(Plugin {
-        manifest: crate::loader::Manifest {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            version: "0".to_owned(),
-            api: (abi::ABI_MAJOR, abi::ABI_MINOR),
-            library: String::new(),
-            depends: Vec::new(),
-            soft_depends: Vec::new(),
-            threading: crate::loader::Threading::Concurrent,
-            uses: Vec::new(),
-            provides: Vec::new(),
-            description: String::new(),
-            authors: Vec::new(),
-            website: String::new(),
-            sleep_safe: false,
-        },
-        local,
-        abi_id: (u32::from(inner.index) << 16) | local,
-        data_dir: std::path::PathBuf::new(),
-        sha256: String::new(),
-        info: entry::Entry::child(0),
-        tag: crash::Tag::new(id, "0"),
         serialized,
-        enabled: AtomicBool::new(true),
-        config: CheckedMutex::new("host.config", None),
-        refused: CheckedMutex::new("host.refused", std::collections::HashSet::new()),
-        timing: timing::Timing::default(),
-        parent: None,
-        group: None,
-        child_loading: AtomicBool::new(false),
-        removed: AtomicBool::new(false),
-        writes: AtomicU64::new(0),
-        gate: super::Counts::default(),
-        keeps_awake: AtomicBool::new(false),
-        new_keys: std::sync::atomic::AtomicU32::new(0),
+        ..Plugin::new(
+            manifest,
+            (local, abi_id),
+            std::path::PathBuf::new(),
+            "0".to_owned(),
+            info,
+        )
     });
     inner
         .plugins
@@ -500,6 +541,39 @@ fn a_call_from_another_thread_knows_its_plugin() {
     assert_eq!(key(), Err(status::WRONG_PHASE), "only during the call");
 }
 
+/// A provider another plugin's event handler asked reads the entity of the event through its
+/// thread's own context: from the handler's world, without asking an owner, which is this thread.
+#[test]
+fn a_provider_asked_in_an_event_reads_the_world_of_the_event() {
+    let (_host, plugin, server) = host();
+    let block = Subject::Block(OTHER, BlockPos { x: 1, y: 2, z: 3 });
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let mut step = Step {
+        handle: OTHER,
+        behind: &behind,
+    };
+    let mut event = CallCtx::new(Some(&mut step), &plugin);
+    let raw = event.as_raw();
+    let read = || {
+        let mut read = None;
+        let own = crate::context::thread_ctx(&plugin);
+        let done = api::read(own, block, |w| {
+            read = Some((w.handle().index, api::persistent::key("points").is_ok()));
+            Ok(())
+        });
+        (read, done.is_ok())
+    };
+    assert_eq!(read(), (Some((OTHER.index, true)), true));
+    assert!(server.asked.lock().expect("asked").is_empty());
+    // A host function that holds the event's context has its world in use.
+    let held = api::with_context(raw, |_| {
+        read();
+        Ok(())
+    });
+    assert!(held.is_ok());
+    assert!(!server.asked.lock().expect("asked").is_empty());
+}
+
 /// A callback's read that waits long for another world's owner is counted (made as a critical
 /// call it could stop the JVM's safepoints); a read through a thread's context is not.
 #[test]
@@ -553,8 +627,8 @@ impl crate::GlobalWorlds for SlowWorlds {
         &mut self,
         _creator: &crate::WorldCreator<'_>,
         _create: bool,
-    ) -> std::result::Result<u32, abi::Status> {
-        Err(status::UNSUPPORTED)
+    ) -> crate::api::Result<u32> {
+        Err(crate::api::Error::unsupported())
     }
 
     fn entity_world(&mut self, _entity: u128) -> Option<u32> {
@@ -594,64 +668,6 @@ fn a_lent_read_asks_no_peer_and_reads_no_clock() {
     assert!(server.asked.lock().expect("asked").is_empty());
 }
 
-/// A callback that holds the plugin's lock writes into and reads from a world whose owner
-/// waits for that lock with the view of its step: the write waits in that world's queue (W),
-/// answered at once; a read the view cannot make would need the whole world, which the owner
-/// cannot lend before the lock is free, so it is refused and counted instead of hanging.
-#[test]
-fn a_world_waiting_for_the_lock_queues_writes_and_counts_what_it_cannot_serve() {
-    let mut server = Server::default();
-    server.slots.push((OTHER.index, Slot::new("other")));
-    let (_host, plugin, server) = host_with(server);
-    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
-    let holder = thread_token();
-    let free = AtomicBool::new(false);
-    let checks = AtomicU64::new(0);
-    let (wakers, waker_of_b) = std::sync::mpsc::channel();
-    std::thread::scope(|scope| {
-        let owner = scope.spawn(|| {
-            let slot = &server.slots[0].1;
-            let _owned = slot.own();
-            let mut step = Step {
-                handle: OTHER,
-                behind: &behind,
-            };
-            let world: &mut dyn World = &mut step;
-            slot.hold(world, false, || {
-                wakers.send(waker()).expect("send");
-                owner_wait_for(Wait::PluginLock, Some(holder), || {
-                    checks.fetch_add(1, Ordering::AcqRel);
-                    free.load(Ordering::Acquire).then_some(())
-                });
-            });
-        });
-        // A failed assertion below still ends the owner's wait, so the test fails instead of
-        // hanging in the scope's join.
-        let release = Free(&free, waker_of_b.recv().expect("waker"));
-        let mut ctx = CallCtx::new(None, &plugin);
-        let block = Subject::Block(OTHER, BlockPos { x: 1, y: 2, z: 3 });
-        let queued = on_owner_or_queue(&mut ctx, &block, port_write, |_, _| {
-            let write: QueuedWrite = Box::new(|_| Ok(()));
-            Ok(((), (None, Vec::new(), write)))
-        });
-        assert!(queued.is_ok());
-        assert!(behind.is_pending());
-        // The owner leaves the lend of its view and is back in its wait for the lock: a request
-        // it saw while still lending would be declined as a wait cycle instead.
-        let seen = checks.load(Ordering::Acquire);
-        soulshale_handover::end_leases();
-        release.1.wake();
-        while checks.load(Ordering::Acquire) == seen {
-            std::thread::yield_now();
-        }
-        let read = read_on_owner(&mut ctx, &Subject::World(OTHER), |w| Err(w.missing_write()));
-        assert_eq!(read.map_err(|e| e.code), Err(status::WRONG_OWNER));
-        assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 1);
-        drop(release);
-        owner.join().expect("owner");
-    });
-}
-
 /// Ends an owner's wait for the lock when dropped.
 struct Free<'a>(&'a AtomicBool, soulshale_handover::Waker);
 
@@ -660,46 +676,6 @@ impl Drop for Free<'_> {
         self.0.store(true, Ordering::Release);
         self.1.wake();
     }
-}
-
-/// A plugin's call from a generation job (a structure event) reads a world whose owner waits
-/// for that job's chunk with the world in use: the owner declines it instead of both waiting
-/// for each other, and the read is answered from what the world published (its spawn), without
-/// a warning; a read that cannot be answered there is refused and reported.
-#[test]
-fn a_generator_read_of_a_world_waiting_for_its_chunk_is_answered_from_what_it_published() {
-    let mut server = Server::default();
-    server.slots.push((OTHER.index, Slot::new("other")));
-    let (_host, plugin, server) = host_with(server);
-    let loaded = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let (owned, owns) = std::sync::mpsc::channel();
-        let (server, loaded) = (&server, &loaded);
-        scope.spawn(move || {
-            let _owned = server.slots[0].1.own();
-            owned.send(()).expect("send");
-            owner_wait_for(Wait::ChunkLoad, None, || {
-                loaded.load(Ordering::Acquire).then_some(())
-            });
-        });
-        owns.recv().expect("owned");
-        let (read, block) = soulshale_handover::as_generator(|| {
-            let mut ctx = CallCtx::thread(&plugin);
-            let read = read_on_owner(&mut ctx, &Subject::World(OTHER), |_| Ok(()));
-            let reported = plugin.gate.generator.load(Ordering::Relaxed);
-            let block = Subject::Block(OTHER, BlockPos { x: 1, y: 2, z: 3 });
-            let block = read_on_owner(&mut ctx, &block, |_| Ok(())).map_err(|e| e.code);
-            (read.map(|()| reported), block)
-        });
-        loaded.store(true, Ordering::Release);
-        assert_eq!(
-            read.map_err(|e| e.code),
-            Ok(0),
-            "answered without a warning"
-        );
-        assert_eq!(block, Err(status::WRONG_OWNER));
-    });
-    assert_eq!(plugin.gate.generator.load(Ordering::Relaxed), 1);
 }
 
 /// A callback that wrote into a world (through a handover) reads it again while the owner
@@ -750,7 +726,7 @@ fn queue_nothing(_: &CallArgs, _: &dyn World) -> Result<((), write_behind::Queue
 /// call is refused and nothing hangs.
 #[test]
 fn two_worlds_firing_in_turn_at_a_serialized_plugin_reach_each_other() {
-    const ROUNDS: usize = 64;
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 64 };
     let mut server = Server::default();
     for world in [OTHER, THIRD] {
         server.slots.push((world.index, Slot::new("world")));
@@ -1107,7 +1083,7 @@ fn server_of(worlds: &[WorldHandle]) -> (PluginHost, Arc<Plugin>, Arc<Server>) {
 /// hangs.
 #[test]
 fn worlds_in_turn_at_a_serialized_plugin_answer_reads_their_views_lack() {
-    const ROUNDS: usize = 64;
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 64 };
     for worlds in [&[OTHER, THIRD][..], &[OTHER, THIRD, FOURTH]] {
         let (_host, plugin, server) = server_of(worlds);
         let lock = SerialLock::default();
@@ -1144,7 +1120,7 @@ fn slot_world(server: &Server, slot: &Slot<Views>) -> WorldHandle {
 /// step to the one that waits for it, so the ring answers every call and nothing hangs.
 #[test]
 fn a_ring_of_worlds_waiting_for_each_other_answers_every_call() {
-    const ROUNDS: usize = 64;
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 64 };
     let worlds = [OTHER, THIRD, FOURTH];
     let (_host, plugin, server) = server_of(&worlds);
     worlds_in_turn(&server, &worlds, &|slot, behind, next, prev| {
@@ -1268,76 +1244,6 @@ fn a_world_waiting_for_the_plugin_lock_hands_its_handler_to_the_holder() {
     assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 0);
 }
 
-/// A plugin's own thread loads a chunk that was never generated: it waits for the chunk request
-/// without the world, which ticks on and is never lent meanwhile, until the world reports the
-/// chunk loaded.
-#[test]
-fn a_plugin_thread_waits_for_its_chunk_while_the_world_ticks_on() {
-    let (host, plugin, server) = host();
-    let ticks = AtomicU64::new(0);
-    let loaded = AtomicBool::new(false);
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            let mut asked_at = None;
-            while !loaded.load(Ordering::Acquire) {
-                let tick = ticks.fetch_add(1, Ordering::Relaxed);
-                let token = server
-                    .chunk_requests
-                    .lock()
-                    .expect("requests")
-                    .first()
-                    .copied();
-                if let Some(token) = token {
-                    // The chunk generates over a few ticks, then the world reports it.
-                    if tick >= *asked_at.get_or_insert(tick) + 5 {
-                        loaded.store(true, Ordering::Release);
-                        let done = [crate::ChunkRequestDone { token }];
-                        host.chunk_requests_done(&mut Lent { whole: true }, &done);
-                    }
-                }
-                soulshale_platform::thread::sleep(Duration::from_millis(1));
-            }
-        });
-        let before = ticks.load(Ordering::Relaxed);
-        crate::api::chunks::await_off_owner(crate::context::thread_ctx(&plugin), WORLD, 5, 7);
-        assert!(
-            loaded.load(Ordering::Acquire),
-            "the wait ended before the chunk loaded"
-        );
-        assert!(
-            ticks.load(Ordering::Relaxed) >= before + 5,
-            "the world stood"
-        );
-    });
-    assert_eq!(server.chunk_requests.lock().expect("requests").len(), 1);
-    assert!(
-        server.asked.lock().expect("asked").is_empty(),
-        "the world was lent"
-    );
-}
-
-/// The world unloads while a plugin's thread waits for its chunk: the wait ends, and the
-/// request's late end finds no waiter.
-#[test]
-fn a_chunk_wait_ends_when_its_world_unloads() {
-    let (host, plugin, server) = host();
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            while server.chunk_requests.lock().expect("requests").is_empty() {
-                soulshale_platform::thread::sleep(Duration::from_millis(1));
-            }
-            server.unloaded.store(true, Ordering::Relaxed);
-        });
-        crate::api::chunks::await_off_owner(crate::context::thread_ctx(&plugin), WORLD, 5, 7);
-    });
-    let token = server.chunk_requests.lock().expect("requests")[0];
-    host.chunk_requests_done(
-        &mut Lent { whole: true },
-        &[crate::ChunkRequestDone { token }],
-    );
-    assert!(server.asked.lock().expect("asked").is_empty());
-}
-
 /// A read a world answers from what it publishes (a biome search on its generator) is made
 /// there without asking the owner; one it does not answer there goes to the owner.
 #[test]
@@ -1354,7 +1260,7 @@ fn a_read_answered_by_what_the_world_publishes_asks_no_owner() {
 
 /// Runs `callback` as a command of world [`OTHER`] (its own thread's) whose plugin code waits
 /// for its own thread to end, as a Java plugin's `awaitTermination` does: the thread reads a
-/// player of that world. `nested`: the command runs inside a host call (no safe point). Whether
+/// player of that world. `nested`: the command runs inside a host call. Whether
 /// the thread's read ended within `limit`.
 fn command_waiting_for_its_thread(nested: bool, limit: std::time::Duration) -> bool {
     let mut server = Server::default();
@@ -1380,7 +1286,7 @@ fn command_waiting_for_its_thread(nested: bool, limit: std::time::Duration) -> b
         let mut thread = None;
         let mut ended = false;
         {
-            let _inside = nested.then(|| crate::context::Calling::new(plugin.abi_id, 0));
+            let _inside = nested.then(soulshale_handover::back);
             let mut ctx = CallCtx::new(Some(&mut world), &plugin);
             crate::context::open_call(&mut ctx, |_| {
                 thread = Some(scope.spawn(reader));
@@ -1414,13 +1320,12 @@ fn a_command_waiting_for_its_plugin_thread_lends_its_world_to_it() {
     ));
 }
 
-/// A callback inside a host call (an event the call fires) is no safe point of its world:
-/// nobody takes the world while its plugin code runs; the owner serves the read after it.
+/// So does a callback inside a host call (a command another plugin's command runs).
 #[test]
-fn a_callback_inside_a_host_call_does_not_open_its_world() {
-    assert!(!command_waiting_for_its_thread(
+fn a_callback_inside_a_host_call_lends_its_world_too() {
+    assert!(command_waiting_for_its_thread(
         true,
-        std::time::Duration::from_millis(200)
+        std::time::Duration::from_secs(20)
     ));
 }
 
@@ -1440,3 +1345,27 @@ fn a_refusal_is_reported_when_its_host_function_ends() {
 
 #[path = "entity_task_tests.rs"]
 mod entity_tasks;
+
+#[path = "interop_world_tests.rs"]
+mod interop_worlds;
+
+#[path = "route_tests/applied.rs"]
+mod applied;
+
+#[path = "route_tests/entity_edit_tests.rs"]
+mod entity_edit_tests;
+#[path = "route_tests/event_worlds_tests.rs"]
+mod event_worlds_tests;
+
+#[path = "route_tests/chunk_holds.rs"]
+mod chunk_holds;
+#[path = "route_tests/chunk_waits.rs"]
+mod chunk_waits;
+#[path = "route_tests/edits_tests.rs"]
+mod edits;
+
+#[path = "route_tests/tick_time_left.rs"]
+mod tick_time_left;
+
+#[path = "route_tests/queued_write_tests.rs"]
+mod queued_writes;

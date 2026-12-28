@@ -11,6 +11,8 @@
 //! registries (including all worldgen settings) and the tags of every registry.
 
 #![forbid(unsafe_code)]
+// Packs may come from anywhere: every calculation says what happens at the limits.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub mod download;
 pub mod files;
@@ -26,8 +28,8 @@ use std::path::{Path, PathBuf};
 use soulshale_platform::fs::{self, File};
 
 pub use loader::{
-    DynamicRegistry, Entry, LoadedPacks, OpenedPack, RegistryModifier, Tags, load, load_opened,
-    load_opened_with, load_tags_of,
+    DynamicRegistry, Entry, LoadedPacks, OpenedPack, PacksIdentity, RegistryModifier, Tags, load,
+    load_opened, load_opened_with, load_tags_of,
 };
 
 /// Errors of fetching and loading data packs.

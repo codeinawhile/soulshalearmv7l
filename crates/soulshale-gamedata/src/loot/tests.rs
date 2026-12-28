@@ -650,6 +650,15 @@ fn named_and_inline_predicates_modifiers_and_tables() {
     let ctx = LootContext::empty();
     let mut rng = XoroshiroRandom::new(1);
     assert!(tables.has_predicate("test:never"));
+    // What commands suggest.
+    let ids = |registry| tables.registry_ids(registry);
+    assert_eq!(ids("minecraft:predicate"), Some(vec!["test:never".into()]));
+    assert_eq!(
+        ids("minecraft:item_modifier"),
+        Some(vec!["test:five".into()])
+    );
+    assert_eq!(ids("minecraft:loot_table"), Some(Vec::new()));
+    assert_eq!(ids("minecraft:item"), None);
     assert_eq!(
         tables.test_predicate(data, Some("test:never"), None, &ctx, &mut rng),
         Ok(false)
@@ -1045,4 +1054,90 @@ fn score_checks_test_like_the_predicate() {
         }
     }
     assert_eq!(tested, 5 * 625);
+}
+
+/// Values written in a command are NBT: `true` is a byte, any number but zero is true, and raw
+/// NBT keeps its types. The same number in a data pack's JSON is an error.
+#[test]
+fn inline_nbt_booleans_and_types() {
+    struct NoTags;
+    impl crate::predicate::EntityTags for NoTags {
+        fn entity_in_tag(&self, _: soulshale_data::entity::EntityTypeId, _: &str) -> bool {
+            false
+        }
+    }
+    let inline =
+        |s: &str| soulshale_nbt::json::inline(&soulshale_nbt::snbt::parse(s).expect("snbt"));
+    let tables = LootTables::empty();
+    let types = soulshale_item::damage::DamageTypes::built_in();
+    let level = |_: &str| 0;
+    let entity = EntityLootContext {
+        this: crate::predicate::EntityFacts {
+            kind: Some(soulshale_data::entity::ids::COW),
+            on_fire: true,
+            ..crate::predicate::EntityFacts::default()
+        },
+        attacker: None,
+        direct_attacker: None,
+        last_damage_player: None,
+        source: None,
+        types: &types,
+        tags: &NoTags,
+        attacker_enchantment_level: &level,
+        ids: LootEntities::default(),
+    };
+    let ctx = LootContext {
+        weather: Some((true, false)),
+        entity: Some(&entity),
+        ..LootContext::empty()
+    };
+    let mut rng = XoroshiroRandom::new(1);
+    let on_fire = |b: &str| {
+        format!(
+            "{{type:\"entity_properties\",entity:\"this\",\
+             predicate:{{\"minecraft:flags\":{{is_on_fire:{b}}}}}}}"
+        )
+    };
+    for (snbt, expected) in [
+        ("{type:\"weather_check\",raining:true}".to_owned(), true),
+        ("{type:\"weather_check\",raining:false}".to_owned(), false),
+        ("{type:\"weather_check\",raining:2}".to_owned(), true),
+        ("{type:\"weather_check\",thundering:true}".to_owned(), false),
+        (on_fire("true"), true),
+        (on_fire("false"), false),
+    ] {
+        assert_eq!(
+            tables.test_predicate(None, None, Some(&inline(&snbt)), &ctx, &mut rng),
+            Ok(expected),
+            "{snbt}"
+        );
+    }
+    let mut stack = ItemStack::new(items::STONE.0, 3);
+    let modifier = inline(
+        "[{type:\"set_count\",count:2,add:true},\
+          {type:\"set_custom_data\",tag:{int:1,long:2L,list:[1s,2s]}}]",
+    );
+    tables
+        .modify(None, None, Some(&modifier), &mut stack, &ctx, &mut rng)
+        .expect("modifier");
+    assert_eq!(stack.count, 5);
+    let data = stack
+        .component(ids::CUSTOM_DATA)
+        .and_then(|w| {
+            let names = &soulshale_protocol::item::InstalledRegistries;
+            soulshale_protocol::components_nbt::to_nbt(ids::CUSTOM_DATA, w, names).ok()
+        })
+        .expect("custom data");
+    assert_eq!(
+        data,
+        soulshale_nbt::snbt::parse("{int:1,long:2L,list:[1s,2s]}").expect("snbt")
+    );
+
+    let pack = serde_json::json!({"type": "minecraft:weather_check", "raining": 1});
+    let tables = LootTables::from_files(
+        Vec::new(),
+        vec![("test:rain".to_owned(), Ok(pack))],
+        Vec::new(),
+    );
+    assert_eq!(tables.broken.len(), 1, "{:?}", tables.broken);
 }

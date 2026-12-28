@@ -4,10 +4,30 @@
 use super::*;
 
 /// Closes the open menu of a player about to leave, as [`drop_menus_on_leave`] would after the
-/// quit event: Paper's close event comes first, and what its handlers change is saved.
-pub(crate) fn close_menu_of_leaving(level: &mut Level, id: EntityId) {
-    if soulshale_game::menu::open_container(level, id).is_some() {
-        let drops = soulshale_game::menu::close_leaving(level, id);
+/// quit event: Paper's close event comes first, and what its handlers change is saved. Where a
+/// plugin listens to that, a player that went by itself (`gone`) gets the carried stack and the
+/// menu's inputs back: on Paper its tick closes the menu of a lost connection before the player is
+/// removed. Vanilla drops them.
+pub(crate) fn close_menu_of_leaving(level: &mut Level, id: EntityId, gone: bool) {
+    if soulshale_game::menu::open_container(&level.entities, id).is_some() {
+        let keeps = gone
+            && level
+                .hooks_for(soulshale_game::hooks::EventKind::InventoryClose)
+                .is_some();
+        let drops = soulshale_game::menu::close_leaving(level, id, keeps);
+        throw(level, id, drops);
+    }
+}
+
+/// Closes the open menu of a player that just died where a plugin listens to that: Paper's
+/// `ServerPlayer.die` does, before the death counts. Vanilla closes it when the player respawns.
+pub(crate) fn close_menu_of_dead(level: &mut Level, id: EntityId) {
+    if level
+        .hooks_for(soulshale_game::hooks::EventKind::InventoryClose)
+        .is_some()
+        && soulshale_game::menu::open_container(&level.entities, id).is_some()
+    {
+        let drops = soulshale_game::menu::close_dead(level, id);
         throw(level, id, drops);
     }
 }
@@ -30,24 +50,7 @@ pub(crate) fn drop_menus_on_leave(level: &mut Level, id: EntityId) {
 
 /// `player.drop(stack, false)` for each of `drops`.
 fn throw(level: &mut Level, id: EntityId, drops: Vec<soulshale_game::inventory::Drop>) {
-    let Some((pos, rot)) = level.entities.store.get(id).map(|e| (e.pos(), e.rot())) else {
-        return;
-    };
-    let eye = soulshale_game::player::player_eye_height(&level.entities, id);
-    let Some(player) = level.entities.player_mut(id) else {
-        return;
-    };
-    // The entity's random, which the death drops (`Inventory.dropAll`) drew from before.
-    let random = &mut player.survival.random;
-    let throws: Vec<_> = drops
-        .into_iter()
-        .map(|drop| {
-            let (from, velocity) =
-                soulshale_game::player::throw_motion(pos, eye, rot.y_rot, rot.x_rot, random);
-            (from, velocity, drop.stack)
-        })
-        .collect();
-    for (from, velocity, stack) in throws {
-        soulshale_game::block::spawn_item(level, from, stack, velocity, 40, None);
+    for drop in drops {
+        soulshale_game::player::drop_in_level(level, id, drop);
     }
 }

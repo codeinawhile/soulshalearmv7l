@@ -1,6 +1,7 @@
 //! `soulshale.network`: packets (listeners, sending, feeding), plugin channels and
 //! transactions (pings that tell when a client has handled the packets before them).
 
+use super::players::ClientMod;
 use super::prelude::*;
 
 decl! {
@@ -132,6 +133,12 @@ decl! {
             /// The connection is closed (by the peer, the idle timeout or `http_close`); the
             /// last event of a connection.
             CLOSED = 3,
+        }
+        /// Since 1.8. Flags of [`HttpEvent`].
+        pub mod http_event_flag: u32 {
+            /// The connection is encrypted (HTTPS): `data` is what was decrypted, and what the
+            /// handler writes is encrypted.
+            TLS = 1,
         }
         /// Since 1.5. Limits of HTTP connections on the game port.
         pub mod http_limits: u32 {
@@ -278,13 +285,15 @@ decl! {
             pub address: Str,
             /// [`http_event::REQUEST`]: the head; [`http_event::DATA`]: the bytes; else empty.
             pub data: Bytes,
+            /// Since 1.8. [`http_event_flag`] bits. Read it only when `size` reaches over it.
+            pub flags: u32,
         }
     }
 }
 
 interface! {
     /// Packets, plugin channels and transactions.
-    pub interface Network = "soulshale.network" (1, 6), export soulshale_network {
+    pub interface Network = "soulshale.network" (1, 8), export soulshale_network {
         /// Adds a packet listener; writes its handle. At any time and from any thread. Packet
         /// types without a listener cost the server nothing. Since 1.6
         /// [`status::INVALID_ARGUMENT`] for a filter longer than [`network_limits::MAX_FILTER`].
@@ -393,6 +402,10 @@ interface! {
         /// Since 1.5. Closes a connection the plugin took once what was written is sent.
         /// [`status::NOT_FOUND`] once it is closed or closing.
         fn http_close(plugin: PluginId, connection: u64) [host];
+        /// Since 1.7. The mods the client of a connection says it has, as
+        /// `soulshale.players`' `client_mods`, already while it is in configuration.
+        /// [`status::NOT_FOUND`] when it sent no list (yet), and for a closed connection.
+        fn connection_mods(plugin: PluginId, connection: u64) -> Each<ClientMod> [global];
     }
 }
 

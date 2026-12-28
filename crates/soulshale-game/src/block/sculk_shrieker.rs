@@ -163,6 +163,7 @@ fn tick(level: &mut Level, state: BlockState, pos: BlockPos) {
 /// entity movement.
 pub fn step_on(level: &mut Level, pos: BlockPos, entity: EntityId) {
     if let Some(player) = try_get_player(level, Some(entity))
+        && !super::contact::physical_cancelled(level, pos, player)
         && matches!(level.block_entity(pos), Some(BlockEntity::SculkShrieker(_)))
     {
         try_shriek(level, pos, Some(player));
@@ -326,14 +327,17 @@ pub fn try_respond(level: &mut Level, pos: BlockPos, state: BlockState) {
     if !try_summon_warden(level, pos, warning) {
         play_warden_reply_sound(level, pos, warning);
     }
-    Game::apply_darkness_around(
-        level_data.as_deref(),
-        &mut level.entities,
-        None,
-        center(pos),
-        None,
-        DARKNESS_RADIUS,
-    );
+    level.with_lent_entities(|level, ents| {
+        Game::apply_darkness_around(
+            level_data.as_deref(),
+            Some(level),
+            ents,
+            None,
+            center(pos),
+            None,
+            DARKNESS_RADIUS,
+        );
+    });
 }
 
 /// `playWardenReplySound`.

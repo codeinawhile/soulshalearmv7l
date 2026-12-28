@@ -381,6 +381,7 @@ pub fn set_disturbance_location(
 /// 260 ticks, refreshed when less than 200 are left).
 pub fn apply_darkness_around(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     env: Option<&Env<'_>>,
     position: Vec3,
@@ -422,6 +423,7 @@ pub fn apply_darkness_around(
     for id in targets {
         crate::effect::living::add_detached_by(
             data,
+            level,
             ents,
             id,
             darkness.clone(),
@@ -677,6 +679,7 @@ pub fn custom_server_ai_step(t: &mut Tick<'_, '_>) {
         let pos = t.pos();
         apply_darkness_around(
             t.level.game_data(),
+            Some(t.level),
             t.ents,
             Some(t.env),
             pos,
@@ -992,7 +995,7 @@ fn spawn_emerging(level: &mut Level, pos: BlockPos) -> bool {
     }
     let uuid = crate::seeds::new_uuid(&level.seeds);
     let network_ids = std::sync::Arc::clone(level.network_ids_arc());
-    let id = crate::mob::spawn(
+    let id = crate::mob::make(
         &mut level.entities,
         &network_ids,
         uuid,
@@ -1004,6 +1007,7 @@ fn spawn_emerging(level: &mut Level, pos: BlockPos) -> bool {
         },
         m,
     );
+    level.added(id);
     if !level.spawned(id, crate::hooks::codes::spawn_reason::TRIGGERED, 0) {
         return false;
     }

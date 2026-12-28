@@ -36,10 +36,11 @@ impl WorldPlayers {
             return Ok(());
         };
         let data = &saved.other;
+        let limits = entities.limits.clone();
         let Some(player) = entities.player_mut(id) else {
             return Ok(());
         };
-        player.survival.reload(data);
+        player.survival.reload(data, &limits);
         // `loadGameTypes`: after the abilities, which follow the mode.
         let default_mode = super::game_mode_by_id(global.world.level.default_game_type())
             .unwrap_or(GameMode::Survival);

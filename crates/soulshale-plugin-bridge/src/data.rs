@@ -1,18 +1,24 @@
 //! `soulshale.data` for plugins: server rules, registries, tags, data packs and the
 //! static facts of block, item and entity types.
 
+use std::borrow::Cow;
+
 use soulshale_abi::data::{
-    AttributeInfo, BlockStateInfo, BlockTypeInfo, EntityTypeInfo, ItemTypeInfo, block_state_flag,
-    block_type_flag, entity_type_flag, item_type_flag, mob_category, push_reaction,
+    AttributeInfo, BlockStateFacts, BlockStateInfo, BlockTypeInfo, EntityTypeInfo, ItemTypeInfo,
+    block_state_flag, block_type_flag, chunk_generator, entity_type_flag, item_type_flag, map_rgb,
+    mob_category, push_reaction, upgrade_kind,
 };
-use soulshale_abi::{BlockState, Key, Str, status};
+use soulshale_abi::{BlockState, ItemsMut, Key, Str, status};
+use soulshale_command_exec::systems::RegistryTags;
 use soulshale_config::{RuleSet as _, ServerRules, WorldRules};
-use soulshale_data::block::{BlockId, BlockKind, PushReaction, flags, ids};
+use soulshale_data::block::{BlockId, BlockKind, PushReaction, STATE_COUNT, flags, ids};
 use soulshale_data::item::{ItemId, Rarity};
+use soulshale_data::names;
 use soulshale_plugin_host::PluginHost;
 use soulshale_plugin_host::api::{Caller, DataGlobal, Error, Result, keys};
+use soulshale_storage::datafix::{self, RecordError, RecordKind};
 
-use super::Services;
+use super::{Constants, Services};
 
 /// The size of a record as its `size` field.
 fn size_of_record<T>() -> u32 {
@@ -29,6 +35,13 @@ impl Services {
             .loaded()
             .cloned()
             .ok_or_else(|| Error::new(status::WRONG_PHASE, "the data packs are not loaded yet"))
+    }
+
+    /// The tags in use: those of the last reload.
+    fn tags(&self) -> Result<std::sync::Arc<RegistryTags>> {
+        self.loaded_packs()?;
+        let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
+        Ok(global.parts().systems.game.tags())
     }
 }
 
@@ -86,6 +99,23 @@ fn collides(info: &soulshale_data::block::BlockInfo) -> bool {
     })
 }
 
+/// The states an array that begins with `first` is about; an error when not all of them exist.
+/// It looks only at the array's length, not into it.
+fn state_range<T>(
+    first: BlockState,
+    array: ItemsMut<T>,
+) -> Result<impl Iterator<Item = soulshale_data::block::BlockState> + use<T>> {
+    let len = if array.ptr.is_null() { 0 } else { array.len };
+    let first = usize::try_from(first).unwrap_or(usize::MAX);
+    let end = first
+        .checked_add(len)
+        .filter(|&end| len == 0 || end <= STATE_COUNT)
+        .ok_or_else(|| Error::invalid("the range reaches past the last block state"))?;
+    Ok((first..end)
+        .map_while(|id| u16::try_from(id).ok())
+        .map(soulshale_data::block::BlockState))
+}
+
 /// Whether a rule holds a password or a shared key.
 fn is_secret(rule: &str) -> bool {
     ServerRules::RULES
@@ -95,19 +125,6 @@ fn is_secret(rule: &str) -> bool {
 }
 
 impl DataGlobal for Services {
-    fn server_rule(&self, caller: &Caller<'_>, name: &str) -> Result<String> {
-        if caller.sandboxed() && is_secret(name) {
-            return Err(Error::new(
-                status::DENIED,
-                format!("{name} is a secret: a sandboxed plugin does not read it"),
-            ));
-        }
-        self.rules
-            .get(name)
-            .cloned()
-            .ok_or_else(|| Error::not_found(format!("no rule {name}")))
-    }
-
     fn registry_entries(
         &self,
         _caller: &Caller<'_>,
@@ -133,11 +150,13 @@ impl DataGlobal for Services {
 
     fn registry_entry(&self, _caller: &Caller<'_>, registry: &str, entry: &str) -> Result<String> {
         let packs = self.loaded_packs()?;
+        let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
+        let limits = &global.parts().world.attribute_limits;
         packs
             .registry(registry)
             .and_then(|r| r.entries().iter().find(|e| e.id == entry))
             .map(|e| e.json.get().to_owned())
-            .or_else(|| super::builtin_entries::entry(registry, entry))
+            .or_else(|| super::builtin_entries::entry(registry, entry, limits))
             .ok_or_else(|| Error::not_found(format!("no entry {entry} in {registry}")))
     }
 
@@ -147,9 +166,9 @@ impl DataGlobal for Services {
         registry: &str,
         out: &mut dyn FnMut(&Str),
     ) -> Result<()> {
-        let packs = self.loaded_packs()?;
-        let tags = packs
-            .tags(registry)
+        let tags = self.tags()?;
+        let tags = tags
+            .get(registry)
             .ok_or_else(|| Error::not_found(format!("no tags of {registry}")))?;
         for t in tags.keys() {
             out(&Str::new(t));
@@ -164,9 +183,9 @@ impl DataGlobal for Services {
         tag: &str,
         out: &mut dyn FnMut(&Str),
     ) -> Result<()> {
-        let packs = self.loaded_packs()?;
-        let entries = packs
-            .tags(registry)
+        let tags = self.tags()?;
+        let entries = tags
+            .get(registry)
             .and_then(|tags| tags.get(tag))
             .ok_or_else(|| Error::not_found(format!("no tag {tag} of {registry}")))?;
         for e in entries {
@@ -195,6 +214,87 @@ impl DataGlobal for Services {
             out(&Str::new(p));
         }
         Ok(())
+    }
+}
+
+/// Why data of an older version is not upgraded, as a plugin sees it.
+pub(crate) fn record_error(error: &RecordError) -> Error {
+    let code = match error {
+        RecordError::Version { .. } | RecordError::NoVersion => status::UNSUPPORTED,
+        RecordError::Invalid(_) => status::INVALID_ARGUMENT,
+        RecordError::Limit(_) => status::LIMIT,
+        RecordError::Thread(_) => status::ERROR,
+    };
+    Error::new(code, error.to_string())
+}
+
+impl DataGlobal for Constants {
+    fn upgrade_nbt(
+        &self,
+        _caller: &Caller<'_>,
+        kind: u32,
+        data_version: i32,
+        nbt: &[u8],
+    ) -> Result<Vec<u8>> {
+        let kind = match kind {
+            upgrade_kind::ENTITY => RecordKind::Entity,
+            upgrade_kind::BLOCK_ENTITY => RecordKind::BlockEntity,
+            upgrade_kind::ITEM => RecordKind::Item,
+            _ => {
+                return Err(Error::new(
+                    status::UNSUPPORTED,
+                    format!("unknown kind of record {kind}"),
+                ));
+            }
+        };
+        datafix::upgrade_record(kind, data_version, nbt)
+            .map(Cow::into_owned)
+            .map_err(|e| record_error(&e))
+    }
+
+    fn upgrade_biome(
+        &self,
+        _caller: &Caller<'_>,
+        data_version: i32,
+        biome: &str,
+    ) -> Result<String> {
+        datafix::upgrade_biome(data_version, biome).map_err(|e| record_error(&e))
+    }
+
+    fn upgrade_chunk(
+        &self,
+        _caller: &Caller<'_>,
+        dimension: &str,
+        generator: u32,
+        nbt: &[u8],
+    ) -> Result<Vec<u8>> {
+        let generator = match generator {
+            chunk_generator::NOISE => names::worldgen::chunk_generator::NOISE,
+            chunk_generator::FLAT => names::worldgen::chunk_generator::FLAT,
+            chunk_generator::DEBUG => names::worldgen::chunk_generator::DEBUG,
+            _ => {
+                return Err(Error::new(
+                    status::UNSUPPORTED,
+                    format!("unknown chunk generator {generator}"),
+                ));
+            }
+        };
+        datafix::upgrade_chunk_record(dimension, generator, nbt)
+            .map(Cow::into_owned)
+            .map_err(|e| record_error(&e))
+    }
+
+    fn server_rule(&self, caller: &Caller<'_>, name: &str) -> Result<String> {
+        if caller.sandboxed() && is_secret(name) {
+            return Err(Error::new(
+                status::DENIED,
+                format!("{name} is a secret: a sandboxed plugin does not read it"),
+            ));
+        }
+        self.rules
+            .get(name)
+            .cloned()
+            .ok_or_else(|| Error::not_found(format!("no rule {name}")))
     }
 
     fn block_type(&self, _caller: &Caller<'_>, block: Key) -> Result<BlockTypeInfo> {
@@ -300,6 +400,30 @@ impl DataGlobal for Services {
         })
     }
 
+    fn block_state_facts(&self, _caller: &Caller<'_>, facts: &mut BlockStateFacts) -> Result<()> {
+        if facts.size < size_of_record::<BlockStateFacts>() {
+            return Err(Error::invalid("the record is too short"));
+        }
+        // Both ranges are checked before an array is touched.
+        let opacity_states = state_range(facts.first, facts.light_opacity)?;
+        let rgb_states = state_range(facts.first, facts.map_rgb)?;
+        // SAFETY: the plugin's arrays are valid for the call and its own (the contract of the ABI).
+        let (opacity, rgb) = unsafe {
+            (
+                facts.light_opacity.as_mut_slice(),
+                facts.map_rgb.as_mut_slice(),
+            )
+        };
+        for (out, state) in opacity.iter_mut().zip(opacity_states) {
+            *out = state.light_dampening();
+        }
+        for (out, state) in rgb.iter_mut().zip(rgb_states) {
+            *out = state.map_rgb().unwrap_or(map_rgb::NONE);
+        }
+        facts.total = u32::try_from(STATE_COUNT).unwrap_or(u32::MAX);
+        Ok(())
+    }
+
     fn entity_type(&self, _caller: &Caller<'_>, kind: Key) -> Result<EntityTypeInfo> {
         let name = keys::require(kind)?;
         let kind = soulshale_data::entity::EntityTypeId::by_name(name)
@@ -339,7 +463,7 @@ impl DataGlobal for Services {
         let name = keys::require(attribute)?;
         let attribute = Attribute::by_name(name)
             .ok_or_else(|| Error::not_found(format!("no attribute {name}")))?;
-        let (min, max) = attribute.range();
+        let (min, max) = self.attribute_limits.range(attribute);
         Ok(AttributeInfo {
             size: size_of_record::<AttributeInfo>(),
             syncable: u32::from(attribute.syncable()),
@@ -347,6 +471,21 @@ impl DataGlobal for Services {
             min,
             max,
         })
+    }
+
+    fn set_attribute_max(&self, _caller: &Caller<'_>, attribute: Key, max: f64) -> Result<()> {
+        use soulshale_game::effect::attribute::Attribute;
+        let name = keys::require(attribute)?;
+        let attribute = Attribute::by_name(name)
+            .ok_or_else(|| Error::not_found(format!("no attribute {name}")))?;
+        if self.attribute_limits.set_max(attribute, max) {
+            Ok(())
+        } else {
+            let (min, _) = self.attribute_limits.range(attribute);
+            Err(Error::invalid(format!(
+                "the maximum of {name} is a finite number of at least {min}"
+            )))
+        }
     }
 }
 

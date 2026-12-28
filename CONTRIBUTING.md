@@ -1,23 +1,32 @@
 # Contributing to Soulshale
 
-Thank you for helping. Issues and pull requests are welcome. Please read the
-[Code of Conduct](CODE_OF_CONDUCT.md) first, and report security problems privately as described
-in [SECURITY.md](SECURITY.md), never in a public issue.
+Thank you for helping. Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 
-## What gets in
+## Choose your way
 
-The project owner ([@hthoene](https://github.com/hthoene)) decides what goes into Soulshale and
-how it changes.
+| You want to | Do this |
+|---|---|
+| Report a security problem | Report it privately: [SECURITY.md](SECURITY.md). Never in a public issue. |
+| Report a bug | [Open a bug report](https://github.com/hthoene/soulshale/issues/new?template=bug_report.yml) |
+| Fix a bug | Open a pull request directly. Bug fixes are always welcome. |
+| Add or change a feature | [Open a feature request](https://github.com/hthoene/soulshale/issues/new?template=feature_request.yml) first |
+| Ask a question | [Discord](https://discord.soulshale.org) or the [documentation](https://docs.soulshale.org) |
 
-- **Bug fixes** are always welcome: open a pull request directly.
-- **Features and other changes** (new behaviour, new commands or options, changes to existing
-  behaviour, larger refactors) need agreement first: open an issue and describe what you want to
-  change. Pull requests for such changes without prior agreement may be closed.
+The project owner decides what goes into Soulshale and how it changes. New behaviour, new commands
+or options, changes to existing behaviour and larger refactors need agreement first. Pull requests
+for them without that agreement may be closed.
 
-## Branches
+## Your pull request, step by step
 
-`dev` is the development branch: base every pull request on `dev`. `main` is the release branch
-and only moves when a release is made.
+1. Fork the repository and start your branch from `dev`. Every pull request goes to `dev`; `main` is
+   the release branch and only moves when a release is made.
+2. [Build the server](#building).
+3. Make your change. One topic per pull request.
+4. [Test it](#testing).
+5. Run `scripts/quick-check.sh` ([what it checks](#quick-check)).
+6. Open the pull request and fill in its checklist.
+
+The rest of this page has the details and the rules that the checks enforce.
 
 ## Building
 
@@ -81,12 +90,16 @@ automatically:
   names why it holds in a `// SAFETY:` comment, and a value from the other side of the ABI is
   read through the views of `soulshale-abi` (`Str::to_str`, `Items::as_slice`, ...), not with
   own pointer code. Crates without unsafe code declare `#![forbid(unsafe_code)]`.
+  `unsafe-baseline.toml` records the count of every crate; a changed count needs its reason there
+  (`# <new count>: + <what and why>`), or the lints fail.
 - **No plugin code under a lock**: copy out what a plugin callback, sink or `drop` needs and
   release the lock first. The plugin host's locks are `lockcheck::CheckedMutex` and
   `CheckedRwLock` (the lints fail on a plain `std::sync` lock there), as are the server systems
   the plugin API reaches; debug builds fail every call into a plugin made while the thread holds
   one. Structure pieces are placed under their start's lock, so the plugins' transformers run
   after it (`WorldGenRegion::apply_transform`).
+- **No long copies:** the same 30 lines of code in two places fail the lints. Share them; where two
+  copies are right, name both places with the reason in `xtask/accepted-duplicates.toml`.
 
 `cargo xtask lints` runs clippy over the workspace and fails on any warning and on any source
 file longer than 1500 lines; the output shows the warnings of each file and lint concerned. It
@@ -151,9 +164,11 @@ behaviour in our own code; the doc comment names the Vanilla method it matches.
 `python3 scripts/provenance.py headers` (quick check and CI, about a second) finds foreign
 copyright lines and licence texts, SPDX identifiers other than the allowed ones, `@author` tags,
 links to source files of other projects, decompiler artefacts and obfuscated Minecraft names,
-and class files, jars or Minecraft assets. `python3 scripts/provenance.py clones` (nightly, a few
-minutes) compares the code token by token with related server projects and with Mojang's
-decompiled server code and reports every common run of 50 tokens or more. Each finding is either
+and class files, jars or Minecraft assets. `python3 scripts/provenance.py clones` (nightly and
+before a release) compares the code token by token with related server projects and with Mojang's
+decompiled server code and reports every common run of 50 tokens or more. The first run downloads
+these sources into your cache and takes minutes; after it, `clones --changed` compares only the
+lines you changed, in seconds. Each finding is either
 rewritten or, when the similarity cannot be avoided (Vanilla's data or algorithm, the protocol,
 an API), accepted in `provenance.toml` with its reason. Third-party material that the project
 ships on purpose is listed with its licence in `NOTICE`.

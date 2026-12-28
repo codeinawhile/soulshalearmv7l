@@ -59,9 +59,12 @@ From zero to the first plugin:
    give the host a world type for the owner-bound functions.
 2. Call `PluginHost::load` with your `plugins/` folder, `set_server`, then `enable_all` once the
    worlds exist.
-3. Each tick: `run_global_tasks`, `run_world_tasks` per world, the queued world tasks and writes,
+3. Each tick: `run_global_tasks`, `finish_switches` (plugins turned on or off with `turn_on` and
+   `turn_off`), `run_world_tasks` per world, the queued world tasks and writes,
    and the event functions at your hook points (`player_join`, `player_chat`, ...).
 4. At shutdown, while the worlds still exist: `disable_all`, with the worlds as for `enable_all`.
+   `disable_all_watched` also tells your server, on another thread, to save and in the end to stop
+   while a plugin's `disable` does not return.
 5. Put a plugin package into `plugins/<id>/` (the Open Bukkit Layer's `plugins/openbukkit/`,
    plus Paper plugin jars in `plugins/`) and check the host with the conformance kit below.
 
@@ -106,8 +109,8 @@ Every function has a tier, listed in
 | Tier | Interfaces | Meaning |
 |---|---|---|
 | core | lifecycle, data, events, commands, scheduler, server, worlds, players | What plugins need to start. Serve these first. |
-| common | entities, blocks, chunks, items, inventories, scoreboard, bossbars, client, recipes, advancements, ai, network, slots, maps, raids, loot, worldgen | The rest of the Vanilla game. |
-| extension | hosting, bedrock, plus single functions of the other tiers | Features only some servers have: operator tools (restarts, backups, pre-generation), `server_rule`, chunk captures and queued chunk I/O, multi-version client info. |
+| common | entities, blocks, chunks, items, inventories, scoreboard, bossbars, client, recipes, advancements, ai, network, slots, maps, raids, loot, worldgen, interop | The rest of the Vanilla game. |
+| extension | hosting, bedrock, plus single functions of the other tiers | Features only some servers have: operator tools (restarts, backups, pre-generation), `server_rule`, chunk captures and queued chunk I/O, areas (chunks generated apart from a world), multi-version client info. |
 
 The Open Bukkit Layer needs, **to start**:
 
@@ -138,18 +141,23 @@ ProtocolLib reach.
    commands, events, permissions, providers, generators.
 3. Once the server runs, it calls `enable(ctx)`: on the global owner, or with
    `EXCLUSIVE_LIFECYCLE` on the exclusive owner with every world.
-4. At shutdown (or before a development reload) it calls `disable(ctx)`, on the same owner as
-   `enable`. Libraries are never
-   unloaded while the process runs, except child plugins.
+4. At shutdown, before a development reload or when an operator turns the plugin off it calls
+   `disable(ctx)`, on the same owner as `enable`. To turn a plugin on again it loads a new copy of the
+   library file and starts at step 1: released plugins expect `load` once per loaded library.
+   Libraries are never unloaded while the process runs, except child plugins.
 5. When `load` or `enable` fails, the host logs it and disables that plugin. The others keep
    running.
 6. A plugin call that panics answers `PANICKED`. The host disables the plugin and the server
-   keeps running.
+   keeps running. An event handler that panics leaves the plugin enabled and
+   [cancels the event](plugins-events.md#when-a-handler-panics); a child plugin is disabled.
 
 ## Owners, contexts and threads
 
 - `[global]` functions may be called from **any thread**, including plugin threads (the
   Open Bukkit Layer's JVM). They answer from server-wide state, which may be up to one tick old.
+  Functions whose docs say "also in `load`" (the version, memory and CPU use, `server_rule`, static
+  facts of blocks, items, entity types and attributes) answer before the server runs *(crate: give
+  them with `Settings::constants`)*; the others answer `WRONG_PHASE` in `load`.
 - `[read(x)]` and `[write(x)]` take a `Ctx`: the context of a callback, or, for code outside
   every callback (plugin threads, the network), the thread's context from `scheduler.thread_ctx`
   (ABI 1.2), which owns no world. A host may accept any live context that can reach the
@@ -163,7 +171,7 @@ ProtocolLib reach.
   the current step (an entity's tick, a packet), and the plugin reads it back at once. Any other
   world hands itself over to the caller at its next safe point. A player of another world reads
   as that world ended its last tick (position, velocity, health, food, experience, game mode and
-  similar values). The events of player joins, leaves, chat, commands and plugin messages run
+  similar values), with what plugins and commands (not command blocks) changed of it since. The events of player joins, leaves, chat, commands and plugin messages run
   with every world lent, so their handlers read, change and teleport across worlds at once.
 - Owners (`owner::*`):
 
@@ -178,7 +186,8 @@ ProtocolLib reach.
   server can run every owner on its main thread.
 - Threading of a plugin: `threading = "concurrent"` in `plugin.toml`, or the `CONCURRENT` flag
   in its `PluginInfo` (ABI 1.2). Without either, the plugin is *serialized*: the host never
-  calls it on two threads at once *(crate: one lock per plugin)*.
+  calls it on two threads at once *(crate: one lock per plugin)*. The exception are background tasks
+  with `task_flag::CONCURRENT` (`soulshale.scheduler` 1.3): they run beside its other calls.
 - Calls into the host from a callback may call plugins again (an event fired by a plugin call).
   The host refuses nesting deeper than `MAX_CALL_DEPTH` (8) *(crate)*.
 
@@ -197,7 +206,7 @@ server gives through `ServerHost::spawn_background`.
 
 - `events.subscribe` takes a kind and a priority:
   `LOWEST` < `LOW` < `NORMAL` < `HIGH` < `HIGHEST` < `MONITOR`.
-- **Which kinds first.** These 34 kinds carry the common plugins of the Open Bukkit Layer:
+- **Which kinds first.** These 35 kinds carry the common plugins of the Open Bukkit Layer:
   - joining: `PLAYER_PRE_LOGIN`, `PLAYER_LOGIN`, `PLAYER_JOIN`, `PLAYER_LEAVE`;
   - chat and commands: `PLAYER_CHAT`, `PLAYER_COMMAND`, `SERVER_COMMAND`;
   - moving: `PLAYER_MOVE`, `PLAYER_TELEPORT`, `PLAYER_CHANGE_WORLD`, `PLAYER_RESPAWN`,
@@ -206,8 +215,8 @@ server gives through `ServerHost::spawn_background`.
     `ENTITY_PICKUP_ITEM`;
   - blocks and protection: `BLOCK_BREAK`, `BLOCK_PLACE`, `BLOCK_IGNITE`, `BLOCK_PISTON`,
     `ENTITY_EXPLODE`, `ENTITY_CHANGE_BLOCK`;
-  - combat and life: `ENTITY_SPAWN`, `ENTITY_DAMAGE`, `PLAYER_DEATH`, `ENTITY_DROPS`,
-    `PLAYER_FOOD_LEVEL_CHANGE`;
+  - combat and life: `ENTITY_SPAWN`, `ENTITY_DAMAGE`, `PLAYER_DEATH`, `ENTITY_DYING`,
+    `ENTITY_DROPS`, `PLAYER_FOOD_LEVEL_CHANGE`;
   - menus: `INVENTORY_OPEN`, `INVENTORY_CLICK`, `INVENTORY_DRAG`, `INVENTORY_CLOSE`;
   - worlds: `CHUNK_LOAD`, `CHUNK_UNLOAD`, `WORLD_UNLOAD`.
 
@@ -215,8 +224,13 @@ server gives through `ServerHost::spawn_background`.
 - **Which kinds you fire.** List them in `events.fired_kinds` (events 1.25). `subscribe`
   answers `UNSUPPORTED` for a built-in kind you never fire, so plugins know at once that it never
   comes. With the crate, set `Settings::fired_events`.
+- **Which commands you have.** With the crate, set `Settings::server_commands` to the names of your
+  own top-level commands. They decide which names the plugins' commands get.
 - **Dispatch contract (the Open Bukkit Layer relies on it):**
-  - one event record per dispatch, passed unchanged to every handler;
+  - one event record per dispatch, at the same address for every handler;
+  - what a handler sets through an out record (`drops_out`, `message_out`, ..) is in the input
+    (`drops`, `message`, ..) before the next handler runs, also when it is empty. What the input
+    pointed to before stays valid until the dispatch ends;
   - handlers called in ascending priority, each exactly once;
   - `MONITOR` last;
   - `cancelled` and the writable fields carried from one handler to the next.

@@ -15,6 +15,8 @@ use soulshale_nbt::{Compound, List, Tag};
 use soulshale_world::entity::{EntityId, Pose, Rotation};
 use soulshale_world::tracking::{EntityUpdate, TrackerOutput};
 
+use soulshale_plugin_host::api;
+
 use super::PluginWorld;
 use super::entity_ops::spawn_entity;
 use super::player_props::{any_entity, float, position, whole};
@@ -111,7 +113,7 @@ fn profile_tag(profile: &GameProfile) -> Tag {
 
 /// `npc_spawn`: a mob (its kind's behaviour, AI per [`npc_flag::AI`]) or a player NPC (a
 /// mannequin with a player's movement speed and attack damage that clients see as a player).
-pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> Result<u128> {
+pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> api::Result<u128> {
     let name = qualify(npc.kind);
     let player = name == names::entity_type::PLAYER;
     let kind = if player {
@@ -120,7 +122,7 @@ pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> Result<u
         Kind::by_name(&name).ok_or(status::INVALID_ARGUMENT)?
     };
     if kind == Kind::ArmorStand || EntityTypeId::by_name(kind.name()).is_none() {
-        return Err(status::INVALID_ARGUMENT);
+        return Err(status::INVALID_ARGUMENT.into());
     }
     let profile = if player {
         Some(GameProfile {
@@ -133,7 +135,7 @@ pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> Result<u
     if let Some(uuid) = npc.uuid
         && any_entity(w.0.entities(), uuid).is_ok()
     {
-        return Err(status::INVALID_ARGUMENT);
+        return Err(status::INVALID_ARGUMENT.into());
     }
     let yaw = npc.yaw;
     let pitch = npc.pitch.clamp(-90.0, 90.0);
@@ -175,7 +177,7 @@ pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> Result<u
             id,
             Attribute::MOVEMENT_SPEED,
             0.1,
-            false,
+            None,
         );
         if let Some(m) = entities.mob_mut(id) {
             m.attrs.movement_speed = 0.1;
@@ -224,20 +226,19 @@ pub(super) fn set_profile(
     if let Some(m) = entities.mob_mut(id) {
         soulshale_game::decoration::stand_state_mut(m).profile = tag;
     }
-    respawn_for_viewers(w, id);
-    Ok(())
+    respawn_for_viewers(w, id)
 }
 
 /// Sends an entity again to the players that see it (remove, then its spawn with the pairing
 /// data), as a changed skin needs.
-fn respawn_for_viewers(w: &mut PluginWorld<'_>, id: EntityId) {
-    let viewers = w.0.seen_by(id).to_vec();
+fn respawn_for_viewers(w: &mut PluginWorld<'_>, id: EntityId) -> Result<()> {
+    let viewers = w.0.ports()?.seen_by(id).to_vec();
     if viewers.is_empty() {
-        return;
+        return Ok(());
     }
     let entities = w.0.entities();
     let Some(e) = entities.store.get(id) else {
-        return;
+        return Ok(());
     };
     let rot = e.rot();
     let spawn = EntityUpdate::Spawn {
@@ -265,6 +266,7 @@ fn respawn_for_viewers(w: &mut PluginWorld<'_>, id: EntityId) {
             }
         }
     }
+    Ok(())
 }
 
 /// A mob of a UUID: `INVALID_ARGUMENT` for another entity.
@@ -366,7 +368,12 @@ pub(super) fn set(
     prop: u32,
     value: f64,
 ) -> Option<Result<()>> {
-    if !matches!(
+    ours(prop).then(|| set_known(w, id, prop, value))
+}
+
+/// Whether [`set`] sets the property.
+pub(super) fn ours(prop: u32) -> bool {
+    matches!(
         prop,
         p::YAW
             | p::PITCH
@@ -377,10 +384,7 @@ pub(super) fn set(
             | p::NPC_LISTED
             | p::NAVIGATING
             | p::JUMP
-    ) {
-        return None;
-    }
-    Some(set_known(w, id, prop, value))
+    )
 }
 
 fn set_known(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64) -> Result<()> {

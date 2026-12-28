@@ -347,7 +347,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             .ents
             .mob_mut(ix.target)
             .is_some_and(|m| m.random.next_int_bounded(10) == 0)
-            && owner.is_none_or(|o| crate::mob::tame::tame_event(ix.ents, ix.target, o));
+            && owner.is_none_or(|o| crate::mob::tame::tame_event(ix.level, ix.ents, ix.target, o));
         if tamed {
             if let (Some(m), Some(o)) = (ix.ents.mob_mut(ix.target), owner) {
                 super::tame_by(m, o);
@@ -549,7 +549,8 @@ fn set_on_shoulder(t: &mut Tick<'_, '_>, owner: EntityId) -> bool {
     if let Some(mut e) = t.ents.store.get_mut(owner) {
         e.mark_data_dirty();
     }
-    t.mob().removed = true;
+    t.mob()
+        .remove_for(crate::gameplay_actions::remove_cause::PICKUP);
     true
 }
 
@@ -642,7 +643,7 @@ mod tests {
 
     fn spawn(ents: &mut crate::state::Entities, kind: Kind, nid: i32, x: f64) -> EntityId {
         let new = NewEntity::new(kind.type_id(), NetworkId(nid), 0, Vec3::new(x, 64.0, 0.0));
-        ents.spawn_mob(new, MobData::new(kind, 1))
+        ents.spawn_mob(None, new, MobData::new(kind, 1))
     }
 
     /// `imitateNearbyMobs` (also of a parrot on a player's shoulder): half the time a sound of

@@ -4,12 +4,18 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(all(target_env = "musl", target_arch = "x86_64"))]
+#[cfg(all(
+    any(target_env = "musl", all(unix, feature = "release-allocator")),
+    target_arch = "x86_64"
+))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 /// jemalloc returns freed pages after about 1 s from a background thread (as in the server).
-#[cfg(all(target_env = "musl", target_arch = "x86_64"))]
+#[cfg(all(
+    any(target_env = "musl", all(unix, feature = "release-allocator")),
+    target_arch = "x86_64"
+))]
 #[unsafe(export_name = "_rjem_malloc_conf")]
 static JEMALLOC_CONF: &u8 = &b"background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0\0"[0];
 

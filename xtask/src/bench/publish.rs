@@ -1,8 +1,9 @@
 //! Publishing results and finding changes against the history.
 
+use super::earlier::{Way, method_change, run_allocator};
 use super::{
-    Better, Ctx, HISTORY_MAX, REMOTE_RESULTS, RESULTS, SCENARIOS, Scenario, environment, median,
-    num, report, servers, unreliable_result,
+    Better, Ctx, HISTORY_MAX, REMOTE_RESULTS, RESULTS, SCENARIOS, Scenario, environment,
+    highest_p99, median, num, report, servers, software, unreliable_result,
 };
 use crate::Result;
 use crate::loadtest;
@@ -92,6 +93,7 @@ fn remote_run(host: &str, stamp: &str) -> Result<Value> {
         bin_dir: root.to_path_buf(),
         versions,
         jars: BTreeMap::new(),
+        soulshale: Value::Null,
         hardware: Value::Null,
         limits: Value::Null,
         profile: loadtest::LIMITS.to_owned(),
@@ -226,6 +228,7 @@ pub(super) fn metrics_of(name: &str) -> Vec<Metric> {
             |r| r["flight_mspt_p95"].clone(),
         )],
         "weak" => vec![
+            m("mspt_p99", "MSPT p99", "ms", Better::Lower, highest_p99),
             m("idle_rss_mib", "idle RSS", "MiB", Better::Lower, |r| {
                 r["idle_rss_mib"].clone()
             }),
@@ -245,8 +248,8 @@ pub(super) fn metrics_of(name: &str) -> Vec<Metric> {
                 r["teleports"].clone()
             }),
         ],
-        "redstone" | "mobs" | "farm" | "monsters" | "cramming" | "villagers" | "mobs-far"
-        | "items" | "hoppers" | "smelters" | "tnt" | "fluids" | "light" => vec![
+        "redstone" | "mobs" | "farm" | "monsters" | "cramming" | "crowd" | "villagers"
+        | "mobs-far" | "items" | "hoppers" | "smelters" | "tnt" | "fluids" | "light" => vec![
             m("mspt_p95", "MSPT p95", "ms", Better::Lower, |r| {
                 r["mspt"]["p95"].clone()
             }),
@@ -287,6 +290,9 @@ pub(super) fn metrics_of(name: &str) -> Vec<Metric> {
 }
 
 pub(super) fn publish_results(root: &Path, run: &Value) -> Result<()> {
+    let mut run = run.clone();
+    software::name_references(&mut run["environment"]);
+    let run = &run;
     let dir = root.join(RESULTS);
     let stamp = run["date"].as_str().ok_or("the run has no date")?;
     let latest_path = dir.join("latest.json");
@@ -374,6 +380,9 @@ pub(super) fn publish_results(root: &Path, run: &Value) -> Result<()> {
     }
     if let Some(b) = run["hardware"]["baseline"].as_str() {
         entry["baseline"] = json!(b);
+    }
+    if let Some(allocator) = run_allocator(run) {
+        entry["allocator"] = json!(allocator);
     }
     if !overloaded.is_empty() {
         entry["unreliable"] = json!(overloaded);
@@ -470,7 +479,7 @@ pub(super) fn noise_floor(unit: &str) -> f64 {
 /// Changes of the newest history entry against the runs before, beyond the noise: against
 /// the median of the last [`BASE_RUNS`] reliable runs, at least 10 % (and a small absolute step
 /// per unit), or 3 robust deviations of the last 10 runs where the metric is noisier than that.
-/// Only runs of the same baseline on a quiet host serve as the base.
+/// Only runs of the same baseline and measuring method on a quiet host serve as the base.
 pub(super) fn changes(latest: &Value, history: &[Value]) -> Vec<Change> {
     let Some((newest, before)) = current_baseline(history).split_last() else {
         return Vec::new();
@@ -510,6 +519,10 @@ pub(super) fn changes(latest: &Value, history: &[Value]) -> Vec<Change> {
                     .iter()
                     .rev()
                     .filter(|h| !unreliable(h, name, server))
+                    .filter(|h| {
+                        let (h, newest) = (Way::of_entry(h), Way::of_entry(newest));
+                        method_change(name, server, h, newest).is_none()
+                    })
                     .filter_map(|h| value_in(h, key))
                     .take(10)
                     .collect();

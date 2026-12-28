@@ -39,6 +39,8 @@ pub struct KnotData {
     pub held: bool,
     /// `ticksSinceLastCheck`.
     pub since_check: i32,
+    /// `tickCount` (not saved).
+    pub tick_count: i32,
 }
 
 /// The kind data of a `falling_block` (`FallingBlockEntity`).
@@ -70,6 +72,8 @@ pub struct FallingBlockData {
     pub water_touched: bool,
     /// `stuckSpeedMultiplier`: cobwebs and powder snow slow the next move.
     pub stuck: soulshale_base::Vec3,
+    /// `mainSupportingBlockPos` after the last move (not saved).
+    pub supporting: crate::state::motion::SupportingBlock,
     /// The seed of the entity's own random (`Entity.random`), drawn once by an anvil's chip
     /// roll.
     pub seed: i64,
@@ -94,6 +98,8 @@ pub struct PrimedTntData {
     pub fluid_tracked: bool,
     /// `stuckSpeedMultiplier`: cobweb or powder snow slow the next move.
     pub stuck: Vec3,
+    /// `mainSupportingBlockPos` after the last move (not saved).
+    pub supporting: crate::state::motion::SupportingBlock,
     /// `usedPortal`: it came through a portal (not saved), so its explosion spares nether
     /// portal blocks.
     pub used_portal: bool,
@@ -112,6 +118,12 @@ pub struct EntityExtra {
     pub death_loot_seed: i64,
     /// The `attributes` a mob was given by NBT or a base value change, which its save keeps.
     pub attributes: crate::state::mob::entity_nbt::NbtAttributes,
+    /// `getCustomName` as network NBT, `isSilent`, `ticksFrozen` and `fallDistance` of a kind
+    /// without a field for it ([`crate::entity_fields`]).
+    pub custom_name: Option<Box<[u8]>>,
+    pub silent: bool,
+    pub ticks_frozen: i32,
+    pub fall_distance: f64,
 }
 
 /// How long [`Entities::look_candidate`] knows a removed player or mob: the longest a mob walks
@@ -129,9 +141,18 @@ pub struct Entities {
     /// The living data of the player whose own action runs, while the handlers of its events
     /// read it here ([`crate::state::acting::Acting`]); the player itself is out of the level then.
     pub(crate) acting: Option<Box<crate::state::acting::Acting>>,
+    /// The rest of the players whose packets are handled ([`crate::state::acting::Rest`]).
+    pub(crate) rests: Vec<(EntityId, crate::state::acting::Rest)>,
+    /// The players that stand in the level for a command inside their own event: their action
+    /// goes on with the menu it has.
+    pub(crate) standing: Vec<EntityId>,
+    /// The one of them whose action has let go of its open menu ([`Self::menu_in_use`]).
+    pub(crate) menu_free: Option<EntityId>,
     /// Whether the world has the `minecart_improvements` experiment
     /// (`AbstractMinecart.useExperimentalMovement`): minecarts move with `NewMinecartBehavior`.
     pub minecart_improvements: bool,
+    /// The highest values of attributes, the server's one table (the level's settings').
+    pub limits: soulshale_item::effect::limits::AttributeLimits,
     /// What the world hides of the items other players see (`anticheat.obfuscation.items`).
     pub item_obfuscation: crate::item_obfuscation::ItemObfuscation,
     /// The level's game time now, for what a mob reads of its level when it is created
@@ -140,6 +161,8 @@ pub struct Entities {
     /// The time of the overworld day now, like [`Entities::game_time`]; the world sets it with
     /// each tick's environment.
     pub day_time: i64,
+    /// The key of the level's dimension; empty for entities in no level.
+    pub(crate) dimension: Box<str>,
     /// Core columns, tick order and section index.
     pub store: EntityStore,
     pub(crate) ticking_mob: Option<EntityId>,
@@ -171,6 +194,9 @@ pub struct Entities {
     /// The UUIDs of the entities (not players) destroyed since [`Entities::take_destroyed`]
     /// (`EntityCallbacks.onDestroyed`): their scores and team go (`Scoreboard.entityRemoved`).
     pub(crate) destroyed: Vec<u128>,
+    /// The entities destroyed since [`Entities::forget_remains`], and how much of them is elsewhere
+    /// now ([`Entities::remains`]). Kept only with plugins.
+    pub(crate) remains: Vec<(u128, i32)>,
     /// The network ids of the entities that left the world for good since
     /// [`Entities::drain_gone_network_ids`] (destroyed, unloaded, moved to another world as a
     /// new entity, players that left the server): what plugins showed of them goes.
@@ -203,7 +229,7 @@ pub struct Entities {
     pub projectile_spawned: Vec<(EntityId, crate::item::ItemStack)>,
     /// The plugin hooks of the world (a copy of the level's), so the code that only holds the
     /// entities (mob ticks, spawning) reaches them; `None` without plugins.
-    pub(crate) hooks: EntityHooks,
+    pub(crate) hooks: crate::state::hooks::EntityHooks,
     /// The players of the other worlds (projectile owners that went through a portal).
     pub elsewhere: crate::state::presence::Elsewhere,
     /// What the tick owes projectile owners in other worlds, sent there after it.
@@ -216,10 +242,19 @@ pub struct Entities {
     /// The entities whose removal began and whose own exit event runs now: removing one of them
     /// again does nothing.
     pub(crate) removing: Vec<EntityId>,
+    /// The entities removed now whose effects' events run: a handler that removes one of them
+    /// again takes it out at once.
+    pub(crate) ending_effects: Vec<EntityId>,
     /// What waits for [`crate::level::Level::post_dismounts`].
     pub(crate) left_behind: Vec<LeftBehind>,
     /// The source of the game event being posted when it may be gone, with its UUID.
     pub(crate) event_source: Option<(EntityId, u128)>,
+    /// The source of the explosion whose damage and blocks wait, with its UUID and type: it may
+    /// be gone before them (an end crystal hit outside the tick, [`Entities::damager`]).
+    pub(crate) exploded: Option<(EntityId, u128, soulshale_data::entity::EntityTypeId)>,
+    /// The UUID of the last entity whose damage a plugin cancelled (Paper's
+    /// `lastDamageCancelled`), 0 for none: an explosion does not push it.
+    pub(crate) refused_damage: u128,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.
     pub(crate) leashes:
         crate::state::cut::TrackedMap<EntityId, EntityId, soulshale_base::hash::FxBuildHasher>,
@@ -233,11 +268,6 @@ pub struct Entities {
     pub(crate) cut: crate::state::cut::CutMarks,
 }
 
-/// The plugin hooks [`Entities`] keeps ([`Entities::hooks_for`]).
-#[derive(Clone, Default)]
-pub(crate) struct EntityHooks(
-    pub(crate) Option<std::sync::Arc<dyn crate::state::hooks::GameHooks + Send>>,
-);
 pub(crate) mod access;
 pub(crate) mod kinds;
 pub(crate) mod membership;
@@ -250,7 +280,7 @@ pub const PERSISTENT_DATA: &str = "BukkitValues";
 /// one of a mod ([`mod_data_key`]). Soulshale keeps them on the entity and saves them again, so
 /// a world goes back to Paper or the mod's server with them (#461).
 pub fn foreign_entity_key(key: &str) -> bool {
-    key.starts_with("Paper.")
+    key.starts_with("Paper.") && key != crate::state::block::loot::RECORDS_KEY
         || key.starts_with("Bukkit.")
         || key.starts_with("Spigot.")
         || key == "WorldUUIDMost"
@@ -273,13 +303,7 @@ pub fn mod_data_key(key: &str) -> bool {
 /// The keys of saved entity data that [`foreign_entity_key`] accepts; empty (and allocating
 /// nothing) for data without any.
 pub fn foreign_entity_data(nbt: &soulshale_nbt::Compound) -> soulshale_nbt::Compound {
-    let mut foreign = soulshale_nbt::Compound::new();
-    for (key, value) in nbt.iter() {
-        if foreign_entity_key(key) {
-            foreign.insert(key, value.clone());
-        }
-    }
-    foreign
+    nbt.filtered(|key, _| foreign_entity_key(key))
 }
 
 /// `ServerLevel.isPositionEntityTicking`: the entities of the chunk at `pos` tick
@@ -341,13 +365,78 @@ pub fn java_hash_order_sized<T>(items: &mut [T], entries: usize, hash_code: impl
         let h = u32::from_ne_bytes(h.to_ne_bytes());
         usize::try_from(h ^ (h >> 16)).unwrap_or(0) & (capacity - 1)
     };
-    items.sort_by_key(|item| bucket(hash_code(item)));
+    // Once per item: hashing the strings again in every comparison took most of a long sort.
+    items.sort_by_cached_key(|item| bucket(hash_code(item)));
 }
 
 impl Entities {
+    /// The UUIDs of the players that stand here for a command inside their own event.
+    pub fn standing_players(&self) -> Vec<u128> {
+        let uuid = |&id: &EntityId| self.store.get(id).map(|e| e.uuid());
+        self.standing.iter().filter_map(uuid).collect()
+    }
+
+    /// Whether the open menu of `player` belongs to its running action, which stands still for a
+    /// plugin's command: it cannot close, nor another one open, before the action goes on. An
+    /// action that looks again which menu is open lets go of it.
+    pub fn menu_in_use(&self, player: EntityId) -> bool {
+        self.standing.contains(&player) && self.menu_free != Some(player)
+    }
+
     /// Whether the acting player's inventory here misses its open menu, which its event's site
-    /// holds: its cursor and slots cannot be read.
+    /// holds: its slots cannot be read.
     pub fn menu_out(&self) -> bool {
-        self.acting.as_deref().is_some_and(|a| a.menu_out)
+        self.acting.as_deref().is_some_and(|a| a.menu_out.is_some())
+    }
+
+    /// The open menu that the inventory of the acting player `player` here misses
+    /// ([`Self::menu_out`]).
+    pub fn menu_out_of(&self, player: u128) -> Option<&crate::state::acting::MenuOut> {
+        let acting = self.acting.as_deref()?.find(|a| a.uuid == player)?;
+        acting.inventory.as_ref()?;
+        acting.menu_out.as_ref()
+    }
+
+    /// Whether this is the empty set a level has while a step holds its entities
+    /// ([`crate::level::Level::lend_entities`]): only a level's own set has its plugin hooks.
+    pub fn stand_in(&self) -> bool {
+        self.hooks.0.is_none()
+    }
+
+    /// The inventory of the acting player `player`, where it is here with its living data.
+    pub fn acting_inventory(
+        &self,
+        player: u128,
+    ) -> Option<&crate::state::inventory::PlayerInventory> {
+        let acting = self.acting.as_deref()?.find(|a| a.uuid == player)?;
+        acting.inventory.as_ref()
+    }
+
+    /// The hooks of the own world of the acting player `player`, whose entity is there and not
+    /// here: it acts in a menu of this world.
+    pub fn guest_hooks(
+        &self,
+        player: u128,
+    ) -> Option<&(dyn crate::state::hooks::GameHooks + Send)> {
+        let acting = self.acting.as_deref()?.find(|a| a.uuid == player)?;
+        acting.home.0.as_deref()
+    }
+
+    /// The living data of the acting player `player`.
+    pub fn acting_attributes(
+        &self,
+        player: u128,
+    ) -> Option<crate::state::hooks::LentAttributes<'_>> {
+        let acting = self.acting.as_deref()?.find(|a| a.uuid == player)?;
+        Some(acting.attributes())
+    }
+
+    /// [`Self::acting_inventory`], to change.
+    pub fn acting_inventory_mut(
+        &mut self,
+        player: u128,
+    ) -> Option<&mut crate::state::inventory::PlayerInventory> {
+        let acting = self.acting.as_deref_mut()?.find_mut(|a| a.uuid == player)?;
+        acting.inventory.as_mut()
     }
 }

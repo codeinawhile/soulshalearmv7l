@@ -270,7 +270,9 @@ fn add_mob_raw_looking(
         y_head_rot: head,
     };
     let network_ids = std::sync::Arc::clone(level.network_ids_arc());
-    super::super::spawn(&mut level.entities, &network_ids, uuid, pos, rot, mob)
+    let id = super::super::make(&mut level.entities, &network_ids, uuid, pos, rot, mob);
+    level.added(id);
+    id
 }
 
 /// The players around the chunk of the last position of a spawn attempt

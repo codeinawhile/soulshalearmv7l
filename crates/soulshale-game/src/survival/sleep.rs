@@ -31,8 +31,9 @@ use soulshale_world::entity::{EntityFlags, EntityId, Pose};
 
 use crate::advancements::trigger::{Event, TriggerKind};
 use crate::block::bed::{self, BedRule, PlayerBlockUse};
-use crate::hooks::GameHooks;
+use crate::hooks::{GameHooks, HookWorld, SpawnChange, codes::spawn_change_cause};
 use crate::level::{Level, SOUND_BLOCKS};
+use crate::state::PlayerData;
 use crate::stats::custom;
 use crate::survival::player::RespawnConfig;
 
@@ -142,6 +143,9 @@ pub fn run_block_uses(level: &mut Level, hooks: &dyn GameHooks) {
             PlayerBlockUse::BlockUpdates(face) => {
                 if let Some(p) = level.entities.player(player) {
                     for pos in [pos, pos.relative(face)] {
+                        if level.hides_block(pos) {
+                            continue;
+                        }
                         p.connection.sink.send(&BlockUpdate {
                             pos,
                             state: i32::from(level.block(pos).0),
@@ -404,7 +408,8 @@ fn start_sleep_in_bed(
             pitch: rot.x_rot,
             forced: false,
         };
-        set_respawn_position(level, player, config, true, state, hooks);
+        let by = (spawn_change_cause::BED, state);
+        set_respawn_position(level, player, config, by, hooks);
     }
     if !can_sleep {
         return Err(rule.error_message.clone().map(Box::new));
@@ -412,7 +417,8 @@ fn start_sleep_in_bed(
     if !creative && !force && monsters_near(level, player, pos) {
         return Err(Some(Box::new(translatable("block.minecraft.bed.not_safe"))));
     }
-    if hooks.bed_enter(uuid, pos, state) && start_sleeping(level, player, pos) {
+    if hooks.bed_enter(HookWorld::of(level), uuid, pos, state) && start_sleeping(level, player, pos)
+    {
         let stat = if bed::is_straw_bed(state) {
             custom::SLEEP_IN_STRAW_BED
         } else {
@@ -578,7 +584,7 @@ pub fn stop_sleep_in_bed(
         update_sleeping_player_list(level);
     }
     sync_position(level, player);
-    hooks.bed_leave(uuid, bed_pos, state);
+    hooks.bed_leave(HookWorld::of(level), uuid, bed_pos, state);
 }
 
 /// The sleep part of the players' ticks (`Player.tick`, `LivingEntity.tick`): the sleep
@@ -672,41 +678,85 @@ pub fn skip_night(level: &mut Level, hooks: &dyn GameHooks) -> bool {
     true
 }
 
-/// `ServerPlayer.setRespawnPosition(config, showMessage)` for a bed or anchor (`state`):
-/// plugins may refuse it. Returns whether it was set.
-pub fn set_respawn_position(
+/// `ServerPlayer.setRespawnPosition(config, showMessage)` for the block `state` a player uses, a
+/// bed or anchor (`cause`): plugins may change or refuse it, also when it sets the same point
+/// again. Returns whether it was set.
+fn set_respawn_position(
     level: &mut Level,
     player: EntityId,
     config: RespawnConfig,
-    show_message: bool,
-    state: BlockState,
+    (cause, state): (u32, BlockState),
     hooks: &dyn GameHooks,
 ) -> bool {
-    let Some(uuid) = level.entities.store.get(player).map(|e| e.uuid()) else {
+    let (Some(e), Some(p)) = (
+        level.entities.store.get(player),
+        level.entities.player(player),
+    ) else {
         return false;
     };
-    let Some(p) = level.entities.player(player) else {
-        return false;
-    };
+    let uuid = e.uuid();
     let same = p
         .survival
         .respawn
         .as_ref()
         .is_some_and(|r| r.dimension == config.dimension && r.pos == config.pos);
-    if !same && !hooks.spawn_change(uuid, config.pos, state) {
+    let mut change = spawn_change(cause, Some(state), config, !same);
+    if !hooks.spawn_change(HookWorld::of(level), uuid, &mut change) {
         return false;
     }
     let Some(p) = level.entities.player_mut(player) else {
         return false;
     };
-    if show_message && !same {
-        p.connection.sink.send(&SystemChat {
-            content: translatable("block.minecraft.set_spawn"),
+    apply_spawn_change(p, change);
+    true
+}
+
+/// `config` about to become a player's respawn point, set by `cause`
+/// ([`spawn_change_cause`]), for [`GameHooks::spawn_change`]; `state` is the block there and
+/// `notify` whether the player is told.
+pub fn spawn_change(
+    cause: u32,
+    state: Option<BlockState>,
+    config: RespawnConfig,
+    notify: bool,
+) -> SpawnChange {
+    SpawnChange {
+        cause,
+        state,
+        dimension: config.dimension,
+        pos: config.pos,
+        yaw: config.yaw,
+        pitch: config.pitch,
+        forced: config.forced,
+        notify,
+        message: None,
+        cleared: false,
+    }
+}
+
+/// Sets the respawn point plugins left ([`GameHooks::spawn_change`]) and tells the player, or
+/// clears it.
+pub fn apply_spawn_change(player: &mut PlayerData, change: SpawnChange) {
+    if change.cleared {
+        player.survival.respawn = None;
+        return;
+    }
+    if change.notify {
+        let content = change
+            .message
+            .unwrap_or_else(|| translatable("block.minecraft.set_spawn"));
+        player.connection.sink.send(&SystemChat {
+            content,
             overlay: false,
         });
     }
-    p.survival.respawn = Some(config);
-    true
+    player.survival.respawn = Some(RespawnConfig {
+        dimension: change.dimension,
+        pos: change.pos,
+        yaw: change.yaw,
+        pitch: change.pitch,
+        forced: change.forced,
+    });
 }
 
 /// `RespawnAnchorBlock.useWithoutItem` for a player whose respawn point is elsewhere.
@@ -722,7 +772,8 @@ fn anchor_spawn(level: &mut Level, player: EntityId, pos: BlockPos, hooks: &dyn 
         pitch: 0.0,
         forced: false,
     };
-    if set_respawn_position(level, player, config, true, state, hooks) {
+    let by = (spawn_change_cause::RESPAWN_ANCHOR, state);
+    if set_respawn_position(level, player, config, by, hooks) {
         level.play_block_sound(
             None,
             pos,

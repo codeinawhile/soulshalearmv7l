@@ -257,6 +257,26 @@ impl<'a> SuggestionsBuilder<'a> {
         self
     }
 
+    /// Values that may be resource ids (what plugins suggest): those [`Self::suggest_matching`]
+    /// takes, and ids whose path matches when no namespace is typed, as in
+    /// [`Self::suggest_resource_ids`].
+    pub fn suggest_values_or_ids<'s>(
+        &mut self,
+        values: impl IntoIterator<Item = &'s str>,
+    ) -> &mut Self {
+        let typed = self.remaining_lower.clone();
+        for v in values {
+            let value = v.to_lowercase();
+            let path = value.split_once(':').filter(|_| !typed.contains(':'));
+            if matches_sub_str(&typed, &value)
+                || path.is_some_and(|(_, path)| matches_sub_str(&typed, path))
+            {
+                self.suggest(v);
+            }
+        }
+        self
+    }
+
     /// `SharedSuggestionProvider.suggestResource` with a prefix such as `!` or `#`.
     pub fn suggest_resources<'s>(
         &mut self,
@@ -355,11 +375,46 @@ mod tests {
     }
 
     #[test]
+    fn starts_of_several_providers_are_joined() {
+        // Two arguments at the same place; the first provider completes the last word only.
+        let input = "x one t";
+        let words = SuggestionsBuilder::new(input, 2);
+        let mut last = words.offset(6);
+        last.suggest_matching(["two", "three", "one"]);
+        let mut whole = words.offset(2);
+        whole.suggest_matching(["one tree"]);
+        let alone = Suggestions::merge(input, vec![last.build(), Suggestions::default()]);
+        assert_eq!((alone.start, alone.end), (6, 7));
+        assert_eq!(alone.texts(), ["three", "two"]);
+
+        let mut last = words.offset(6);
+        last.suggest_matching(["two"]);
+        let both = Suggestions::merge(input, vec![last.build(), whole.build()]);
+        assert_eq!((both.start, both.end), (2, 7));
+        assert_eq!(both.texts(), ["one tree", "one two"]);
+    }
+
+    #[test]
     fn matches_sub_strings() {
         assert!(matches_sub_str("q", "query"));
         assert!(matches_sub_str("st", "minecraft:armor_stand"));
         assert!(!matches_sub_str("x", "query"));
         assert!(matches_sub_str("", "a"));
+    }
+
+    #[test]
+    fn values_match_as_text_or_as_ids() {
+        let shown = |typed: &str| {
+            let mut b = SuggestionsBuilder::new(typed, 0);
+            b.suggest_values_or_ids(["minecraft:end_stone", "minecraft:Stone", "north", "a:b:c"]);
+            let list = b.build().list;
+            list.into_iter().map(|s| s.text).collect::<Vec<_>>()
+        };
+        assert_eq!(shown("sto"), ["minecraft:end_stone", "minecraft:Stone"]);
+        assert_eq!(shown("minecraft:s"), ["minecraft:Stone"]);
+        assert_eq!(shown("n"), ["north"]);
+        assert_eq!(shown("b"), ["a:b:c"]);
+        assert_eq!(shown("c"), [""; 0]);
     }
 
     #[test]

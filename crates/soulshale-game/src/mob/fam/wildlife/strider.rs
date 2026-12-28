@@ -201,7 +201,7 @@ pub(super) fn after_tick(t: &mut Tick<'_, '_>) {
         );
     } else {
         let v = t.velocity() * 0.5;
-        t.set_velocity(Vec3::new(v.x, v.y + 0.05, v.z));
+        t.set_velocity(v + Vec3::new(0.0, 0.05, 0.0));
     }
 }
 

@@ -18,7 +18,7 @@
 )]
 
 use soulshale_platform::fs::File;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -247,6 +247,8 @@ pub struct PackRepository {
     plugins: Vec<(String, PathBuf)>,
     available: BTreeMap<String, Pack>,
     selected: Vec<String>,
+    /// Names in `folder` the next [`configure`] does not find ([`PackRepository::defer`]).
+    deferred: Vec<String>,
 }
 
 impl PackRepository {
@@ -259,7 +261,14 @@ impl PackRepository {
             plugins: Vec::new(),
             available: BTreeMap::new(),
             selected: Vec::new(),
+            deferred: Vec::new(),
         }
+    }
+
+    /// The next [`configure`] does not find `names` in the world's folder, but those its
+    /// configuration enables; every later [`PackRepository::reload`] does.
+    pub fn defer(&mut self, names: Vec<String>) {
+        self.deferred = names;
     }
 
     /// The plugin packages that are data packs too (plugin id, directory or zip file), found
@@ -438,6 +447,12 @@ pub fn configure(
         features.to_vec()
     };
     repository.reload();
+    for name in std::mem::take(&mut repository.deferred) {
+        let id = format!("file/{name}");
+        if !config.enabled.contains(&id) && repository.available.remove(&id).is_some() {
+            log::debug!("Data pack {id} was added while the plugins loaded; a reload finds it");
+        }
+    }
     let mut selected: Vec<String> = Vec::new();
     for id in &config.enabled {
         if repository.available.contains_key(id) {
@@ -910,9 +925,51 @@ fn overlays(section: &Value) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Extracts a zip pack into `cache` once per file version (path, size and modification time);
-/// older extractions of the same file are removed. Bounded by [`MAX_FILES`] and
-/// [`MAX_EXTRACTED`].
+/// The hex digits that end the name of an extraction directory.
+const KEY_DIGITS: usize = 16;
+
+/// Splits the name of an extraction directory into its zip file's part and the key.
+fn split_extracted(dir: &str) -> Option<(&str, &str)> {
+    let (file, key) = dir.split_at_checked(dir.len().checked_sub(KEY_DIGITS)?)?;
+    let is_key = key.bytes().all(|b| b.is_ascii_hexdigit());
+    (is_key && file.ends_with('-')).then_some((file, key))
+}
+
+/// Removes the extractions in `cache` of the zip files that `opened` and `keep` come from,
+/// except those in `keep`. Both are pack directories ([`OpenedPack::layers`]); ones outside
+/// `cache` do not matter.
+pub fn remove_outdated(cache: &Path, opened: &[PathBuf], keep: &[PathBuf]) {
+    let extracted = |dirs: &[PathBuf]| -> BTreeSet<String> {
+        dirs.iter()
+            .filter_map(|dir| dir.strip_prefix(cache).ok()?.iter().next()?.to_str())
+            .map(str::to_owned)
+            .collect()
+    };
+    let keep = extracted(keep);
+    let opened = extracted(opened);
+    let files: BTreeSet<&str> = keep
+        .union(&opened)
+        .filter_map(|dir| Some(split_extracted(dir)?.0))
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let Ok(read) = soulshale_platform::fs::read_dir(cache) else {
+        return;
+    };
+    for dir in read.filter_map(Result::ok) {
+        let name = dir.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let outdated = split_extracted(name).is_some_and(|(file, _)| files.contains(file));
+        if outdated && !keep.contains(name) {
+            let _ = soulshale_platform::fs::remove_dir_all(dir.path());
+        }
+    }
+}
+
+/// Extracts a zip pack into `cache` once per file version (path, size and modification time).
+/// Older extractions of the same file stay, a server may still read them ([`remove_outdated`]).
+/// Bounded by [`MAX_FILES`] and [`MAX_EXTRACTED`].
 fn extract(file: &Path, cache: &Path) -> Result<PathBuf, Error> {
     let meta = soulshale_platform::fs::metadata(file).map_err(io_err(file))?;
     let name: String = file
@@ -938,28 +995,22 @@ fn extract(file: &Path, cache: &Path) -> Result<PathBuf, Error> {
         )
         .as_bytes(),
     );
-    let key: String = hasher
-        .finalize()
-        .iter()
-        .take(8)
-        .fold(String::new(), |mut hex, b| {
-            let _ = write!(hex, "{b:02x}");
-            hex
-        });
+    let key: String =
+        hasher
+            .finalize()
+            .iter()
+            .take(KEY_DIGITS / 2)
+            .fold(String::new(), |mut hex, b| {
+                let _ = write!(hex, "{b:02x}");
+                hex
+            });
     let prefix = format!("{name}-");
     let dir = cache.join(format!("{prefix}{key}"));
     let Some(_lock) = begin_extraction(cache, &name, &dir)? else {
         return Ok(dir);
     };
-    if let Ok(read) = soulshale_platform::fs::read_dir(cache) {
-        for old in read.filter_map(Result::ok) {
-            let old_name = old.file_name();
-            let old_name = old_name.to_string_lossy();
-            if old_name.starts_with(&prefix) && old_name.len() == dir_name_len(&prefix) {
-                let _ = soulshale_platform::fs::remove_dir_all(old.path());
-            }
-        }
-    }
+    // Without its marker it is what an interrupted extraction left.
+    let _ = soulshale_platform::fs::remove_dir_all(&dir);
     let tmp = cache.join(format!(
         "{prefix}{key}.{}.tmp",
         soulshale_platform::process::id()
@@ -978,11 +1029,6 @@ fn extract(file: &Path, cache: &Path) -> Result<PathBuf, Error> {
         }
     }
     Ok(dir)
-}
-
-/// The length of an extraction directory name with `prefix` (the key is 16 hex digits).
-fn dir_name_len(prefix: &str) -> usize {
-    prefix.len().saturating_add(16)
 }
 
 fn extract_into(file: &Path, dir: &Path) -> Result<(), Error> {
@@ -1171,6 +1217,30 @@ mod tests {
             ["vanilla", "file/a.zip", "file/b", "trade_rebalance"]
         );
         assert_eq!(features, ["minecraft:vanilla", "minecraft:trade_rebalance"]);
+        let _ = soulshale_platform::fs::remove_dir_all(&root);
+    }
+
+    /// A deferred pack is unknown to the start (not even disabled) and found by a reload,
+    /// unless the world enabled it before.
+    #[test]
+    fn deferred_packs_wait_for_a_reload() {
+        let root = temp("defer");
+        let folder = root.join("datapacks");
+        soulshale_platform::fs::create_dir_all(&folder).unwrap();
+        folder_pack(&folder, "new", &mcmeta(""));
+        folder_pack(&folder, "used", &mcmeta(""));
+        let mut repo = PackRepository::new(Some(vanilla(&root)), folder);
+        repo.defer(vec!["new".into(), "used".into()]);
+        let config = DataPackConfig {
+            enabled: vec!["vanilla".into(), "file/used".into()],
+            disabled: Vec::new(),
+        };
+        let (config, _) = configure(&mut repo, &config, &["minecraft:vanilla".to_owned()], false);
+        assert_eq!(config.enabled, ["vanilla", "file/used"]);
+        assert_eq!(config.disabled, ["trade_rebalance"]);
+        repo.reload();
+        assert!(repo.get("file/new").is_some());
+        assert_eq!(repo.selected(), ["vanilla", "file/used"]);
         let _ = soulshale_platform::fs::remove_dir_all(&root);
     }
 

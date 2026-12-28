@@ -704,10 +704,12 @@ fn picked(all: &Compound, found: &[Arc<Function>]) -> Compound {
     out
 }
 
-/// `FunctionCommand.modifySenderForExecution`: silent, at least game master level.
+/// `FunctionCommand.modifySenderForExecution`: silent, at least game master level. Nobody typed the
+/// lines of a function, whoever called it.
 pub fn function_sender(source: &CommandSource) -> CommandSource {
     let mut out = source.clone();
     out.silent = true;
+    out.attended = false;
     out.level = out.level.max(crate::syntax::level::GAMEMASTERS);
     out
 }

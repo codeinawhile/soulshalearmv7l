@@ -1,5 +1,6 @@
 //! World runtime infrastructure: chunk map, tickets, chunk scheduler, block access and updates, scheduled ticks and the entity store. No gameplay.
 //!
+//! - [`area`]: chunks generated apart from the world.
 //! - [`chunks`]: chunk map, tickets and levels, the chunk scheduler, per-player chunk sending
 //!   and block access.
 //! - [`entity`]: the entity store (generational ids, core columns, kind stores, tick order,
@@ -8,6 +9,7 @@
 //! - [`tracking`]: the `EntityTracker` slot, its built-in implementation and the encode-once
 //!   fan-out of its updates.
 
+pub mod area;
 pub mod chunks;
 pub mod entity;
 pub mod ticks;

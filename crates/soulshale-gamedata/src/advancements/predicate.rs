@@ -15,6 +15,7 @@ use soulshale_data::registry::{self, HolderSetRef, is_identifier, qualify};
 
 use crate::stats::StatsCounter;
 use soulshale_item::item::ItemStack;
+use soulshale_nbt::json::flag;
 
 mod entity;
 mod location;
@@ -534,6 +535,13 @@ impl ItemPredicate {
         })
     }
 
+    /// The items [`Self::test`] can pass: their ids, or a tag. `None`: any.
+    pub fn items(&self) -> Option<Result<&[u16], &str>> {
+        self.items
+            .as_ref()
+            .map(|i| i.as_deref().map_err(String::as_str))
+    }
+
     /// Whether every part is evaluated.
     pub fn is_supported(&self) -> bool {
         self.exact.iter().all(|(_, v)| v.is_some())
@@ -694,8 +702,8 @@ impl ExplosionTest {
         let o = object(v)?;
         Ok(ExplosionTest {
             shape: o.get("shape").map(string).transpose()?.map(str::to_owned),
-            twinkle: o.get("has_twinkle").and_then(Value::as_bool),
-            trail: o.get("has_trail").and_then(Value::as_bool),
+            twinkle: flag(o, "has_twinkle")?,
+            trail: flag(o, "has_trail")?,
         })
     }
 
@@ -790,10 +798,7 @@ impl MobEffectsPredicate {
                     Bounds::field(p, "amplifier")?,
                     Bounds::field(p, "duration")?,
                 ],
-                [
-                    p.get("ambient").and_then(Value::as_bool),
-                    p.get("visible").and_then(Value::as_bool),
-                ],
+                [flag(p, "ambient")?, flag(p, "visible")?],
             ));
         }
         Ok(MobEffectsPredicate(out))
@@ -850,7 +855,7 @@ pub struct DamageView {
 /// `DamageSourcePredicate`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DamageSourcePredicate {
-    tags: Vec<(String, bool)>,
+    tags: Vec<(IdSet, bool)>,
     direct: Option<EntityPredicate>,
     cause: Option<EntityPredicate>,
     is_direct: Option<bool>,
@@ -868,12 +873,9 @@ impl DamageSourcePredicate {
             .flatten()
         {
             let t = object(t)?;
-            let id = string(t.get("id").ok_or("tag without id")?)?;
-            let expected = t
-                .get("expected")
-                .and_then(Value::as_bool)
-                .ok_or("tag without expected")?;
-            tags.push((qualify(id.trim_start_matches('#')).into_owned(), expected));
+            let id = IdSet::parse(t.get("id").ok_or("tag without id")?)?;
+            let expected = flag(t, "expected")?.ok_or("tag without expected")?;
+            tags.push((id, expected));
         }
         Ok(DamageSourcePredicate {
             tags,
@@ -885,7 +887,7 @@ impl DamageSourcePredicate {
                 .get("source_entity")
                 .map(EntityPredicate::parse)
                 .transpose()?,
-            is_direct: o.get("is_direct").and_then(Value::as_bool),
+            is_direct: flag(o, "is_direct")?,
         })
     }
 
@@ -903,13 +905,18 @@ impl DamageSourcePredicate {
                     .is_some_and(|e| p.matches(data, e, world, Some(origin)))
             })
         };
-        self.tags.iter().all(|(tag, expected)| {
-            let has = match soulshale_item::damage::tag::NAMES
-                .iter()
-                .find(|(n, _)| *n == tag.as_str())
-            {
-                Some(&(_, bit)) => source.tags & bit != 0,
-                None => world.in_tag(names::registry::DAMAGE_TYPE, tag, &source.kind),
+        let bit = |name: &str| {
+            let names = &soulshale_item::damage::tag::NAMES;
+            names.iter().find(|(n, _)| *n == name).map(|(_, bit)| *bit)
+        };
+        self.tags.iter().all(|(set, expected)| {
+            let built_in = match set {
+                IdSet::Tag(tag) => bit(tag),
+                IdSet::Ids(_) => None,
+            };
+            let has = match built_in {
+                Some(bit) => source.tags & bit != 0,
+                None => set.contains(names::registry::DAMAGE_TYPE, &source.kind, world),
             };
             has == *expected
         }) && entity(&self.direct, &source.direct)
@@ -949,7 +956,7 @@ impl DamagePredicate {
                 .get("source_entity")
                 .map(EntityPredicate::parse)
                 .transpose()?,
-            blocked: o.get("blocked").and_then(Value::as_bool),
+            blocked: flag(o, "blocked")?,
             kind: o
                 .get("type")
                 .map(DamageSourcePredicate::parse)

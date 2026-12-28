@@ -36,6 +36,33 @@ fn can_teleport_onto(data: Option<&soulshale_gamedata::GameData>, state: BlockSt
     })
 }
 
+/// The plugins' teleport event (`CONSUMABLE`) of the player about to land at `to`: where it
+/// lands and how a handler turns it; `None` when cancelled, which ends the tries.
+fn fruit_event(
+    ents: &Entities,
+    env: &Env<'_>,
+    player: EntityId,
+    to: Vec3,
+) -> Option<(Vec3, (f32, f32))> {
+    let kind = crate::hooks::EventKind::PlayerTeleport;
+    let Some(hooks) = ents.hooks_for(kind) else {
+        return Some((to, (0.0, 0.0)));
+    };
+    let rot = ents.store.get(player)?.rot();
+    let landing = super::movement::teleport_event(
+        Some(&*hooks),
+        crate::hooks::HookWorld::split(env.hook_world.level, ents),
+        player,
+        crate::hooks::codes::teleport_cause::CONSUMABLE,
+        crate::hooks::Place::looking(to, rot.y_rot, rot.x_rot),
+    )?;
+    if landing.world.is_some() {
+        return Some((to, (0.0, 0.0)));
+    }
+    let turn = (landing.yaw - rot.y_rot, landing.pitch - rot.x_rot);
+    Some((landing.vec(), turn))
+}
+
 /// `TeleportRandomlyConsumeEffect.apply` of a player. The tries draw from the player's own
 /// random. Returns whether it teleported.
 pub fn teleport_randomly(
@@ -107,8 +134,11 @@ pub fn teleport_randomly(
     let Some(at) = found else {
         return false;
     };
-    let Some(to) = super::movement::teleport_within_world(ents, player, at, 0.0, 0.0, ROTATION)
-    else {
+    let Some((at, turn)) = fruit_event(ents, env, player, at) else {
+        return false;
+    };
+    let moved = super::movement::teleport_within_world(ents, player, at, turn.0, turn.1, ROTATION);
+    let Some(to) = moved else {
         return false;
     };
     // The client keeps its motion (`DELTA`); a player the server moves itself starts from rest

@@ -12,6 +12,8 @@ mod logger;
 mod runtime;
 #[cfg(unix)]
 mod sleep;
+#[cfg(unix)]
+mod stop_signal;
 mod terminal;
 mod unclean;
 mod update;
@@ -53,6 +55,7 @@ Options of run, health, convert, export, backup and upgrade-world:
 Options of run:
   --safeMode     Load the world with the Vanilla data pack only (when a data pack with
                  errors stops the start)
+  --bonusChest   Place a bonus chest near the spawn if this start creates the world
 
 Options of convert:
   --to <format>  soulshale or anvil (default: storage.world-format of soulshale.toml).
@@ -75,6 +78,8 @@ Environment:
                           (e.g. SOULSHALE_SERVER_PORT, SOULSHALE_MOTD)";
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    stop_signal::take_over();
     // What a previous program of this process handed over across `exec`.
     #[cfg(unix)]
     // SAFETY: the first thing `main` does: no other thread runs, and nothing owns an inherited
@@ -174,23 +179,34 @@ fn warn_if_root() {
 }
 
 /// A builder of the server in `dir` with this program's version and host.
-fn new_builder(dir: &Path, host: &soulshale_server::Host, safe_mode: bool) -> ServerBuilder {
+fn new_builder(dir: &Path, host: &soulshale_server::Host, options: RunOptions) -> ServerBuilder {
     let mut builder = ServerBuilder::new(dir);
     builder
         .version(version())
         .host(host.clone())
-        .safe_mode(safe_mode);
+        .safe_mode(options.safe_mode)
+        .bonus_chest(options.bonus_chest);
     builder
 }
 
-/// The server folder of `run` (`--dir`) and whether `--safeMode` is given; `None` after an
-/// invalid option.
-fn run_dir(mut args: impl Iterator<Item = String>) -> Option<(PathBuf, bool)> {
+/// The switches of `run`.
+#[derive(Clone, Copy, Default)]
+struct RunOptions {
+    /// `--safeMode`.
+    safe_mode: bool,
+    /// `--bonusChest`.
+    bonus_chest: bool,
+}
+
+/// The server folder of `run` (`--dir`) and its switches; `None` after an invalid option.
+fn run_dir(mut args: impl Iterator<Item = String>) -> Option<(PathBuf, RunOptions)> {
     let mut dir = PathBuf::from(".");
-    let mut safe_mode = false;
+    let mut options = RunOptions::default();
     while let Some(arg) = args.next() {
         if arg == "--safeMode" {
-            safe_mode = true;
+            options.safe_mode = true;
+        } else if arg == "--bonusChest" {
+            options.bonus_chest = true;
         } else if let ("--dir", Some(path)) = (arg.as_str(), args.next()) {
             dir = PathBuf::from(path);
         } else {
@@ -198,14 +214,14 @@ fn run_dir(mut args: impl Iterator<Item = String>) -> Option<(PathBuf, bool)> {
             return None;
         }
     }
-    Some((dir, safe_mode))
+    Some((dir, options))
 }
 
 fn run(
     args: impl Iterator<Item = String>,
     #[cfg(unix)] inheritance: soulshale_platform::process::inherit::Inheritance,
 ) -> ExitCode {
-    let Some((dir, safe_mode)) = run_dir(args) else {
+    let Some((dir, options)) = run_dir(args) else {
         return ExitCode::FAILURE;
     };
     // A waiting update (`<program>.new`) replaces the program before anything else.
@@ -272,12 +288,16 @@ fn run(
     let server_signals = Arc::clone(&signals);
     #[cfg(unix)]
     let server_control = control.clone();
+    // Tells that the server thread ended, or the exit code of a server that stopped without it:
+    // it hangs in a plugin.
+    let (over, ended) = std::sync::mpsc::channel::<Option<u8>>();
     // The tick loop runs on a thread named like Vanilla's, so log lines show "Server thread".
     let server_thread =
         soulshale_platform::thread::named("Server thread".to_owned()).spawn(move || {
+            let _over = Over(over.clone());
             let signals = server_signals;
             let server = loop {
-                let mut builder = new_builder(&dir, &host, safe_mode);
+                let mut builder = new_builder(&dir, &host, options);
                 if !plugins {
                     builder.plugins(false);
                 }
@@ -310,6 +330,9 @@ fn run(
                 }
             };
             let handle = server.handle();
+            server.end_with(move |code| {
+                let _ = over.send(Some(code));
+            });
             signals.running(&handle);
             #[cfg(unix)]
             if let Some(control) = &server_control {
@@ -318,20 +341,19 @@ fn run(
             terminal::spawn_console(handle, early_console);
             Some(server.run_or_sleep())
         });
-    let exit_code = match server_thread.map(std::thread::JoinHandle::join) {
+    let exit_code = match wait_for_end(&ended, server_thread) {
         Ok(Ok(Some(Ended::KeepPlayers(code, package)))) => {
             terminal::finish();
-            handover::exec(package, program.as_deref());
-            Some(code)
+            let stopped = handover::exec(package, program.as_deref());
+            Some(if stopped { 0 } else { code })
         }
         Ok(Ok(Some(Ended::Exit(code)))) => Some(code),
         #[cfg(unix)]
         Ok(Ok(Some(Ended::Sleep(handover)))) if !signals.stop_requested() => {
             terminal::finish();
-            let control = control.as_ref().map(|c| c.sleep());
             running.ended();
             log::logger().flush();
-            return sleep::enter(handover, control);
+            return sleep::enter(handover, control.as_deref());
         }
         Ok(Ok(Some(Ended::Sleep(_)))) => Some(0),
         Ok(Ok(None)) => None,
@@ -360,8 +382,28 @@ fn run(
     }
 }
 
+/// Tells the main thread that the server thread ends, also by a panic.
+struct Over(std::sync::mpsc::Sender<Option<u8>>);
+
+impl Drop for Over {
+    fn drop(&mut self) {
+        let _ = self.0.send(None);
+    }
+}
+
+/// Waits until the server thread ended or, with its exit code, the server without that thread.
+fn wait_for_end(
+    ended: &std::sync::mpsc::Receiver<Option<u8>>,
+    server_thread: std::io::Result<std::thread::JoinHandle<Option<Ended>>>,
+) -> std::io::Result<std::thread::Result<Option<Ended>>> {
+    match ended.recv() {
+        Ok(Some(code)) => Ok(Ok(Some(Ended::Exit(code)))),
+        Ok(None) | Err(_) => server_thread.map(std::thread::JoinHandle::join),
+    }
+}
+
 /// Starts what the configuration asks of the log: `log-ips=false` leaves IP addresses out,
-/// `logging.file` writes `logs/latest.log`. The configuration, if it is valid.
+/// `logging.file` writes `logs/latest.log`, `logging.keep-days` deletes old archives. The configuration, if it is valid.
 fn start_logging(dir: &Path) -> Option<soulshale_config::Config> {
     // An invalid configuration is reported by the server start; the file stays on then.
     let config = soulshale_config::Config::peek(dir).ok();
@@ -369,7 +411,10 @@ fn start_logging(dir: &Path) -> Option<soulshale_config::Config> {
         logger::hide_ips();
     }
     if config.as_ref().is_none_or(|c| c.server.logging.file) {
-        logger::start_file(dir);
+        logger::start_file(
+            dir,
+            config.as_ref().map_or(0, |c| c.server.logging.keep_days),
+        );
         // A fatal crash (also a Windows access violation or stack overflow) ends the process
         // before the writer gets its line: the crash handler appends it itself.
         soulshale_plugin_host::crash::log_fatal_to(&dir.join("logs").join("latest.log"));
@@ -399,6 +444,11 @@ impl Signals {
         let handler = Arc::clone(&signals);
         if let Err(e) = ctrlc::set_handler(move || handler.signal()) {
             log::warn!("Cannot handle Ctrl-C and SIGTERM: {e}");
+            return signals;
+        }
+        #[cfg(unix)]
+        if let Err(e) = stop_signal::watch() {
+            log::warn!("Cannot handle Ctrl-C and SIGTERM while the program is replaced: {e}");
         }
         signals
     }

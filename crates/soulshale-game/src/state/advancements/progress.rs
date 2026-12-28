@@ -73,6 +73,29 @@ pub(crate) struct Listeners {
     pub(crate) added: Vec<(u32, u16)>,
 }
 
+/// The `inventory_changed` criteria (advancement, criterion) of the data packs by what the
+/// changed stack has to be: a changed slot is tested against those few that its item can meet
+/// instead of all, which are more than a thousand with Vanilla's recipes.
+#[derive(Debug, Default)]
+pub(crate) struct InventoryCriteria {
+    /// Those any stack can meet, the empty one too.
+    pub(crate) any: Vec<(u32, u16)>,
+    /// Those that name items, by item id, sorted.
+    pub(crate) by_item: Vec<(u16, (u32, u16))>,
+    /// Those that name a tag, by tag.
+    pub(crate) by_tag: Vec<(String, Vec<(u32, u16)>)>,
+}
+
+/// The `recipe_unlocked` criteria (advancement, criterion) of the data packs by the recipe they
+/// ask for: Vanilla has one for each of its more than a thousand recipes.
+#[derive(Debug, Default)]
+pub(crate) struct RecipeCriteria {
+    /// Those that do not name recipes by id.
+    pub(crate) any: Vec<(u32, u16)>,
+    /// Those that do, by the hash of the id, sorted.
+    pub(crate) by_id: Vec<(i32, (u32, u16))>,
+}
+
 /// A player's advancement progress.
 #[derive(Debug)]
 pub struct PlayerAdvancements {

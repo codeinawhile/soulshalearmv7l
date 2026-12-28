@@ -23,7 +23,10 @@ pub(crate) use route::{on_owner, on_owner_or_queue};
 
 pub mod advancements;
 pub mod ai;
+mod at_load;
+pub use at_load::AT_LOAD;
 pub mod audio;
+pub mod backups;
 pub mod bedrock;
 pub mod blocks;
 pub mod bossbars;
@@ -34,7 +37,9 @@ pub mod data;
 pub mod entities;
 pub mod events;
 pub mod fakeplayers;
+pub(crate) mod flag_tags;
 pub mod hosting;
+pub mod interop;
 pub mod inventories;
 pub mod items;
 pub mod keys;
@@ -61,7 +66,8 @@ pub mod worlds;
 pub mod write_behind;
 
 pub use advancements::{AdvancementsGlobal, AdvancementsRead};
-pub use ai::{AiRead, AiWrite};
+pub use ai::{AiGlobal, AiRead, AiWrite};
+pub use backups::BackupsGlobal;
 pub use bedrock::BedrockGlobal;
 pub use blocks::{BlocksGlobal, BlocksRead, BlocksWrite};
 pub use bossbars::{BossBarsGlobal, BossBarsRead, BossBarsWrite};
@@ -86,8 +92,11 @@ pub use scheduler::SchedulerGlobal;
 pub use scoreboard::ScoreboardGlobal;
 pub use server::ServerGlobal;
 pub use structures::{StructuresGlobal, StructuresRead, StructuresWrite};
+pub use translations::TranslationsGlobal;
 pub use trim::TrimGlobal;
-pub use worldgen::{StructureDecision, StructureHook, StructurePart, StructureTransformers};
+pub use worldgen::{
+    StructureDecision, StructureHook, StructurePart, StructureTransformers, WorldgenRead,
+};
 pub use worlds::{WorldsGlobal, WorldsRead, WorldsWrite};
 
 /// Why a host function failed: a status code and a message for `last_error`.
@@ -96,6 +105,10 @@ pub struct Error {
     /// One of [`status`].
     pub code: Status,
     message: Cow<'static, str>,
+    /// Whether a listener refused the call ([`Error::cancelled`]).
+    cancelled: bool,
+    /// Whether the world has the subject, which only lacks what was asked ([`Error::has_none`]).
+    has_none: bool,
 }
 
 impl Error {
@@ -104,7 +117,24 @@ impl Error {
         Error {
             code,
             message: message.into(),
+            cancelled: false,
+            has_none: false,
         }
+    }
+
+    /// A listener cancelled the event of the call: the plugins wanted it so, nothing failed.
+    pub const fn cancelled(why: &'static str) -> Error {
+        Error {
+            code: status::INVALID_ARGUMENT,
+            message: Cow::Borrowed(why),
+            cancelled: true,
+            has_none: false,
+        }
+    }
+
+    /// Whether a listener refused the call.
+    pub const fn is_cancelled(&self) -> bool {
+        self.cancelled
     }
 
     /// An error with only a code.
@@ -112,6 +142,8 @@ impl Error {
         Error {
             code,
             message: Cow::Borrowed(""),
+            cancelled: false,
+            has_none: false,
         }
     }
 
@@ -123,6 +155,20 @@ impl Error {
     /// Something named does not exist.
     pub fn not_found(what: impl Into<Cow<'static, str>>) -> Error {
         Error::new(status::NOT_FOUND, what)
+    }
+
+    /// The subject is there and has no `what` (an entity without a name): `NOT_FOUND` that no
+    /// other view of its world answers otherwise.
+    pub fn has_none(what: impl Into<Cow<'static, str>>) -> Error {
+        Error {
+            has_none: true,
+            ..Error::not_found(what)
+        }
+    }
+
+    /// Whether the subject itself may be missing ([`Error::has_none`] tells it is not).
+    pub(crate) const fn may_lack_subject(&self) -> bool {
+        self.code == status::NOT_FOUND && !self.has_none
     }
 
     /// An argument is wrong.
@@ -211,15 +257,39 @@ impl Caller<'_> {
         self.plugin.is_some_and(|p| p.parent.is_some())
     }
 
+    /// Whether what the plugin asks for now runs with the limits of a child plugin: it is one,
+    /// or it works on a command one ran ([`run_sandboxed`]).
+    pub fn limited(&self) -> bool {
+        self.sandboxed() || SANDBOXED.get() || self.plugin.is_some_and(passes_limits_on)
+    }
+
     /// The plugin's number, unique among the plugins of this run; 0 for the server.
     pub fn number(&self) -> u32 {
         self.plugin.map_or(0, |p| p.abi_id)
+    }
+
+    /// [`Self::number`]; `None` for the server, as the first plugin has the number 0 too.
+    pub fn plugin_number(&self) -> Option<u32> {
+        self.plugin.map(|p| p.abi_id)
     }
 
     /// Whether the calling thread may wait for slow work such as a request to a service: one
     /// outside plugin callbacks (a plugin's own thread) or a background task's.
     pub fn may_wait(&self) -> bool {
         !crate::crash::in_plugin_call() || crate::scheduler::in_background()
+    }
+
+    /// Whether the calling thread may wait for a task of a world: [`Self::may_wait`], and it
+    /// holds no plugin's lock, which the tick of that world may need first. A child plugin's code
+    /// always runs with the lock its hosting plugin has for it.
+    pub fn may_wait_for_world(&self) -> bool {
+        let holds_lock = || {
+            let inner = self
+                .plugin
+                .and_then(|p| crate::Inner::resolve_stopped(p.abi_id));
+            inner.is_some_and(|(inner, _)| inner.holds_lock_here())
+        };
+        self.may_wait() && !self.sandboxed() && !crate::crash::in_any_sandbox() && !holds_lock()
     }
 }
 
@@ -261,7 +331,9 @@ impl From<&abi::inventories::Holder> for Subject {
     fn from(holder: &abi::inventories::Holder) -> Subject {
         use abi::inventories::holder;
         match holder.kind {
-            holder::ENTITY | holder::MENU => Subject::Entity(holder.entity),
+            holder::ENTITY | holder::MENU | holder::OWN_MENU | holder::PLAYER => {
+                Subject::Entity(holder.entity)
+            }
             holder::BLOCK | holder::BLOCK_ENTITY => Subject::Block(holder.world, holder.pos),
             _ => Subject::Any,
         }
@@ -274,11 +346,52 @@ pub trait Owned {
     fn handle(&self) -> WorldHandle;
     /// Whether this world owns `subject` now.
     fn owns(&self, subject: &Subject) -> bool;
+    /// Whether `subject`, which this view does not own, may be in its world all the same: the
+    /// view is a step's that has the world's entities elsewhere or none.
+    fn may_lack(&self, _subject: &Subject) -> bool {
+        false
+    }
     /// Whether this world owns the entity `subject` only through the inventory its hook site
     /// lends, its entities not having it (a player between worlds): only the reads of that
     /// inventory answer here, the entity's other reads belong elsewhere.
     fn owns_inventory_only(&self, _subject: &Subject) -> bool {
         false
+    }
+    /// Whether this view lends the data of the player `subject`, whose entity is in another world
+    /// (the viewer of a menu here, which [`Self::owns_inventory_only`] too): what its entity
+    /// has answers there.
+    fn lends_guest(&self, _subject: &Subject) -> bool {
+        false
+    }
+    /// Whether the entity of the player `subject` is here and its data is not: its own action has
+    /// it, maybe in a menu of another world ([`Self::lends_guest`]).
+    fn lacks_data(&self, _subject: &Subject) -> bool {
+        false
+    }
+    /// The queue the writes to `subject` take behind: [`Self::write_behind`], or that of the
+    /// own world of a guest ([`Self::lends_guest`]).
+    fn writes_to(&self, _subject: &Subject) -> Option<&write_behind::WriteBehind> {
+        self.write_behind()
+    }
+    /// What a handler of an event with this view cannot read of its world and can on Paper: its
+    /// blocks, or a player whose own action runs. Every event of a world must lend both.
+    fn unreadable(&self) -> Option<&'static str> {
+        None
+    }
+    /// Saves the whole world and its players as they are now, for a stop that a plugin holds up
+    /// ([`crate::HeldUp`]); fires no event. `last`: nothing ticks or changes it after this, so
+    /// what waits for its chunks is placed first. Whether everything of it is in the save.
+    fn save_held(&mut self, _last: bool) -> bool {
+        false
+    }
+    /// The players or entities `text` selects for the plugin's command this view is of, as an
+    /// argument of the command would (`commands.select`).
+    fn select(&mut self, _players: bool, _text: &str) -> Result<Vec<u128>> {
+        Err(Error::wrong_phase())
+    }
+    /// The server's level behind a world lent whole, for the server's own code.
+    fn level_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
     }
     /// The answer of a `[write]` function this world does not implement: `UNSUPPORTED`; a
     /// view that cannot write (a read-only view of a ticking world) answers `WRONG_OWNER`.
@@ -290,6 +403,10 @@ pub trait Owned {
     /// that holds only its own world reads of the others, as on Paper when the other world
     /// ticked before. Nothing runs when it cannot tell.
     fn last_tick(&self, _subject: &Subject, _visitor: &mut dyn FnMut(&mut dyn World)) {}
+    /// A plugin's write to `entity` applied on this world: what [`Self::last_tick`] answers the
+    /// other worlds about it has the write from now on, and its chunk is not on disk before the
+    /// entity is saved again (`chunks.on_disk`).
+    fn wrote(&mut self, _entity: Uuid) {}
     /// Whether this view answers for a player travelling between worlds ([`Self::last_tick`]):
     /// in no world, it misses no write a callback made into one.
     fn between_worlds(&self) -> bool {
@@ -300,6 +417,27 @@ pub trait Owned {
     fn write_behind(&self) -> Option<&write_behind::WriteBehind> {
         None
     }
+    /// Whether [`Self::lend_whole`] reaches the whole world (a plugin's command).
+    fn lends_whole(&self) -> bool {
+        false
+    }
+    /// Runs `f`, a call on `subject`, on the whole of this world, as a task of the world has it,
+    /// when this view can lend it now; false when it did not run.
+    fn lend_whole(&mut self, _subject: &Subject, _f: &mut dyn FnMut(&mut dyn World)) -> bool {
+        false
+    }
+    /// Applies the writes that wait in the world's queue, when this is the whole world: a plugin
+    /// that gets it, or goes on after a call whose events wrote, finds them made, as on Paper. So
+    /// does the view of a plugin's command ([`Self::lends_whole`]), but for the writes that need
+    /// what its level does not have. Every other view of a step leaves them to its next apply
+    /// point, but those to the slots of an acting player whose inventory it lends
+    /// ([`write_behind::WriteBehind::apply_to_player`]).
+    fn apply_waiting(&mut self) {}
+    /// Whether this view can make writes to `subject` now; one that cannot leaves them to the
+    /// world's next apply point.
+    fn writes_now(&self, _subject: &Subject) -> bool {
+        true
+    }
     /// The stamp of what a taking write takes, as it is now (an entity's identity and
     /// generation, a slot's contents, a block's state); `None` when this world cannot tell.
     fn stamp(&self, _take: &write_behind::Take) -> Option<u64> {
@@ -309,6 +447,62 @@ pub trait Owned {
     /// `None` when this world cannot tell.
     fn stack_stamp(&self, _stack: abi::ItemStack) -> Option<u64> {
         None
+    }
+    /// A new handle of a stack of `count` of the item of id `item` without component changes, for
+    /// a reader of a slot that a queued write by item and count changes.
+    fn content_stack(&self, _item: u32, _count: i32) -> Result<abi::ItemStack> {
+        Err(Error::unsupported())
+    }
+    /// The item id and the count of a stack; `None` when this world cannot tell.
+    fn stack_content(&self, _stack: abi::ItemStack) -> Option<(u32, i32)> {
+        None
+    }
+    /// The slot of a player that the slot `slot` of the open menu of `player` shows, as `/item`
+    /// numbers it; `None` for a slot of the menu's own or of a block.
+    fn menu_place(&self, _player: Uuid, _slot: u32) -> Option<(u128, u32)> {
+        None
+    }
+    /// What a write takes with `take`: the items, blocks and the entity type an entity is or
+    /// carries now, which the game may turn it into, or the items of slots, by name; `None` when
+    /// this world cannot tell (a mob: its loot is not known).
+    fn carried(&self, _take: &write_behind::Take) -> Option<Vec<write_behind::Carried>> {
+        None
+    }
+    /// The items of a slot of this content, as [`Self::carried`] gives those of a slot.
+    fn carried_by(&self, _content: &abi::inventories::SlotContent) -> Vec<write_behind::Carried> {
+        Vec::new()
+    }
+    /// What the game left of `entity`, which it took out of this world since the last phase of the
+    /// tick; `None` when it did not, or when the entity lives on (unloaded, in another world).
+    fn remains(&self, _entity: Uuid) -> Option<write_behind::Remains> {
+        None
+    }
+    /// What `write` hands out of `carried` ([`Self::carried`]), which loses it: the write runs on a
+    /// view that takes none. A world that cannot tell answers that all of it is a copy.
+    fn copies(
+        &self,
+        _write: &mut write_behind::WriteCall<'_>,
+        carried: &mut [write_behind::Carried],
+    ) -> write_behind::Copies {
+        write_behind::Copies {
+            names: carried.iter().map(|c| c.name.clone()).collect(),
+            ..write_behind::Copies::default()
+        }
+    }
+    /// The entity the game takes after the event this view is of, unless a plugin cancels it: a
+    /// removal of it waits, while other writes apply at once
+    /// ([`write_behind::WriteBehind::holds_back`]).
+    fn taking(&self) -> Option<Uuid> {
+        None
+    }
+    /// Whether this view has the inventory of `player`, whose packets are handled now.
+    fn lends_player(&self, _player: Uuid) -> bool {
+        false
+    }
+    /// `value` in the range of `attribute` (`Attribute.sanitizeValue`), for the value queued
+    /// writes will give it.
+    fn attribute_value(&self, _attribute: abi::Key, value: f64) -> f64 {
+        value
     }
     /// The UUID of an entity a queued spawn adds, drawn now as the world draws a new entity's;
     /// `None` when this world queues no spawn.
@@ -330,6 +524,16 @@ pub trait Owned {
     fn strike_lightning_as(&mut self, _pos: abi::Vec3, _flags: u32, _uuid: Uuid) -> Result<Uuid> {
         Err(self.missing_write())
     }
+    /// What `commands.run` answers of a line that waits: whether its command is known and
+    /// parses (else the sender got the error and nothing waits). It cannot tell what the
+    /// command will do. `None` when this world queues no command.
+    fn command_ahead(
+        &self,
+        _from: &abi::commands::Sender,
+        _line: &str,
+    ) -> Option<abi::commands::CommandResult> {
+        None
+    }
 }
 
 macro_rules! super_traits {
@@ -342,17 +546,17 @@ macro_rules! super_traits {
 
 super_traits! {
     /// The `[global]` functions of every interface, answered by the server from any thread.
-    Server: Send, Sync, AdvancementsGlobal, BedrockGlobal, BlocksGlobal, BossBarsGlobal,
+    Server: Send, Sync, AdvancementsGlobal, AiGlobal, BedrockGlobal, BlocksGlobal, BossBarsGlobal,
         ChunksGlobal, ClientGlobal, CommandsGlobal, DataGlobal, EntitiesGlobal, HostingGlobal, InventoriesGlobal, ItemsGlobal, MenuStorageGlobal,
         MapsGlobal, NetworkGlobal, PlayersGlobal, RecipesGlobal, SchedulerGlobal, ScoreboardGlobal,
-        ServerGlobal, StructuresGlobal, TrimGlobal, WorldsGlobal, WorldHandles
+        ServerGlobal, BackupsGlobal, StructuresGlobal, TranslationsGlobal, TrimGlobal, WorldsGlobal, WorldHandles
 }
 
 super_traits! {
     /// The `[read]` functions of every interface, answered by a world (or a read-only view of
     /// it while it ticks).
     WorldRead: Owned, AdvancementsRead, AiRead, BlocksRead, BossBarsRead, ChunksRead, EntitiesRead, InventoriesRead, MenuTargetsRead,
-        LootRead, PlayersRead, RaidsRead, RecipesRead, StructuresRead, WorldsRead
+        LootRead, PlayersRead, RaidsRead, RecipesRead, StructuresRead, WorldgenRead, WorldsRead
 }
 
 super_traits! {
@@ -362,11 +566,84 @@ super_traits! {
 }
 
 /// The id of the plugin whose owner-bound call runs on this thread (the caller of a
-/// `[read]` or `[write]` function, which gets no [`Caller`]); `None` outside such a call.
+/// `[read]` or `[write]` function, which gets no [`Caller`]); `None` outside such a call. For a
+/// queued write that applies now the plugin that made it, also when it was turned off since.
 pub fn calling_plugin_id() -> Option<String> {
-    let id = crate::context::calling_plugin()?;
-    let (_, plugin) = crate::Inner::resolve(id)?;
-    Some(plugin.id().to_owned())
+    calling_build().map(|build| build.id.clone())
+}
+
+/// The number of the plugin of [`calling_plugin_id`] ([`Caller::plugin_number`]); `None` outside
+/// such a call.
+pub fn calling_plugin_number() -> Option<u32> {
+    crate::context::calling_plugin()
+}
+
+/// Whether the plugin `caller` may use a handle that `owner` holds: its own ones, and between a
+/// hosting plugin and its child also each other's, as a child's lifecycle runs in the context of its
+/// hosting plugin, which keeps the handles of its children apart. `None` is the server.
+pub fn may_use_handle(caller: Option<u32>, owner: Option<u32>) -> bool {
+    let hosts = |parent: u32, child: u32| {
+        crate::Inner::resolve_stopped(child)
+            .and_then(|(_, plugin)| plugin.parent.as_ref().map(|p| p.abi_id == parent))
+            .unwrap_or(false)
+    };
+    caller == owner || matches!((caller, owner), (Some(a), Some(b)) if hosts(a, b) || hosts(b, a))
+}
+
+/// The build of the plugin of [`calling_plugin_id`].
+pub(crate) fn calling_build() -> Option<&'static crate::crash::Tag> {
+    let caller = crate::context::calling_callback()?;
+    (caller.is_queued() || crate::Inner::resolve(caller.plugin).is_some()).then_some(caller.tag)
+}
+
+/// Whether the call that runs on this thread is a queued write of a plugin that was turned off,
+/// restarted or replaced by its next build since it made the write: it must leave nothing behind
+/// that belongs to the plugin.
+pub fn calling_build_stopped() -> bool {
+    crate::context::calling_callback().is_some_and(|caller| caller.stopped_since())
+}
+
+/// Whether the caller of [`calling_plugin_id`] is a child plugin ([`Caller::sandboxed`]), or
+/// the thread runs a plugin command for one ([`run_sandboxed`]).
+pub fn calling_sandboxed() -> bool {
+    SANDBOXED.get()
+        || crate::context::calling_callback().is_some_and(|caller| {
+            crate::Inner::resolve(caller.plugin).is_some_and(|(_, plugin)| {
+                // A queued write knows it since it was made.
+                plugin.parent.is_some() || (!caller.is_queued() && passes_limits_on(&plugin))
+            })
+        })
+}
+
+/// Whether what `plugin` leaves behind now (a task, a queued write) runs for a child plugin: it
+/// is in a command one ran, or on a thread of its own after it ever ran such a command. The host
+/// cannot tell what a plugin's own thread works on, so it takes the command for the cause.
+pub(crate) fn passes_limits_on(plugin: &Plugin) -> bool {
+    SANDBOXED.get()
+        || (plugin.tag.served.load(std::sync::atomic::Ordering::Relaxed)
+            && !crate::crash::in_plugin_call())
+}
+
+/// Runs a plugin's command; what the plugin runs in it counts as the child plugin's that ran
+/// the command (`sandboxed`), so no command of a trusted plugin lends it more rights.
+pub fn run_sandboxed<R>(sandboxed: bool, run: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SANDBOXED.set(self.0);
+        }
+    }
+    let _reset = Reset(SANDBOXED.replace(sandboxed));
+    run()
+}
+
+/// Whether this thread runs a plugin command for a child plugin ([`run_sandboxed`]).
+pub fn runs_sandboxed() -> bool {
+    SANDBOXED.get()
+}
+
+thread_local! {
+    static SANDBOXED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A call of a `[host]` function: the host and the calling plugin.
@@ -407,16 +684,21 @@ fn note_change(plugin: &Plugin, changes: bool) {
 }
 
 /// Runs a `[global]` function on the server; `changes`: it may change what a session replay
-/// compares ([`effects::changes`]).
+/// compares ([`effects::changes`]); `at_load`: the server's constants answer it in every phase
+/// ([`at_load::at_load`]).
 pub(crate) fn global(
     id: PluginId,
     changes: bool,
+    at_load: bool,
     f: impl FnOnce(&dyn Server, &Caller<'_>) -> Result<()>,
 ) -> Result<()> {
     let (inner, plugin) = resolve(id)?;
     note_change(&plugin, changes);
-    let server = inner.server().ok_or_else(Error::wrong_phase)?;
-    f(server.api(), &Caller::new(&plugin))
+    let server = match &inner.settings.constants {
+        Some(constants) if at_load => &*constants.0,
+        _ => inner.server().ok_or_else(Error::wrong_phase)?.api(),
+    };
+    f(server, &Caller::new(&plugin))
 }
 
 /// Runs a `[host]` function; `changes` as for [`global`].
@@ -536,16 +818,25 @@ pub(crate) fn write(
 }
 
 /// Runs `f` with the context `raw` names: a running callback's, or this thread's outside every
-/// callback (`thread_ctx`); `WRONG_PHASE` for any other.
+/// callback (`thread_ctx`); `WRONG_PHASE` for any other. Generator code that a chunk load of a
+/// callback runs may name that callback's context: its calls are made as through the thread's.
 pub(crate) fn with_context(
     raw: abi::Ctx,
     f: impl FnOnce(&mut CallCtx<'_, '_>) -> Result<()>,
 ) -> Result<()> {
     // SAFETY: checked against the contexts of this thread's running callbacks.
     if let Some(mut ctx) = unsafe { ctx(raw) } {
-        return f(&mut ctx);
+        let result = f(&mut ctx);
+        if let Err(e) = &result
+            && e.code == status::WRONG_OWNER
+        {
+            crate::commands::report_refused(&ctx, e.message());
+        }
+        return result;
     }
-    let plugin = crate::context::thread_plugin(raw).ok_or_else(Error::wrong_phase)?;
+    let plugin = crate::context::thread_plugin(raw)
+        .or_else(|| crate::context::held_by_a_load(raw))
+        .ok_or_else(Error::wrong_phase)?;
     crate::context::calling_from_thread(&plugin, f)
 }
 

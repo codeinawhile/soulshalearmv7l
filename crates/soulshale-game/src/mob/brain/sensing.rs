@@ -210,6 +210,24 @@ pub fn visible_find_closest(
     .flatten()
 }
 
+/// [`visible_find_closest`] among the players only.
+pub fn visible_find_player(
+    t: &mut Tick<'_, '_>,
+    filter: impl Fn(&Tick<'_, '_>, EntityId) -> bool,
+) -> Option<EntityId> {
+    with_visible(t, |t, v| {
+        for k in 0..v.players.len() {
+            let i = v.players[k] as usize;
+            let id = v.entities[i];
+            if t.ents.player(id).is_some() && filter(t, id) && sees(t, v, i) {
+                return Some(id);
+            }
+        }
+        None
+    })
+    .flatten()
+}
+
 /// `NearestVisibleLivingEntities.findAll(filter)` into `out`.
 pub fn visible_find_all(
     t: &mut Tick<'_, '_>,

@@ -5,6 +5,7 @@
 //! (`execute in`). `clone` between two worlds continues on the other world's thread.
 
 use soulshale_data::names;
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use crate::syntax::{CloneFilter, CloneMode, FillMode, SetBlockMode};
@@ -21,7 +22,7 @@ use soulshale_protocol::text::{Arg, Component};
 
 use super::execute::{block_matches, dimension, loaded_block_pos};
 use super::source::CommandSource;
-use super::{Env, data};
+use super::{Env, clone_away, data};
 
 pub fn missing(name: &str) -> CommandError {
     CommandError::new(
@@ -49,9 +50,19 @@ pub fn max_block_modifications(env: &Env<'_>) -> i32 {
     Rule::by_name("max_block_modifications").map_or(32768, |rule| env.level.values.rules.get(rule))
 }
 
-fn block_input<'a>(args: &'a Args, name: &str) -> Result<&'a BlockStateArg, CommandError> {
+fn block_input<'a>(
+    args: &'a Args,
+    name: &str,
+    source: &CommandSource,
+) -> Result<Cow<'a, BlockStateArg>, CommandError> {
     match args.game(name) {
-        Some(GameValue::BlockState(block)) => Ok(block),
+        Some(GameValue::BlockState(block)) => Ok(match &block.nbt {
+            Some(nbt) if source.sandboxed => Cow::Owned(BlockStateArg {
+                nbt: Some(super::data::marked(source, nbt).into_owned()),
+                ..(**block).clone()
+            }),
+            _ => Cow::Borrowed(block),
+        }),
         _ => Err(missing(name)),
     }
 }
@@ -87,7 +98,7 @@ pub fn place(level: &mut Level, pos: BlockPos, input: &BlockStateArg, flags: u32
     let mut placed = if flags & update::KNOWN_SHAPE != 0 {
         state
     } else {
-        shared::update_from_neighbour_shapes(level, state, pos)
+        level.shape_from_neighbours(state, pos)
     };
     if placed.is_air() {
         placed = state;
@@ -100,7 +111,7 @@ pub fn place(level: &mut Level, pos: BlockPos, input: &BlockStateArg, flags: u32
             }
         }
     }
-    let mut affected = level.set_block(pos, placed, flags);
+    let mut affected = level.set_block(pos, placed, flags | update::LEND);
     if let Some(tag) = &input.nbt
         && let Some(before) = level.block_entity_nbt(pos)
     {
@@ -113,7 +124,7 @@ pub fn place(level: &mut Level, pos: BlockPos, input: &BlockStateArg, flags: u32
 }
 
 /// The flags of a command placement: `2 | (strict ? 816 : 256)`.
-fn place_flags(strict: bool) -> u32 {
+pub(crate) fn place_flags(strict: bool) -> u32 {
     update::CLIENTS
         | if strict {
             update::SKIP_ON_PLACE
@@ -133,7 +144,7 @@ pub fn set_block(
     env: &mut Env<'_>,
 ) -> Result<i32, CommandError> {
     let pos = loaded_block_pos(args, "pos", source, env)?;
-    let input = block_input(args, "block")?;
+    let input = &*block_input(args, "block", source)?;
     let failed = || CommandError::new("commands.setblock.failed", vec![]);
     let level = &mut *env.level;
     if mode == SetBlockMode::Keep && !level.block(pos).is_air() {
@@ -187,7 +198,7 @@ fn fill_blocks(
     let from = loaded_block_pos(args, "from", source, env)?;
     let to = loaded_block_pos(args, "to", source, env)?;
     let (min, max) = bounds(from, to);
-    let input = block_input(args, "block")?;
+    let input = &*block_input(args, "block", source)?;
     let area = volume(min, max);
     let limit = max_block_modifications(env);
     if area > i64::from(limit) {
@@ -213,7 +224,8 @@ fn fill_blocks(
         for y in min.y..=max.y {
             for x in min.x..=max.x {
                 let pos = BlockPos::new(x, y, z);
-                let state = env.level.block(pos);
+                // The chunks between the two corners need not be loaded.
+                let state = env.level.block_loading(pos);
                 let passes = match (mode, filter) {
                     (FillMode::Keep, _) => state.is_air(),
                     (_, Some(pred)) => block_matches(env, pred, pos, state),
@@ -266,7 +278,7 @@ fn fill_blocks(
 }
 
 /// `Level.hasChunksAt(from, to)`.
-fn has_chunks_at(level: &Level, a: BlockPos, b: BlockPos) -> bool {
+pub(crate) fn has_chunks_at(level: &Level, a: BlockPos, b: BlockPos) -> bool {
     let (min, max) = bounds(a, b);
     if max.y < level.min_y() || min.y > level.max_y() {
         return false;
@@ -298,32 +310,32 @@ fn clone_pos(
 }
 
 /// `CloneCommands.CloneBlockInfo`: the block entity as its `saveCustomOnly` data.
-struct CloneInfo {
-    pos: BlockPos,
-    state: BlockState,
-    entity: Option<soulshale_nbt::Compound>,
-    previous: BlockState,
+pub(crate) struct CloneInfo {
+    pub(crate) pos: BlockPos,
+    pub(crate) state: BlockState,
+    pub(crate) entity: Option<soulshale_nbt::Compound>,
+    pub(crate) previous: BlockState,
 }
 
 /// What one clone copies: the source box, the offset to the destination and the options.
 #[derive(Clone)]
-struct ClonePlan {
-    min: BlockPos,
-    max: BlockPos,
-    offset: BlockPos,
-    filter: CloneFilter,
-    pred: Option<soulshale_command::BlockPredicateArg>,
-    mode: CloneMode,
-    strict: bool,
+pub(crate) struct ClonePlan {
+    pub(crate) min: BlockPos,
+    pub(crate) max: BlockPos,
+    pub(crate) offset: BlockPos,
+    pub(crate) filter: CloneFilter,
+    pub(crate) pred: Option<soulshale_command::BlockPredicateArg>,
+    pub(crate) mode: CloneMode,
+    pub(crate) strict: bool,
 }
 
 /// The blocks a clone copies, in Vanilla's three lists, and the positions it clears.
 #[derive(Default)]
-struct CloneBlocks {
-    solid: Vec<CloneInfo>,
-    entities: Vec<CloneInfo>,
-    other: Vec<CloneInfo>,
-    clear: VecDeque<BlockPos>,
+pub(crate) struct CloneBlocks {
+    pub(crate) solid: Vec<CloneInfo>,
+    pub(crate) entities: Vec<CloneInfo>,
+    pub(crate) other: Vec<CloneInfo>,
+    pub(crate) clear: VecDeque<BlockPos>,
 }
 
 /// `saveCustomOnly`: the block entity data without `id`, `x`, `y`, `z`.
@@ -335,9 +347,8 @@ fn custom_only(mut nbt: soulshale_nbt::Compound) -> soulshale_nbt::Compound {
 }
 
 /// The source part of `CloneCommands.clone`: collects the blocks of the source world (and
-/// the destination's previous states when it is the same world), then clears the source for
-/// `move`.
-fn clone_collect(env: &mut Env<'_>, plan: &ClonePlan, same_world: bool) -> CloneBlocks {
+/// the destination's previous states when it is the same world).
+pub(crate) fn clone_collect(env: &mut Env<'_>, plan: &ClonePlan, same_world: bool) -> CloneBlocks {
     let mut out = CloneBlocks::default();
     let ClonePlan {
         min, max, offset, ..
@@ -375,7 +386,7 @@ fn clone_collect(env: &mut Env<'_>, plan: &ClonePlan, same_world: bool) -> Clone
                 };
                 if let Some(nbt) = env.level.block_entity_nbt(from) {
                     out.entities.push(CloneInfo {
-                        entity: Some(custom_only(nbt)),
+                        entity: Some(super::data::written(custom_only(nbt))),
                         ..info
                     });
                     out.clear.push_back(from);
@@ -391,24 +402,24 @@ fn clone_collect(env: &mut Env<'_>, plan: &ClonePlan, same_world: bool) -> Clone
             }
         }
     }
-    if plan.mode == CloneMode::Move {
-        let flags = clone_flags(plan.strict);
-        env.level.block_batch(|level| {
-            let barrier = ids::BARRIER.default_state();
-            for &pos in &out.clear {
-                level.set_block(pos, barrier, place_flags(true));
-            }
-            let standard = if plan.strict { flags } else { update::ALL };
-            for &pos in &out.clear {
-                level.set_block(pos, BlockState::AIR, standard);
-            }
-        });
-    }
     out
 }
 
+/// The clearing of `move`: `flags` set the air.
+pub(crate) fn clone_clear(level: &mut Level, clear: &VecDeque<BlockPos>, flags: u32) {
+    let barrier = ids::BARRIER.default_state();
+    level.block_batch(|level| {
+        for &pos in clear {
+            level.set_block(pos, barrier, place_flags(true));
+        }
+        for &pos in clear {
+            level.set_block(pos, BlockState::AIR, flags);
+        }
+    });
+}
+
 /// `2 | (strict ? 816 : 0)`.
-fn clone_flags(strict: bool) -> u32 {
+pub(crate) fn clone_flags(strict: bool) -> u32 {
     if strict {
         place_flags(true)
     } else {
@@ -419,7 +430,12 @@ fn clone_flags(strict: bool) -> u32 {
 /// The destination part of `CloneCommands.clone`: barriers, the blocks, the block entity data,
 /// the neighbour updates, as one batch ([`Level::block_batch`]); returns the number of blocks
 /// set.
-fn clone_place(level: &mut Level, blocks: CloneBlocks, strict: bool, same_world: bool) -> i32 {
+pub(crate) fn clone_place(
+    level: &mut Level,
+    blocks: CloneBlocks,
+    strict: bool,
+    same_world: bool,
+) -> i32 {
     level.block_batch(|level| clone_blocks(level, blocks, strict, same_world))
 }
 
@@ -472,10 +488,9 @@ fn clone_blocks(level: &mut Level, blocks: CloneBlocks, strict: bool, same_world
     count
 }
 
-/// `CloneCommands.clone`. A source or destination in another world than the command's is
-/// handled on that world's thread without waiting: the blocks are collected there, placed in
-/// the destination world, and the feedback follows from there; the command counts the blocks
-/// of the area then. Scheduled block ticks are copied within one world only.
+/// `CloneCommands.clone`. With a world not at hand it goes on without waiting ([`clone_away`]):
+/// the feedback follows from there, and the command counts the blocks of the area. Scheduled
+/// block ticks are copied within one world only.
 pub fn clone(
     (filter, mode, strict): (CloneFilter, CloneMode, bool),
     args: &Args,
@@ -491,10 +506,15 @@ pub fn clone(
     };
     let from_world = world_of("sourceDimension")?;
     let to_world = world_of("targetDimension")?;
-    let local = |w: crate::WorldId| (w == env.world).then_some(&*env.level);
-    let begin = clone_pos(args, "begin", source, local(from_world))?;
-    let end = clone_pos(args, "end", source, local(from_world))?;
-    let destination = clone_pos(args, "destination", source, local(to_world))?;
+    // Each level is lent for one look at a time.
+    let begin = clone_pos(args, "begin", source, env.level_ref(from_world).as_deref())?;
+    let end = clone_pos(args, "end", source, env.level_ref(from_world).as_deref())?;
+    let destination = clone_pos(
+        args,
+        "destination",
+        source,
+        env.level_ref(to_world).as_deref(),
+    )?;
     let (min, max) = bounds(begin, end);
     let dest_end = BlockPos::new(
         destination.x.saturating_add(max.x.saturating_sub(min.x)),
@@ -519,9 +539,11 @@ pub fn clone(
             vec![ErrArg::Int(limit), ErrArg::Long(area)],
         ));
     }
-    if local(from_world).is_some_and(|l| !has_chunks_at(l, begin, end))
-        || local(to_world).is_some_and(|l| !has_chunks_at(l, destination, dest_end))
-    {
+    let missing = |world, a, b| {
+        env.level_ref(world)
+            .is_some_and(|l| !has_chunks_at(&l, a, b))
+    };
+    if missing(from_world, begin, end) || missing(to_world, destination, dest_end) {
         return Err(not_loaded());
     }
     let plan = ClonePlan {
@@ -537,61 +559,65 @@ pub fn clone(
         mode,
         strict,
     };
-    if from_world == env.world && to_world == env.world {
-        let blocks = clone_collect(env, &plan, true);
-        let count = clone_place(env.level, blocks, strict, true);
-        env.level.chunks.copy_block_ticks(min, max, plan.offset);
-        if count == 0 {
-            return Err(CommandError::new("commands.clone.failed", vec![]));
-        }
-        source.send_success(
-            env.global,
-            Component::translatable_args("commands.clone.success", vec![Arg::Int(count)]),
-            true,
-        );
-        return Ok(count);
-    }
-    let source = source.clone();
-    let collect = move |env: &mut Env<'_>| {
-        let blocks = clone_collect(env, &plan, false);
-        let place = move |level: &mut Level, global: &crate::Parts<'_>| {
-            let count = clone_place(level, blocks, strict, false);
-            if count == 0 {
-                source.send_failure(
-                    global,
-                    Component::translatable("commands.clone.failed", vec![]),
-                );
-            } else {
-                source.send_success(
-                    global,
-                    Component::translatable_args("commands.clone.success", vec![Arg::Int(count)]),
-                    true,
-                );
-            }
+    if env.level_ref(from_world).is_none() || env.level_ref(to_world).is_none() {
+        let trip = clone_away::CloneTrip {
+            from: (from_world, [begin, end]),
+            to: (to_world, [destination, dest_end]),
+            plan,
+            source: source.clone(),
         };
-        if to_world == env.world {
-            place(env.level, env.global);
-        } else {
-            super::entities_cmd::on_level(env, to_world, move |level, global, _, _| {
-                place(level, global);
-            });
-        }
-    };
-    if from_world == env.world {
-        collect(env);
-    } else {
-        super::entities_cmd::on_level(env, from_world, move |level, global, frame, _| {
-            let mut env = Env {
-                frame,
-                level,
-                global,
-                world: from_world,
-                others: crate::OtherLevels::none(),
-            };
-            collect(&mut env);
-        });
+        trip.start(env);
+        return Ok(i32::try_from(area).unwrap_or(i32::MAX));
     }
-    Ok(i32::try_from(area).unwrap_or(i32::MAX))
+    clone_now(env, &plan, (from_world, to_world), source)
+}
+
+/// `CloneCommands.clone` with checked areas in worlds at hand.
+pub(crate) fn clone_now(
+    env: &mut Env<'_>,
+    plan: &ClonePlan,
+    (from, to): (crate::WorldId, crate::WorldId),
+    source: &CommandSource,
+) -> Result<i32, CommandError> {
+    let same_world = from == to;
+    let blocks = env.at(from, |env| {
+        let blocks = clone_collect(env, plan, same_world);
+        if plan.mode == CloneMode::Move {
+            let standard = if plan.strict {
+                clone_flags(true)
+            } else {
+                update::ALL
+            };
+            clone_clear(env.level, &blocks.clear, standard);
+        }
+        blocks
+    });
+    let count = env.at(to, |env| {
+        let count = clone_place(env.level, blocks, plan.strict, same_world);
+        if same_world {
+            let chunks = &mut env.level.chunks;
+            chunks.copy_block_ticks(plan.min, plan.max, plan.offset);
+        }
+        count
+    });
+    clone_result(count, source, env)
+}
+
+/// The end of `CloneCommands.clone` for `count` placed blocks.
+pub(crate) fn clone_result(
+    count: i32,
+    source: &CommandSource,
+    env: &Env<'_>,
+) -> Result<i32, CommandError> {
+    if count == 0 {
+        return Err(CommandError::new("commands.clone.failed", vec![]));
+    }
+    source.send_success(
+        env.global,
+        Component::translatable_args("commands.clone.success", vec![Arg::Int(count)]),
+        true,
+    );
+    Ok(count)
 }
 
 /// `FillBiomeCommand.fill`.

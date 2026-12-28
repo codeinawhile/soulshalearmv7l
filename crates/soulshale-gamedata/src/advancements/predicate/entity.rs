@@ -12,6 +12,7 @@ use soulshale_config::GameMode;
 use soulshale_data::names;
 use soulshale_data::registry::qualify;
 use soulshale_item::item::ItemStack;
+use soulshale_nbt::json::{as_bool, flag};
 
 /// A slot of `SlotRange`s an entity has.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,7 +210,7 @@ impl EntityPredicate {
                     object(value)?
                         .iter()
                         .map(|(k, v)| {
-                            v.as_bool()
+                            as_bool(v)
                                 .map(|b| (k.clone(), b))
                                 .ok_or_else(|| format!("flag {k} is not a boolean"))
                         })
@@ -279,20 +280,20 @@ impl EntityPredicate {
                     EntityPart::TargetedEntity(Box::new(EntityPredicate::parse(value)?))
                 }
                 names::entity_sub_predicate_type::TYPE_SPECIFIC_SHEEP => {
-                    EntityPart::Sheep(object(value)?.get("sheared").and_then(Value::as_bool))
+                    EntityPart::Sheep(flag(object(value)?, "sheared")?)
                 }
                 names::entity_sub_predicate_type::TYPE_SPECIFIC_CUBE_MOB => {
                     EntityPart::CubeMob(Bounds::field(object(value)?, "size")?)
                 }
                 names::entity_sub_predicate_type::TYPE_SPECIFIC_RAIDER => {
                     let o = object(value)?;
-                    let flag = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
-                    EntityPart::Raider(flag("has_raid"), flag("is_captain"))
+                    EntityPart::Raider(
+                        flag(o, "has_raid")?.unwrap_or(false),
+                        flag(o, "is_captain")?.unwrap_or(false),
+                    )
                 }
                 names::entity_sub_predicate_type::TYPE_SPECIFIC_FISHING_HOOK => {
-                    EntityPart::FishingHook(
-                        object(value)?.get("in_open_water").and_then(Value::as_bool),
-                    )
+                    EntityPart::FishingHook(flag(object(value)?, "in_open_water")?)
                 }
                 names::entity_sub_predicate_type::SLOTS => {
                     let mut out = Vec::new();
@@ -454,7 +455,7 @@ impl EntityPredicate {
                 .into_iter()
                 .flatten()
                 .map(|(k, v)| {
-                    v.as_bool()
+                    as_bool(v)
                         .map(|b| (k.clone(), b))
                         .ok_or_else(|| format!("{key}: {k} is not a boolean"))
                 })
@@ -473,18 +474,19 @@ impl EntityPredicate {
             .flatten()
         {
             let check = match check {
-                Value::Bool(done) => AdvancementCheck::Done(*done),
                 Value::Object(criteria) => AdvancementCheck::Criteria(
                     criteria
                         .iter()
                         .map(|(k, v)| {
-                            v.as_bool()
+                            as_bool(v)
                                 .map(|b| (k.clone(), b))
                                 .ok_or_else(|| format!("criterion {k} is not a boolean"))
                         })
                         .collect::<Res<_>>()?,
                 ),
-                other => return Err(format!("bad advancement predicate {other}")),
+                other => AdvancementCheck::Done(
+                    as_bool(other).ok_or_else(|| format!("bad advancement predicate {other}"))?,
+                ),
             };
             advancements.push((qualify(id).into_owned(), check));
         }
@@ -499,7 +501,7 @@ impl EntityPredicate {
         if let Some(i) = o.get("input") {
             let i = object(i)?;
             for (slot, key) in input.iter_mut().zip(INPUT_KEYS) {
-                *slot = i.get(key).and_then(Value::as_bool);
+                *slot = flag(i, key)?;
             }
         }
         Ok(EntityPart::Player(Box::new(PlayerPart {

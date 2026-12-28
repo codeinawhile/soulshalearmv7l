@@ -85,18 +85,24 @@ impl PlayerAdvancements {
         me
     }
 
-    /// [`load`](Self::load) with listeners of the player's own.
-    fn load_unshared(set: Arc<Advancements>, json: Option<&str>) -> PlayerAdvancements {
-        let mut me = PlayerAdvancements {
-            visible: vec![false; set.len()],
+    /// Moves the progress out; what stays here has none and listens to nothing.
+    pub(crate) fn take(&mut self) -> PlayerAdvancements {
+        let empty = PlayerAdvancements::none(Arc::clone(&self.set));
+        std::mem::replace(self, empty)
+    }
+
+    /// No progress, no listeners.
+    fn none(set: Arc<Advancements>) -> PlayerAdvancements {
+        PlayerAdvancements {
             set,
             progress: FxHashMap::default(),
+            visible: Vec::new(),
             changed: BTreeSet::new(),
             roots_to_update: BTreeSet::new(),
             first_packet: true,
             selected_tab: None,
-            listeners: (0..TRIGGERS.len()).map(|_| Listeners::default()).collect(),
-            listener_peak: vec![0; TRIGGERS.len()],
+            listeners: Vec::new(),
+            listener_peak: Vec::new(),
             events: Vec::new(),
             completed: Vec::new(),
             seen_inventory: Vec::new(),
@@ -106,6 +112,16 @@ impl PlayerAdvancements {
             grant_gate: None,
             done_gate: None,
             paused: Vec::new(),
+        }
+    }
+
+    /// [`load`](Self::load) with listeners of the player's own.
+    fn load_unshared(set: Arc<Advancements>, json: Option<&str>) -> PlayerAdvancements {
+        let mut me = PlayerAdvancements {
+            visible: vec![false; set.len()],
+            listeners: (0..TRIGGERS.len()).map(|_| Listeners::default()).collect(),
+            listener_peak: vec![0; TRIGGERS.len()],
+            ..PlayerAdvancements::none(set)
         };
         if let Some(json) = json {
             me.apply_json(json);
@@ -210,6 +226,37 @@ impl PlayerAdvancements {
             soulshale_data::version::DATA_VERSION
         );
         out
+    }
+
+    /// Writes the obtained criteria as the members of a JSON object, in no particular order: an
+    /// object per advancement with progress, its criteria with when they were obtained (epoch
+    /// milliseconds).
+    pub fn write_members(&self, out: &mut String) {
+        let mut comma = "";
+        for (&index, times) in &self.progress {
+            let Some(a) = self.set.get(index) else {
+                continue;
+            };
+            let mut obtained = a.criteria.iter().zip(times.iter());
+            let mut obtained = std::iter::from_fn(|| {
+                obtained.find_map(|(c, time)| Some((c.name.as_str(), (*time)?)))
+            });
+            let Some(mut next) = obtained.next() else {
+                continue;
+            };
+            let _ = write!(out, "{comma}\"{}\":{{", a.id);
+            comma = ",";
+            loop {
+                push_json_string(out, next.0);
+                let _ = write!(out, ":{}", next.1);
+                let Some(more) = obtained.next() else {
+                    break;
+                };
+                out.push(',');
+                next = more;
+            }
+            out.push('}');
+        }
     }
 
     /// The advancements.
@@ -512,6 +559,21 @@ impl PlayerAdvancements {
     /// shows as new (`ServerPlayer.initMenu` adds the listener to a menu whose `lastSlots` are
     /// empty), except the menus that broadcast before the listener is added.
     pub fn inventory_changes(&mut self, inventory: &PlayerInventory) -> Vec<SlotChange> {
+        self.changes_in(inventory, SLOTS)
+    }
+
+    /// [`Self::inventory_changes`] of the slots the open menu shows: what the player wears is
+    /// in the inventory menu only, which its tick broadcasts.
+    pub fn shown_changes(&mut self, inventory: &PlayerInventory) -> Vec<SlotChange> {
+        let shown = if inventory.container.is_some() {
+            MAIN_SLOTS
+        } else {
+            SLOTS
+        };
+        self.changes_in(inventory, shown)
+    }
+
+    fn changes_in(&mut self, inventory: &PlayerInventory, end: usize) -> Vec<SlotChange> {
         self.seen_inventory.resize(SLOTS, ItemStack::EMPTY);
         let opened = self.see_menu(inventory);
         let hidden = hides_inventory(inventory);
@@ -521,7 +583,7 @@ impl PlayerAdvancements {
                 .as_deref()
                 .is_some_and(broadcasts_when_built);
         let mut changes = Vec::new();
-        for index in menu_order() {
+        for index in menu_order().filter(|&index| index < end) {
             let shown = index < MAIN_SLOTS;
             if shown && hidden {
                 continue;
@@ -568,6 +630,27 @@ impl PlayerAdvancements {
                 self.events.push(Event::InventoryChanged(now.clone()));
             }
         }
+    }
+
+    /// Whether `inventory_changed` of the slots that differ between `before` and `after`, the
+    /// inventory of `ctx`, would award a criterion.
+    pub fn would_award(
+        &self,
+        game_data: Option<&soulshale_gamedata::GameData>,
+        ctx: &TriggerContext<'_>,
+        before: &PlayerInventory,
+        after: &PlayerInventory,
+    ) -> bool {
+        if !self.listens(TriggerKind::INVENTORY_CHANGED) {
+            return false;
+        }
+        let changed = slots(before)
+            .zip(slots(after))
+            .filter(|(old, new)| !crate::item::matches(old, new));
+        { changed }.any(|(_, new)| {
+            let event = Event::InventoryChanged(new.clone());
+            !self.matched(game_data, &event, ctx).is_empty()
+        })
     }
 
     /// Whether events wait for [`process`](Self::process), also those after a completion.
@@ -660,14 +743,25 @@ impl PlayerAdvancements {
             progress: self,
         };
         let ctx = ctx.with_world(&world);
-        let mut matched: Vec<(u32, u16)> = listeners
-            .iter()
-            .filter(|&(a, c)| {
-                set.get(a)
-                    .and_then(|a| a.criteria.get(usize::from(c)))
-                    .is_some_and(|c| c.conditions.matches(data, event, &ctx))
-            })
-            .collect();
+        let meets = |&(a, c): &(u32, u16)| {
+            set.get(a)
+                .and_then(|a| a.criteria.get(usize::from(c)))
+                .is_some_and(|c| c.conditions.matches(data, event, &ctx))
+        };
+        let possible = match event {
+            Event::InventoryChanged(stack) => {
+                Some(set.inventory_criteria().possible(stack, ctx.world))
+            }
+            Event::RecipeUnlocked(recipe) => Some(set.recipe_criteria().possible(recipe)),
+            _ => None,
+        };
+        let mut matched: Vec<(u32, u16)> = match possible {
+            Some(mut possible) => {
+                possible.retain(|e| listeners.contains(*e) && meets(e));
+                possible
+            }
+            None => listeners.iter().filter(meets).collect(),
+        };
         // The listeners are a `HashMap` by `TriggerInstanceKey(advancement, criterion)`, filled
         // in the advancements' order: the awards follow its iteration order.
         if matched.len() > 1 {
@@ -895,8 +989,9 @@ fn broadcasts_when_built(menu: &ContainerMenu) -> bool {
         MenuKind::Anvil
         | MenuKind::Stonecutter
         | MenuKind::Smithing
-        | MenuKind::Grindstone
         | MenuKind::CartographyTable => true,
+        // Without a place a plugin container shows it too, though it works.
+        MenuKind::Grindstone => !menu.placeless,
         // A plugin container shown as one is a plain menu.
         MenuKind::Crafter => menu.shared.is_none(),
         _ => false,
@@ -936,6 +1031,17 @@ pub fn fire_slot_changes(
             crate::inventory_events::slot_change(hooks, world, kind, uuid, slot, &change.old, now);
     }
 }
+/// Appends a JSON string; a name without characters to escape as it is.
+fn push_json_string(out: &mut String, s: &str) {
+    if s.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+    } else {
+        let _ = write!(out, "{}", serde_json::Value::from(s));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -1026,6 +1132,13 @@ mod tests {
         // A hidden advancement stays hidden until it is done.
         let packet = p.flush(false).unwrap();
         assert!(packet.added.is_empty() && packet.progress.len() == 1);
+        let mut members = String::new();
+        p.write_members(&mut members);
+        let members: serde_json::Value = serde_json::from_str(&format!("{{{members}}}")).unwrap();
+        assert_eq!(members.as_object().unwrap().len(), 2);
+        let obtained = |path| members.pointer(path).and_then(serde_json::Value::as_i64);
+        assert_eq!(obtained("/minecraft:root/x"), p.criterion_time(root, 0));
+        assert!(obtained("/minecraft:child/b").is_some());
         let json = p.to_json();
         let back = PlayerAdvancements::load(Arc::clone(&set), Some(&json));
         assert!(back.is_done(root) && back.is_done(child) && !back.is_done(secret));

@@ -279,7 +279,8 @@ pub(super) fn tick(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
         }
         Behavior::CountDownCooldown(m) => {
             if let Some(v) = brain_ref(t).int(*m) {
-                brain(t).set(*m, MemValue::Int(v - 1));
+                let b = brain(t);
+                b.set(*m, MemValue::Int((v - i32::from(b.elapsed)).max(0)));
             }
         }
         Behavior::AnimalPanic { speed, mode, .. } => {

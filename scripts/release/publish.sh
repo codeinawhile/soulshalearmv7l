@@ -7,8 +7,9 @@
 # BRANCH is the branch to release, dev by default or a release branch release/<version>.
 # 1. Checks its head: Cargo.toml version and Minecraft id match, CHANGELOG.md has a section for the
 #    version, and CI passed on the branch (on the head itself, also as a commit of dev, or on an
-#    earlier one when only files CI ignores changed since), and the revert guard CI runs on main
-#    passes on the commits dev does not have.
+#    earlier one when only files CI ignores changed since), the WebAssembly layer it pins knows
+#    the plugin interfaces of its SDK, and the revert guard CI runs on main passes on the commits
+#    dev does not have.
 # 2. Promotes the head to main (fast-forward only) and pushes the tag v<VERSION>+mc<MC> on that
 #    commit, which starts .github/workflows/release.yml.
 # 3. Waits for the release workflow and checks the GitHub release has its files.
@@ -82,6 +83,10 @@ else
     else
         echo "CI green on $BRANCH"
     fi
+
+    step "Plugin interfaces of the WebAssembly layer"
+    "$root/scripts/release/wasm-layer-versions.sh" "$head" \
+        || fail "$BRANCH pins a WebAssembly layer that does not fit its plugin SDK"
 
     # The push to main runs CI's step "Silent reverts" on the commits dev does not have (the
     # release's own ones): the same check here, before main gets them.

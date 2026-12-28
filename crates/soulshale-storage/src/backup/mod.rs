@@ -9,6 +9,9 @@
 //! Every backup is a complete snapshot: [`restore`] puts it back, [`export`] writes an
 //! incremental one as a zip archive, and [`remote`] mirrors the backups to S3-compatible storage.
 
+mod reading;
+#[cfg(test)]
+mod reading_tests;
 pub mod remote;
 mod restore;
 mod store;
@@ -23,9 +26,10 @@ use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
+pub use reading::{OpenBackup, ReadError, Readers, StoredWorld, clear_unpacked};
 pub use restore::{
-    PENDING_RESTORE, RestoreStats, apply_pending, cancel_pending, export, folders, pending,
-    restore, schedule,
+    PENDING_RESTORE, RestoreStats, UNFINISHED_RESTORE, apply_pending, cancel_pending, export,
+    folders, pending, restore, schedule,
 };
 pub use store::OBJECTS;
 pub(crate) use store::hash_reader;
@@ -57,7 +61,8 @@ pub struct BackupSettings {
 /// folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Root {
-    /// The first path component of the backup's files.
+    /// What the paths of its files in the backup start with: its path relative to the server
+    /// folder (before Beta.38 only its last part), its name for a folder elsewhere.
     pub top: String,
     /// The folder relative to the server folder (`/`-separated).
     pub rel: String,
@@ -83,6 +88,19 @@ pub struct BackupEntry {
 }
 
 impl BackupEntry {
+    /// The name of the file.
+    pub fn file_name(&self) -> String {
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// When it was made, from its stamp: Unix seconds.
+    pub fn made_at(&self) -> u64 {
+        stamp_seconds(&self.stamp)
+    }
+
     /// The stamp with the label, e.g. `2026-12-05_15-00-00 [before-update]`.
     pub fn display(&self) -> String {
         match &self.label {
@@ -181,6 +199,14 @@ pub fn list(dir: &Path, name: &str) -> Vec<BackupEntry> {
     list
 }
 
+/// The backup of `name` in `dir` whose file is called `file`, as [`list`] has it. Only a name the
+/// folder has is found, so `file` never becomes a path. Reads no manifest.
+pub fn find(dir: &Path, name: &str, file: &str) -> Option<PathBuf> {
+    archive_parts(file, name)?;
+    let mut entries = fs::read_dir(dir).ok()?.flatten();
+    entries.find(|e| e.file_name() == file).map(|e| e.path())
+}
+
 /// The backup of `name` that `arg` names: `latest`, its stamp, its label (the newest with it)
 /// or its file name.
 pub fn resolve(dir: &Path, name: &str, arg: &str) -> Option<BackupEntry> {
@@ -211,43 +237,91 @@ pub fn folder_size(dir: &Path) -> u64 {
     walk(dir)
 }
 
-/// The roots of `sources`: each under its folder name, placed relative to `base`.
-fn roots(base: &Path, sources: &[PathBuf]) -> Vec<(Root, PathBuf)> {
-    sources
-        .iter()
-        .filter(|s| s.is_dir())
-        .filter_map(|source| {
-            let top = source.file_name()?.to_string_lossy().into_owned();
-            let rel = source
-                .strip_prefix(base)
-                .ok()
-                .map(|r| {
-                    r.components()
-                        .map(|c| c.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/")
-                })
-                .filter(|r| !r.is_empty())
-                .unwrap_or_else(|| top.clone());
-            Some((Root { top, rel }, source.clone()))
-        })
-        .collect()
+/// The roots of `sources`, each under its path relative to `base`: two folders with the same
+/// last part (dimensions of two data packs) never mix. Two with the same path are an error.
+fn roots(base: &Path, sources: &[PathBuf]) -> io::Result<Vec<(Root, PathBuf)>> {
+    let mut roots: Vec<(Root, PathBuf)> = Vec::new();
+    for source in sources.iter().filter(|s| s.is_dir()) {
+        let Some(name) = source.file_name() else {
+            continue;
+        };
+        let rel = source
+            .strip_prefix(base)
+            .ok()
+            .map(|r| {
+                r.components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| name.to_string_lossy().into_owned());
+        if let Some((_, other)) = roots.iter().find(|(r, _)| r.rel == rel) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} and {} would be the same folder in the backup",
+                    other.display(),
+                    source.display()
+                ),
+            ));
+        }
+        let top = rel.clone();
+        roots.push((Root { top, rel }, source.clone()));
+    }
+    Ok(roots)
 }
 
-/// Writes a backup of the folders `sources` (each under its own folder name, placed relative to
-/// the server folder `base`) into `<directory>/<name>-<UTC date and time>[-<label>]` in the
+/// The first line of a zip backup's comment that lists its roots, one per line. Only a backup
+/// with a root deeper than one folder has it: else the first folders of the archive are the
+/// roots.
+const ZIP_ROOTS: &str = "soulshale-roots";
+
+/// The comment of a zip backup of `roots`, `None` if its folders tell them.
+fn zip_comment<'a>(roots: impl Iterator<Item = &'a Root> + Clone) -> Option<String> {
+    roots.clone().any(|r| r.top.contains('/')).then(|| {
+        roots.fold(ZIP_ROOTS.to_owned(), |text, r| {
+            format!("{text}\n{}\t{}", r.top, r.rel)
+        })
+    })
+}
+
+/// Writes a backup of the folders `sources` (each under its path relative to the server folder
+/// `base`) into `<directory>/<name>-<UTC date and time>[-<label>]` in the
 /// configured format, then deletes the oldest unnamed backups of `name` beyond `keep` and the
-/// objects no backup needs any more; named backups (with a label) are never deleted. Returns
-/// the backup's file.
+/// objects no backup needs any more; named backups (with a label) and the one whose restore is
+/// scheduled in `base` are never deleted, nor are those `readers` has open. Returns the backup's
+/// file.
 pub fn create_backup(
     name: &str,
     label: Option<&str>,
     base: &Path,
     sources: &[PathBuf],
     settings: &BackupSettings,
+    readers: &Readers,
 ) -> io::Result<PathBuf> {
-    let path = write_backup(name, label, base, sources, settings)?;
-    prune(&settings.directory, name, settings.keep)?;
+    create_backup_without(name, label, base, sources, settings, readers, &|_| false)
+}
+
+/// [`create_backup`] without the folders inside the `sources` that `leave_out` names, which is
+/// asked when the backup reaches them.
+pub fn create_backup_without(
+    name: &str,
+    label: Option<&str>,
+    base: &Path,
+    sources: &[PathBuf],
+    settings: &BackupSettings,
+    readers: &Readers,
+    leave_out: &dyn Fn(&Path) -> bool,
+) -> io::Result<PathBuf> {
+    let path = write_backup(name, label, base, sources, settings, leave_out)?;
+    prune(
+        &settings.directory,
+        name,
+        settings.keep,
+        pending(base).as_deref(),
+        readers,
+    )?;
     if (settings.format == Format::Incremental || store::has_objects(&settings.directory))
         && let Err(e) = store::collect_garbage(&settings.directory)
     {
@@ -263,6 +337,7 @@ fn write_backup(
     base: &Path,
     sources: &[PathBuf],
     settings: &BackupSettings,
+    leave_out: &dyn Fn(&Path) -> bool,
 ) -> io::Result<PathBuf> {
     if label.is_some_and(|l| !valid_label(l)) {
         return Err(io::Error::new(
@@ -271,22 +346,23 @@ fn write_backup(
         ));
     }
     fs::create_dir_all(&settings.directory)?;
-    let now = soulshale_platform::time::wall()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let (y, mo, d, h, mi, s) = utc(now);
+    let stamp = free_stamp(&settings.directory, name)?;
     let label = label.map(|l| format!("-{l}")).unwrap_or_default();
     let suffix = match settings.format {
         Format::Zip => ".zip",
         Format::Incremental => MANIFEST,
     };
-    let file_name = format!("{name}-{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}{label}{suffix}");
+    let file_name = format!("{name}-{stamp}{label}{suffix}");
     let path = settings.directory.join(&file_name);
     let tmp = settings.directory.join(format!("{file_name}.tmp"));
-    let skip = fs::canonicalize(&settings.directory).ok();
-    let roots = roots(base, sources);
+    let backups = fs::canonicalize(&settings.directory).ok();
+    let skip = |path: &Path| {
+        let own = |b: &PathBuf| fs::canonicalize(path).is_ok_and(|p| p == *b);
+        backups.as_ref().is_some_and(own) || leave_out(path)
+    };
+    let roots = roots(base, sources)?;
     let result = match settings.format {
-        Format::Zip => write_zip(&tmp, &roots, settings, skip.as_deref()),
+        Format::Zip => write_zip(&tmp, &roots, settings, &skip),
         Format::Incremental => {
             let previous = list(&settings.directory, name)
                 .into_iter()
@@ -295,7 +371,7 @@ fn write_backup(
                 &tmp,
                 &roots,
                 settings,
-                skip.as_deref(),
+                &skip,
                 previous.as_ref().map(|b| b.path.as_path()),
             )
         }
@@ -308,17 +384,40 @@ fn write_backup(
     Ok(path)
 }
 
+/// The stamp of a new backup of `name` in `dir`: now, but later than that of every other backup of
+/// `name`. Two in the same second would replace each other, and the rotation goes by the stamps.
+/// One from a clock that was more than a day ahead does not count.
+fn free_stamp(dir: &Path, name: &str) -> io::Result<String> {
+    let now = soulshale_platform::time::wall()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let latest = now.saturating_add(86_400);
+    let mut secs = now;
+    for entry in fs::read_dir(dir)? {
+        let file = entry?.file_name().to_string_lossy().into_owned();
+        let taken = archive_parts(&file, name).map(|(stamp, _)| stamp_seconds(stamp));
+        if let Some(taken) = taken.filter(|&t| t <= latest) {
+            secs = secs.max(taken.saturating_add(1));
+        }
+    }
+    let (y, mo, d, h, mi, s) = utc(secs);
+    Ok(format!("{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}"))
+}
+
 fn write_zip(
     tmp: &Path,
     roots: &[(Root, PathBuf)],
     settings: &BackupSettings,
-    skip: Option<&Path>,
+    skip: &dyn Fn(&Path) -> bool,
 ) -> io::Result<()> {
     let mut zip = ZipWriter::new(io::BufWriter::new(File::create(tmp)?));
     for (root, source) in roots {
         walk(source, &root.top, skip, &mut |path, inner, name| {
             add_file(&mut zip, path, inner, name, settings)
         })?;
+    }
+    if let Some(comment) = zip_comment(roots.iter().map(|(r, _)| r)) {
+        zip.set_comment(comment).map_err(io::Error::other)?;
     }
     let mut out = zip.finish().map_err(io::Error::other)?;
     out.flush()?;
@@ -328,14 +427,20 @@ fn write_zip(
 }
 
 /// Calls `f(path, inner name, file name)` for every file below `dir` that belongs into a
-/// backup, sorted by name: not `session.lock`, temp files or the backup folder `skip`.
+/// backup, sorted by name: not `session.lock`, temp files, deleted worlds or the folders
+/// `skip` names.
 fn walk(
     dir: &Path,
     prefix: &str,
-    skip: Option<&Path>,
+    skip: &dyn Fn(&Path) -> bool,
     f: &mut dyn FnMut(&Path, &str, &str) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    let entries = match fs::read_dir(dir) {
+        // Removed since the folder was listed, like a file ([`add_file`]).
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    let mut entries: Vec<_> = entries.collect::<Result<_, _>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -343,7 +448,7 @@ fn walk(
         let kind = entry.file_type()?;
         let inner = format!("{prefix}/{name}");
         if kind.is_dir() {
-            if skip.is_some_and(|s| fs::canonicalize(&path).is_ok_and(|p| p == s)) {
+            if name == crate::deleted::DIR || skip(&path) {
                 continue;
             }
             walk(&path, &inner, skip, f)?;
@@ -356,7 +461,9 @@ fn walk(
 
 /// Whether `name` is a region file, which changes in place.
 fn is_region(name: &str) -> bool {
-    has_ext(name, "mca") || has_ext(name, "vwr")
+    ["mca", "swr", crate::swr::OLD_EXTENSION]
+        .iter()
+        .any(|ext| has_ext(name, ext))
 }
 
 /// Whether the file `name` has the extension `ext`, in any case.
@@ -434,8 +541,15 @@ fn zip_options(level: u8, len: u64, modified: Option<SystemTime>) -> SimpleFileO
 }
 
 /// Deletes the oldest unnamed backups `<name>-<stamp>.zip|.manifest` in `dir` so that `keep`
-/// remain (0: all remain).
-fn prune(dir: &Path, name: &str, keep: u32) -> io::Result<()> {
+/// remain (0: all remain) besides the file `scheduled`, which the next start restores. One that
+/// is open stays until a later backup.
+fn prune(
+    dir: &Path,
+    name: &str,
+    keep: u32,
+    scheduled: Option<&str>,
+    readers: &Readers,
+) -> io::Result<()> {
     if keep == 0 {
         return Ok(());
     }
@@ -443,19 +557,48 @@ fn prune(dir: &Path, name: &str, keep: u32) -> io::Result<()> {
         .into_iter()
         .filter(|b| b.label.is_none())
         .map(|b| b.path)
+        .filter(|p| scheduled.is_none_or(|s| p.file_name().is_none_or(|f| f != s)))
         .collect();
     backups.sort();
     let excess = backups
         .len()
         .saturating_sub(usize::try_from(keep).unwrap_or(usize::MAX));
     for old in backups.into_iter().take(excess) {
-        log::info!("Deleting old backup {}", old.display());
-        fs::remove_file(old)?;
+        if readers.delete_unread(&old)? {
+            log::info!("Deleted old backup {}", old.display());
+        }
     }
     Ok(())
 }
 
+/// Unix time of the stamp of a backup.
+fn stamp_seconds(stamp: &str) -> u64 {
+    let mut numbers = stamp.split(['-', '_']).map(|n| n.parse().unwrap_or(0));
+    let mut next = || numbers.next().unwrap_or(0);
+    unix_seconds([next(), next(), next(), next(), next(), next()])
+}
+
+/// Unix time of a year, month, day, hour, minute and second (UTC), the inverse of [`utc`]; 0
+/// before 1970.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "a stamp has four digits for the year and two for the others"
+)]
+fn unix_seconds([year, month, day, hour, minute, second]: [i64; 6]) -> u64 {
+    // Howard Hinnant's `days_from_civil`.
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).unwrap_or(0)
+}
+
 /// Year, month, day, hour, minute, second (UTC) of Unix time `secs`.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "the days of any u64 of seconds stay far below the limits of i64"
+)]
 fn utc(secs: u64) -> (i64, u8, u8, u8, u8, u8) {
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
     let rest = secs % 86_400;

@@ -1,9 +1,9 @@
 use crate::actions::{Game, LightningActions};
-use crate::seeds::Seeds;
+use crate::lightning::Bolt;
 use crate::state::lightning::StrikeInput;
 use crate::state::{Entities, Level};
 use soulshale_base::{ChunkPos, Vec3};
-use soulshale_world::entity::{EntityId, NetworkIds};
+use soulshale_world::entity::EntityId;
 
 impl LightningActions for Game {
     #[inline(always)]
@@ -11,22 +11,16 @@ impl LightningActions for Game {
         crate::lightning::alive(ents, id)
     }
     #[inline(always)]
-    fn may_strike(level: &Level, pos: Vec3, visual_only: bool, cause: u32) -> bool {
-        crate::lightning::may_strike(level, pos, visual_only, cause)
+    fn strike_at(level: &mut Level, pos: Vec3, bolt: Bolt) -> Option<EntityId> {
+        crate::lightning::strike_at(level, pos, bolt).ok()
     }
     #[inline(always)]
     fn lightning_spawn(level: &mut Level, pos: Vec3, visual_only: bool) -> EntityId {
         crate::lightning::spawn(level, pos, visual_only)
     }
     #[inline(always)]
-    fn spawn_in(
-        seeds: &Seeds,
-        ents: &mut Entities,
-        network_ids: &NetworkIds,
-        pos: Vec3,
-        visual_only: bool,
-    ) -> EntityId {
-        crate::lightning::spawn_in(seeds, ents, network_ids, pos, visual_only)
+    fn trap_strike(level: &Level, ents: &mut Entities, pos: Vec3) -> Option<EntityId> {
+        crate::lightning::trap_strike(level, ents, pos)
     }
     #[inline(always)]
     fn tick_thunder(level: &mut Level, chunk: ChunkPos, input: StrikeInput) -> Option<EntityId> {

@@ -34,6 +34,7 @@ soulshale-net.workspace = true
 soulshale-multiversion.workspace = true
 soulshale-worldgen.workspace = true
 soulshale-light.workspace = true
+soulshale-release.workspace = true
 soulshale-storage.workspace = true
 soulshale-plugin-bridge.workspace = true
 soulshale-plugin-host.workspace = true
@@ -52,13 +53,23 @@ embedding = ["soulshale-game/embedding", "soulshale-chunk/embedding", "soulshale
 # What the parity harness of soulshale-test drives (`Server::step`, `Server::world`, players
 # without a network, blocking chunk tickets).
 test-support = ["soulshale-command-exec/test-support"]
+# The chunk benchmark (`examples/chunk_bench.rs`) with the allocator of the published builds.
+release-allocator = ["dep:tikv-jemallocator"]
+
+[target.'cfg(all(unix, target_arch = "x86_64"))'.dependencies]
+tikv-jemallocator = { version = "0.6", optional = true }
+
 [target.'cfg(unix)'.dev-dependencies]
 # The thread CPU clock of the chunk benchmark (`examples/chunk_bench.rs`).
 nix = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+# Signs the test releases of the updater's tests.
+soulshale-release = { workspace = true, features = ["test-support"] }
 # The command entry points of the server's own command tests.
 soulshale-command-exec = { workspace = true, features = ["test-support"] }
+# The plugin of the console text test.
+soulshale-plugin.workspace = true
 
 [lints]
 workspace = true

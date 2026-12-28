@@ -44,6 +44,62 @@ impl Activity {
     fn bit(self) -> u32 {
         1 << (self as u32)
     }
+
+    /// Vanilla's name of the activity (its registry key and `hashCode`).
+    fn name(self) -> &'static str {
+        match self {
+            Activity::Core => "core",
+            Activity::Idle => "idle",
+            Activity::Work => "work",
+            Activity::Play => "play",
+            Activity::Rest => "rest",
+            Activity::Meet => "meet",
+            Activity::Panic => "panic",
+            Activity::Raid => "raid",
+            Activity::PreRaid => "pre_raid",
+            Activity::Hide => "hide",
+            Activity::Fight => "fight",
+            Activity::Celebrate => "celebrate",
+            Activity::AdmireItem => "admire_item",
+            Activity::Avoid => "avoid",
+            Activity::Ride => "ride",
+            Activity::PlayDead => "play_dead",
+            Activity::LongJump => "long_jump",
+            Activity::Ram => "ram",
+            Activity::Tongue => "tongue",
+            Activity::Swim => "swim",
+            Activity::LaySpawn => "lay_spawn",
+            Activity::Sniff => "sniff",
+            Activity::Investigate => "investigate",
+            Activity::Roar => "roar",
+            Activity::Emerge => "emerge",
+            Activity::Dig => "dig",
+        }
+    }
+
+    /// The bucket of the activity in a `HashMap` of up to 12 activities.
+    fn bucket(self) -> u32 {
+        let h = soulshale_base::math::java_string_hash(self.name()).cast_unsigned();
+        (h ^ (h >> 16)) & 15
+    }
+}
+
+/// Sorts behaviours in the order they were added into the order Vanilla visits them: by
+/// priority, then by activity as the `HashMap` of the priority iterates, then as added.
+/// `computeIfAbsent` puts a new key in front of the others of its bucket, so of two
+/// activities that share one (`core` and `rest`) the one added last comes first.
+fn sort_by_priority(entries: &mut [(i32, Activity, u16)]) {
+    let mut added: Vec<Activity> = Vec::new();
+    for &(_, activity, _) in &*entries {
+        if !added.contains(&activity) {
+            added.push(activity);
+        }
+    }
+    let rank = |a: Activity| {
+        let at = added.iter().position(|&x| x == a);
+        (a.bucket(), std::cmp::Reverse(at))
+    };
+    entries.sort_by_cached_key(|&(priority, activity, _)| (priority, rank(activity)));
 }
 
 impl Schedule {
@@ -107,6 +163,8 @@ impl Default for Brain {
             last_schedule_update: -9999,
             running: Vec::new(),
             stop_timed_out: false,
+            skipped: 0,
+            elapsed: 1,
         }
     }
 }
@@ -220,7 +278,7 @@ impl Brain {
                 b.activities.push(data);
             }
         }
-        b.by_priority.sort_by_key(|e| e.0);
+        sort_by_priority(&mut b.by_priority);
         let all: Vec<MemoryType> = b
             .nodes
             .iter()
@@ -528,9 +586,15 @@ impl Brain {
 
     /// `forgetOutdatedMemories`.
     pub fn forget_outdated(&mut self) {
+        let ticks = i64::from(self.elapsed);
         for s in &mut self.slots {
-            s.tick();
+            s.tick(ticks);
         }
+    }
+
+    /// A tick in which the mob does not think: its memories fade and its cooldowns run on.
+    pub fn skip_tick(&mut self) {
+        self.skipped = self.skipped.saturating_add(1);
     }
 
     /// `clearMemories`.
@@ -672,7 +736,7 @@ pub fn target_changed(t: &mut Tick<'_, '_>, target: Option<EntityId>) -> bool {
     } else {
         crate::hooks::codes::target_reason::UNKNOWN
     };
-    if crate::mob::goals::target_event(t.ents, t.id, old, target, reason) {
+    if crate::mob::goals::target_event(t.level, t.ents, t.id, old, target, reason) {
         return true;
     }
     match old {
@@ -700,18 +764,31 @@ pub fn brain_ref<'a>(t: &'a Tick<'_, '_>) -> &'a Brain {
 /// `Brain.tick`: forget outdated memories, tick the sensors, start the behaviours of the
 /// active activities by priority, then tick the running ones.
 pub fn tick(t: &mut Tick<'_, '_>) {
-    // Dynamic activation skips the brain of a throttled mob.
-    if t.mob_ref().brain.is_none() || t.cx.ai_throttled {
+    if t.mob_ref().brain.is_none() {
         return;
     }
-    brain(t).forget_outdated();
+    // Dynamic activation and crowds skip the brain of a throttled mob.
+    if t.cx.ai_throttled {
+        brain(t).skip_tick();
+        return;
+    }
+    let b = brain(t);
+    b.elapsed = std::mem::take(&mut b.skipped).saturating_add(1);
+    b.forget_outdated();
     // `performance.mobs.sensor-interval-scale`.
     let scale = i64::from(t.cx.settings.sensor_interval_scale.max(1));
     let n = brain_ref(t).sensors.len();
     for i in 0..n {
         let due = {
-            let s = &mut brain(t).sensors[i];
-            s.time_to_tick -= 1;
+            let b = brain(t);
+            let s = &mut b.sensors[i];
+            // What the mob notices of players and attackers does not wait for skipped ticks.
+            s.time_to_tick -= match s.kind {
+                SensorKind::NearestPlayers | SensorKind::Tempting(_) | SensorKind::HurtBy => {
+                    i64::from(b.elapsed)
+                }
+                _ => 1,
+            };
             if s.time_to_tick <= 0 {
                 s.time_to_tick = i64::from(s.scan_rate) * scale;
                 true

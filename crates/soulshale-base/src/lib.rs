@@ -6,6 +6,7 @@
 pub mod aabb;
 pub mod arena;
 pub mod bitset;
+pub mod block_mask;
 pub mod date;
 pub mod fpenv;
 pub mod hash;
@@ -13,6 +14,7 @@ pub mod java_int_map;
 pub mod java_long_set;
 pub mod jcast;
 pub mod jmath;
+pub mod log_limit;
 pub mod math;
 mod mth_tables;
 #[cfg(feature = "peak-alloc")]
@@ -27,6 +29,7 @@ pub mod vec3;
 pub use aabb::Aabb;
 pub use arena::TickArena;
 pub use bitset::BitSet;
+pub use block_mask::BlockMask;
 pub use pos::{BlockPos, ChunkPos, Direction, SectionPos, block_pos_of};
 pub use random::{
     LegacyPositionalFactory, LegacyRandom, PositionalRandomFactory, RandomSource,

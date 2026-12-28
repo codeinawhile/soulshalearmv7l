@@ -3,11 +3,58 @@
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
+/// How long after its arrival a join waits for a busy plugin at most (`hosting.set_join_gate`).
+/// No keepalive goes out before the first play packet, and the client gives up after 30 seconds.
+const GATE_LIMIT: Duration = Duration::from_secs(10);
+
+/// A player on the way into this world: in no world yet, so nothing reaches or saves it.
+pub(super) struct WaitingJoin {
+    /// Loads the chunks around `center`.
+    ticket: TicketId,
+    center: ChunkPos,
+    arrival: crate::players::Arrival,
+    since: soulshale_platform::time::Instant,
+    /// Its chunks are ready and it waits for a plugin.
+    gated: bool,
+}
+
+impl WaitingJoin {
+    pub(super) fn new(
+        ticket: TicketId,
+        center: ChunkPos,
+        arrival: crate::players::Arrival,
+    ) -> Self {
+        WaitingJoin {
+            ticket,
+            center,
+            arrival,
+            since: soulshale_platform::time::now(),
+            gated: false,
+        }
+    }
+
+    /// Whether the client left while the join waited for a plugin.
+    fn left(&self) -> bool {
+        self.gated && (self.arrival.sink.is_closed() || self.arrival.inbound.peek().ended())
+    }
+}
+
+/// What becomes of a join that waits no longer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placing {
+    Now,
+    /// Its spawn chunks cannot be read.
+    Blocked,
+    /// The client left.
+    Left,
+}
+
 impl ServerWorld {
     /// Paper's `Player.saveData`: commit the live data file of an online player in this world.
-    /// While this world shares unsaved changes with another one (a traveller, a remote menu)
-    /// only a joint save is consistent: the live state goes into the joint save this requests
-    /// (also with automatic saving off), as Paper's call does not fail there.
+    /// What the player holds may come from another world on ways the journal knows nothing of (a
+    /// command, block entity data). So once its items changed only a joint save is consistent:
+    /// the live state goes into the one this requests, right after the tick (also with automatic
+    /// saving off), as Paper's call does not fail there.
     pub(crate) fn save_player_data(
         &mut self,
         global: &Global,
@@ -16,29 +63,15 @@ impl ServerWorld {
         let Some(id) = self.level.entities.player_by_uuid(uuid) else {
             return Ok(false);
         };
-        let journal = global.world.level.writer().journal();
-        if let Some(j) = journal
-            && j.independent(self.id.0).is_err()
-        {
-            self.players.stage_reload(&self.level, global, id)?;
-            j.request_explicit();
-            return Ok(true);
-        }
-        match self.players.save_data_now(&self.level, global, id) {
+        let saved = self
+            .check_save_owner(global)
+            .and_then(|()| self.players.save_data_now(&self.level, global, id));
+        match saved {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if !self.local_cut(global) {
-                    self.players.stage_reload(&self.level, global, id)?;
-                    if let Some(j) = journal {
-                        j.request_explicit();
-                    }
-                    return Ok(true);
+                self.players.stage_reload(&self.level, global, id)?;
+                if let Some(j) = global.world.level.writer().journal() {
+                    j.request_explicit();
                 }
-                global
-                    .world
-                    .level
-                    .writer()
-                    .publish_local(self.id.0, self.dimension.clone())?;
-                self.players.store.player_saved(uuid);
                 Ok(true)
             }
             result => result,
@@ -52,44 +85,20 @@ impl ServerWorld {
         Ok(())
     }
 
-    /// Whether this world's players and regions form a consistent cut of their own now.
-    fn local_cut(&mut self, global: &Global) -> bool {
-        global.world.level.writer().journal().is_some()
-            && !self.in_transit()
-            && self.capture_group(global)
-    }
-
-    fn commit_local(&mut self, global: &Global) -> std::io::Result<()> {
-        let writer = global.world.level.writer();
-        if !self.local_cut(global) {
-            return Err(std::io::Error::other(
-                "incomplete player and world snapshot",
-            ));
-        }
-        writer.publish_local(self.id.0, self.dimension.clone())
-    }
-
+    /// Gives a kept stack back to `player`, on the disk when this returns. Needs a player whose
+    /// record on the disk has the items it has now, else the joint save this requests first
+    /// ([`WouldBlock`](std::io::ErrorKind::WouldBlock)).
     pub(crate) fn restore_saved(
         &mut self,
         global: &Global,
         player: u128,
-        stack: soulshale_game::item::ItemStack,
+        stack: &soulshale_game::item::ItemStack,
         receipt: u128,
     ) -> std::io::Result<bool> {
         self.check_save_owner(global)?;
-        match self
-            .players
-            .restore_saved(&mut self.level, global, player, stack.clone(), receipt)
-        {
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                // Commit the pre-deposit state first. No staged write ever contains
-                // the proposed deposit or its receipt.
-                self.commit_local(global)?;
-                self.players
-                    .restore_saved(&mut self.level, global, player, stack, receipt)
-            }
-            result => result,
-        }
+        let home = (&self.players.store, self.dimension.as_str());
+        let stack = stack.clone();
+        crate::players::restore_saved(home, &mut self.level, global, player, stack, receipt)
     }
 
     /// Paper's `Player.loadData` on an online player of this world: its saved data over the
@@ -118,7 +127,8 @@ impl ServerWorld {
 
     /// `PrepareSpawnTask`: an admitted login's spawn chunks (around `saved`, else the world
     /// spawn) start loading while the client configures; [`ServerWorld::join_player`] takes
-    /// the ticket over. It goes [`PREPARED_SPAWN_TIMEOUT`] ticks after the connection ended.
+    /// the ticket over. It goes when the player joins another world, or
+    /// [`PREPARED_SPAWN_TIMEOUT`] ticks after the connection ended.
     pub(crate) fn prepare_spawn(
         &mut self,
         uuid: u128,
@@ -154,7 +164,7 @@ impl ServerWorld {
         let centers = self
             .spawn_waiting
             .iter()
-            .map(|(_, center, _)| *center)
+            .map(|join| join.center)
             .chain(self.spawn_prepared.iter().map(|p| p.chunk));
         for center in centers {
             if areas.len() >= MAX_FOCUS {
@@ -187,11 +197,18 @@ impl ServerWorld {
     }
 
     /// Drops the prepared spawn tickets whose connection ended [`PREPARED_SPAWN_TIMEOUT`]
-    /// ticks ago.
-    pub(super) fn expire_prepared_spawns(&mut self, now: u64) {
+    /// ticks ago or whose player joined another world: a plugin sent it there.
+    pub(super) fn expire_prepared_spawns(&mut self, global: &Global, now: u64) {
         let before = self.spawn_prepared.len();
         let chunks = &mut self.level.chunks;
+        let here = self.id;
         self.spawn_prepared.retain_mut(|p| {
+            let uuid = crate::player_list::Uuid(p.uuid);
+            let joined = global.roster.players.world_of(uuid);
+            if joined.is_some_and(|world| world != here) {
+                chunks.remove_ticket(p.ticket);
+                return false;
+            }
             if p.connection.strong_count() > 0 {
                 return true;
             }
@@ -208,19 +225,39 @@ impl ServerWorld {
     }
 
     /// Places the waiting joins whose spawn chunks are full, once the advancements are not
-    /// being read in the background: the world's thread waits for neither.
+    /// being read in the background and the plugins can take the join event: the world's thread
+    /// waits for none of them.
     pub(super) fn place_ready_spawns(
         &mut self,
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
     ) {
-        if self.spawn_waiting.is_empty() || !global.systems.game.advancements_ready() {
+        if self.spawn_waiting.is_empty() {
             return;
         }
+        // The events of a join run in the joint input phase, which the ticks have while one waits.
+        if super::joint_input::joins_in_joint_phase(global) {
+            wait_for_joint_input(global);
+            if !self.players.in_joint() {
+                return;
+            }
+        }
+        if !global.systems.game.advancements_ready() {
+            return;
+        }
+        let plugins = &global.plugin.plugins;
+        let heard = plugins.hears_joins();
         let radius = i32::from(PREPARE_CHUNK_RADIUS);
         let chunks = &self.level.chunks;
         let mut finished = Vec::new();
-        for (ticket, center, arrival) in std::mem::take(&mut self.spawn_waiting) {
+        // The same answer for every join of this tick.
+        let mut free = None;
+        for mut join in std::mem::take(&mut self.spawn_waiting) {
+            if join.left() {
+                finished.push((join, Placing::Left));
+                continue;
+            }
+            let center = join.center;
             let mut ready = true;
             let blocked = (-radius..=radius).any(|dz| {
                 (-radius..=radius).any(|dx| {
@@ -229,35 +266,54 @@ impl ServerWorld {
                     !ready && chunks.blocked_by_refusal(pos)
                 })
             });
-            if ready || blocked {
-                finished.push((ticket, arrival, blocked));
+            if blocked {
+                finished.push((join, Placing::Blocked));
+                continue;
+            }
+            if ready && heard {
+                let free = *free.get_or_insert_with(|| plugins.joins_ready());
+                join.gated = !free;
+                ready = free || join.since.elapsed() >= GATE_LIMIT;
+            }
+            if ready {
+                finished.push((join, Placing::Now));
             } else {
-                self.spawn_waiting.push((ticket, center, arrival));
+                self.spawn_waiting.push(join);
             }
         }
         if !finished.is_empty() {
             self.update_urgent_spawns();
         }
-        for (ticket, arrival, blocked) in finished {
-            if blocked {
-                let uuid = crate::player_list::Uuid(arrival.uuid);
-                log::warn!(
-                    "Cannot place {} in {}: unreadable spawn chunks",
-                    arrival.profile.name,
-                    self.dimension()
-                );
-                arrival.sink.kick(soulshale_protocol::text::Component::text(
-                    "Your spawn area cannot be read. Please contact the server administrator.",
-                ));
-                if let Some(entry) = global.roster.players.remove(uuid) {
-                    crate::plugins::holding(global, self, || {
-                        crate::plugins::connection_close(&**frame, &entry, None);
-                    });
-                }
-            } else {
+        for (join, placing) in finished {
+            let WaitingJoin {
+                ticket, arrival, ..
+            } = join;
+            if placing == Placing::Now {
                 self.place_player(global, frame, arrival);
+            } else {
+                let uuid = crate::player_list::Uuid(arrival.uuid);
+                if placing == Placing::Blocked {
+                    log::warn!(
+                        "Cannot place {} in {}: unreadable spawn chunks",
+                        arrival.profile.name,
+                        self.dimension()
+                    );
+                    arrival.sink.kick(soulshale_protocol::text::Component::text(
+                        "Your spawn area cannot be read. Please contact the server administrator.",
+                    ));
+                }
+                // It never came into the world: `Logins` tells the end of its connection.
+                global.roster.players.remove(uuid);
             }
             self.level.chunks.remove_ticket(ticket);
+        }
+    }
+
+    /// The joins that wait for a plugin have waited as long as they may.
+    #[cfg(test)]
+    pub(crate) fn end_join_waits(&mut self) {
+        for join in &mut self.spawn_waiting {
+            join.since = join.since.checked_sub(GATE_LIMIT).unwrap_or(join.since);
         }
     }
 
@@ -319,6 +375,9 @@ impl ServerWorld {
         frame: &std::sync::Arc<crate::frame::Frame>,
         arrival: crate::players::Arrival,
     ) {
+        if let Some(connection) = &arrival.details {
+            global.roster.logins.arrived(connection);
+        }
         let weather = self.survival.join_weather();
         let (uuid, name) = (arrival.uuid, arrival.profile.name.clone());
         let back = arrival.resumed().is_some();
@@ -368,6 +427,10 @@ impl ServerWorld {
         if let Some(soulshale_nbt::Tag::List(items)) = menu {
             self.recover_menu(uuid, &items);
         }
+        // `addNewPlayer`: before the join event.
+        if let Some(id) = self.level.entities.player_by_uuid(uuid) {
+            soulshale_game::gameplay_actions::player_enters_world(&mut self.level, id);
+        }
         // `PrepareSpawnTask`: the player rides back in.
         if let Some(vehicle) = vehicle
             && let Some(id) = self.level.entities.player_by_uuid(uuid)
@@ -396,7 +459,10 @@ impl ServerWorld {
                 )
             });
             if let Some(message) = message.filter(|_| !back) {
-                global.roster.players.broadcast_system(message, false, None);
+                global
+                    .roster
+                    .players
+                    .broadcast_join(crate::player_list::Uuid(uuid), message);
             }
             crate::players::send_player_list(global, frame, uuid);
         }

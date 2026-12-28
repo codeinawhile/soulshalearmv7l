@@ -1,23 +1,33 @@
 //! One side of a relayed connection: a read half with its frame decoder and a write half that
 //! collects framed output and flushes it with one write. Buffers are reused, so relaying a
-//! packet allocates nothing.
+//! packet allocates nothing. Both halves are boxed: async functions keep their arguments
+//! several times over in the state of a connection.
 //!
 //! A client side can also be a virtual connection (architecture 14.1, the Bedrock frontend):
 //! packet bodies over channels. Its bodies pass the same frame decoder and per-state limits as
 //! a socket's (SEC-05); compression and encryption are never enabled on it.
 
+use std::cell::RefCell;
+use std::pin::Pin;
+use std::task::ready;
 use std::time::Duration;
 
 use soulshale_protocol::codec::{Reader, write_varint};
 use soulshale_protocol::frame::{FrameDecoder, FrameEncoder};
 use soulshale_protocol::{Packet, State};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
 
 /// Bytes read from the socket at once.
 const READ_CHUNK: usize = 16 * 1024;
+
+thread_local! {
+    /// What a socket read returns, until the decoder of the connection took it: one buffer per
+    /// I/O thread instead of one per socket.
+    static READ_BUFFER: RefCell<Box<[u8]>> = RefCell::new(vec![0; READ_CHUNK].into_boxed_slice());
+}
 
 /// Bodies a virtual connection takes from its channel per read.
 const VIRTUAL_BATCH: usize = 256;
@@ -43,7 +53,6 @@ enum Sink {
 pub(crate) struct Rx {
     read: Source,
     pub(crate) decoder: FrameDecoder,
-    buf: Box<[u8]>,
     /// Translates the packets of a client of an older version (multi-version layer).
     pub(crate) adapter: Option<soulshale_multiversion::ServerboundHalf>,
 }
@@ -82,13 +91,18 @@ impl Rx {
     /// Reads what the socket has (cancel-safe); `false` at the end of the stream.
     pub(crate) async fn fill(&mut self) -> bool {
         match &mut self.read {
-            Source::Socket(read) => match read.read(&mut self.buf).await {
-                Ok(0) | Err(_) => false,
-                Ok(n) => {
-                    self.decoder.push(self.buf.get(..n).unwrap_or_default());
-                    true
-                }
-            },
+            Source::Socket(read) => {
+                let decoder = &mut self.decoder;
+                std::future::poll_fn(|cx| {
+                    READ_BUFFER.with_borrow_mut(|buf| {
+                        let mut buf = ReadBuf::new(buf);
+                        let result = ready!(Pin::new(&mut *read).poll_read(cx, &mut buf));
+                        decoder.push(buf.filled());
+                        (result.is_ok() && !buf.filled().is_empty()).into()
+                    })
+                })
+                .await
+            }
             Source::Virtual(rx) => {
                 let Some(body) = rx.recv().await else {
                     return false;
@@ -219,41 +233,39 @@ async fn send_frames(tx: &mut soulshale_net::BodySender, out: &[u8]) -> std::io:
 pub(crate) fn virtual_link(
     from_client: mpsc::Receiver<Vec<u8>>,
     to_client: soulshale_net::BodySender,
-) -> (Rx, Tx) {
+) -> (Box<Rx>, Box<Tx>) {
     (
-        Rx {
+        Box::new(Rx {
             read: Source::Virtual(from_client),
             decoder: FrameDecoder::new(),
-            buf: Box::default(),
             adapter: None,
-        },
-        Tx {
+        }),
+        Box::new(Tx {
             write: Sink::Virtual(to_client),
             encoder: FrameEncoder::new(),
             out: Vec::with_capacity(4096),
             adapter: None,
-        },
+        }),
     )
 }
 
 /// Splits a connected socket into both sides, starting in the handshake state.
-pub(crate) fn split(stream: TcpStream, level: i32) -> (Rx, Tx) {
+pub(crate) fn split(stream: TcpStream, level: i32) -> (Box<Rx>, Box<Tx>) {
     let _ = stream.set_nodelay(true);
     let (read, write) = stream.into_split();
     let mut encoder = FrameEncoder::new();
     encoder.set_compression_level(level);
     (
-        Rx {
+        Box::new(Rx {
             read: Source::Socket(read),
             decoder: FrameDecoder::new(),
-            buf: vec![0; READ_CHUNK].into_boxed_slice(),
             adapter: None,
-        },
-        Tx {
+        }),
+        Box::new(Tx {
             write: Sink::Socket(write),
             encoder,
             out: Vec::with_capacity(READ_CHUNK),
             adapter: None,
-        },
+        }),
     )
 }

@@ -62,6 +62,7 @@ pub(crate) mod active {
 
 pub(crate) mod cloud {
     use soulshale_item::effect::potion::PotionContents;
+    use soulshale_protocol::packets::play::clientbound::Particle;
     use soulshale_world::entity::EntityId;
 
     /// The kind data of an `area_effect_cloud` entity.
@@ -85,8 +86,8 @@ pub(crate) mod cloud {
         pub owner_uuid: Option<u128>,
         pub contents: PotionContents,
         pub duration_scale: f32,
-        /// `customParticle` is the dragon's breath (the only custom particle the server sets).
-        pub dragon_breath: bool,
+        /// `customParticle`: shown in place of the potion colour.
+        pub custom_particle: Option<Box<Particle>>,
         /// `victims`: entities and the tick they may be affected again.
         pub victims: Vec<(EntityId, i32)>,
         /// The custom name (`CustomName`, from the potion's `custom_name`), encoded.

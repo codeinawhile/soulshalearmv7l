@@ -35,6 +35,7 @@ impl Runner {
         let mut reports = Vec::new();
         for (i, info) in infos.iter_mut().enumerate() {
             info.report = i;
+            info.sandboxed = source.sandboxed;
             reports.push(Report::default());
         }
         let all: Vec<usize> = (0..infos.len()).collect();
@@ -237,6 +238,7 @@ fn rerun_test(runner: &mut Runner, i: usize) -> usize {
     copy.pos = old.pos;
     copy.report = old.report;
     copy.tracked = old.tracked;
+    copy.sandboxed = old.sandboxed;
     runner.infos.push(copy);
     let index = runner.infos.len() - 1;
     runner.rerun.push(index);
@@ -389,7 +391,7 @@ fn place_structure(
     let Some(pos) = info.pos else {
         return;
     };
-    if !place_test_structure(registry, level, pos) {
+    if !place_test_structure(registry, level, pos, info.sandboxed) {
         let name = test_instance::get(level, pos).map_or_else(
             || Component::translatable("test_instance_block.invalid_test", vec![]),
             TestInstance::test_name,
@@ -640,7 +642,7 @@ fn succeed(info: &mut Info, level: &mut Level) {
         .for_each_non_player_in(&area, |id| found.push(id));
     for id in found {
         if level.entities.player(id).is_none() {
-            level.entities.despawn(id);
+            level.despawn(id);
         }
     }
 }

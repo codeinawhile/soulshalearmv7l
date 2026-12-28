@@ -84,6 +84,20 @@ pub fn vec3(tag: Option<&Tag>) -> Option<Vec3> {
     numbers::<3>(tag).map(|[x, y, z]| Vec3::new(x, y, z))
 }
 
+/// `Pos` of an entity, kept within the limits of `Entity.load`.
+pub fn position(tag: &Compound) -> Option<Vec3> {
+    vec3(tag.get("Pos")).map(clamp_position)
+}
+
+/// The limits `Entity.load` keeps a position within.
+pub(crate) fn clamp_position(pos: Vec3) -> Vec3 {
+    Vec3::new(
+        pos.x.clamp(-3.000_051_2e7, 3.000_051_2e7),
+        pos.y.clamp(-2.0e7, 2.0e7),
+        pos.z.clamp(-3.000_051_2e7, 3.000_051_2e7),
+    )
+}
+
 /// `Rotation` as yaw and pitch (`Vec2.CODEC`).
 pub fn rotation(tag: Option<&Tag>) -> Option<(f32, f32)> {
     numbers::<2>(tag).map(|[y, x]| (y as f32, x as f32))
@@ -131,6 +145,10 @@ pub fn base_keys(tag: &Compound) -> Compound {
     let mut out = Compound::new();
     let keys = FLAG_KEYS.iter().map(|(k, _)| *k).chain([
         "PortalCooldown",
+        "Fire",
+        "CustomName",
+        "Silent",
+        "TicksFrozen",
         "data",
         "attributes",
         "DeathLootTable",
@@ -193,11 +211,32 @@ pub fn load_base(ents: &mut Entities, id: EntityId, tag: &Compound, complete: bo
             p.cooldown = 0;
         }
     }
+    let fire = get_int(tag, "Fire");
+    if complete || fire.is_some() {
+        // `getShortOr("Fire", 0)`.
+        crate::entity_fire::set_ticks(ents, id, i32::from(fire.unwrap_or(0) as i16));
+    }
     let mut extra = ents.extra(id).cloned().unwrap_or_default();
     match tag.get("data") {
         Some(Tag::Compound(c)) => extra.data = (!c.is_empty()).then(|| c.clone()),
         _ if complete => extra.data = None,
         _ => {}
+    }
+    if crate::entity_fields::extra_name(ents, id) {
+        match tag.get("CustomName") {
+            Some(name) => extra.custom_name = tag_component(name),
+            None if complete => extra.custom_name = None,
+            None => {}
+        }
+    }
+    if crate::entity_fields::extra_state(ents, id) {
+        let (silent, frozen) = (tag.get_bool("Silent"), get_int(tag, "TicksFrozen"));
+        if complete || silent.is_some() {
+            extra.silent = silent.unwrap_or(false);
+        }
+        if complete || frozen.is_some() {
+            extra.ticks_frozen = frozen.unwrap_or(0);
+        }
     }
     if let Some(kind) = ents.mob(id).map(|m| m.kind) {
         extra.attributes.read(kind, tag.get("attributes"));
@@ -242,11 +281,38 @@ pub fn save_base(ents: &Entities, id: EntityId, out: &mut Compound) {
         .and_then(|p| p.portals.get(&id))
         .map_or(0, |p| p.cooldown);
     out.insert("PortalCooldown", cooldown);
+    if let Some(fire) = crate::entity_fire::ticks(ents, id) {
+        out.insert("Fire", fire as i16);
+    }
     let extra = ents.extra(id);
     match extra.and_then(|x| x.data.clone()) {
         Some(data) => out.insert("data", data),
         None => {
             out.remove("data");
+        }
+    }
+    if crate::entity_fields::extra_name(ents, id) {
+        match extra
+            .and_then(|x| x.custom_name.as_deref())
+            .and_then(component_tag)
+        {
+            Some(name) => out.insert("CustomName", name),
+            None => {
+                out.remove("CustomName");
+            }
+        }
+    }
+    if crate::entity_fields::extra_state(ents, id) {
+        if extra.is_some_and(|x| x.silent) {
+            out.insert("Silent", true);
+        } else {
+            out.remove("Silent");
+        }
+        match extra.map_or(0, |x| x.ticks_frozen) {
+            0 => {
+                out.remove("TicksFrozen");
+            }
+            ticks => out.insert("TicksFrozen", ticks),
         }
     }
     if ents.mob(id).is_some()
@@ -306,6 +372,8 @@ pub fn save_full(
     id: EntityId,
 ) -> Option<Compound> {
     let mut nbt = save_own(data, entities, id)?;
+    // Paper's `Entity.saveWithoutId`.
+    entities.save_spawn_info(id, &mut nbt);
     // `Leashable.writeLeashData`: the holder, a knot by its block.
     if let Some(h) = entities.leash_holder(id)
         && let Some(holder) = entities.store.get(h)
@@ -328,9 +396,7 @@ pub fn save_full(
             let kind = entities.store.get(p)?.kind();
             let mut c = Compound::new();
             c.insert("id", Tag::String(kind.name().to_owned()));
-            for (k, v) in save_full(data, entities, p)?.iter() {
-                c.insert(k, v.clone());
-            }
+            c.insert_all(&save_full(data, entities, p)?);
             Some(Tag::Compound(c))
         })
         .collect();
@@ -486,6 +552,9 @@ fn save_own(
             )),
         );
         out.insert("recipeBook", p.recipe_book.save());
+        if !entities.dimension.is_empty() {
+            out.insert("Dimension", &*entities.dimension);
+        }
         // `LivingEntity.addAdditionalSaveData`: an empty brain and the impulse grace time.
         let mut brain = Compound::new();
         brain.insert("memories", Compound::new());
@@ -602,4 +671,105 @@ pub fn tag_component(tag: &Tag) -> Option<Box<[u8]>> {
     let mut out = Vec::new();
     soulshale_nbt::write::write_network(tag, &mut out).ok()?;
     Some(out.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_position_stays_within_the_limits_of_a_loaded_entity() {
+        let tag = Compound::new().with("Pos", vec3_list(Vec3::new(1.0e300, -1.0e9, -4.0e7)));
+        let limit = 3.000_051_2e7;
+        assert_eq!(position(&tag), Some(Vec3::new(limit, -2.0e7, -limit)));
+        let tag = Compound::new().with("Pos", vec3_list(Vec3::new(1.5, 64.0, -2.5)));
+        assert_eq!(position(&tag), Some(Vec3::new(1.5, 64.0, -2.5)));
+    }
+
+    /// The modifiers of an effect are saved while it lasts (Vanilla does not add them again on
+    /// load) and end with it, also when a Vanilla save brought them.
+    #[test]
+    fn the_modifiers_of_effects_are_saved_as_long_as_the_effect() {
+        let slowed = r#"{id:"minecraft:cow",UUID:[I;0,0,0,7],Pos:[2.5d,1.0d,0.5d],
+            active_effects:[{id:"minecraft:slowness",duration:100,amplifier:1b}],
+            attributes:[{id:"minecraft:movement_speed",base:0.2d,modifiers:[
+                {id:"minecraft:effect.slowness",amount:-0.3d,operation:"add_multiplied_total"},
+                {id:"p:kept",amount:0.0d,operation:"add_value"}]}]}"#;
+        let mut level = crate::level::tests::flat_level();
+        assert!(level.load_entity(soulshale_nbt::snbt::parse_compound(slowed).unwrap()));
+        let cow = level.entities.store.by_uuid(7).unwrap();
+        let saved = |level: &crate::state::Level| {
+            let saved = level.save_entity(cow).unwrap();
+            soulshale_nbt::snbt::to_string(saved.get("attributes").unwrap())
+        };
+        let text = saved(&level);
+        assert_eq!(text.matches("minecraft:effect.slowness").count(), 1);
+        assert!(text.contains("p:kept"));
+        level.entities.mob_mut(cow).unwrap().effects.take_all();
+        let text = saved(&level);
+        assert!(!text.contains("minecraft:effect.slowness") && text.contains("p:kept"));
+    }
+
+    /// Vanilla does not add the modifiers of the effects it loads: a mob whose effect came by NBT
+    /// keeps its speed and is saved without a modifier until the effect is given again.
+    #[test]
+    fn an_effect_loaded_without_its_modifier_changes_no_attribute() {
+        let given = r#"{id:"minecraft:zombie",UUID:[I;0,0,0,7],Pos:[2.5d,1.0d,0.5d],
+            active_effects:[{id:"minecraft:speed",duration:999999,amplifier:0b}],
+            attributes:[{id:"minecraft:movement_speed",base:0.23d}]}"#;
+        let mut level = crate::level::tests::flat_level();
+        assert!(level.load_entity(soulshale_nbt::snbt::parse_compound(given).unwrap()));
+        let zombie = level.entities.store.by_uuid(7).unwrap();
+        let saved = |level: &crate::state::Level| {
+            let saved = level.save_entity(zombie).unwrap();
+            assert!(saved.get("active_effects").is_some());
+            soulshale_nbt::snbt::to_string(saved.get("attributes").unwrap())
+        };
+        let speed =
+            |level: &crate::state::Level| level.entities.mob(zombie).unwrap().attrs.movement_speed;
+        assert!((speed(&level) - 0.23).abs() < 1.0e-9);
+        assert!(!saved(&level).contains("minecraft:effect.speed"));
+        let effects = &mut level.entities.mob_mut(zombie).unwrap().effects;
+        let effect = effects.iter().next().unwrap().clone();
+        effects.force_add(effect);
+        assert_eq!(saved(&level).matches("minecraft:effect.speed").count(), 1);
+    }
+
+    /// `/data` that takes the effects of a living mob away ends them, but Vanilla leaves what they
+    /// changed: the modifier stays and is saved, until the effect is given again and ends.
+    #[test]
+    fn an_effect_removed_by_nbt_leaves_its_modifier() {
+        use crate::effect::{EffectInstance, MobEffect};
+        use crate::status::attribute::Attribute;
+        let given = r#"{id:"minecraft:zombie",UUID:[I;0,0,0,7],Pos:[2.5d,1.0d,0.5d]}"#;
+        let mut level = crate::level::tests::flat_level();
+        assert!(level.load_entity(soulshale_nbt::snbt::parse_compound(given).unwrap()));
+        let id = level.entities.store.by_uuid(7).unwrap();
+        let speed = |level: &crate::state::Level| {
+            let m = level.entities.mob(id).unwrap();
+            m.effects.modifiers.value(Attribute::MOVEMENT_SPEED, 1.0)
+        };
+        let effect = EffectInstance::new(MobEffect::SPEED, 999, 0);
+        let mob = level.entities.mob_mut(id).unwrap();
+        mob.effects.force_add(effect.clone());
+        let mut tag = level.save_entity(id).unwrap();
+        tag.remove("active_effects");
+        let fast = speed(&level);
+        assert!(fast > 1.1);
+        crate::mob::apply_mob(level.entities.mob_mut(id).unwrap(), &tag, 0, 0);
+        assert!(level.entities.mob(id).unwrap().effects.is_empty());
+        assert!((speed(&level) - fast).abs() < 1.0e-9);
+
+        // Saved and loaded it is still there.
+        let saved = level.save_entity(id).unwrap();
+        assert!(saved.get("active_effects").is_none());
+        let mut level = crate::level::tests::flat_level();
+        assert!(level.load_entity(saved));
+        let id = level.entities.store.by_uuid(7).unwrap();
+        let effects = &mut level.entities.mob_mut(id).unwrap().effects;
+        assert!(effects.modifiers.value(Attribute::MOVEMENT_SPEED, 1.0) > 1.1);
+        effects.force_add(effect);
+        effects.remove(MobEffect::SPEED);
+        assert!(effects.modifiers.value(Attribute::MOVEMENT_SPEED, 1.0) < 1.05);
+    }
 }

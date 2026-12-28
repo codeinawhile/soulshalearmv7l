@@ -54,8 +54,7 @@
 //!   `level.getRandom()`), the decoration `random` and the `generator`. `chunk_bb` is the
 //!   writable area of the decorated chunk, fresh per start and shared by its pieces and
 //!   `after_place` (`&mut`: pieces that `encapsulate` it in Vanilla grow it); reborrow it as
-//!   `let bb: &BoundingBox = chunk_bb;` for the helpers. Pieces must not lock other starts'
-//!   pieces (the start's own pieces are locked while they are placed).
+//!   `let bb: &BoundingBox = chunk_bb;` for the helpers.
 //! - The base class helpers are provided trait methods with Vanilla's names in snake case:
 //!   `world_pos`/`base().world_x`/`world_y`/`world_z`, `place_block`, `get_block`,
 //!   `is_interior`, `generate_box` (edge/fill), `generate_box_in` (a box), `generate_box_with`
@@ -70,7 +69,9 @@
 //!   their structure's generator on concrete types and push boxed pieces into the
 //!   [`StructurePiecesBuilder`] (`find_collision_piece` works on its `pieces`).
 //! - Pieces are shared by every chunk the start reaches, and changes a piece makes to itself in
-//!   `post_process` (settled height, placed chests) are seen by later chunks, as in Vanilla.
+//!   `post_process` (settled height, placed chests) are seen by later chunks, as in Vanilla. It
+//!   takes `&self`: they go into [`PieceBase::placed`] ([`placed::Placed`], atomics), as other
+//!   threads place the same piece in other chunks meanwhile and none waits for another.
 //!   `after_place` and the `Beardifier` downcast with `<dyn StructurePiece>::downcast_ref`.
 //! - Jigsaw pieces ([`pool::PoolElementStructurePiece`], built by `JigsawPlacement` in
 //!   [`kinds::jigsaw`]) implement [`StructurePiece::pool_element`] for the `Beardifier`.
@@ -99,6 +100,7 @@ pub mod kinds;
 pub mod long_set;
 pub mod piece;
 pub mod pieces;
+pub mod placed;
 pub mod placement;
 pub mod pool;
 pub mod rings;
@@ -120,7 +122,7 @@ use soulshale_datapack::LoadedPacks;
 use crate::Error;
 use crate::biome::BiomeRegistry;
 use crate::blocks::BlockSet;
-use crate::feature::FeatureSet;
+use crate::feature::ParsedFeatures;
 use crate::template::TemplateRef;
 use crate::template::{ProcessorList, StructureTemplate, TemplateLoader};
 use soulshale_data::registry::{HolderSetRef, qualify};
@@ -272,7 +274,7 @@ impl BiomeFilter {
 }
 
 /// `StructureSet`: weighted structures sharing one placement.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct StructureSet {
     /// Registry name.
     pub name: String,
@@ -281,22 +283,32 @@ pub struct StructureSet {
     pub placement: StructurePlacement,
 }
 
-/// Every structure and structure set of the data packs, parsed once per dimension, plus the
-/// sets the dimension's biome source can place (`ChunkGeneratorStructureState`).
-#[derive(Debug)]
-pub struct StructureRegistry {
+/// Every structure and structure set of the data packs. No seed goes into them, so every world with
+/// the same data packs reads the same ones ([`crate::parts::SharedParts`]).
+#[derive(Debug, Default)]
+pub struct ParsedStructures {
     structures: Vec<Structure>,
     structure_ids: FxHashMap<String, StructureId>,
     sets: Vec<StructureSet>,
+    /// How many of `sets` are in the registry; those defined inline follow.
+    registry_sets: usize,
     /// Per decoration step: the structures of that step in registry order.
     by_step: Vec<Vec<StructureId>>,
+}
+
+/// The structures a dimension generates (`ChunkGeneratorStructureState`): those of the data packs
+/// and the sets the dimension's biome source can place.
+#[derive(Debug, Default)]
+pub struct StructureRegistry {
+    parsed: Arc<ParsedStructures>,
+    /// The sets with the ring positions of this world.
+    sets: Vec<StructureSet>,
     /// `possibleStructureSets()`.
     possible_sets: Vec<StructureSetId>,
 }
 
-impl StructureRegistry {
-    /// Parses every `worldgen/structure` and `worldgen/structure_set` entry; the sets with a
-    /// structure in `possible_biomes` are the dimension's possible sets.
+impl ParsedStructures {
+    /// Parses every `worldgen/structure` and `worldgen/structure_set` entry.
     #[allow(
         clippy::cast_possible_truncation,
         reason = "registry, table and node indices stay far below the id type's range"
@@ -304,8 +316,7 @@ impl StructureRegistry {
     pub fn load(
         packs: &LoadedPacks,
         biomes: &BiomeRegistry,
-        features: &FeatureSet,
-        possible_biomes: &[BiomeId],
+        features: &ParsedFeatures,
         templates: &Arc<crate::template::StructureTemplateManager>,
     ) -> Result<Self, Error> {
         // The outlines of the pools' templates are read once, in parallel, and kept: this parse
@@ -333,7 +344,7 @@ impl StructureRegistry {
                     .map_err(|e| Error::new(format!("structure set {}: {e}", entry.id)))?;
             }
         }
-        let mut sets: Vec<StructureSet> = parser
+        let sets = parser
             .sets
             .into_iter()
             .map(|s| s.ok_or_else(|| Error::new("structure set references itself")))
@@ -342,15 +353,31 @@ impl StructureRegistry {
         for (index, structure) in structures.iter().enumerate() {
             by_step[structure.step() as usize].push(StructureId(index as u32));
         }
-        // `ChunkGeneratorStructureState.createForNormal`: `hasBiomesForStructureSet`, in
-        // registry order (the registry's sets come first; sets parsed inline follow).
-        let set_count = packs
-            .registry(STRUCTURE_SET_REGISTRY)
-            .map_or(0, |r| r.entries().len());
+        Ok(Self {
+            structure_ids: parser.structure_ids,
+            structures,
+            sets,
+            registry_sets: packs
+                .registry(STRUCTURE_SET_REGISTRY)
+                .map_or(0, |r| r.entries().len()),
+            by_step,
+        })
+    }
+}
+
+impl StructureRegistry {
+    /// `ChunkGeneratorStructureState.createForNormal`: the sets of the registry with a structure in
+    /// `possible_biomes`, in registry order (`hasBiomesForStructureSet`), are possible.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "registry, table and node indices stay far below the id type's range"
+    )]
+    pub fn new(parsed: Arc<ParsedStructures>, possible_biomes: &[BiomeId]) -> Self {
+        let mut sets = parsed.sets.clone();
         let mut possible_sets = Vec::new();
         for (index, set) in sets.iter_mut().enumerate() {
             let possible = set.structures.iter().any(|(id, _)| {
-                structures[id.0 as usize]
+                parsed.structures[id.0 as usize]
                     .settings
                     .biomes
                     .contains_any(possible_biomes)
@@ -358,32 +385,30 @@ impl StructureRegistry {
             if let StructurePlacement::ConcentricRings { rings, .. } = &mut set.placement {
                 rings.placeable = possible;
             }
-            if possible && index < set_count {
+            if possible && index < parsed.registry_sets {
                 possible_sets.push(StructureSetId(index as u32));
             }
         }
-        Ok(Self {
-            structure_ids: parser.structure_ids,
-            structures,
+        Self {
+            parsed,
             sets,
-            by_step,
             possible_sets,
-        })
+        }
     }
 
     /// A structure by id.
     pub fn structure(&self, id: StructureId) -> &Structure {
-        &self.structures[id.0 as usize]
+        &self.parsed.structures[id.0 as usize]
     }
 
     /// Every structure in registry order.
     pub fn structures(&self) -> &[Structure] {
-        &self.structures
+        &self.parsed.structures
     }
 
     /// A structure id by registry name (namespace optional).
     pub fn structure_id(&self, name: &str) -> Option<StructureId> {
-        self.structure_ids.get(&*qualify(name)).copied()
+        self.parsed.structure_ids.get(&*qualify(name)).copied()
     }
 
     /// A structure set by id.
@@ -398,7 +423,7 @@ impl StructureRegistry {
 
     /// The structures of a decoration step, in registry order (`structuresByStep`).
     pub fn by_step(&self, step: usize) -> &[StructureId] {
-        self.by_step.get(step).map_or(&[], Vec::as_slice)
+        self.parsed.by_step.get(step).map_or(&[], Vec::as_slice)
     }
 
     /// `possibleStructureSets()`.
@@ -430,7 +455,7 @@ impl StructureRegistry {
             for member in members {
                 if let Some(index) = self.sets.iter().position(|s| s.name == member) {
                     let id = StructureSetId(index as u32);
-                    let structures = &self.structures;
+                    let structures = &self.parsed.structures;
                     let possible = self.sets[index].structures.iter().any(|(s, _)| {
                         structures[s.0 as usize]
                             .settings
@@ -460,7 +485,7 @@ const STRUCTURE_SET_REGISTRY: &str = names::registry::WORLDGEN_STRUCTURE_SET;
 pub struct StructureParser<'a> {
     packs: &'a LoadedPacks,
     biomes: &'a BiomeRegistry,
-    features: &'a FeatureSet,
+    features: &'a ParsedFeatures,
     templates: TemplateLoader,
     structure_ids: FxHashMap<String, StructureId>,
     /// Parsed sets by index (`None` while a set is being parsed).
@@ -476,7 +501,7 @@ impl<'a> StructureParser<'a> {
     pub(crate) fn new(
         packs: &'a LoadedPacks,
         biomes: &'a BiomeRegistry,
-        features: &'a FeatureSet,
+        features: &'a ParsedFeatures,
     ) -> Self {
         // The registry's sets keep their registry index as id.
         let mut set_ids = FxHashMap::default();
@@ -519,8 +544,8 @@ impl<'a> StructureParser<'a> {
         self.biomes
     }
 
-    /// The dimension's features (placed features of jigsaw feature elements).
-    pub fn features(&self) -> &'a FeatureSet {
+    /// The features of the data packs (placed features of jigsaw feature elements).
+    pub fn features(&self) -> &'a ParsedFeatures {
         self.features
     }
 

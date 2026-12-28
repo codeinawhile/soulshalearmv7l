@@ -2,7 +2,7 @@
 
 use crate::parse::Args;
 use crate::suggestion::SuggestionsBuilder;
-use crate::tree::Requirement;
+use crate::tree::{Programs, Requirement};
 use soulshale_data::names;
 
 /// A command source: a player, the console or later a command block or function.
@@ -22,9 +22,17 @@ pub trait Source {
         None
     }
 
+    /// Whether the source reaches a command with this rule for programs; everybody else does.
+    fn reaches(&self, _programs: Programs) -> bool {
+        true
+    }
+
     /// Whether the source meets a node's requirement. Parsing and suggestions never walk
     /// nodes it does not meet (SEC-11).
     fn meets(&self, requirement: &Requirement) -> bool {
+        if requirement.programs != Programs::Open && !self.reaches(requirement.programs) {
+            return false;
+        }
         if requirement.node_decides
             && let Some(answer) = requirement
                 .permission

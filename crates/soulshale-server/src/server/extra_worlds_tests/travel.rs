@@ -29,6 +29,12 @@ impl GameHooks for Teleports {
     }
 }
 
+#[path = "vehicle_moves.rs"]
+mod vehicle_moves;
+
+#[path = "arrival_events.rs"]
+mod arrival_events;
+
 const UUID: u128 = 0x1885;
 
 /// Runs `f` on the world `id`, lent between ticks.
@@ -75,7 +81,7 @@ fn ready(
     (inbound, end, at)
 }
 
-fn end_portal(server: &mut Server, at: soulshale_base::BlockPos) {
+pub(super) fn end_portal(server: &mut Server, at: soulshale_base::BlockPos) {
     let portal = soulshale_data::block::ids::END_PORTAL.default_state();
     on(server, WorldId(0), |w| {
         w.level_mut()
@@ -245,7 +251,6 @@ fn a_vehicle_stack_with_a_player_travels_whole_and_saves_jointly() {
         "the stack is built"
     );
     let main = handle(&server.services(), WorldId(0));
-    let end_handle = handle(&server.services(), end);
     let disk = PlayerDataStore::files(level.data.dir());
     let on_disk = || {
         let saved = disk.load(UUID).unwrap().unwrap();
@@ -279,23 +284,13 @@ fn a_vehicle_stack_with_a_player_travels_whole_and_saves_jointly() {
         "nothing stayed behind"
     );
     assert_eq!(logs(&mut server, end), Some(5));
-    // A crash between the worlds' saves: neither saves alone, in either order.
+    assert_eq!(on_disk(), before);
+    // Either world's save takes the other one with it: a crash now recovers the stack once.
     {
         let mut worlds = lent::LentWorlds::new(&mut server);
         worlds.lend();
-        assert_eq!(worlds.save_now(main, true), Err(status::DENIED));
-        assert_eq!(worlds.save_now(end_handle, true), Err(status::DENIED));
+        worlds.save_now(main, true).unwrap();
     }
-    assert_eq!(
-        on_disk(),
-        before,
-        "a crash now recovers the stack once, at home"
-    );
-    // The joint save the refusals asked for.
-    level
-        .auto_save
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    server.commit_transfers(false);
     assert!(level.writer().barrier());
     assert!(journal.independent(0).is_ok());
     assert!(journal.independent(end.0).is_ok());
@@ -474,4 +469,231 @@ fn a_departure_to_a_world_unloaded_meanwhile_goes() {
     assert_eq!(server.global.departures.count(), 0);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// A save somebody waits for (`save-all`, a backup) waits while something is between two
+/// worlds, instead of failing.
+#[test]
+fn a_save_waits_for_a_traveller_between_two_worlds() {
+    let (dir, mut server) = start("save-waits", "");
+    let journal = server.global.world.level.writer().journal().cloned();
+    let traveller = journal.expect("joint saves").travelling(0, 1);
+    let (done, saved) = std::sync::mpsc::channel();
+    server.save_everything(
+        true,
+        true,
+        Some(Box::new(move |ok| done.send(ok.is_ok()).unwrap())),
+    );
+    let travels = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < travels {
+        server.step_once();
+        assert!(saved.try_recv().is_err(), "answered while it travels");
+    }
+    drop(traveller);
+    let deadline = Instant::now() + WAIT;
+    let ok = loop {
+        if let Ok(ok) = saved.try_recv() {
+            break ok;
+        }
+        assert!(Instant::now() < deadline, "the save goes on");
+        server.step_once();
+    };
+    assert!(ok);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Writes to a player that wait for the world's next apply point, made in its portal's teleport
+/// event.
+struct TeleportWrites(Arc<soulshale_plugin_bridge::world_slots::WorldSlot>);
+
+impl GameHooks for TeleportWrites {
+    fn wants(&self, kind: EventKind) -> bool {
+        kind == EventKind::PlayerTeleport
+    }
+
+    fn event(&self, _: HookWorld<'_>, _: &mut Event) {
+        queue_food(&self.0, 7);
+    }
+}
+
+/// Queues `Player.setFoodLevel(food)`, as a handler of an event that lends the world read-only.
+fn queue_food(slot: &soulshale_plugin_bridge::world_slots::WorldSlot, food: i64) {
+    use soulshale_abi::entities::prop;
+    use soulshale_plugin_host::api::{EntitiesWrite, Subject};
+    let player = soulshale_abi::Uuid::from_u128(UUID);
+    let write = move |w: &mut dyn soulshale_plugin_host::api::World| {
+        let value = soulshale_abi::Value {
+            tag: soulshale_abi::value_tag::INT,
+            i: food,
+            f: 0.0,
+            v: soulshale_abi::Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            uuid: soulshale_abi::Uuid::NIL,
+            key: soulshale_abi::key::NONE,
+            text: soulshale_abi::Str::new(""),
+        };
+        EntitiesWrite::set(w, player, prop::PLAYER_FOOD, &value)
+    };
+    slot.writes
+        .push(Subject::Entity(player), None, Vec::new(), Box::new(write));
+}
+
+/// What handlers write to a player in the events of a change of world, or of leaving, goes with
+/// it: into the other world, and into its saved data. On Paper such a write applies at once.
+#[test]
+fn queued_writes_go_with_a_player_that_leaves() {
+    let (dir, mut server) = start("travel-writes", "");
+    let global = server.global.clone();
+    let (_inbound, end, at) = ready(&mut server, &Arc::new(Teleports::default()));
+    // Keeps the worlds' slots.
+    let kept = [WorldId(0), end].map(|id| Arc::new(crate::plugins::world_hooks(&global, id)));
+    let slot = |id| crate::plugins::world_slot(&global, id).expect("a slot");
+    let writes = Arc::new(TeleportWrites(slot(WorldId(0))));
+    on(&mut server, WorldId(0), |w| w.level_mut().set_hooks(writes));
+    on(&mut server, end, |w| {
+        w.level_mut().set_hooks(kept[1].clone());
+    });
+    end_portal(&mut server, at);
+    let deadline = Instant::now() + WAIT;
+    while logs(&mut server, end).is_none() && Instant::now() < deadline {
+        step_inside(&mut server, at);
+    }
+    let food = on(&mut server, end, |w| {
+        let entities = w.entities();
+        let id = entities.player_by_uuid(UUID)?;
+        Some(entities.player(id)?.survival.food.food_level)
+    });
+    assert_eq!(food, Some(7), "written in the teleport event");
+    assert!(!slot(WorldId(0)).writes.is_pending());
+
+    on(&mut server, end, |w| {
+        let how = crate::players::Leave::Disconnected;
+        let leaving = w.leave_start(&global, UUID, how).expect("in the End");
+        queue_food(&slot(end), 5);
+        w.leave_end(&global, leaving, None);
+    });
+    // Quits are written with the next save of all worlds.
+    server.shutdown();
+    let disk = PlayerDataStore::files(global.world.level.data.dir());
+    let saved = disk.load(UUID).unwrap().unwrap().other;
+    assert_eq!(
+        saved.get("foodLevel").and_then(soulshale_nbt::Tag::as_f64),
+        Some(5.0),
+        "written in the events of leaving"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// What a handler does as the player leaves a world: it takes the logs of the chest boat there
+/// into the player's inventory at once, and sets the food by a write that waits.
+struct Leaving {
+    slot: Arc<soulshale_plugin_bridge::world_slots::WorldSlot>,
+    /// Whether the player was in the event's world, for each event.
+    seen: Mutex<Vec<bool>>,
+}
+
+impl GameHooks for Leaving {
+    fn wants(&self, kind: EventKind) -> bool {
+        kind == EventKind::EntityWorldChange
+    }
+
+    fn event(&self, _: HookWorld<'_>, _: &mut Event) {}
+
+    fn event_level(&self, lent: &mut soulshale_game::hooks::LentLevel<'_>, event: &mut Event) {
+        use soulshale_game::hooks::codes::gameplay_action::REMOVE_FROM_WORLD;
+        if event.entity != UUID || event.flags >> 24 != REMOVE_FROM_WORLD {
+            return;
+        }
+        let entities = &mut lent.level.entities;
+        let player = entities.player_by_uuid(UUID);
+        self.seen.lock().unwrap().push(player.is_some());
+        let boat = chest_boat(entities);
+        let items = boat.and_then(|id| entities.container_items_mut(id));
+        let taken = items.map_or(ItemStack::EMPTY, |items| std::mem::take(&mut items[0]));
+        let player = player.and_then(|id| entities.player_mut(id)).unwrap();
+        player.inventory.items[1] = taken;
+        queue_food(&self.slot, 7);
+    }
+}
+
+fn chest_boat(
+    entities: &soulshale_game::entities::Entities,
+) -> Option<soulshale_world::entity::EntityId> {
+    let kind = soulshale_data::entity::ids::OAK_CHEST_BOAT;
+    let mut ids = entities.store.ids();
+    ids.find(|&id| entities.store.get(id).is_some_and(|e| e.kind() == kind))
+}
+
+/// Paper's `EntityRemoveFromWorldEvent` of a player that changes worlds, alone or with the boat
+/// it rides: once, while it is in the old world. What a handler gives it there it has in the new
+/// world and in its file, once: an item from the boat's chest is not in the boat that arrives.
+#[test]
+fn what_a_player_gets_as_it_leaves_a_world_is_there_once() {
+    for riding in [false, true] {
+        let (dir, mut server) = start(&format!("travel-leaving-{riding}"), "");
+        let global = server.global.clone();
+        let (_inbound, end, at) = ready(&mut server, &Arc::new(Teleports::default()));
+        // Keeps the worlds' slots.
+        let _kept = [WorldId(0), end].map(|id| crate::plugins::world_hooks(&global, id));
+        let (x, y, z) = (
+            f64::from(at.x) + 0.5,
+            f64::from(at.y),
+            f64::from(at.z) + 0.5,
+        );
+        server.run_console_command(&format!(
+            "summon minecraft:oak_chest_boat {x} {y} {z} {{Items:[{{Slot:0b,id:\"minecraft:oak_log\",count:3}}]}}"
+        ));
+        if riding {
+            server.run_console_command(
+                "ride Traveller mount @e[type=minecraft:oak_chest_boat,limit=1]",
+            );
+        }
+        server.step_once();
+        let hooks = Arc::new(Leaving {
+            slot: crate::plugins::world_slot(&global, WorldId(0)).expect("a slot"),
+            seen: Mutex::default(),
+        });
+        on(&mut server, WorldId(0), |w| {
+            w.level_mut().set_hooks(hooks.clone());
+        });
+        if riding {
+            end_portal(&mut server, at);
+        } else {
+            server
+                .run_console_command("execute in minecraft:the_end run tp Traveller 100.5 60 0.5");
+        }
+        server.step_until_held(end, UUID);
+        assert_eq!(*hooks.seen.lock().unwrap(), [true], "riding: {riding}");
+        assert_eq!(logs(&mut server, end), Some(8), "riding: {riding}");
+        assert_eq!(logs(&mut server, WorldId(0)), None);
+        for world in [WorldId(0), end] {
+            let boat = on(&mut server, world, |w| {
+                let entities = w.entities();
+                let items = entities.container_items(chest_boat(entities)?)?;
+                Some(items.iter().all(ItemStack::is_empty))
+            });
+            let here = riding == (world == end);
+            assert_eq!(boat, here.then_some(true), "riding: {riding}");
+        }
+        server.shutdown();
+        let disk = PlayerDataStore::files(global.world.level.data.dir());
+        let saved = disk.load(UUID).unwrap().unwrap();
+        let items = soulshale_game::inventory::PlayerInventory::load(&saved.other).items;
+        let count: i32 = items
+            .iter()
+            .filter(|s| s.item == OAK_LOG.0)
+            .map(|s| s.count)
+            .sum();
+        assert_eq!((saved.dimension.as_str(), count), ("minecraft:the_end", 8));
+        let food = saved
+            .other
+            .get("foodLevel")
+            .and_then(soulshale_nbt::Tag::as_f64);
+        assert_eq!(food, Some(7.0), "riding: {riding}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

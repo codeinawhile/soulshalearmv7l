@@ -12,6 +12,7 @@ use soulshale_data::block::BlockId;
 use soulshale_data::item::ItemId;
 use soulshale_data::names;
 use soulshale_data::registry::{HolderSetRef, qualify};
+use soulshale_nbt::json::flag;
 use std::collections::HashMap;
 
 pub(super) type Res<T> = Result<T, String>;
@@ -311,7 +312,7 @@ impl Parser<'_> {
                 None => Ok(Vec::new()),
             }
         };
-        let expand = o.get("expand").and_then(Value::as_bool).unwrap_or(false);
+        let expand = flag(o, "expand")?.unwrap_or(false);
         let kind = match ty.as_str() {
             names::entity_type::ITEM => EntryKind::Item(item_id(string(field(o, "name")?)?)?),
             names::loot_pool_entry_type::TAG => EntryKind::Items {
@@ -485,8 +486,14 @@ impl Parser<'_> {
             names::loot_condition_type::ENVIRONMENT_ATTRIBUTE_CHECK => {
                 let attribute = string(field(o, "attribute")?)?;
                 let discrete = crate::environment::discrete_attribute(attribute);
+                let color = crate::environment::color_attribute(attribute);
                 match crate::environment::float_attribute(attribute) {
                     Some(index) => Cond::EnvironmentFloat(index, float(field(o, "value")?)?),
+                    None if let Some(index) = color => Cond::EnvironmentColor(
+                        index,
+                        crate::environment::parse_color(index, field(o, "value")?)
+                            .ok_or_else(|| format!("invalid value of {attribute}"))?,
+                    ),
                     None if let Some(index) = discrete => Cond::EnvironmentDiscrete(
                         index,
                         crate::environment::Discrete::parse(index, field(o, "value")?)
@@ -501,8 +508,8 @@ impl Parser<'_> {
                 }
             }
             names::loot_condition_type::WEATHER_CHECK => Cond::Weather {
-                raining: o.get("raining").and_then(Value::as_bool),
-                thundering: o.get("thundering").and_then(Value::as_bool),
+                raining: flag(o, "raining")?,
+                thundering: flag(o, "thundering")?,
             },
             names::loot_condition_type::INT_VALUE_CHECK => Cond::IntValue(
                 self.int_provider(field(o, "value")?)?,

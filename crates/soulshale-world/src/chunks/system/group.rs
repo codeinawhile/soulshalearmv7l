@@ -138,9 +138,13 @@ impl ChunkSystem {
         }
         self.protos.get(&pos).is_some_and(|holder| {
             !holder.urgent
+                && self.wanted.is_empty()
                 && !holder.retrogen
                 && holder.relit_from.is_none()
-                && holder.chunk.as_ref().is_some_and(|c| !c.biome_retrogen)
+                && holder
+                    .chunk
+                    .as_ref()
+                    .is_some_and(|c| !c.biome_retrogen && c.retrogen.is_none())
                 && port.pregen().is_some_and(|levels| {
                     levels.level(pos) <= crate::chunks::FULL_LEVEL + next.reach()
                 })
@@ -313,7 +317,7 @@ impl ChunkSystem {
             .max(1);
         self.groups.stats.jobs += 1;
         self.groups.stats.chunks += chunks.len();
-        self.spawn_generation(
+        let queued = self.spawn_generation(
             GenerationJob {
                 next,
                 targets: chunks,
@@ -327,5 +331,6 @@ impl ChunkSystem {
             false,
             priority,
         );
+        self.set_job(&queued);
     }
 }

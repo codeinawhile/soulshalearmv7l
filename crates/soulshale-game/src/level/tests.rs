@@ -19,8 +19,8 @@ use soulshale_block::StateExt;
 use soulshale_chunk::ProtoChunk;
 use soulshale_chunk::light::ChunkLight;
 use soulshale_chunk::slots::{
-    ChunkGenerator, ChunkStatus, FlatGenerator, LightEngine, Neighbours, NullCodec, NullStore,
-    WorldInfo,
+    ChunkCodec, ChunkGenerator, ChunkStatus, ChunkStore, FlatGenerator, LightEngine, Neighbours,
+    NullCodec, NullStore, WorldInfo,
 };
 use soulshale_data::block::{BlockState, ids};
 use soulshale_world::chunks::{
@@ -77,10 +77,27 @@ pub(crate) fn level_with(
 }
 
 /// [`level_with`] whose chunk jobs run on `executor`.
-fn level_on(
+pub(super) fn level_on(
     behaviours: Behaviours,
     generator: impl FnOnce(&WorldInfo) -> Arc<dyn ChunkGenerator>,
     executor: Arc<dyn Executor>,
+) -> Level {
+    level_stored(
+        behaviours,
+        generator,
+        executor,
+        Arc::new(NullStore),
+        Arc::new(NullCodec),
+    )
+}
+
+/// [`level_on`] whose chunks are saved in `store`.
+pub(super) fn level_stored(
+    behaviours: Behaviours,
+    generator: impl FnOnce(&WorldInfo) -> Arc<dyn ChunkGenerator>,
+    executor: Arc<dyn Executor>,
+    store: Arc<dyn ChunkStore>,
+    codec: Arc<dyn ChunkCodec>,
 ) -> Level {
     soulshale_chunk::facts::install_vanilla(&[], &[], 1);
     install_tags();
@@ -96,8 +113,8 @@ fn level_on(
         air: BlockState::AIR.0,
     };
     let slots = ChunkSlots {
-        store: Arc::new(NullStore),
-        codec: Arc::new(NullCodec),
+        store,
+        codec,
         generator: generator(&info),
         light: Arc::new(NoLight),
         executor,
@@ -149,7 +166,7 @@ pub(crate) fn tick(level: &mut Level) {
 
 /// A flat generator whose chunk (8, 0) gets an end crystal from generation, kept in its stored
 /// tags without a UUID like the `end_spike` feature leaves it.
-struct CrystalGenerator(FlatGenerator);
+pub(super) struct CrystalGenerator(pub(super) FlatGenerator);
 
 impl ChunkGenerator for CrystalGenerator {
     fn new_chunk(&self, pos: ChunkPos) -> ProtoChunk {
@@ -445,20 +462,7 @@ mod pistons {
         BlockPos::new(x, Y, 0)
     }
 
-    #[test]
-    fn piston_event_names_the_moved_blocks_and_lends_the_level() {
-        let mut level = level();
-        let hooks = std::sync::Arc::new(super::hook_reads::Reads::default());
-        level.set_hooks(hooks.clone());
-        level.set_block_and_update(at(0), piston(ids::PISTON, Direction::East));
-        level.set_block_and_update(at(1), ids::STONE.default_state());
-        level.set_block_and_update(BlockPos::new(0, Y, 1), ids::REDSTONE_BLOCK.default_state());
-        run(&mut level, 4);
-        let seen = hooks.seen(crate::hooks::EventKind::BlockPiston);
-        let (state, text) = seen.first().expect("piston event");
-        assert!(state.is_some_and(|s| s.is(ids::PISTON)), "{state:?}");
-        assert_eq!(text, &format!("1,{Y},0"));
-    }
+    mod events;
 
     #[test]
     fn piston_extends_and_retracts() {
@@ -922,6 +926,27 @@ fn slime_size_round_trips() {
     }
 }
 
+/// `LivingEntity.baseTick`: the first tick after a load lays a sleeper into its bed.
+#[test]
+fn a_villager_loaded_asleep_lies_in_the_middle_of_its_bed() {
+    use soulshale_data::block::{property::PART, values::BedPart};
+
+    let mut level = flat_level();
+    let bed = BlockPos::new(4, -60, 4);
+    let head = ids::YELLOW_BED.default_state().set(PART, BedPart::Head);
+    level.set_block(bed, head, 2);
+    let villager = r#"{id:"minecraft:villager",UUID:[I;0,0,0,7],Pos:[4.3d,-59.4375d,4.4d],
+        OnGround:1b,sleeping_pos:[I;4,-60,4]}"#;
+    assert!(level.load_entity(soulshale_nbt::snbt::parse_compound(villager).expect("villager")));
+    let id = level.entities.store.by_uuid(7).expect("villager");
+    crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+        crate::mob::tick(level, ents, env, cx, id);
+    });
+    let pos = level.entities.store.get(id).expect("villager").pos();
+    assert_eq!((pos.x, pos.z), (4.5, 4.5));
+    assert!(pos.y > -59.4375, "it falls from above the bed: {pos:?}");
+}
+
 #[test]
 fn villager_checks_a_stored_bed_only_when_the_search_is_due() {
     use crate::mob::brain::behavior::{Behavior, FamBehavior};
@@ -1240,36 +1265,21 @@ fn section_write_keeps_block_entity_nbt() {
     assert!(level.block_entity_nbt(pos).is_none());
 }
 
-/// A container Paper saved with its loot table still set (`lootables.auto-replenish`, plugins)
-/// keeps its stacks through load and save, as on Paper.
-#[test]
-fn loot_table_container_keeps_its_items() {
-    let mut level = flat_level();
-    let pos = BlockPos::new(5, -60, 5);
-    let index: usize = (4 * 16 + 5) * 16 + 5;
-    let barrel = ids::BARREL.default_state();
-    let placed = level.set_section_blocks(ChunkPos::new(0, 0), -4, |i| {
-        (i == index).then_some(barrel.0)
-    });
-    assert_eq!(placed, Some(1));
-    let nbt = soulshale_nbt::snbt::parse_compound(
-        "{id:\"minecraft:barrel\",x:5,y:-60,z:5,LootTable:\"minecraft:chests/simple_dungeon\",\
-         LootTableSeed:7L,Items:[{id:\"minecraft:diamond\",count:3,Slot:0b}]}",
-    )
-    .expect("snbt");
-    assert!(level.load_block_entity_nbt_paper(pos, &nbt));
-    let saved = level.block_entity_nbt(pos).expect("saved");
-    assert_eq!(saved.get("Items"), nbt.get("Items"));
-    // A command's load (`/data merge`) drops them, as Vanilla's `tryLoadLootTable` does.
-    assert!(level.load_block_entity_nbt(pos, &nbt));
-    let saved = level.block_entity_nbt(pos).expect("saved");
-    assert_eq!(saved.get("Items"), None);
-    assert_eq!(saved.get("LootTable"), nbt.get("LootTable"));
-    assert_eq!(saved.get("LootTableSeed"), nbt.get("LootTableSeed"));
-}
+mod damagers;
 
-/// Plugin hooks that read the world they are lent while the level fires its events.
+mod event_names;
+
+mod explosion_ignores_tests;
+
 mod hook_reads;
+/// Containers with a loot table: what stays of it once it was rolled.
+mod loot;
+/// Plugin hooks that read the world they are lent while the level fires its events.
+mod ridden_vehicles;
+/// Many blocks of a section written at once.
+mod section_write;
+
+mod spear_events;
 
 /// Microbenchmark of a TNT chain like `cargo xtask bench`'s `tnt` scenario: a 16 × 10 × 16
 /// block of TNT ignited once; prints the tick times. Run with

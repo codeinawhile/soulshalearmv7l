@@ -3,15 +3,17 @@
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
-/// `player.addEffect` from a block entity (beacon powers, conduit power): see
-/// [`add_detached`].
+/// `player.addEffect` from a block entity, `cause` from `effect_cause` (`BEACON` or `CONDUIT`):
+/// see [`add_detached`].
 pub fn add_to_player(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     player: EntityId,
     new: EffectInstance,
+    cause: u32,
 ) -> bool {
-    add_detached_by(data, ents, player, new, None, active::effect_cause::BEACON)
+    add_detached_by(data, level, ents, player, new, None, cause)
 }
 
 /// `addEffect` on a player or mob outside its tick and without the world's environment
@@ -20,34 +22,45 @@ pub fn add_to_player(
 /// whether the effect changed.
 pub fn add_detached(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     id: EntityId,
     new: EffectInstance,
 ) -> bool {
-    add_detached_from(data, ents, id, new, None)
+    add_detached_from(data, level, ents, id, new, None)
 }
 
 /// [`add_detached`] with the entity that applies the effect (`addEffect(effect, source)`).
 pub fn add_detached_from(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     id: EntityId,
     new: EffectInstance,
     source: Option<EntityId>,
 ) -> bool {
-    add_detached_by(data, ents, id, new, source, active::effect_cause::UNKNOWN)
+    add_detached_by(
+        data,
+        level,
+        ents,
+        id,
+        new,
+        source,
+        active::effect_cause::UNKNOWN,
+    )
 }
 
 /// [`add_detached_from`] for a plugin `cause` (`effect_cause`).
 pub fn add_detached_by(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     id: EntityId,
     new: EffectInstance,
     source: Option<EntityId>,
     cause: u32,
 ) -> bool {
-    !new.effect.is_instantaneous() && add_bare(data, ents, id, new, source, cause)
+    !new.effect.is_instantaneous() && add_bare(data, level, ents, id, new, source, cause)
 }
 
 /// `addEffect` from a command (`/effect give`) on a player or mob of this world, with
@@ -56,33 +69,52 @@ pub fn add_detached_by(
 /// Returns whether the effect changed.
 pub fn add_queued(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     id: EntityId,
     new: EffectInstance,
 ) -> bool {
-    add_queued_from(data, ents, id, new, None)
+    add_queued_from(data, level, ents, id, new, None)
 }
 
 /// [`add_queued`] with the entity that applies the effect (`addEffect(effect, source)`, the
 /// command source's entity of `/effect give`).
 pub fn add_queued_from(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     id: EntityId,
     new: EffectInstance,
     source: Option<EntityId>,
 ) -> bool {
-    add_bare(data, ents, id, new, source, active::effect_cause::COMMAND)
+    add_bare(
+        data,
+        level,
+        ents,
+        id,
+        new,
+        source,
+        active::effect_cause::COMMAND,
+    )
 }
 
 /// [`add_queued`] for a plugin's call (Bukkit's cause `PLUGIN`).
 pub fn add_queued_by_plugin(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     id: EntityId,
     new: EffectInstance,
 ) -> bool {
-    add_bare(data, ents, id, new, None, active::effect_cause::PLUGIN)
+    add_bare(
+        data,
+        level,
+        ents,
+        id,
+        new,
+        None,
+        active::effect_cause::PLUGIN,
+    )
 }
 
 /// A plugin adding an effect outside a tick can lend the entire level to the event.
@@ -92,8 +124,8 @@ pub fn add_in_level(
     id: EntityId,
     new: EffectInstance,
 ) -> bool {
-    let Some(gate) = bare::Gate::of(&level.entities, id, None) else {
-        return add_queued_by_plugin(data, &mut level.entities, id, new);
+    let Some(gate) = bare::Gate::of(None, &level.entities, id, None) else {
+        return add_queued_by_plugin(data, None, &mut level.entities, id, new);
     };
     let Some(e) = level.entities.store.get(id) else {
         return false;
@@ -126,12 +158,13 @@ pub fn add_in_level(
 /// Apply an effect to the live survival state while the player handles a packet.
 /// The regular effect sync sends the update with the player's tick.
 pub fn add_lent(
+    level: Option<&crate::state::Level>,
     ents: &Entities,
     id: EntityId,
     survival: &mut crate::survival::Survival,
     new: EffectInstance,
 ) -> bool {
-    let gate = bare::Gate::of(ents, id, None);
+    let gate = bare::Gate::of(level, ents, id, None);
     if gate.is_some() {
         survival.effects.set_cause(active::effect_cause::PLUGIN);
     }
@@ -141,6 +174,7 @@ pub fn add_lent(
 
 pub(super) fn add_bare(
     game_data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     id: EntityId,
     new: EffectInstance,
@@ -155,7 +189,7 @@ pub(super) fn add_bare(
     {
         return false;
     }
-    let gate = bare::Gate::of(ents, id, source);
+    let gate = bare::Gate::of(level, ents, id, source);
     if ents.mob(id).is_some() {
         let Some(m) = bare::Holder::of(ents, id, gate.as_ref()) else {
             return false;
@@ -262,12 +296,47 @@ pub fn add_to_entity_by(
 /// player or mob of this world: Bukkit's `EntityPotionEffectEvent` (cause `COMMAND`) per
 /// effect first while plugins listen; the sync follows with the entity's next tick. Returns
 /// whether any effect was removed.
-pub fn remove_queued(ents: &mut Entities, id: EntityId, only: Option<MobEffect>) -> bool {
+pub fn remove_queued(
+    level: Option<&crate::state::Level>,
+    ents: &mut Entities,
+    id: EntityId,
+    only: Option<MobEffect>,
+) -> bool {
+    remove_bare(level, ents, id, only, active::effect_cause::COMMAND)
+}
+
+/// `removeEffect(effect, cause)` (`effect_cause`) on a player or mob outside its tick, as
+/// [`remove_queued`].
+pub fn remove_detached_by(
+    level: Option<&crate::state::Level>,
+    ents: &mut Entities,
+    id: EntityId,
+    effect: MobEffect,
+    cause: u32,
+) -> bool {
+    remove_bare(level, ents, id, Some(effect), cause)
+}
+
+/// `removeAllEffects(DEATH)` of an entity about to be removed.
+pub(crate) fn clear_removed(
+    level: Option<&crate::state::Level>,
+    ents: &mut Entities,
+    id: EntityId,
+) {
+    remove_bare(level, ents, id, None, active::effect_cause::DEATH);
+}
+
+fn remove_bare(
+    level: Option<&crate::state::Level>,
+    ents: &mut Entities,
+    id: EntityId,
+    only: Option<MobEffect>,
+    cause: u32,
+) -> bool {
     let Some(kind) = ents.store.get(id).map(|e| e.kind()) else {
         return false;
     };
-    let gate = bare::Gate::of(ents, id, None);
-    let cause = active::effect_cause::COMMAND;
+    let gate = bare::Gate::of(level, ents, id, None);
     let remove = |host: &mut dyn EffectHost| match only {
         Some(effect) => active::remove_by(host, effect, cause),
         None => active::clear_by(host, cause),

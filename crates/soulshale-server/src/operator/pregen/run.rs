@@ -169,7 +169,7 @@ impl Run {
         if !chunks.is_empty() {
             self.statuses
                 .get_or_insert_with(|| StoredStatuses::new(world.chunks(), Priority::Background))
-                .look_up(chunks);
+                .look_up(world.chunks(), chunks);
         }
     }
 
@@ -399,6 +399,9 @@ pub(crate) fn collect(world: &mut ServerWorld) {
 /// `promoted` that went live lose their ticket, the answered lookups are applied and, while
 /// the last tick left room, the next chunks get their tickets at once instead of with the next
 /// tick, so the workers do not wait for it. Whether tickets changed (the caller applies them).
+///
+/// The next chunks follow once half of those with a ticket are done, not one for each finished
+/// chunk: with Vanilla's feature order that was a tenth slower.
 pub(crate) fn between_ticks(world: &mut ServerWorld, promoted: &[ChunkPos]) -> bool {
     let Some(mut run) = world.pregen.take() else {
         return false;
@@ -412,7 +415,9 @@ pub(crate) fn between_ticks(world: &mut ServerWorld, promoted: &[ChunkPos]) -> b
     let mut changed = run.release(world, promoted);
     run.apply_lookups();
     if run.room && !job.paused.load(Ordering::Relaxed) {
-        changed |= run.give_tickets(world);
+        if run.admitted.len() <= job.max_in_flight / 2 {
+            changed |= run.give_tickets(world);
+        }
         run.look_up(world);
     }
     end_or_keep(world, run, &job);

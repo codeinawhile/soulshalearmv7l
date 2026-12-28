@@ -9,9 +9,9 @@ use soulshale_abi::inventories::{
 use soulshale_abi::menu_targets::menu_owner;
 use soulshale_abi::{self as abi, BlockPos, Uuid, WorldHandle};
 
-use crate::container::{Container, holder_record, read_slots};
+use crate::container::{Container, holder_record, read_slots, read_slots_from};
 use crate::ctx::Ctx;
-use crate::error::{ErrorCode, Result};
+use crate::error::{Error, ErrorCode, Result};
 use crate::event::{ClickEvent, DragEvent, Event as _};
 use crate::item::ItemStack;
 use crate::key::Key;
@@ -30,6 +30,7 @@ pub struct Menu {
     container: u64,
     bound: Option<BlockPos>,
     offers: Option<Vec<Offer>>,
+    placeless: bool,
 }
 
 impl Menu {
@@ -42,6 +43,7 @@ impl Menu {
             container: 0,
             bound: None,
             offers: None,
+            placeless: false,
         }
     }
 
@@ -83,6 +85,14 @@ impl Menu {
         self
     }
 
+    /// Makes a `grindstone` or `loom` work without a place: its results give no experience and
+    /// make no sound, and the loom's patterns cannot be picked (a pattern item still works).
+    #[must_use]
+    pub fn placeless(mut self) -> Menu {
+        self.placeless = true;
+        self
+    }
+
     /// Adds a trade of a [`merchant`](Self::merchant).
     #[must_use]
     pub fn offer(mut self, offer: Offer) -> Menu {
@@ -112,8 +122,10 @@ impl Menu {
             } else {
                 abi::Str::EMPTY
             },
+            placeless: abi::Bool::from(self.placeless),
         };
-        let id = raw::inventories::open_menu(ctx, player, &spec)?;
+        // SAFETY: every pointer in the record is borrowed for the call.
+        let id = unsafe { raw::inventories::open_menu(ctx, player, &spec) }?;
         if let Some(offers) = self.offers.as_deref().filter(|o| !o.is_empty()) {
             let set = OpenMenu::new(ctx, player).set_offers(offers);
             if set.is_err() {
@@ -374,6 +386,58 @@ impl<'c> OpenMenu<'c> {
 
     fn holder(&self) -> abi::inventories::Holder {
         holder_record(holder::MENU, self.player, 0)
+    }
+}
+
+/// The ender chest of an online player, whose 27 slots one call reads or writes
+/// (`soulshale.inventories` 1.16 `holder::PLAYER`).
+#[derive(Clone, Copy, Debug)]
+pub struct EnderChest<'c> {
+    ctx: &'c Ctx<'c>,
+    player: Uuid,
+}
+
+impl<'c> EnderChest<'c> {
+    /// Its first slot among the player's.
+    const FIRST: u32 = 46;
+    const SIZE: u32 = 27;
+
+    pub(crate) fn new(ctx: &'c Ctx<'c>, player: Uuid) -> Self {
+        EnderChest { ctx, player }
+    }
+
+    /// Its number of slots (27).
+    pub fn size(&self) -> u32 {
+        Self::SIZE
+    }
+
+    /// Copies of all its stacks in one call.
+    pub fn contents(&self) -> Result<Vec<ItemStack>> {
+        read_slots_from(self.ctx, &self.holder(), Self::FIRST, Self::SIZE)
+    }
+
+    /// Puts copies of `stacks` into the slots from `first` on in one call; nothing is written when
+    /// they go beyond the last slot. The stacks that were there are gone: read them before.
+    pub fn set_contents<'s>(
+        &self,
+        first: u32,
+        stacks: impl IntoIterator<Item = &'s ItemStack>,
+    ) -> Result<()> {
+        let handles: Vec<abi::ItemStack> = stacks.into_iter().map(ItemStack::handle).collect();
+        let end = u32::try_from(handles.len())
+            .ok()
+            .and_then(|n| first.checked_add(n));
+        if end.is_none_or(|end| end > Self::SIZE) {
+            return Err(Error::new(
+                ErrorCode::InvalidArgument,
+                "the slots go beyond the ender chest",
+            ));
+        }
+        raw::inventories::set_slots(self.ctx, &self.holder(), Self::FIRST + first, &handles)
+    }
+
+    fn holder(&self) -> abi::inventories::Holder {
+        holder_record(holder::PLAYER, self.player, 0)
     }
 }
 

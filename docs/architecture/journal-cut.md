@@ -38,8 +38,10 @@ Completeness is enforced by these types, not by the access path. This is why
 (positions only change through `EntityMut::set_pos`, spawn and despawn, and the columns cannot
 be written from outside the crate) or reaches an item field through `Tracked`. Every new
 `Tracked` (`new`, `Default`, `Clone`) starts marked, so replacing kind data whole or taking a
-field out marks it. The one way past the bits is to exchange two written wrappers with
-`mem::swap`. No code does that, and the shadow check finds it
+field out marks it. An entity's tick that works on a copy of its data and writes it back takes
+the copy with `cut::lent_copy`, which keeps the original's marks; otherwise every resting item or
+trident would be marked in each tick. The one way past the bits is to move a written wrapper to
+another entity (`mem::swap`, a lent copy). No code does that, and the shadow check finds it
 (`swapped_wrappers_are_found_by_the_shadow_check`).
 
 The marks belong to the record that holds the entity now: the root vehicle's chunk. A root
@@ -47,12 +49,30 @@ vehicle with exactly one player aboard is saved with that player's data, and pla
 checkpointed whole at every cut. A player's own changes therefore mark no chunk, and the cut
 drops them.
 
+`chunks.on_disk` (`Level::chunks_on_disk`) answers plugins from the same marks. It also looks at
+`CutMarks::touched`: the entities a plugin set something of that holds no item. They are no work for
+the cut, the next record round writes them; until then their chunk does not count as on disk. While
+a step has the entities out of the level, no chunk does.
+
+`chunks.on_disk_since` (`Level::chunks_on_disk_since`) answers for chunks that change all the time.
+A mark names the next time the game writes its records back into the chunks
+(`Chunks::written_back`, once per cut and full write). A chunk captured after that has everything
+from before the mark. Its save counts once all its records are encoded and the store no longer owes
+the batch (`ChunkStore::unsaved_since`), so not before the group of the journal is published and
+installed. While somebody holds a mark in a world, its cut also writes the entities in
+`CutMarks::touched`.
+
 ## The cut
 
 `Level::save_cut`, between the ticks:
 
 1. The block entity chunks with a newer change are serialized on the pool and written back.
-2. Entities that moved into hidden chunks are unloaded, as in a full cut.
+2. Entities that moved into hidden chunks are unloaded, as in a full cut. If such a chunk cannot
+   load (an unreadable record), they are stored with the nearest chunk that can be saved
+   (`Level::store_stranded`): their data keeps their own position, and the unreadable record is not
+   touched. They come back with the chunk that stores them. A cut waits for a visible chunk whose
+   entities still load; after 60 seconds, and at the stop, what is in it joins its stored
+   entities instead (`Level::store_waiting_entities`).
 3. The marked entity chunks are serialized on the pool and written back. Their marks, and those
    of every entity in their records, are cleared.
 4. POI and the chunk capture follow as before. Dense chunks being generated are packed by their

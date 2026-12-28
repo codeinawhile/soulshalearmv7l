@@ -76,7 +76,8 @@ impl Default for State {
             owner: None,
             owner_id: None,
             bound_origin: None,
-            life_ticks: None,
+            limited_life: false,
+            life_ticks: 0,
             vex_flags: 0,
             attack_tick: 0,
             stunned_tick: 0,
@@ -563,7 +564,7 @@ impl FamilyHooks for Hooks {
         damage
     }
 
-    fn on_die(h: &mut Hurt<'_, '_>) {
+    fn on_dying(h: &mut Hurt<'_, '_>) {
         if h.ents.mob(h.target).is_some_and(|m| is_raider(m.kind)) {
             Game::on_raider_death(h.ents, h.target, h.source.cause, h.env.out);
         }

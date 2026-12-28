@@ -34,7 +34,8 @@ event_kinds! {
     PlayerInteract = 0x109,
     /// A player uses its item on an entity; cancellable.
     PlayerInteractEntity = 0x10A,
-    /// A player is about to attack an entity; cancellable.
+    /// A player is about to attack an entity, also each target of a spear; cancellable. `flags`
+    /// 1: the attack hits it (`!cannotAttack`).
     PlayerAttackEntity = 0x10B,
     /// A player drops an item; cancellable: the item stays.
     PlayerDropItem = 0x10C,
@@ -125,6 +126,15 @@ event_kinds! {
     /// An entity died and is about to drop its loot; players too,
     /// before their inventory drops.
     EntityDrops = 0x204,
+    /// Since 1.50. A mob or armor stand is about to die ([`Dying`](super::Dying)); cancellable:
+    /// it lives on.
+    EntityDying = 0x22C,
+    /// Since 1.52. An entity is about to load its fully drawn crossbow; cancellable: it stays
+    /// empty.
+    EntityLoadCrossbow = 0x22D,
+    /// Since 1.73. An explosion hurt what it hit and is about to reach `blocks`; cancellable:
+    /// they stay. A handler may take single ones out and change the drop chance (`amount`).
+    ExplosionBlocks = 0x22E,
     /// A mob is about to change its target; cancellable.
     EntityTarget = 0x205,
     /// An explosion is about to happen; cancellable.
@@ -282,6 +292,9 @@ event_kinds! {
     /// Since 1.31. An area effect cloud is about to apply its effects to the living
     /// entities in reach (`PotionSplashEvent`); cancellable.
     AreaEffectCloudApply = 0x304,
+    /// Since 1.59. A splash or lingering potion breaks, before its water works
+    /// (`PotionSplashEvent`); cancellable.
+    PotionWaterSplash = 0x305,
     /// An entity is about to mount a vehicle; cancellable.
     VehicleEnter = 0x401,
     /// An entity is about to leave its vehicle; cancellable where
@@ -310,6 +323,9 @@ event_kinds! {
     /// Since 1.5. A boat or minecart is about to push or pick up an entity; cancellable:
     /// neither happens.
     VehicleEntityCollision = 0x409,
+    /// Since 1.78. A player's client is about to move or turn the vehicle it steers;
+    /// cancellable: the vehicle stays where it is.
+    VehicleSteer = 0x40A,
     /// A player is about to break a block; cancellable.
     BlockBreak = 0x501,
     /// A player is about to place a block; cancellable.
@@ -420,8 +436,14 @@ event_kinds! {
     /// Since 1.7. A block is about to be destroyed by the world: it lost its support or
     /// was removed with drops; cancellable.
     BlockDestroy = 0x530,
-    /// Since 1.7. An item is about to be composted by a hopper or a villager; cancellable.
+    /// Since 1.7. An item is about to be composted by a hopper, villager or player; cancellable.
     CompostItem = 0x531,
+    /// Since 1.71. A growing tree or huge plant, or bone meal, is about to change `blocks`;
+    /// cancellable: nothing grows. A handler may take single ones out or change their states.
+    GrowthBlocks = 0x533,
+    /// Since 1.94. A single block is about to change its state, or to break, because a block
+    /// beside it changed; cancellable: it stays as it is.
+    BlockShape = 0x535,
     /// A player's menu opens; cancellable: it stays closed.
     InventoryOpen = 0x601,
     /// A player clicks in its open menu; cancellable: nothing changes
@@ -446,7 +468,8 @@ event_kinds! {
     FurnaceBurn = 0x609,
     /// A player takes results out of a furnace.
     FurnaceExtract = 0x60A,
-    /// A hopper or hopper minecart moves an item; cancellable.
+    /// A hopper, hopper minecart or dropper moves an item, a crafter puts what it crafted
+    /// into a container, or a jukebox swaps its disc with the chest above; cancellable.
     InventoryMoveItem = 0x60B,
     /// A player enchants an item at an enchanting table; cancellable.
     EnchantItem = 0x60C,
@@ -508,7 +531,11 @@ event_kinds! {
     TradeResultUpdate = 0x628,
     /// Since 1.43. A player is about to open the menu of a block that can be locked.
     MenuLock = 0x629,
-    /// A chunk was loaded.
+    /// Since 1.63. A player crafted a stack in a crafting table or its own grid.
+    ItemCrafted = 0x62A,
+    /// Since 1.65. A furnace or grindstone is about to drop experience.
+    BlockExp = 0x62B,
+    /// A chunk was loaded; its entities are in the world unless a step holds them out of it.
     ChunkLoad = 0x701,
     /// A chunk is about to be unloaded.
     ChunkUnload = 0x702,
@@ -519,7 +546,7 @@ event_kinds! {
     /// A world's time is about to skip ahead by sleeping;
     /// cancellable.
     TimeSkip = 0x705,
-    /// A nether portal is about to be created; cancellable.
+    /// A nether portal or the exit portal of the End is about to be created; cancellable.
     PortalCreate = 0x706,
     /// A world was loaded.
     WorldLoad = 0x707,
@@ -534,10 +561,11 @@ event_kinds! {
     LootGenerate = 0x70B,
     /// Since 1.7. A world's spawn point changed.
     SpawnChange = 0x70C,
-    /// Since 1.7. The difficulty changed.
+    /// Since 1.7. The difficulty changed. `source` is the program that ran the command (its
+    /// sender's id).
     DifficultyChange = 0x70D,
     /// Since 1.7. A game rule is about to change;
-    /// cancellable.
+    /// cancellable. `source` as for `DifficultyChange`.
     GameRuleChange = 0x70E,
     /// Since 1.7. A world border's size is about to change;
     /// cancellable.
@@ -566,6 +594,15 @@ event_kinds! {
     RaidFinish = 0x803,
     /// Since 1.7. A raid stopped.
     RaidStop = 0x804,
+    /// Since 1.74. A command or a plugin is about to switch the whitelist (`value`: on).
+    WhitelistToggle = 0xA0F,
+    /// Since 1.78. A command or a plugin is about to put a player (`entity`, its name in `text`)
+    /// on the whitelist (`value` 1) or to take it off; cancellable.
+    WhitelistChange = 0xA10,
+    /// Since 1.103. A ban was added or changed (`value` 1) or lifted: `cause` is the list, `entity`
+    /// the player, `text` its name or the address, `key` the reason, `other_type` who banned and
+    /// `extra` the end in Unix milliseconds (0: never).
+    BanChange = 0xA13,
     /// Since 1.30. A player edits or signs a book; cancellable.
     PlayerEditBook = 0x139,
     /// Since 1.30. A player harvests a block without breaking it (sweet berries, glow
@@ -577,6 +614,9 @@ event_kinds! {
     PlayerPickBlock = 0x13E,
     /// Since 1.32. A player picks an entity (middle click); cancellable.
     PlayerPickEntity = 0x13F,
+    /// Since 1.64. A player touches an item it cannot take (nothing fits, or it belongs to
+    /// somebody else), every tick; cancellable, the item stays either way.
+    PlayerPickupAttempt = 0x148,
     /// Since 1.30. The entities of a chunk were loaded.
     EntitiesLoad = 0x718,
     /// Since 1.30. The entities of a chunk are about to be unloaded.

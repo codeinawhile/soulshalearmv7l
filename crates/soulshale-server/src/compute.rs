@@ -11,7 +11,7 @@
 use std::any::Any;
 use std::marker::PhantomData;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -55,8 +55,22 @@ pub trait Scheduler: Send + Sync + 'static {
     /// from it inherit that priority instead of the workers' lower one, and the plugin's
     /// threads never wait for a step that the plugin's other threads keep from the core.
     /// Without such threads it is a background job.
+    /// The shutdown waits only for a while for it.
     fn spawn_plugin(&self, priority: u32, job: Job) {
         self.spawn_background(priority, job);
+    }
+
+    /// Queues a job of the server itself on the threads of [`Scheduler::spawn_plugin`], for work
+    /// that must not wait for a thread at the workers' lower priority. The shutdown waits until
+    /// it has run.
+    fn spawn_beside_plugins(&self, priority: u32, job: Job) {
+        self.spawn_background(priority, job);
+    }
+
+    /// Whether the jobs of [`Scheduler::spawn_beside_plugins`] run on threads at the normal
+    /// priority now.
+    fn has_normal_threads(&self) -> bool {
+        false
     }
 
     /// Whether background jobs wait for a worker: every worker is busy, or the CPU budget
@@ -94,8 +108,39 @@ pub trait Scheduler: Send + Sync + 'static {
     fn release_memory(&self) {}
 
     /// Stops the workers after all queued jobs have run. Owners cancel jobs they no longer need
-    /// before shutdown (the pool cannot know which ones matter).
+    /// before shutdown (the pool cannot know which ones matter). Plugin code that does not return
+    /// is not waited for: its threads are left behind and end with the process.
     fn shutdown(&self);
+}
+
+/// How long [`Compute::at_normal_priority`] waits for a thread to take the call.
+const NORMAL_THREAD_WAIT: Duration = Duration::from_secs(1);
+
+/// A call of [`Compute::at_normal_priority`]. Its locks are never contended: only who set `taken`
+/// takes `f`, and `result` is read once `done` is set.
+struct Call<F, R> {
+    taken: AtomicBool,
+    f: Mutex<Option<F>>,
+    result: Mutex<Option<std::thread::Result<R>>>,
+    done: AtomicBool,
+}
+
+/// How the wait for a [`Call`] ended.
+enum Answer<F, R> {
+    /// It ran on the other thread.
+    There(std::thread::Result<R>),
+    /// No thread took it: it runs on the caller.
+    Here(F),
+}
+
+impl<F, R> Call<F, R> {
+    /// The call, for the first thread that asks.
+    fn take(&self) -> Option<F> {
+        if self.taken.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        self.f.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
 }
 
 /// A cheap, cloneable handle to the scheduler with the typed helpers.
@@ -256,6 +301,64 @@ impl Compute {
     /// Queues a background job that runs plugin code; see [`Scheduler::spawn_plugin`].
     pub fn spawn_plugin(&self, priority: u32, job: impl FnOnce() + Send + 'static) {
         self.scheduler.spawn_plugin(priority, Self::boxed(job));
+    }
+
+    /// Queues a job of the server itself beside the plugins'; see
+    /// [`Scheduler::spawn_beside_plugins`].
+    pub(crate) fn spawn_beside_plugins(&self, priority: u32, job: impl FnOnce() + Send + 'static) {
+        self.scheduler
+            .spawn_beside_plugins(priority, Self::boxed(job));
+    }
+
+    /// Runs `f`, plugin code that may hold a lock a tick needs, at the normal priority: from a
+    /// worker at the lowered one on a thread of [`Scheduler::spawn_beside_plugins`], for which the
+    /// worker waits. A thread that got no CPU time would keep the lock from the tick. Runs here
+    /// if none of those threads runs yet or takes it for [`NORMAL_THREAD_WAIT`] (plugin code that
+    /// never returns may keep them all).
+    pub(crate) fn at_normal_priority<R: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> R + Send + 'static,
+    ) -> R {
+        if !on_lowered_worker() || !self.scheduler.has_normal_threads() {
+            return f();
+        }
+        let call = Arc::new(Call {
+            taken: AtomicBool::new(false),
+            f: Mutex::new(Some(f)),
+            result: Mutex::new(None),
+            done: AtomicBool::new(false),
+        });
+        let (there, caller, jobs) = (
+            Arc::clone(&call),
+            soulshale_handover::waker(),
+            soulshale_handover::job(),
+        );
+        self.spawn_beside_plugins(0, move || {
+            if let Some(f) = there.take() {
+                let result =
+                    panic::catch_unwind(AssertUnwindSafe(|| soulshale_handover::as_job(jobs, f)));
+                *there.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+                there.done.store(true, Ordering::Release);
+                caller.wake();
+            }
+        });
+        let since = soulshale_platform::time::now();
+        let answer = soulshale_handover::owner_wait(Wait::Receive, || {
+            if call.done.load(Ordering::Acquire) {
+                let mut result = call.result.lock().unwrap_or_else(PoisonError::into_inner);
+                return result.take().map(Answer::There);
+            }
+            // Taken there: it ends.
+            if since.elapsed() < NORMAL_THREAD_WAIT || call.taken.load(Ordering::Acquire) {
+                return None;
+            }
+            call.take().map(Answer::Here)
+        });
+        match answer {
+            Answer::There(Ok(result)) => result,
+            Answer::There(Err(payload)) => panic::resume_unwind(payload),
+            Answer::Here(f) => f(),
+        }
     }
 
     /// `job` as a scheduler job.

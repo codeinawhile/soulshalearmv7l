@@ -5,25 +5,38 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use soulshale_net::handover::{self, Package};
-use soulshale_protocol::text::style;
+use soulshale_protocol::text::{Component, style};
 
 /// Replaces this process with `program`, after moving `<program>.new` over it if that one
-/// runs (keeping the previous one as `<program>.old`). Returns only if starting it failed; the players got a message then.
-pub fn exec(package: Package, program: Option<&Path>) {
+/// runs (keeping the previous one as `<program>.old`). Returns only if starting it failed or, with
+/// `true`, if a stop signal came meanwhile; the players got a message then.
+pub fn exec(package: Package, program: Option<&Path>) -> bool {
     let Some(program) = program else {
         log::error!("Cannot keep the players: the server program's path is unknown");
-        return;
+        return false;
     };
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if !update(program) {
         // The new program cannot read the package: the players join again, the server
         // restarts in this process all the same.
         package.kick(&handover::update_message());
+        if stop_signal_came(program) {
+            return true;
+        }
         log::info!("Starting {} without the players", program.display());
         log::logger().flush();
         let err = exec_plain(program, &args);
+        #[cfg(unix)]
+        crate::stop_signal::release();
         log::error!("Cannot start {}: {err}", program.display());
-        return;
+        return false;
+    }
+    if stop_signal_came(program) {
+        package.kick(&Component::translatable_args(
+            "multiplayer.disconnect.server_shutdown",
+            vec![],
+        ));
+        return true;
     }
     log::info!(
         "Starting {} with {} players",
@@ -32,10 +45,27 @@ pub fn exec(package: Package, program: Option<&Path>) {
     );
     log::logger().flush();
     let err = package.exec(program, &args);
+    #[cfg(unix)]
+    crate::stop_signal::release();
     log::error!(
         "Cannot start {}: {err}; the players were disconnected",
         program.display()
     );
+    false
+}
+
+/// The last look for a stop signal before this process becomes `program`; from then on one ends
+/// it at once.
+#[cfg(unix)]
+fn stop_signal_came(program: &Path) -> bool {
+    // An updated program may be one that never lets a held signal through.
+    let same = std::env::current_exe().is_ok_and(|running| running == program);
+    !crate::stop_signal::hold(same)
+}
+
+#[cfg(not(unix))]
+fn stop_signal_came(_program: &Path) -> bool {
+    false
 }
 
 #[cfg(unix)]

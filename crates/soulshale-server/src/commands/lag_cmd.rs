@@ -1,17 +1,16 @@
 //! `soulshale lag [<seconds>]`, `soulshale lag stop` and `soulshale lag <ranking> [<page>]`
 //! (#665): the built-in lag finder. A measurement times the worlds' ticks for a while (see
 //! [`crate::profiler`]); at its end the source gets a summary of every ranking, the full
-//! rankings stay for their pages until the next measurement. Chunk lines teleport on click.
+//! rankings stay for their pages until the next measurement. A click on a chunk fills in the teleport there.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use soulshale_command::Parsed;
 use soulshale_command::error::CommandError;
 use soulshale_command_exec::syntax::{CommandId, SoulshaleOp};
-use soulshale_protocol::text::style::{self, Rating};
-use soulshale_protocol::text::{ClickEvent, Component};
+use soulshale_protocol::text::{Component, style};
 
-use super::soulshale_cmd::{chunk_line, err, plain, t, value};
+use super::soulshale_cmd::{arg, chunk_line, err, err_hint, plain, t, value};
 use super::source::CommandSource;
 use crate::global::Global;
 use crate::profiler::lag::{self, LagReport, LagRow, View};
@@ -34,15 +33,15 @@ pub(super) fn run(
     match op {
         SoulshaleOp::LagStop => {
             if !global.diagnostics.stats.profiler.stop(Kind::Lag) {
-                return Err(err("lag.not_running", "No lag measurement is running"));
+                return Err(err("lag.not_running", "No lag measurement is running."));
             }
-            source.send_system(
+            source.answer(
                 &global.parts(),
-                style::text(t(
+                [style::text(t(
                     "lag.stopping",
-                    "Stopping the measurement, the report follows...",
+                    "Stopping the measurement, the report follows.",
                     vec![],
-                )),
+                ))],
             );
             Ok(1)
         }
@@ -60,22 +59,37 @@ pub(super) fn run(
                 .diagnostics
                 .stats
                 .lag
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+                .get()
+                .map(|(_, report)| report)
                 .ok_or_else(|| {
-                    err(
-                        "lag.no_report",
-                        "No lag report yet: start a measurement with /soulshale lag",
+                    err_hint(
+                        t("lag.no_report", "There is no lag report yet.", vec![]),
+                        t(
+                            "lag.no_report.hint",
+                            "Type %s to measure.",
+                            vec![arg(style::command("/soulshale lag"))],
+                        ),
                     )
                 })?;
-            for line in view_lines(&report, view, page) {
-                source.send_system(&global.parts(), line);
-            }
+            source.answer(&global.parts(), view_lines(&report, view, page));
             Ok(i32::try_from(report.rows(view).len()).unwrap_or(i32::MAX))
         }
         _ => start(parsed, source, global),
     }
+}
+
+/// Starts a measurement with the times of the plugins' calls and returns its number; `None` while
+/// another one runs or is being evaluated.
+pub(crate) fn start_measuring(
+    global: &Global,
+    source: CommandSource,
+    kind: Kind,
+    seconds: u32,
+) -> Option<u64> {
+    let stats = &global.diagnostics.stats;
+    let number = stats.profiler.start(source, kind, seconds)?;
+    global.plugin.plugins.start_timings();
+    Some(number)
 }
 
 /// `soulshale lag [<seconds>]`: starts a measurement.
@@ -86,30 +100,30 @@ fn start(
 ) -> Result<i32, CommandError> {
     let seconds = parsed.args.int("seconds").copied().unwrap_or(SECONDS);
     let seconds = u32::try_from(seconds).unwrap_or(1).max(1);
-    if !global
-        .diagnostics
-        .stats
-        .profiler
-        .start(source.clone(), Kind::Lag, seconds)
-    {
-        return Err(err(
-            "lag.running",
-            "A measurement is already running (/soulshale lag stop ends it)",
+    if start_measuring(global, source.clone(), Kind::Lag, seconds).is_none() {
+        return Err(err_hint(
+            t("lag.running", "A measurement is running already.", vec![]),
+            t(
+                "lag.running.hint",
+                "Type %s to end it.",
+                vec![arg(style::command("/soulshale lag stop"))],
+            ),
         ));
     }
-    global.plugin.plugins.start_timings();
-    source.send_system(
+    source.answer(
         &global.parts(),
-        style::text(t(
-            "lag.started",
-            "Measuring for %s s, the report follows... ",
-            vec![value(seconds.to_string())],
-        ))
-        .append(style::button(
-            t("lag.stop", "Stop", vec![]),
-            Component::text("Click to end the measurement now"),
-            ClickEvent::RunCommand("/soulshale lag stop".to_owned()),
-        )),
+        [style::joined([
+            style::text(t(
+                "lag.started",
+                "Measuring for %s s, the report follows",
+                vec![value(seconds.to_string())],
+            )),
+            style::fill(
+                t("lag.stop", "stop", vec![]),
+                "/soulshale lag stop",
+                Component::text("Fills in /soulshale lag stop"),
+            ),
+        ])],
     );
     Ok(i32::try_from(seconds).unwrap_or(i32::MAX))
 }
@@ -121,15 +135,11 @@ pub(crate) fn lag_finished(
     worlds: &[(String, WorldProfile)],
 ) {
     let report = Arc::new(lag::report(finished, worlds));
-    *global
-        .diagnostics
-        .stats
-        .lag
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&report));
-    for line in summary_lines(&report) {
-        finished.source.send_system(&global.parts(), line);
-    }
+    let stats = &global.diagnostics.stats;
+    stats.lag.set(stats.uptime_millis(), Arc::clone(&report));
+    finished
+        .source
+        .answer(&global.parts(), summary_lines(&report));
 }
 
 /// The title of a ranking.
@@ -143,27 +153,19 @@ fn title(view: View) -> Component {
     }
 }
 
-/// How bad a share of the tick time is.
-fn rating(percent: f64) -> Rating {
-    if percent >= 20.0 {
-        Rating::Bad
-    } else if percent >= 5.0 {
-        Rating::Fair
-    } else {
-        Rating::Good
-    }
-}
+/// A share of the tick time from which on it is a problem.
+const BAD_PERCENT: f64 = 20.0;
 
-/// A row: `name: 1.23 ms · 4.5%`, the details on hover; a chunk teleports on click.
+/// A row: `name · 1.23 ms · 4.5%`, the details on hover; the name of a chunk fills in the
+/// teleport there.
 fn row_line(view: View, row: &LagRow) -> Component {
-    let text = style::rated(
-        format!("{:.2} ms", row.millis_per_tick),
-        rating(row.percent),
-    )
-    .append(style::colored(
-        format!(" · {:.1}%", row.percent),
-        style::TEXT,
-    ));
+    let text = style::joined([
+        style::measured(
+            format!("{:.2} ms", row.millis_per_tick),
+            row.percent >= BAD_PERCENT,
+        ),
+        style::value(format!("{:.1}%", row.percent)),
+    ]);
     let counted = if view == View::Plugins {
         "calls"
     } else {
@@ -180,11 +182,7 @@ fn row_line(view: View, row: &LagRow) -> Component {
     match &row.chunk {
         Some((dimension, pos)) => chunk_line(dimension, *pos, text, hover.join("\n")),
         None => style::hover(
-            style::item(
-                style::name(row.name.clone())
-                    .append(style::text(Component::text(": ")))
-                    .append(text),
-            ),
+            style::joined([style::value(row.name.clone()), text]),
             Component::text(hover.join("\n")),
         ),
     }
@@ -193,18 +191,17 @@ fn row_line(view: View, row: &LagRow) -> Component {
 /// The summary at the end of a measurement: the top rows of every ranking.
 fn summary_lines(report: &LagReport) -> Vec<Component> {
     let mut lines = vec![
-        style::header(t("lag.report", "Lag report", vec![])),
+        style::title(t("lag.report", "Lag report", vec![])),
         style::hover(
-            style::text(t(
-                "lag.ticks",
-                "%s s, %s ticks, %s ms per tick, TPS %s",
-                vec![
-                    plain(format!("{:.1}", report.seconds)),
-                    plain(style::number(report.ticks)),
-                    value(format!("{:.2}", report.mspt)),
-                    value(format!("{:.2}", report.tps())),
-                ],
-            )),
+            style::joined(
+                [
+                    ("lag.seconds", "%s s", format!("{:.1}", report.seconds)),
+                    ("lag.ticks", "%s ticks", style::number(report.ticks)),
+                    ("lag.mspt", "%s ms per tick", format!("{:.2}", report.mspt)),
+                    ("lag.tps", "TPS %s", format!("{:.2}", report.tps())),
+                ]
+                .map(|(key, fallback, n)| style::text(t(key, fallback, vec![value(n)]))),
+            ),
             Component::text(
                 "Shares are of the server's tick time. Worlds tick in parallel,\n\
                  so their shares can add up to more than 100%.",
@@ -217,15 +214,14 @@ fn summary_lines(report: &LagReport) -> Vec<Component> {
             continue;
         }
         let command = format!("/soulshale lag {}", view.word());
-        lines.push(
-            style::section(title(view))
-                .append(Component::text(" "))
-                .append(style::button(
-                    t("lag.all", "All %s", vec![plain(rows.len().to_string())]),
-                    Component::text(command.clone()),
-                    ClickEvent::RunCommand(command),
-                )),
-        );
+        lines.push(style::joined([
+            style::title(title(view)),
+            style::run(
+                t("lag.all", "all %s", vec![plain(rows.len().to_string())]),
+                &command,
+                Component::text("Click to show all of them"),
+            ),
+        ]));
         lines.extend(
             rows.iter()
                 .take(SUMMARY_ROWS)
@@ -233,7 +229,7 @@ fn summary_lines(report: &LagReport) -> Vec<Component> {
         );
     }
     if lines.len() == 2 {
-        lines.push(style::text(t("lag.none", "Nothing was measured", vec![])));
+        lines.push(style::text(t("lag.none", "Nothing was measured.", vec![])));
     }
     lines
 }
@@ -241,17 +237,13 @@ fn summary_lines(report: &LagReport) -> Vec<Component> {
 /// A page of a ranking.
 fn view_lines(report: &LagReport, view: View, page: usize) -> Vec<Component> {
     let (rows, page, pages) = style::page(report.rows(view), page, PER_PAGE);
-    let mut lines = vec![style::header_page(
-        t(
-            "lag.title",
-            "Lag: %s",
-            vec![super::soulshale_cmd::arg(title(view))],
-        ),
+    let mut lines = vec![style::title_page(
+        t("lag.title", "Lag: %s", vec![arg(title(view))]),
         page,
         pages,
     )];
     if rows.is_empty() {
-        lines.push(style::text(t("lag.none", "Nothing was measured", vec![])));
+        lines.push(style::text(t("lag.none", "Nothing was measured.", vec![])));
     }
     lines.extend(rows.iter().map(|row| row_line(view, row)));
     lines.extend(style::pager(
@@ -289,6 +281,7 @@ mod tests {
             );
         }
         let finished = Finished {
+            number: 1,
             source: (),
             kind: Kind::Lag,
             wall: Duration::from_secs(1),
@@ -303,21 +296,21 @@ mod tests {
         };
         let report = lag::report(&finished, &[("minecraft:overworld".to_owned(), world)]);
         let text: Vec<String> = summary_lines(&report).iter().map(english).collect();
-        assert_eq!(text[0], "--- Lag report ---");
-        assert_eq!(text[1], "1.0 s, 1 ticks, 100.00 ms per tick, TPS 1.00");
-        assert_eq!(text[2], "Chunks [All 12]");
-        assert_eq!(text[3], " • overworld 11 0: 21.00 ms · 21.0%");
-        assert!(text.contains(&"Plugins [All 1]".to_owned()), "{text:?}");
+        assert_eq!(text[0], "Lag report");
+        assert_eq!(text[1], "1.0 s · 1 ticks · 100.00 ms per tick · TPS 1.00");
+        assert_eq!(text[2], "Chunks · all 12");
+        assert_eq!(text[3], "overworld 11 0 · 21.00 ms · 21.0%");
+        assert!(text.contains(&"Plugins · all 1".to_owned()), "{text:?}");
         assert!(
-            text.contains(&" • Example: 1.00 ms · 1.0%".to_owned()),
+            text.contains(&"Example · 1.00 ms · 1.0%".to_owned()),
             "{text:?}"
         );
         let page: Vec<String> = view_lines(&report, View::Chunks, 2)
             .iter()
             .map(english)
             .collect();
-        assert_eq!(page[0], "--- Lag: Chunks (2/2) ---");
+        assert_eq!(page[0], "Lag: Chunks · page 2 of 2");
         assert_eq!(page.len(), 4);
-        assert_eq!(page[3], "« Page 2/2 »");
+        assert_eq!(page[3], "‹ previous page ›");
     }
 }

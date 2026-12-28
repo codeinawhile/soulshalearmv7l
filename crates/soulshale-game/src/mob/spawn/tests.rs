@@ -457,19 +457,110 @@ fn chunk_generation_packs_stay_on_a_failed_start() {
     assert_eq!(run(Some(start)), 0, "the pack stays on its start");
 }
 
-/// Chunk generation spawns draw from Vanilla's `WorldGenRegion.getRandom()`, in the nether its
-/// legacy positional random as it is: a strider's jockey roll matches Vanilla's (values of
-/// Vanilla 26.4.1 for seed 462, chunk (3, 1)).
+/// A level whose generated chunks start with animals, half of them or so.
+fn generating_level() -> Level {
+    use std::sync::Arc;
+
+    let mut table = table();
+    if let Some(b) = table.biomes.first_mut() {
+        b.creature_probability = 0.5;
+    }
+    let mut level = crate::level::tests::level_with(crate::block::Behaviours::vanilla(), |info| {
+        let flat = soulshale_chunk::slots::FlatGenerator::classic(info);
+        Arc::new(GroundGenerator(flat, None))
+    });
+    level.chunks.take_generated(&mut Vec::new());
+    level.generation_spawns = Some(crate::level::GenerationSpawns::new(
+        Arc::new(table),
+        20_261_224,
+        false,
+    ));
+    level
+}
+
+/// A plugin finds the animals of a freshly generated chunk in its load event, as on Paper; they
+/// are the ones, each once, that spawn later without a listener.
 #[test]
-fn chunk_generation_draws_from_the_legacy_region_random() {
-    use soulshale_base::random::RandomSource;
-    let mut r = super::region_random(&super::region_random_factory(462, true), 48, 16);
-    assert_eq!(
-        (
-            r.next_int_bounded(30),
-            r.next_int_bounded(10),
-            r.next_long()
-        ),
-        (5, 1, 5_581_171_794_195_259_300)
-    );
+fn generation_animals_are_there_in_the_load_event() {
+    use crate::hooks::{Event, EventKind, GameHooks, HookWorld};
+    use std::sync::{Arc, Mutex};
+
+    type Animals = Vec<(EntityTypeId, [i64; 3])>;
+    struct Seen(Mutex<Animals>);
+    fn animals(level: &Level, chunk: Option<ChunkPos>) -> Animals {
+        let store = &level.entities.store;
+        let mut found: Animals = level
+            .entities
+            .all_mobs()
+            .filter_map(|(id, _)| store.get(id))
+            .map(|e| (e.kind(), e.pos()))
+            .filter(|(_, p)| chunk.is_none_or(|c| BlockPos::containing(p.x, p.y, p.z).chunk() == c))
+            .map(|(kind, p)| (kind, [p.x, p.y, p.z].map(|v| (v * 1000.0) as i64)))
+            .collect();
+        found.sort_unstable();
+        found
+    }
+    impl GameHooks for Seen {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::ChunkLoad
+        }
+
+        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
+            let chunk = ChunkPos::new(event.pos.x, event.pos.z);
+            let found = animals(world.level.expect("the level"), Some(chunk));
+            self.0.lock().expect("seen").extend(found);
+        }
+    }
+
+    let run = |hooks: Option<Arc<Seen>>| {
+        let mut level = generating_level();
+        if let Some(hooks) = hooks {
+            level.set_hooks(hooks);
+        }
+        level.chunks.add_ticket(ChunkPos::new(20, 0), 31);
+        for _ in 0..4 {
+            level.tick_chunk_runtime();
+            spawn_generation_animals(&mut level);
+            level.tick_entity_manager();
+        }
+        animals(&level, None)
+    };
+    let later = run(None);
+    assert_ne!(later, []);
+    let seen = Arc::new(Seen(Mutex::default()));
+    assert_eq!(run(Some(Arc::clone(&seen))), later);
+    let mut seen = std::mem::take(&mut *seen.0.lock().expect("seen"));
+    seen.sort_unstable();
+    assert_eq!(seen, later);
+}
+
+/// A chunk whose animals left it before a save would be made again with new ones: they are its
+/// first change, whether they join before a plugin asks or after.
+#[test]
+fn animals_of_generation_are_a_first_change() {
+    for joined in [true, false] {
+        let mut level = generating_level();
+        level.chunks.add_ticket(ChunkPos::new(20, 0), 31);
+        let (mut animals, mut none) = (0, 0);
+        for _ in 0..4 {
+            level.tick_chunk_runtime();
+            let mut new = Vec::new();
+            level.chunks.for_each_full(&mut |pos| new.push(pos));
+            new.retain(|&pos| level.chunks.generated_now(pos));
+            if !joined {
+                for &pos in &new {
+                    assert_eq!(level.chunks.save_from_first_change(pos), Some(true));
+                }
+            }
+            spawn_generation_animals(&mut level);
+            for pos in new {
+                let mut here = level.entities.store.sections().in_chunk(pos.x, pos.z);
+                let empty = here.next().is_none();
+                *(if empty { &mut none } else { &mut animals }) += 1;
+                let waits = level.chunks.save_from_first_change(pos);
+                assert_eq!(waits, Some(empty), "{pos:?}, joined before: {joined}");
+            }
+        }
+        assert!(animals > 0 && none > 0, "{animals} {none}");
+    }
 }

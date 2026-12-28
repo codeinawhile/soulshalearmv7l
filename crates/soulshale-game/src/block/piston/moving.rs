@@ -297,6 +297,34 @@ pub fn final_tick(level: &mut Level, pos: BlockPos) {
     }
 }
 
+/// What a retracting piston finds in front of its base once a block still moving there has
+/// landed ([`final_tick`]) and its own head is gone, without changing the level.
+pub(super) fn state_without_arm(level: &Level, arm: BlockPos) -> BlockState {
+    let state = level.block(arm);
+    let state = match level.block_entity(arm) {
+        Some(BlockEntity::MovingPiston(m))
+            if state.is(ids::MOVING_PISTON) && m.progress_o < 1.0 =>
+        {
+            let (moved, source) = (m.moved_state, m.source);
+            if source {
+                BlockState::AIR
+            } else {
+                shared::update_from_neighbour_shapes(
+                    &mut crate::block::probe::Probe::new(level),
+                    moved,
+                    arm,
+                )
+            }
+        }
+        _ => state,
+    };
+    if state.is(ids::PISTON_HEAD) {
+        BlockState::AIR
+    } else {
+        state
+    }
+}
+
 /// The block shape boxes of `state` moved to `pos` and the entity's progress
 /// (`moveByPositionAndProgress`).
 fn moved_box(pos: BlockPos, b: &[f64; 6], entity: &MovingPiston) -> Aabb {
@@ -732,20 +760,18 @@ pub(crate) fn collide_with_entities(
     solid: &[Aabb],
     boxes: &mut Vec<crate::physics::Collider>,
 ) -> Vec3 {
-    use crate::physics;
-    boxes.clear();
-    boxes.extend(solid.iter().map(|&b| physics::Collider::from(b)));
-    let area = aabb.expand_towards(wanted.x, wanted.y, wanted.z);
-    physics::border_boxes(&level.border, &aabb, &area, boxes);
-    physics::colliders_for(
+    crate::physics::collide_with_entities(
         &level.view(),
-        &area,
+        aabb,
+        wanted,
+        0.0,
+        false,
         boxes,
-        None,
-        physics::SnowCollision::None,
-        Some(aabb.min_y),
-    );
-    physics::collide_with_shapes(wanted, aabb, boxes)
+        false,
+        crate::physics::SnowCollision::None,
+        true,
+        solid,
+    )
 }
 
 pub(crate) fn entity_collisions(

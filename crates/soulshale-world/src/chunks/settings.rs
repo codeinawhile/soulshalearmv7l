@@ -93,9 +93,10 @@ pub struct SaveSettings {
     /// Bytes of saves waiting for IO above which no more saves are queued: chunks stay loaded
     /// and rounds pause (`storage.max-pending-writes`).
     pub max_backlog: usize,
-    /// Bytes of unloaded chunks waiting to be encoded above which their encode jobs run before
-    /// generation: otherwise generation that never catches up (explorers on one core) starves
-    /// them, and every unloaded chunk stays in memory whole (#324).
+    /// Bytes of unloaded chunks and of a save round's snapshots waiting to be encoded above which
+    /// their encode jobs run before generation: otherwise generation that never catches up
+    /// (explorers on one core) starves them, and every chunk unloaded meanwhile stays in memory
+    /// whole (#324).
     pub max_unsaved_unloaded: usize,
 }
 

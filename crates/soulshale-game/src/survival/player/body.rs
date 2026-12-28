@@ -151,11 +151,11 @@ pub(super) fn indicate_damage(
     entity: &EntityMut<'_>,
     s: &mut Survival,
     env: &mut Env<'_>,
-    id: EntityId,
+    (id, y_rot): (EntityId, f32),
     (xd, zd): (f64, f64),
 ) {
-    let yaw = (soulshale_base::math::atan2(zd, xd) * 57.295_776_367_187_5
-        - f64::from(entity.as_ref().rot().y_rot)) as f32;
+    let yaw =
+        (soulshale_base::math::atan2(zd, xd) * 57.295_776_367_187_5 - f64::from(y_rot)) as f32;
     s.hurt_dir = yaw;
     env.out.push(Effect::To {
         player: id,

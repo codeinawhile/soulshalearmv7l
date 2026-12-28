@@ -138,8 +138,8 @@ pub fn tick(entities: &mut Entities, player: EntityId) {
 /// `handleSpectatorAction`: a spectator spectates the entity of `network_id` when it is
 /// inside the world border, within interaction range and pickable.
 pub fn spectate(
+    level: &crate::state::Level,
     entities: &mut Entities,
-    border: &crate::state::level::border::WorldBorder,
     hooks: &dyn crate::hooks::GameHooks,
     player: EntityId,
     target: EntityId,
@@ -148,7 +148,7 @@ pub fn spectate(
         return;
     };
     let block = soulshale_base::BlockPos::containing(pos.x, pos.y, pos.z);
-    if border.is_block_within_bounds(block) && pickable(entities, target) {
+    if level.border.is_block_within_bounds(block) && pickable(entities, target) {
         // Bukkit's `PlayerTeleportEvent` (`SPECTATE`) of the move to the camera: cancelled,
         // the player keeps its view (the camera decides where it goes).
         let watching = entities
@@ -158,7 +158,7 @@ pub fn spectate(
             let to = crate::hooks::Place::looking(pos, rot.y_rot, rot.x_rot);
             if crate::player::movement::teleport_event(
                 Some(hooks),
-                crate::hooks::HookWorld::entities(entities),
+                crate::hooks::HookWorld::split(level, entities),
                 player,
                 crate::hooks::codes::teleport_cause::SPECTATE,
                 to,

@@ -36,7 +36,10 @@ pub(crate) fn changed(global: &Global, frame: &std::sync::Arc<crate::frame::Fram
             match frame.handle.get() {
                 Some(handle) => {
                     let applied = Arc::clone(&global);
-                    handle.run_global(move |server| apply(&applied, server.frame(), recipes));
+                    handle.run_global(move |server| {
+                        apply(&applied, server.frame(), recipes);
+                        server.share_game_data();
+                    });
                 }
                 None => apply(&global, &frame, recipes),
             }

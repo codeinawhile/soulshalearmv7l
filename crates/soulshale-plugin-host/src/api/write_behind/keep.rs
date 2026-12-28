@@ -93,15 +93,30 @@ impl KeptStack {
         ItemsGlobal::copy(self.server.api(), &Caller::server(), self.handle)
     }
 
+    /// The stack as an entity saves it, `None` for no item.
+    pub(super) fn saved(&self) -> Result<Option<soulshale_nbt::Compound>> {
+        if self.handle == abi::item_stack::EMPTY {
+            return Ok(None);
+        }
+        let nbt = ItemsGlobal::to_nbt(self.server.api(), &Caller::server(), self.handle)?;
+        super::edits::read_nbt(&nbt).map(|stack| (!stack.is_empty()).then_some(stack))
+    }
+
     /// Puts a copy for a reader into `slot` in place of the handle the world gave the reader
     /// there, which is released.
     pub fn replace_reader(&self, slot: &mut abi::ItemStack) -> Result<()> {
         let copy = self.copy_for_reader()?;
-        if *slot != abi::item_stack::EMPTY {
-            let _ = ItemsGlobal::release(self.server.api(), &Caller::server(), *slot);
-        }
+        self.release_reader(slot);
         *slot = copy;
         Ok(())
+    }
+
+    /// Releases the handle the world gave a reader in `slot`.
+    pub fn release_reader(&self, slot: &mut abi::ItemStack) {
+        let given = std::mem::replace(slot, abi::item_stack::EMPTY);
+        if given != abi::item_stack::EMPTY {
+            let _ = ItemsGlobal::release(self.server.api(), &Caller::server(), given);
+        }
     }
 }
 
@@ -248,7 +263,7 @@ impl Keep for Value {
 }
 
 /// A [`DataValue`] with its bytes.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct KeptData(u32, Vec<u8>);
 
 impl Keep for DataValue {
@@ -369,6 +384,27 @@ impl Keep for abi::entities::SpawnSpec {
             yaw: kept.yaw,
             pitch: kept.pitch,
             nbt: abi::Str::new(&kept.nbt),
+        }
+    }
+}
+
+impl Keep for abi::players::RespawnPoint {
+    /// The record and its dimension.
+    type Kept = ((abi::BlockPos, f32, f32, abi::Bool), String);
+
+    fn keep(&self, args: &CallArgs) -> Result<Self::Kept> {
+        let place = (self.pos, self.yaw, self.pitch, self.forced);
+        Ok((place, args.str(self.dimension)?))
+    }
+
+    fn lend(((pos, yaw, pitch, forced), dimension): &Self::Kept) -> Self {
+        abi::players::RespawnPoint {
+            size: u32::try_from(size_of::<Self>()).unwrap_or(u32::MAX),
+            dimension: abi::Str::new(dimension),
+            pos: *pos,
+            yaw: *yaw,
+            pitch: *pitch,
+            forced: *forced,
         }
     }
 }

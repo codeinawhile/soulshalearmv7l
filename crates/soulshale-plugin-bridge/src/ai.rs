@@ -72,7 +72,14 @@ macro_rules! ai_read {
 ai_read!(PluginWorld<'_>, LevelView<'_>);
 
 fn goals(w: &impl super::ReadWorld, mob: Uuid, out: &mut dyn FnMut(&GoalInfo)) -> Result<()> {
-    for g in goals::goals(w, mob.to_u128()).map_err(err)? {
+    write_goals(&goals::goals(w, mob.to_u128()).map_err(err)?, out)
+}
+
+pub(super) fn write_goals(
+    goals: &[soulshale_game::mob::plugin_goals::GoalEntry],
+    out: &mut dyn FnMut(&GoalInfo),
+) -> Result<()> {
+    for g in goals {
         out(&GoalInfo {
             size: soulshale_abi::size_of::<GoalInfo>(),
             key: keys::intern(&g.key)?,
@@ -81,6 +88,7 @@ fn goals(w: &impl super::ReadWorld, mob: Uuid, out: &mut dyn FnMut(&GoalInfo)) -
             flags: u32::from(g.flags),
             running: u32::from(g.running),
             target: u32::from(g.target),
+            number: g.number,
         });
     }
     Ok(())
@@ -120,7 +128,7 @@ fn target(w: &impl super::ReadWorld, mob: Uuid) -> Result<Uuid> {
     goals::mob_target(w, mob.to_u128())
         .map_err(err)?
         .map(Uuid::from_u128)
-        .ok_or_else(|| Error::not_found("the mob has no target"))
+        .ok_or_else(|| Error::has_none("the mob has no target"))
 }
 
 impl AiWrite for PluginWorld<'_> {
@@ -191,9 +199,7 @@ impl AiWrite for PluginWorld<'_> {
             properties,
             flags: spec.flags,
         };
-        npcs::spawn_npc(self, &npc)
-            .map(Uuid::from_u128)
-            .map_err(err)
+        npcs::spawn_npc(self, &npc).map(Uuid::from_u128)
     }
 
     fn set_npc_profile(&mut self, npc: Uuid, name: &str, properties: &str) -> Result<()> {
@@ -209,7 +215,20 @@ impl AiWrite for PluginWorld<'_> {
 
     fn remove_vanilla_goals(&mut self, mob: Uuid, key: Key) -> Result<()> {
         let key = keys::require(key)?;
-        goals::remove_vanilla_goals(self, mob.to_u128(), key).map_err(err)
+        goals::remove_vanilla_goals(self, mob.to_u128(), key, false).map_err(err)
+    }
+
+    fn remove_vanilla_goal(&mut self, mob: Uuid, key: Key) -> Result<()> {
+        let key = keys::require(key)?;
+        goals::remove_vanilla_goals(self, mob.to_u128(), key, true).map_err(err)
+    }
+
+    fn take_vanilla_goal(&mut self, mob: Uuid, number: u32) -> Result<()> {
+        goals::take_vanilla_goal(self, mob.to_u128(), number).map_err(err)
+    }
+
+    fn add_vanilla_goal(&mut self, mob: Uuid, number: u32, priority: i32) -> Result<()> {
+        goals::add_vanilla_goal(self, mob.to_u128(), number, priority).map_err(err)
     }
 
     fn find_path(

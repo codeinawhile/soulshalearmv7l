@@ -11,7 +11,7 @@ use soulshale_data::names;
 use soulshale_data::registry::ITEM;
 use soulshale_game::item::ItemStack;
 use soulshale_game::recipe::{
-    CookingKind, Crafting, CraftingInput, EXACT_STACKS, Ingredient, Recipes, Smithing,
+    CookingKind, Crafting, CraftingInput, EXACT_STACKS, Ingredient, PotionMatch, Recipes, Smithing,
 };
 use soulshale_nbt::Tag;
 use soulshale_plugin_host::api::{
@@ -75,6 +75,12 @@ fn template(stack: &ItemStack) -> Result<Value> {
 /// An ingredient: `"item"`, `["item", ...]`, `"#tag"` or exact stacks
 /// (`{"soulshale:stacks": ["snbt", ...]}`).
 fn ingredient_json(ingredient: &RecipeIngredient) -> Result<Value> {
+    optional_ingredient_json(ingredient)?
+        .ok_or_else(|| Error::invalid("an ingredient without choices"))
+}
+
+/// [`ingredient_json`], `None` for one without choices.
+fn optional_ingredient_json(ingredient: &RecipeIngredient) -> Result<Option<Value>> {
     // SAFETY: the plugin's choices and their strings are valid for the call.
     let choices = unsafe { ingredient.choices.as_slice() };
     let mut items = Vec::new();
@@ -85,7 +91,8 @@ fn ingredient_json(ingredient: &RecipeIngredient) -> Result<Value> {
         match choice.kind {
             choice_kind::STACK => stacks.push(Value::from(exact_stack(key)?)),
             choice_kind::TAG if choices.len() == 1 => {
-                return Ok(Value::from(format!("#{}", qualified(key, "minecraft")?)));
+                let tag = format!("#{}", qualified(key, "minecraft")?);
+                return Ok(Some(Value::from(tag)));
             }
             choice_kind::TAG => {
                 return Err(Error::invalid("a tag is an ingredient's only choice"));
@@ -100,13 +107,13 @@ fn ingredient_json(ingredient: &RecipeIngredient) -> Result<Value> {
         }
         let mut m = Map::new();
         m.insert(EXACT_STACKS.to_owned(), Value::Array(stacks));
-        return Ok(Value::Object(m));
+        return Ok(Some(Value::Object(m)));
     }
-    match items.len() {
-        0 => Err(Error::invalid("an ingredient without choices")),
-        1 => Ok(items.remove(0)),
-        _ => Ok(Value::Array(items)),
-    }
+    Ok(match items.len() {
+        0 => None,
+        1 => Some(items.remove(0)),
+        _ => Some(Value::Array(items)),
+    })
 }
 
 /// An exact stack's SNBT as the server writes it (checked, its count 1).
@@ -213,9 +220,17 @@ fn recipe_json(r: &Recipe, result: &ItemStack) -> Result<Value> {
             "stonecutting"
         }
         recipe_type::SMITHING_TRANSFORM | recipe_type::SMITHING_TRIM => {
-            m.insert("template".to_owned(), ing(0)?);
             m.insert("base".to_owned(), ing(1)?);
-            m.insert("addition".to_owned(), ing(2)?);
+            // A transform recipe may leave its template or addition slot empty.
+            let transform = r.recipe_type == recipe_type::SMITHING_TRANSFORM;
+            for (i, slot) in [(0, "template"), (2, "addition")] {
+                match ingredients.get(i).map(optional_ingredient_json) {
+                    Some(Ok(None)) if transform => {}
+                    _ => {
+                        m.insert(slot.to_owned(), ing(i)?);
+                    }
+                }
+            }
             if r.recipe_type == recipe_type::SMITHING_TRIM {
                 m.insert(
                     "pattern".to_owned(),
@@ -265,7 +280,7 @@ fn recipe_json(r: &Recipe, result: &ItemStack) -> Result<Value> {
 
 /// `Bukkit.addRecipe`: checks the recipe with the recipe manager and adds it; the recipes are
 /// rebuilt at the next tick.
-pub(super) fn add(global: &dyn PluginFrame, id: String, json: Value) -> Result<bool> {
+pub(super) fn add(global: &dyn PluginFrame, owner: &str, id: String, json: Value) -> Result<bool> {
     let game = global.parts().world.game();
     let plugin = &global.parts().systems.packs.plugin_recipes;
     // The loaded recipes keep a plugin recipe that was just removed until the rebuild: adding
@@ -277,7 +292,7 @@ pub(super) fn add(global: &dyn PluginFrame, id: String, json: Value) -> Result<b
         game.tag_entries(names::registry::ITEM, tag)
     })
     .map_err(|e| Error::invalid(format!("the recipe manager rejects the recipe: {e}")))?;
-    if !global.parts().systems.packs.plugin_recipes.insert(id, json) {
+    if !plugin.insert(owner, id, json) {
         return Ok(false);
     }
     global.recipes_changed();
@@ -297,6 +312,7 @@ struct Described {
     experience: f32,
     cooking_time: i32,
     trim_pattern: String,
+    incomplete: bool,
 }
 
 /// An ingredient's choices: its items, or its exact stacks.
@@ -364,8 +380,10 @@ fn describe_crafting(kind: &Crafting) -> Described {
         Crafting::Transmute {
             input,
             material,
+            min,
+            max,
+            add_material_count,
             result,
-            ..
         } => {
             let item = result
                 .item()
@@ -375,6 +393,8 @@ fn describe_crafting(kind: &Crafting) -> Described {
                 kind: recipe_type::TRANSMUTE,
                 result: ItemStack::new(item, result.count()),
                 ingredients: vec![names(input), names(material)],
+                incomplete: (*min, *max, *add_material_count) != (1, 1, false)
+                    || !result.is_plain(),
                 ..Described::default()
             }
         }
@@ -410,6 +430,21 @@ fn describe(recipes: &Recipes, id: &str) -> Option<Described> {
             ..Described::default()
         });
     }
+    if let Some(b) = recipes.brewing.iter().find(|b| b.id == id) {
+        // The record has no place for the potions a recipe asks for.
+        return Some(match (&b.input_potion, &b.reagent_potion) {
+            (PotionMatch::Any, PotionMatch::Any) => Described {
+                kind: recipe_type::BREWING,
+                result: b.output.clone(),
+                ingredients: vec![names(&b.input), names(&b.reagent)],
+                ..Described::default()
+            },
+            _ => Described {
+                result: b.output.clone(),
+                ..Described::default()
+            },
+        });
+    }
     let (_, smithing) = recipes.smithing.iter().find(|(i, _)| i == id)?;
     Some(match smithing {
         Smithing::Transform {
@@ -424,6 +459,11 @@ fn describe(recipes: &Recipes, id: &str) -> Option<Described> {
                 .into_iter()
                 .map(|i| i.as_ref().map(names).unwrap_or_default())
                 .collect(),
+            // Without choices it reads as a slot that stays empty, but it takes no item at all.
+            incomplete: [template, base, addition]
+                .into_iter()
+                .flatten()
+                .any(Ingredient::is_empty),
             ..Described::default()
         },
         Smithing::Trim {
@@ -507,6 +547,7 @@ fn info(
         cooking_time: d.cooking_time,
         show_notification: u32::from(info.is_none_or(|i| i.notify)),
         trim_pattern: Str::new(&d.trim_pattern),
+        incomplete: u32::from(d.incomplete),
     });
     Ok(())
 }
@@ -532,13 +573,18 @@ impl RecipesGlobal for Services {
     }
 
     fn add(&self, caller: &Caller<'_>, recipe: &Recipe) -> Result<bool> {
-        if (recipe.size as usize) < size_of::<Recipe>() {
+        if (recipe.size as usize) < std::mem::offset_of!(Recipe, incomplete) {
             return Err(Error::invalid("the recipe record is too small"));
         }
         // SAFETY: the plugin's key is valid for the call.
         let id = qualified(unsafe { generate::str_arg(recipe.key) }?, caller.id())?;
         let result = self.stacks.get(recipe.result)?;
-        add(&*self.live()?, id, recipe_json(recipe, &result)?)
+        add(
+            &*self.live()?,
+            caller.id(),
+            id,
+            recipe_json(recipe, &result)?,
+        )
     }
 
     fn remove(&self, caller: &Caller<'_>, key: &str) -> Result<bool> {
@@ -766,9 +812,10 @@ mod tests {
         let listed = || recipes.visible(std::iter::once(&id));
         assert!(recipes.remove_data_pack(&id));
         assert_eq!(listed(), Vec::<&String>::new());
-        assert!(recipes.insert(id.clone(), serde_json::json!({})));
+        assert!(recipes.insert("shop", id.clone(), serde_json::json!({})));
         assert_eq!(listed(), [&id]);
-        assert!(recipes.remove(&id));
+        assert!(!recipes.plugin_disabled("test"), "another plugin's");
+        assert!(recipes.plugin_disabled("shop"));
         assert!(recipes.is_removed(&id));
         recipes.clear();
         assert!(!recipes.remove_data_pack(&id));
@@ -785,6 +832,49 @@ mod tests {
             json_of(&Tag::Compound(c)),
             serde_json::json!({"id": "minecraft:stone", "count": 3, "flag": 1})
         );
+    }
+
+    #[test]
+    fn a_smithing_transform_may_have_no_template() {
+        let choice = |key: &str| {
+            [RecipeChoice {
+                kind: choice_kind::ITEM,
+                key: Str::new(key),
+            }]
+        };
+        let (base, addition) = (choice("netherite_sword"), choice("nether_star"));
+        let slot = |choices| RecipeIngredient {
+            choices: Items::new(choices),
+        };
+        let json = |kind, slots: &[RecipeIngredient]| {
+            let recipe = Recipe {
+                size: soulshale_abi::size_of::<Recipe>(),
+                key: Str::new("test:star"),
+                recipe_type: kind,
+                category: recipe_category::UNKNOWN,
+                group: Str::EMPTY,
+                result: soulshale_abi::item_stack::EMPTY,
+                pattern: Items::EMPTY,
+                keys: Items::EMPTY,
+                ingredients: Items::new(slots),
+                experience: 0.0,
+                cooking_time: 0,
+                show_notification: 1,
+                trim_pattern: Str::new("coast"),
+                incomplete: 0,
+            };
+            let sword = ITEM.id("minecraft:netherite_sword").expect("an item");
+            recipe_json(&recipe, &ItemStack::new(sword, 1))
+        };
+        let slots = [slot(&[]), slot(&base), slot(&addition)];
+        let made = json(recipe_type::SMITHING_TRANSFORM, &slots).expect("a recipe");
+        assert_eq!(made.get("template"), None, "the slot stays empty");
+        assert_eq!(made["base"], "minecraft:netherite_sword");
+        assert_eq!(made["addition"], "minecraft:nether_star");
+        assert!(Recipes::check("test:star", &made, &|_| None).is_ok());
+        assert!(json(recipe_type::SMITHING_TRIM, &slots).is_err());
+        let no_base = [slot(&addition), slot(&[]), slot(&addition)];
+        assert!(json(recipe_type::SMITHING_TRANSFORM, &no_base).is_err());
     }
 
     #[test]

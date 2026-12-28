@@ -6,6 +6,7 @@ use crate::key::Key;
 
 /// A property value.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Value {
     /// None.
     None,
@@ -115,7 +116,12 @@ impl Value {
     }
 
     /// A value the host wrote (its text copied).
-    pub fn from_raw(raw: &abi::Value) -> Value {
+    ///
+    /// # Safety
+    ///
+    /// The text of a value tagged [`value_tag::TEXT`] is valid: right after the host wrote it,
+    /// before the next call on this thread.
+    pub unsafe fn from_raw(raw: &abi::Value) -> Value {
         match raw.tag {
             value_tag::BOOL => Value::Bool(raw.i != 0),
             value_tag::INT => Value::Int(raw.i),
@@ -123,7 +129,7 @@ impl Value {
             value_tag::VEC3 => Value::Vec3(raw.v),
             value_tag::UUID => Value::Uuid(raw.uuid),
             value_tag::KEY => Value::Key(Key::from_raw(raw.key)),
-            // SAFETY: the host's text is valid until its next call on this thread.
+            // SAFETY: guaranteed by the caller.
             value_tag::TEXT => Value::Text(unsafe { crate::text::str(raw.text) }.to_owned()),
             _ => Value::None,
         }

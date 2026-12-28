@@ -49,8 +49,10 @@ pub struct MissileData {
     pub owner_uuid: Option<u128>,
     /// `leftOwner`.
     pub left_owner: bool,
-    /// Ticks lived (`tickCount` / `life`).
+    /// The ticks of its flight (`life`): a rocket's is saved, an eye's starts again with a target.
     pub life: i32,
+    /// `tickCount` (not saved).
+    pub tick_count: i32,
     /// The fluid contact of the last `baseTick`. A fresh throw starts in air.
     pub fluids: crate::state::motion::FluidTracking,
     /// `fallDistance` of throwables (`applyEffectsFromBlocks`, not saved).

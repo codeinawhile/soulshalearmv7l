@@ -12,6 +12,7 @@ use soulshale_world::entity::EntityId;
 use super::DESTROY_BLOCK;
 use crate::block::sound_id;
 use crate::game_events::events;
+use crate::item::{self, ItemStack};
 use crate::output::SOUND_BLOCKS;
 use crate::output::SOUND_NEUTRAL;
 use crate::state::level::Level;
@@ -28,6 +29,54 @@ pub(crate) fn is_liquid_container(state: BlockState) -> bool {
     state.get(WATERLOGGED).is_some() || is_closed_container(state.block())
 }
 
+/// Whether `BucketItem.emptyContents` empties a bucket of `fluid` into the block at `pos`;
+/// `aside` when a sneaking player's clicked block is passed over for the one next to it.
+fn takes_fluid(
+    level: &Level,
+    user: Option<EntityId>,
+    fluid: BlockId,
+    pos: BlockPos,
+    aside: bool,
+) -> bool {
+    let state = level.block(pos);
+    let place_liquid = fluid_replaces(state)
+        || (fluid == ids::WATER
+            && waterloggable(level, user, state)
+            && !crate::block::fluid::is_double_slab(state));
+    state.is_air() || (place_liquid && !aside)
+}
+
+/// Where a player's bucket of `fluid` empties: `pos`, else beside the clicked block and face
+/// `hit`; `None` when neither takes it.
+pub(crate) fn emptying_target(
+    level: &Level,
+    user: Option<EntityId>,
+    fluid: BlockId,
+    pos: BlockPos,
+    hit: (BlockPos, Direction),
+    sneaking: bool,
+) -> Option<BlockPos> {
+    if takes_fluid(level, user, fluid, pos, sneaking) {
+        return Some(pos);
+    }
+    let beside = hit.0.relative(hit.1);
+    takes_fluid(level, user, fluid, beside, false).then_some(beside)
+}
+
+/// `LiquidBlockContainer.canPlaceLiquid`: any water for waterloggable blocks, also when they
+/// hold water already (the bucket then empties without effect). `BarrierBlock.canPlaceLiquid`:
+/// only creative players waterlog a barrier.
+fn waterloggable(level: &Level, user: Option<EntityId>, state: BlockState) -> bool {
+    state.get(WATERLOGGED).is_some()
+        && (!state.is(ids::BARRIER)
+            || user.is_some_and(|u| {
+                level
+                    .entities
+                    .player(u)
+                    .is_some_and(|p| p.game_mode == soulshale_config::GameMode::Creative)
+            }))
+}
+
 /// `BucketItem.emptyContents(user, level, pos, hitResult)`: `hit` is the clicked block and
 /// face of a player's use, `sneaking` whether the user sneaks; `mob_sound` is a mob bucket's
 /// `emptySound` (`MobBucketItem.playEmptySound`).
@@ -41,25 +90,8 @@ pub(crate) fn empty_bucket_contents_by(
     mob_sound: Option<&str>,
 ) -> bool {
     let state = level.block(pos);
-    let kind = state.block().info().kind;
-    // `canBeReplaced(state, fluid)`.
-    let may_replace = !matches!(kind, BlockKind::EndGatewayBlock | BlockKind::EndPortalBlock)
-        && (crate::block_types::can_be_replaced(state) || !crate::block_types::is_solid(state));
     let water = fluid == ids::WATER;
-    // `BarrierBlock.canPlaceLiquid`: only creative players waterlog a barrier.
-    let waterloggable = state.get(WATERLOGGED).is_some()
-        && (!state.is(ids::BARRIER)
-            || user.is_some_and(|u| {
-                level
-                    .entities
-                    .player(u)
-                    .is_some_and(|p| p.game_mode == soulshale_config::GameMode::Creative)
-            }));
-    // `LiquidBlockContainer.canPlaceLiquid`: any water for waterloggable blocks, also when they
-    // hold water already (the bucket then empties without effect); not double slabs.
-    let place_liquid =
-        may_replace || (water && waterloggable && !crate::block::fluid::is_double_slab(state));
-    if !(state.is_air() || (place_liquid && (!sneaking || hit.is_none()))) {
+    if !takes_fluid(level, user, fluid, pos, sneaking && hit.is_some()) {
         return hit.is_some_and(|(clicked, face)| {
             empty_bucket_contents_by(
                 level,
@@ -94,7 +126,7 @@ pub(crate) fn empty_bucket_contents_by(
         level.send_particles_packet(smoke);
         return true;
     }
-    if water && (waterloggable || is_closed_container(state.block())) {
+    if water && (waterloggable(level, user, state) || is_closed_container(state.block())) {
         // `LiquidBlockContainer.placeLiquid` (kelp and seagrass take none).
         crate::block::fluid::place_liquid(
             level,
@@ -105,7 +137,7 @@ pub(crate) fn empty_bucket_contents_by(
         play_empty_sound(level, user, fluid, pos, mob_sound);
         return true;
     }
-    if may_replace && !crate::block::is_liquid(state) {
+    if fluid_replaces(state) && !crate::block::is_liquid(state) {
         level.destroy_block(pos, true, None);
     }
     if !level.set_block(pos, fluid.default_state(), update::ALL_IMMEDIATE)
@@ -115,6 +147,32 @@ pub(crate) fn empty_bucket_contents_by(
     }
     play_empty_sound(level, user, fluid, pos, mob_sound);
     true
+}
+
+/// `BlockState.canBeReplaced(fluid)`.
+fn fluid_replaces(state: BlockState) -> bool {
+    let kind = state.block().info().kind;
+    !matches!(kind, BlockKind::EndGatewayBlock | BlockKind::EndPortalBlock)
+        && (crate::block_types::can_be_replaced(state) || !crate::block_types::is_solid(state))
+}
+
+/// Whether a dispenser empties `bucket` into the block `state` ([`empty_bucket_contents_by`]).
+pub(super) fn empties_into(bucket: &ItemStack, state: BlockState) -> bool {
+    let id = item::item_id(bucket);
+    let waterlogs = id != items::LAVA_BUCKET
+        && state.get(WATERLOGGED).is_some()
+        && !state.is(ids::BARRIER)
+        && !crate::block::fluid::is_double_slab(state);
+    id == items::SULFUR_CUBE_BUCKET || state.is_air() || fluid_replaces(state) || waterlogs
+}
+
+/// Whether a dispenser fills a bucket from the block `state` ([`pickup_block`]).
+pub(super) fn fills_from(state: BlockState) -> bool {
+    match state.block().info().kind {
+        BlockKind::LiquidBlock => state.get(LEVEL) == Some(0),
+        BlockKind::PowderSnowBlock | BlockKind::BubbleColumnBlock => true,
+        _ => state.flag(WATERLOGGED) && !state.is(ids::BARRIER),
+    }
 }
 
 /// Kelp and seagrass: `LiquidBlockContainer`s that hold water but take none.

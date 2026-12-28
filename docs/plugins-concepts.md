@@ -52,9 +52,83 @@ are, without `[id]` in front.
 - `load`: the plugin registers event handlers, commands, permissions, providers and services,
   reads its configuration and resolves the keys it needs. Most registrations work only here.
 - `enable`: the worlds exist; the plugin starts its tasks.
-- `disable`: at shutdown, or before a development reload.
+- `disable`: at shutdown, before a development reload, or when an operator turns the plugin off
+  ([`/soulshale plugins disable`](plugins.md#turning-plugins-off-and-on)). End your own threads here:
+  tell them to stop, then join them. A world call such a thread waits in still runs while `disable`
+  waits, but do not wait for work that takes long: a stopping server goes on without the plugin after
+  2 minutes.
+  After it the server drops what the plugin registered and calls it no more.
 
-Plugins are never unloaded. With `plugins.development = true` a new build can be loaded at
+An operator can turn the plugin on again: the server then loads a fresh copy of the library, so
+`load` and `enable` run as at a start, with new statics. Players who are online do not join again:
+look them up in `enable`.
+
+### Managing other plugins
+
+A native plugin can do what `/soulshale plugins` does, for example for a control panel:
+
+```rust
+use soulshale_plugin::plugins::{self, ChangeResult, PluginState};
+
+for plugin in plugins::all()? {
+    if plugin.state == PluginState::Failed {
+        soulshale_plugin::warn!("{} does not run: {}", plugin.name, plugin.reason);
+    }
+}
+plugins::set_enabled("wasm:shop", false, |_ctx, end| {
+    match end.result {
+        ChangeResult::Off => soulshale_plugin::info!("The shop is off. {}", end.text),
+        _ => soulshale_plugin::warn!("The shop stays on: {}", end.text),
+    }
+    Ok(())
+})?;
+```
+
+| Function | What it does |
+|---|---|
+| `plugins::all()` | Every native, WebAssembly and Java plugin: id, name, version, kind, state (running, disabled, failed, starts with the next start, starting), the reason it does not run, and its file in `plugins/` |
+| `plugins::set_enabled(plugin, on, done)` | Turns a plugin on or off, also after a restart |
+| `plugins::load(file, done)` | Loads a new Java plugin from `plugins/`; new native plugins load at the next start |
+
+- **It happens after your call.** The server does it between two ticks, and `done` gets the end: off,
+  on, at the next start, or the reason why not.
+- **The rules of the command hold.** An error comes at once when a plugin turns itself off, when
+  `commands.blocked` has the command, or when the plugin is unknown. A native plugin that others need
+  stays on; a Java plugin takes the ones that need it along.
+- While a plugin is being turned on or off, a second change of it fails.
+- If you turn off a [required plugin](plugins.md#required-plugins), only operators can join. The text
+  of the end says so.
+- `plugins::load` takes only the name of a jar, no folder, and checks `plugins.openbukkit.pins` like
+  the command.
+- WebAssembly plugins cannot do this.
+
+It needs `soulshale.lifecycle` 1.3. For WebAssembly and Java plugins it also needs the versions of
+their layers made for this server version; an older layer still does what the command asks, but a
+plugin gets an error that asks for an update.
+
+### When the server stops
+
+The server calls each plugin's `disable`, the last loaded first, and saves the worlds after the last
+one: what a plugin changes in `disable` is saved. `disable` may take its time, but it has to return.
+While one runs:
+
+| Time | What the server does |
+|---|---|
+| 10 s in the same plugin | The console names the plugin. |
+| Every 30 s | All worlds and players are saved as they are now. The plugin goes on. |
+| 2 min in the same plugin | The server saves once more, then ends without the plugin. The plugins after it get no `disable`. The console names them all. |
+
+```text
+Plugin my-plugin is still being disabled after 10 s. The server waits up to 120 s for it before it stops
+```
+
+Paper plugins have these times each, and the console shows their own names. Once the server ends
+without a plugin, its calls that use a world do not return any more.
+
+A process manager may end the server earlier: Docker after 10 seconds (`--stop-timeout`), systemd
+after 90 (`TimeoutStopSec`). Give it more time if a plugin of yours needs long.
+
+Libraries are never unloaded. With `plugins.development = true` a new build can be loaded at
 runtime; `save_state` and `restore_state` carry the plugin's state across.
 
 ## Threading
@@ -62,7 +136,8 @@ runtime; `save_state` and `restore_state` carry the plugin's state across.
 `threading` in `plugin.toml` says how the server calls the plugin:
 
 - `serialized` (default): never on two threads at once. The plugin type implements `Plugin` and
-  its handlers get `&mut Self`.
+  its handlers get `&mut Self`. Only tasks of `run_concurrent` and `every_concurrent` run beside
+  them ([Background tasks](plugins-scheduler.md#background-tasks)).
 - `concurrent`: from every owner at once. The plugin type implements `ConcurrentPlugin`
   (`export_plugin!(concurrent MyPlugin)`) and its handlers get `&Self`; mutable state lives in
   atomics, locks or `OwnerLocal<T>`, a value per owner without contention between owners.
@@ -104,11 +179,15 @@ through `Arc` and atomics.
 Every call returns `Result<_, Error>`. An error has a code (`ErrorCode::NotFound`,
 `WrongOwner`, `InvalidArgument`, `NotLoaded`, `Limit`, ...) and the server's message
 (`unknown block state minecraft:stne`). Handlers return `Result` too: an error a handler returns
-is logged under the plugin's name; a panic disables the plugin and the server keeps running.
+is logged under the plugin's name. A panic in an event handler
+[cancels the event](plugins-events.md#when-a-handler-panics) and the plugin stays enabled; a panic
+anywhere else disables the plugin. The server keeps running.
 Build plugins with `panic = "unwind"` (the default); the server refuses other builds.
 
 ## Raw functions
 
 The views cover the common calls. Every function of the API is also available as a function of
 `soulshale_plugin::raw`, generated from the API's definition, e.g.
-`raw::server::start_backup()`.
+`raw::server::start_backup()`. Those that take a record with pointers or functions in it are
+`unsafe`: the server trusts what is in it, so a wrong pointer would break the whole server. Nearly
+all of them have a safe call in the views ([list](plugins-sdk-2.md#safe-calls-instead-of-raw-ones)).

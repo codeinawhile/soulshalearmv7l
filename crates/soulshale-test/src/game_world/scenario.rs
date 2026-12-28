@@ -176,7 +176,7 @@ impl ScenarioWorld for GameWorld {
         // scenario scoreboard keeps their scores).
         *level.output() = LevelOutput::default();
         let _ = level.entities.take_destroyed();
-        let mut changes = Vec::new();
+        let mut changes = soulshale_world::chunks::BlockChanges::default();
         level.chunks.take_block_changes(&mut changes);
         // The light of this tick's changes is there when the next tick starts.
         level.chunks.flush_light();
@@ -434,6 +434,10 @@ impl ScenarioWorld for GameWorld {
             self.with_env(|level, ents, env, cx| {
                 mob::interact_on(level, ents, env, cx, player, target, Hand::MainHand, false);
             });
+            soulshale_game::menu::open_requests(
+                &mut self.level,
+                std::mem::take(&mut self.mobs.menus),
+            );
             self.spawn_drops();
             return Ok(());
         }
@@ -479,7 +483,11 @@ impl ScenarioWorld for GameWorld {
                 Hand::MainHand,
             ),
             (UseMode::Release, _) => {
-                soulshale_game::player::using::release(ents, env, &network_ids, player);
+                soulshale_game::player::using::release(
+                    &mut soulshale_game::player::using::Lent { ents, env },
+                    &network_ids,
+                    player,
+                );
             }
             (UseMode::Attack(_), Some(target)) => {
                 soulshale_game::player::attack_entity(level, ents, env, cx, player, target);
@@ -603,6 +611,7 @@ impl ScenarioWorld for GameWorld {
         );
         new.velocity = Vec3::new(dx, dy, dz);
         self.level.entities.spawn_special(
+            None,
             new,
             soulshale_game::mob::SpecialData::ThrownPotion(Box::new(ThrownPotion {
                 owner: by,

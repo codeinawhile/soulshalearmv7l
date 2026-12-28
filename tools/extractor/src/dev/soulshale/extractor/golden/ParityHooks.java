@@ -150,11 +150,6 @@ public final class ParityHooks {
   }
 
   /**
-   * Replaces {@code Maps.newHashMap()} for {@code PoiSection.byType}: a map that visits its
-   * {@code Holder<PoiType>} keys in registry order instead of their identity hash order.
-   */
-  @SuppressWarnings("unchecked")
-  /**
    * A set of chunk holders visited by x, then z: those whose changes the chunk cache broadcasts
    * and those whose ticket level changed ({@code DistanceManager.chunksToUpdateFutures}).
    * Vanilla's sets visit them in identity hash order, which changes from JVM run to JVM run.
@@ -166,7 +161,12 @@ public final class ParityHooks {
             .thenComparingInt(h -> ((net.minecraft.server.level.ChunkHolder) h).getPos().z()));
   }
 
-  public static <K, V> java.util.Map<K, V> poiTypeMap() {
+  /**
+   * Replaces the new {@code PoiSection.byType}: a map that visits its
+   * {@code Holder<PoiType>} keys in registry order instead of their identity hash order.
+   */
+  @SuppressWarnings("unchecked")
+  public static <K, V> java.util.Map<K, V> poiTypeMap(java.util.Map<K, V> vanilla) {
     return new java.util.TreeMap<>(
         Comparator.comparingInt(
             k ->

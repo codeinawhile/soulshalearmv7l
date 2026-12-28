@@ -102,10 +102,9 @@ impl Conn {
         if let Some(g) = self.guard.as_mut() {
             g.joined();
         }
-        let mut seq: u64 = 0;
         // What the client said about the plugins' packs before: their event needs the player.
         for (id, action) in self.packs.take_answers() {
-            seq = seq.wrapping_add(1);
+            let seq = soulshale_platform::time::monotonic_nanos();
             let packet =
                 ServerboundPlay::ResourcePack(play::serverbound::ResourcePack { id, action });
             self.queue(&tx, &session, Inbound { seq, packet }).await?;
@@ -145,13 +144,24 @@ impl Conn {
                         .send(&play::clientbound::PongResponse { time: p.time });
                 }
                 ServerboundPlay::Unhandled { .. } => {}
+                ServerboundPlay::CustomPayload(p)
+                    if p.channel.as_str() == soulshale_protocol::packets::common::MOD_LIST =>
+                {
+                    if let Err(e) = self.details.append_mods(&p.data.0) {
+                        // Paper's reason; without a plugin that listens, Vanilla's.
+                        let reason = Component::text("Invalid custom payload payload!");
+                        if !self.game_kicks(&reason, crate::KickCause::InvalidPayload) {
+                            return Err(e.into());
+                        }
+                    }
+                }
                 packet => {
                     // Resource pack statuses are answered here; the world still gets them
                     // for the plugins' resource pack events.
                     if let ServerboundPlay::ResourcePack(p) = &packet {
                         self.resource_pack_answer(p.id, p.action)?;
                     }
-                    seq = seq.wrapping_add(1);
+                    let seq = soulshale_platform::time::monotonic_nanos();
                     self.queue(&tx, &session, Inbound { seq, packet }).await?;
                 }
             }

@@ -153,7 +153,7 @@ pub fn drop_from_player(
     }
     let (uuid, y_rot, _, item_random) = crate::seeds::new_item_entity(env.seeds);
     env.out.push(Effect::DropItem {
-        dropper: None,
+        dropper: ents.dropper(player),
         random: item_random,
         uuid,
         pos: Vec3::new(pos.x, eye_y, pos.z),
@@ -215,7 +215,7 @@ pub fn use_item(
         return true;
     }
     if id == items::KNOWLEDGE_BOOK {
-        use_knowledge_book(env.data, ents, player, hand, &stack, creative);
+        use_knowledge_book(env.data, env.level, ents, player, hand, &stack, creative);
         return true;
     }
     if id == items::MAP {
@@ -251,6 +251,7 @@ pub fn use_item(
 /// `KnowledgeBookItem.use`: consumed; its recipes are unlocked when all exist.
 fn use_knowledge_book(
     game_data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &mut Entities,
     player: EntityId,
     hand: Hand,
@@ -274,7 +275,11 @@ fn use_knowledge_book(
     }
     let i = hand_index(ents, player, hand);
     // `consume(1, player)`.
-    if !creative && let Some(s) = ents.player_mut(player).and_then(|p| p.inventory.get_mut(i)) {
+    if !creative
+        && let Some(s) = ents
+            .player_mut(player)
+            .and_then(|p| p.inventory.used_mut(i))
+    {
         s.shrink(1);
     }
     if recipes.is_empty() {
@@ -284,11 +289,15 @@ fn use_knowledge_book(
         return;
     };
     if let Some(missing) = recipes.iter().find(|r| !data.recipes.book.contains(r)) {
-        log::error!("Invalid recipe: {missing}");
+        if let Some(p) = ents.player_mut(player) {
+            let warnings = &mut p.connection.movement.warnings;
+            warnings.warn("Invalid recipe", format_args!("Invalid recipe: {missing}"));
+        }
         return;
     }
     let refs: Vec<&str> = recipes.iter().map(String::as_str).collect();
-    super::with_recipe_events(ents, player, game_data, &refs, |p, events| {
+    let mut world = super::LentWorld { level, ents };
+    super::with_recipe_events(&mut world, player, game_data, &refs, |p, events| {
         p.unlock_recipes(game_data, events, &refs);
         p.stats.award(Stat::of(StatType::Used, stack.item), 1);
     });
@@ -315,7 +324,7 @@ fn use_empty_map(
         let Some(p) = ents.player_mut(player) else {
             return;
         };
-        if !creative && let Some(s) = p.inventory.get_mut(i) {
+        if !creative && let Some(s) = p.inventory.used_mut(i) {
             s.shrink(1);
         }
         p.stats.award(Stat::of(StatType::Used, stack.item), 1);

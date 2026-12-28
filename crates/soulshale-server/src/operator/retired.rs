@@ -26,8 +26,6 @@ const FORK_VISITORS_FILE: &str = "soulshale-forks.json";
 pub(crate) struct Retired {
     /// The server folder.
     dir: PathBuf,
-    /// The dimension keys of the former forks that no longer load.
-    fork_keys: Vec<String>,
     /// The game mode each visitor of a former creative fork had before.
     visitors: Mutex<HashMap<u128, GameMode>>,
     /// Whether any visitor waits for its game mode: joins only test this.
@@ -39,18 +37,13 @@ impl Retired {
     /// extra worlds (a fork configured as one loads as a normal world).
     pub(crate) fn load(dir: &Path, extra_worlds: &[&str]) -> Retired {
         maintenance(dir);
+        warn_of_forks(dir, extra_worlds);
         let visitors = read_visitors(dir);
         Retired {
             dir: dir.to_owned(),
-            fork_keys: forks(dir, extra_worlds),
             waiting: AtomicBool::new(!visitors.is_empty()),
             visitors: Mutex::new(visitors),
         }
-    }
-
-    /// Whether `dimension` is a former fork that no longer loads.
-    pub(crate) fn was_fork(&self, dimension: &str) -> bool {
-        self.fork_keys.iter().any(|k| k == dimension)
     }
 
     /// The game mode the player `uuid` had before it visited a creative fork, once.
@@ -98,11 +91,10 @@ fn maintenance(dir: &Path) {
     }
 }
 
-/// The dimension keys of the former forks in `dir` that are no configured extra world, with
-/// one warning naming their folders.
-fn forks(dir: &Path, extra_worlds: &[&str]) -> Vec<String> {
+/// Names the folders of the former forks in `dir` that are no configured extra world.
+fn warn_of_forks(dir: &Path, extra_worlds: &[&str]) {
     let Ok(entries) = soulshale_platform::fs::read_dir(dir) else {
-        return Vec::new();
+        return;
     };
     let mut names: Vec<String> = entries
         .flatten()
@@ -112,7 +104,7 @@ fn forks(dir: &Path, extra_worlds: &[&str]) -> Vec<String> {
         .filter(|name| dir.join(name).join(FORK_MARKER).is_file())
         .collect();
     if names.is_empty() {
-        return Vec::new();
+        return;
     }
     names.sort();
     log::warn!(
@@ -122,10 +114,6 @@ fn forks(dir: &Path, extra_worlds: &[&str]) -> Vec<String> {
         names.join(", "),
         dir.display()
     );
-    names
-        .iter()
-        .filter_map(|name| crate::worlds::dimension_key(name).ok())
-        .collect()
 }
 
 fn read_visitors(dir: &Path) -> HashMap<u128, GameMode> {

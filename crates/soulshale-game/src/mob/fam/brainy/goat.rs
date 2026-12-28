@@ -18,7 +18,7 @@ use soulshale_world::entity::{EntityFlags, EntityId, Pose};
 use super::{SpawnContext, entity_event, spec, state, state_mut};
 use crate::entity_data::DataWriter;
 use crate::mob::animal::Interaction;
-use crate::mob::brain::behavior::{Shape, Spec};
+use crate::mob::brain::behavior::{LookFilter, Shape, Spec};
 use crate::mob::brain::memory::MemoryStatus as S;
 use crate::mob::brain::{
     self, Activity, ActivitySpec, Brain, BrainSpec, MemValue, MemoryStatus, MemoryType as M,
@@ -74,7 +74,7 @@ pub(super) fn brain_spec() -> BrainSpec {
         vec![
             (
                 0,
-                Spec::look_at_entity_sometimes(Some(is_player), 6.0, 30, 60),
+                Spec::look_at_entity_sometimes(LookFilter::Player, 6.0, 30, 60),
             ),
             (0, Spec::make_love(Kind::Goat, 1.0, 2)),
             (1, Spec::follow_temptation(|_| 1.25, 2.5, false)),
@@ -136,10 +136,6 @@ pub(super) fn brain_spec() -> BrainSpec {
         activities: vec![core, idle, long_jump, ram],
         ..BrainSpec::default()
     }
-}
-
-fn is_player(t: &Tick<'_, '_>, id: EntityId) -> bool {
-    t.ents.player(id).is_some()
 }
 
 pub fn init(m: &mut MobData) {
@@ -299,13 +295,13 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     r
 }
 
-/// Synched data: baby (16), screaming (17), left horn (18), right horn (19).
+/// Synched data: baby (16), age locked (17), screaming (18), left horn (19), right horn (20).
 pub fn encode(w: &mut DataWriter<'_>, m: &MobData) {
     let s = state(m);
-    w.boolean(16, m.baby, false);
-    w.boolean(17, s.screaming, false);
-    w.boolean(18, s.left_horn, true);
-    w.boolean(19, s.right_horn, true);
+    crate::mob::fam::companion::encode_ageable(w, m);
+    w.boolean(18, s.screaming, false);
+    w.boolean(19, s.left_horn, true);
+    w.boolean(20, s.right_horn, true);
 }
 
 pub fn save(m: &MobData, out: &mut Compound) {

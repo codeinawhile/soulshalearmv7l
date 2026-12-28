@@ -225,7 +225,9 @@ impl Gen<'_> {
             Some(Ty::Named(r, None)) if r == "Status" => {
                 out.push_str("    return SOUL_STATUS_OK;\n");
             }
-            Some(Ty::Named(r, None)) if r == "Bool" => out.push_str("    return 0;\n"),
+            Some(Ty::Named(r, None)) if r == "Bool" || r == "u32" => {
+                out.push_str("    return 0;\n");
+            }
             Some(r) => return Err(format!("{name}: no stub result for {r:?}")),
         }
         out.push_str("}\n");
@@ -350,15 +352,12 @@ impl Gen<'_> {
 
 /// The parameter names an owner annotation names as its subject (`write(world, pos)`).
 fn subjects(owner: &str) -> Vec<String> {
-    owner
-        .split_once('(')
-        .map(|(_, rest)| {
-            rest.trim_end_matches(')')
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .collect()
-        })
-        .unwrap_or_default()
+    owner.split_once('(').map_or_default(|(_, rest)| {
+        rest.trim_end_matches(')')
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .collect()
+    })
 }
 
 /// The owner kind of an annotation (`CONF_OWNER_*`).
@@ -400,7 +399,6 @@ pub fn render(units: &[(&str, &Abi)]) -> Result<String, String> {
     let mut cases = String::new();
     let mut table = String::new();
     let mut interfaces = String::new();
-    let mut count = 0usize;
     for (index, i) in units.iter().flat_map(|(_, u)| u.interfaces).enumerate() {
         let tier = crate::tiers::interface(i.name);
         let _ = writeln!(
@@ -448,7 +446,6 @@ pub fn render(units: &[(&str, &Abi)]) -> Result<String, String> {
                 i.table,
                 f.name
             );
-            count += 1;
         }
     }
     // Fill functions may need further records and callbacks: close over them.
@@ -489,14 +486,17 @@ pub fn render(units: &[(&str, &Abi)]) -> Result<String, String> {
     }
     out.push_str("\n/* One case per function. */\n");
     out.push_str(&cases);
+    // The compiler counts the entries: a written count is wrong after merging two changes that
+    // each added functions.
     let _ = writeln!(
         out,
-        "#define CONF_INTERFACES {}\nstatic const ConfInterface conf_interfaces[CONF_INTERFACES] = {{\n{interfaces}}};\n",
-        units.iter().map(|(_, u)| u.interfaces.len()).sum::<usize>()
+        "static const ConfInterface conf_interfaces[] = {{\n{interfaces}}};\n\
+         #define CONF_INTERFACES ((int)(sizeof conf_interfaces / sizeof conf_interfaces[0]))\n"
     );
     let _ = writeln!(
         out,
-        "#define CONF_FUNCTIONS {count}\nstatic const ConfFunction conf_functions[CONF_FUNCTIONS] = {{\n{table}}};"
+        "static const ConfFunction conf_functions[] = {{\n{table}}};\n\
+         #define CONF_FUNCTIONS ((int)(sizeof conf_functions / sizeof conf_functions[0]))"
     );
     Ok(out)
 }

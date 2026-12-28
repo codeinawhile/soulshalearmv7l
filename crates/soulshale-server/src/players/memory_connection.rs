@@ -11,7 +11,7 @@
 //! connection gets these packets and moves its player by them.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use soulshale_abi::fakeplayers::fake_player_limits::KEPT_PACKETS;
@@ -46,7 +46,6 @@ struct Kept {
 /// A connection without a client.
 pub(crate) struct MemoryConnection {
     inbound: InboundSender,
-    seq: AtomicU64,
     closed: AtomicBool,
     answer_teleports: bool,
     pos: Mutex<ClientPos>,
@@ -62,7 +61,6 @@ impl MemoryConnection {
         let (inbound, receiver) = soulshale_protocol::inbound_queue(max);
         let connection = MemoryConnection {
             inbound,
-            seq: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             answer_teleports,
             pos: Mutex::new(ClientPos::default()),
@@ -73,7 +71,7 @@ impl MemoryConnection {
 
     /// Queues a packet as the client's; false when the queue is full or gone.
     pub(crate) fn queue(&self, packet: ServerboundPlay) -> bool {
-        let seq = self.seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let seq = soulshale_platform::time::monotonic_nanos();
         self.inbound.try_send(Inbound { seq, packet })
     }
 

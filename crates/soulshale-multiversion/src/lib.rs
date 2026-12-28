@@ -25,11 +25,13 @@
 
 #![forbid(unsafe_code)]
 
+mod builtin;
 mod chain;
 mod chunk;
 mod common;
 mod entity_data;
 mod entry;
+mod hover;
 /// Tables of the adapter steps, one module per kept version: ids of that version and of its
 /// successor (generated into `OUT_DIR` by the build script).
 #[rustfmt::skip]
@@ -259,7 +261,7 @@ impl Accepted {
                 .find(|v| v.names.contains(&name))
                 .ok_or_else(|| {
                     format!(
-                        "unsupported version `{name}`; supported: {}",
+                        "it names an unsupported version; supported: {}",
                         SUPPORTED
                             .iter()
                             .flat_map(|v| v.names.iter().copied())

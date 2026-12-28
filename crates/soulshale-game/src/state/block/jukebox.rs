@@ -12,4 +12,6 @@ pub struct Jukebox {
     pub ticks_since_song_started: i64,
     /// `playlistPosition`: the chest slot the playlist last took a disc from.
     pub playlist_position: Option<i32>,
+    /// The game time at which a plugin last refused a swap with the chest; not saved.
+    pub refused_at: Option<i64>,
 }

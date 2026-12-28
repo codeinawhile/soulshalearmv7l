@@ -87,6 +87,7 @@ impl GameWorld {
                     // server does.
                     self.apply_actions();
                 }
+                lightning::lost_below_world(&mut self.level, id);
                 self.bolt_hits = hits;
                 continue;
             }
@@ -145,8 +146,8 @@ impl GameWorld {
             soulshale_game::mob::tick_leashes(level, ents, env, &mut discarded);
             discarded
         });
-        for d in discarded {
-            self.level.entities.despawn(d);
+        for (id, cause) in discarded {
+            self.level.entities.despawn_for(id, cause);
         }
         // No chunk tickets or other worlds here: every chunk of the scenario is forced.
         for request in std::mem::take(&mut self.mobs.travel) {
@@ -193,6 +194,7 @@ impl GameWorld {
                     raining_at: &raining,
                     reacts: &|s| level.has_entity_inside(s),
                     veto: None,
+                    harm: None,
                 },
             )
         };
@@ -397,7 +399,7 @@ impl GameWorld {
                     hurt.aim(ents);
                     let mut source = match (hurt.source, hurt.indirect) {
                         _ if hurt.bad_respawn_point => {
-                            DamageSource::of(env.types.bad_respawn_point)
+                            DamageSource::of_exploded(env.types.bad_respawn_point, hurt.block)
                         }
                         // An enchantment's `explode` with a damage type: from the user or the centre.
                         _ if hurt.damage.is_some() => {
@@ -445,7 +447,15 @@ impl GameWorld {
             // before the blocks' drops of `interactWithBlocks`, as the server settles it.
             self.settle_drops();
             if hurts.len() == 0 {
-                break;
+                if !self.level.explosion_walks() {
+                    break;
+                }
+                self.finish_removals();
+                self.level.next_explosion_hurt();
+                hurts = std::mem::take(&mut self.level.output().explosion_hurts).into_iter();
+                if hurts.len() == 0 {
+                    break;
+                }
             }
         }
         // `interactWithBlocks` after `hurtEntities`.
@@ -511,6 +521,7 @@ impl GameWorld {
             } = effect
             {
                 self.level.entities.spawn_item(
+                    None,
                     self.network_ids.next(),
                     uuid,
                     pos,
@@ -556,7 +567,10 @@ impl GameWorld {
                 };
                 // `LivingEntity.tick`: `updatingUsingItem` after the base tick, before
                 // `aiStep`.
-                soulshale_game::player::using::tick(ents, env, id);
+                if let Some(u) = soulshale_game::player::using::tick(ents, env, id) {
+                    let mut site = soulshale_game::player::using::Lent { ents, env };
+                    soulshale_game::player::using::finish(&mut site, id, u);
+                }
                 // `detectEquipmentUpdates` before `aiStep`: the attribute modifiers of the
                 // equipment change only here, as on the server.
                 if let Some((entity, data)) = ents.player_entity_mut(id) {
@@ -598,7 +612,7 @@ impl GameWorld {
                         // `ItemEntity.playerTouch`, as for the client players.
                         if let Some(item) = ents.item_mut(p) {
                             let target_ok = item.target.is_none_or(|t| Some(t) == uuid);
-                            if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
+                            if item.pickup_delay > 0 || !target_ok || item.stack.is_empty() {
                                 continue;
                             }
                             if let Some(pickup) =

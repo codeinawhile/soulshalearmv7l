@@ -5,7 +5,6 @@
 mod common;
 
 use serde_json::Value;
-use soulshale_worldgen::RandomState;
 use soulshale_worldgen::biome::BiomeRegistry;
 use soulshale_worldgen::carver::providers::{FloatProvider, HeightProvider, IntProvider};
 use soulshale_worldgen::feature::{BlockPredicate, BlockStateProvider, FeatureParser};
@@ -132,8 +131,7 @@ fn walk(json: &Value, parser: &mut FeatureParser<'_>, file: &str, counts: &mut C
 fn every_nested_part_parses() {
     let packs = common::packs();
     let biomes = BiomeRegistry::load(packs).expect("biomes");
-    let random_state = RandomState::new(packs, 12345, false).expect("random state");
-    let mut parser = FeatureParser::new(packs, &biomes, &random_state);
+    let mut parser = FeatureParser::new(packs, &biomes);
     let mut counts = Counts::default();
     for registry in [
         "minecraft:worldgen/feature",

@@ -31,6 +31,7 @@ pub(crate) struct Adopted {
     info: ClientInfo,
     protocol: i32,
     brand: Option<String>,
+    mods: Option<crate::ClientMods>,
     virtual_host: Option<String>,
     /// Unix milliseconds at which the old server stopped serving the player.
     started: u64,
@@ -90,6 +91,7 @@ pub(crate) fn adopt(shared: &Arc<Shared>, handed: Handed, started: u64) {
         protocol,
         info,
         brand,
+        mods,
         standing,
         client_version,
         threshold,
@@ -114,7 +116,8 @@ pub(crate) fn adopt(shared: &Arc<Shared>, handed: Handed, started: u64) {
     if let Some(state) = write_cipher {
         out.control(Out::Resume(Box::new(state)));
     }
-    let mut conn = Conn::tcp(Arc::clone(shared), address, read, out, guard);
+    let deadline = tokio::time::Instant::now().checked_add(shared.config.status_timeout);
+    let mut conn = Conn::tcp(Arc::clone(shared), address, read, out, guard, deadline);
     if let Source::Tcp { decoder, .. } = &mut conn.source {
         **decoder = FrameDecoder::resume(read_cipher.as_ref(), threshold, &pending);
     }
@@ -125,6 +128,7 @@ pub(crate) fn adopt(shared: &Arc<Shared>, handed: Handed, started: u64) {
         info,
         protocol,
         brand,
+        mods,
         virtual_host,
         started,
         adopting: Adopting::new(shared),
@@ -195,6 +199,7 @@ impl Conn {
             protocol: self.details.protocol(),
             info,
             brand: self.details.brand().map(str::to_owned),
+            mods: self.details.mods(),
             standing: self.standing,
             client_version: self.client_version,
             threshold,
@@ -220,6 +225,7 @@ impl Conn {
             info,
             protocol,
             brand,
+            mods,
             virtual_host,
             started,
             adopting,
@@ -227,6 +233,9 @@ impl Conn {
         self.details.set_protocol(protocol);
         if let Some(brand) = &brand {
             self.details.set_brand(brand);
+        }
+        if let Some(mods) = mods {
+            self.details.set_mods(mods);
         }
         if let Some((host, port)) = virtual_host
             .as_deref()
@@ -278,6 +287,7 @@ impl Conn {
         self.deadline =
             tokio::time::Instant::now().checked_add(self.shared.config.configuration_timeout);
         self.out.send(&play::clientbound::StartConfiguration);
+        self.out.control(Out::State(State::Configuration));
         loop {
             match self.recv(ServerboundPlay::decode).await? {
                 ServerboundPlay::ConfigurationAcknowledged(_) => break,

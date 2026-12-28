@@ -25,6 +25,10 @@ use soulshale_data::block::{BlockId, BlockState, ids};
 use soulshale_data::entity::ids as entity_ids;
 use soulshale_world::entity::{EntityFlags, EntityId, NewEntity};
 
+use crate::contact_inside::Movement;
+use crate::entity_fire as fire;
+use soulshale_base::random::RandomSource;
+
 use super::{can_be_replaced, drops, fluid, is_fire};
 use crate::level_view::LevelView;
 use crate::state::Level;
@@ -137,7 +141,8 @@ pub fn fall(level: &mut Level, pos: BlockPos, state: BlockState, drop_item: bool
         data.hurt_entities = true;
         data.fall_hurt_amount = 2.0;
     }
-    let id = level.entities.spawn_falling_block(new, data);
+    let id = level.entities.make_falling_block(new, data);
+    level.added(id);
     // Bukkit's `EntityChangeBlockEvent` of the block becoming its fluid: cancelled, the block
     // stays and the entity is not added.
     if !crate::hook_events::change_block_in(level, id, pos, below) {
@@ -356,7 +361,7 @@ pub fn tick_until_hurt(
 fn tick_move(level: &mut Level, id: EntityId) -> Option<Resume> {
     let data = level.entities.falling_block(id).cloned()?;
     if data.state.is_air() {
-        level.despawn(id);
+        level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
         return None;
     }
     let time = data.time + 1;
@@ -398,7 +403,11 @@ fn tick_move(level: &mut Level, id: EntityId) -> Option<Resume> {
         entity.set_flags(EntityFlags::ON_GROUND, on_ground);
     }
     // `getOnPosLegacy` and its state before `stepOn`.
-    let on_pos = BlockPos::containing(new_pos.x, new_pos.y - f64::from(0.2_f32), new_pos.z);
+    let supporting = stand(level, id, on_ground, moved, snow).unwrap_or_default();
+    if let Some(d) = level.entities.falling_block_mut(id) {
+        d.supporting = supporting;
+    }
+    let on_pos = supporting.on_pos(&level.view(), new_pos, 0.2);
     let on_state = level.block(on_pos);
     // `Mth.equal`: within the float 1.0E-5F.
     let equal = |a: f64, b: f64| (b - a).abs() < f64::from(1.0e-5_f32);
@@ -419,7 +428,7 @@ fn tick_move(level: &mut Level, id: EntityId) -> Option<Resume> {
     let factor = f64::from(Game::block_speed_factor(
         &level.view(),
         new_pos,
-        None,
+        supporting.pos,
         0.500_001,
     ));
     velocity = Vec3::new(velocity.x * factor, velocity.y, velocity.z * factor);
@@ -439,11 +448,13 @@ fn tick_move(level: &mut Level, id: EntityId) -> Option<Resume> {
         }
     }
     if let Some(dims) = level.entities.store.get(id).map(|e| e.dims()) {
-        let way = [crate::contact_inside::Movement::plain(
-            new_pos - moved,
-            new_pos,
-        )];
+        let way = [crate::contact_inside::Movement {
+            from: pos,
+            to: new_pos,
+            original: Some(delta),
+        }];
         velocity = inside_blocks(level, id, dims, &way, velocity);
+        burn(level, id, &way);
         if !level.entities.store.contains(id) {
             return None;
         }
@@ -608,6 +619,8 @@ struct Landing {
 /// lets it fall on. Returns whether the entity was removed (with [`Landing::keep`]: would
 /// have been) and its velocity.
 fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
+    // `DESPAWN` once it is a block again, `DROP` when it breaks or expires.
+    use crate::gameplay_actions::remove_cause::{DESPAWN, DROP};
     let Landing {
         mut velocity,
         from,
@@ -616,10 +629,9 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
         time,
         keep,
     } = l;
-    // Bukkit's removal cause of a landed falling block: `DESPAWN`.
-    let remove = |level: &mut Level| {
+    let remove = |level: &mut Level, cause: u32| {
         if !keep {
-            level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
+            level.despawn_for(id, cause);
         }
     };
     let Some(data) = level.entities.falling_block(id).cloned() else {
@@ -653,7 +665,7 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
             if data.drop_item && level.settings.entity_drops {
                 drops::spawn_block_item(level, new_pos, block);
             }
-            remove(level);
+            remove(level, DROP);
             removed = true;
         }
     } else {
@@ -662,7 +674,7 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
         if current.is(ids::MOVING_PISTON) {
             // A block moved by a piston: the entity stays for another tick.
         } else if data.cancel_drop {
-            remove(level);
+            remove(level, DESPAWN);
             removed = true;
             on_broken_after_fall(level, data.state, block_pos, new_pos, id);
         } else {
@@ -680,11 +692,14 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
                 if !crate::hook_events::change_block_in(level, id, block_pos, state) {
                     // Bukkit's `EntityChangeBlockEvent` cancelled: the entity goes, no block,
                     // no drop.
-                    remove(level);
+                    if !keep {
+                        level.entities.note_remains(id, false);
+                    }
+                    remove(level, DESPAWN);
                     removed = true;
                 } else if level.set_block_and_update(block_pos, state) {
                     landed_packets(level, id, block_pos);
-                    remove(level);
+                    remove(level, DESPAWN);
                     removed = true;
                     on_land(level, block_pos, state, current);
                     if let Some(extra) = &*data.block_data {
@@ -692,13 +707,13 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
                     }
                 } else if data.drop_item && level.settings.entity_drops {
                     // A block that could not be set stays an entity unless it drops.
-                    remove(level);
+                    remove(level, DROP);
                     removed = true;
                     on_broken_after_fall(level, data.state, block_pos, new_pos, id);
                     drops::spawn_block_item(level, new_pos, block);
                 }
             } else {
-                remove(level);
+                remove(level, DROP);
                 removed = true;
                 if data.drop_item && level.settings.entity_drops {
                     on_broken_after_fall(level, data.state, block_pos, new_pos, id);
@@ -724,9 +739,7 @@ fn merge_block_data(
     let Some(mut merged) = level.block_entity_nbt(pos) else {
         return;
     };
-    for (key, tag) in extra.iter() {
-        merged.insert(key, tag.clone());
-    }
+    merged.insert_all(extra);
     level.load_block_entity_nbt(pos, &merged);
 }
 
@@ -926,6 +939,26 @@ pub(crate) fn collide(level: &LevelView<'_>, aabb: Aabb, movement: Vec3, solid: 
     )
 }
 
+/// `checkSupportingBlock(onGround, movement)` of a falling block or TNT that just moved: the
+/// block it stands on now.
+pub(super) fn stand(
+    level: &Level,
+    id: EntityId,
+    on_ground: bool,
+    movement: Vec3,
+    snow: crate::physics::SnowCollision,
+) -> Option<crate::state::motion::SupportingBlock> {
+    let ents = &level.entities;
+    let mut supporting = match ents.primed_tnt(id) {
+        Some(d) => d.supporting,
+        None => ents.falling_block(id)?.supporting,
+    };
+    let e = ents.store.get(id)?;
+    let (pos, movement) = (e.pos(), Some(movement));
+    supporting.check(&level.view(), on_ground, &e.aabb(), pos, movement, snow);
+    Some(supporting)
+}
+
 /// `getEntityCollisions(entity, box.expandTowards(movement))` of the entity `id` of `level`
 /// (empty in a world without boats, shulkers or happy ghasts).
 pub(crate) fn solid_boxes(level: &Level, id: EntityId, aabb: Aabb, movement: Vec3) -> Vec<Aabb> {
@@ -1027,4 +1060,60 @@ pub fn load_data(
         Some(soulshale_nbt::Tag::Compound(c)) => Some(Box::new(c.clone())),
         _ => None,
     };
+}
+
+/// The fire of a falling block on `way`: blocks and rain act on it, but without a `baseTick`
+/// it never burns down and clients see no flame.
+fn burn(level: &mut Level, id: EntityId, way: &[Movement]) {
+    let Some(mut count) = fire::changed(&level.entities, id) else {
+        return;
+    };
+    let Some(e) = level.entities.store.get(id) else {
+        return;
+    };
+    let (pos, top, dims) = (e.pos(), e.aabb().max_y, e.dims());
+    let inside = crate::contact_blocks::inside_blocks(
+        &level.view(),
+        crate::contact_blocks::fluid_facts(),
+        dims,
+        false,
+        way,
+        |_| {},
+    );
+    let previous = count;
+    let mut out = Vec::new();
+    fire::steps(&mut count, inside.steps(), |step| {
+        out.push((step.melt_snow, step.cauldron));
+    });
+    for (snow, cauldron) in out {
+        if let Some(snow) = snow
+            && level.settings.mob_griefing
+            && crate::hook_events::change_block_in(level, id, snow, BlockState::AIR)
+        {
+            level.destroy_block(snow, false, None);
+        }
+        if let Some(cauldron) = cauldron {
+            super::cauldron::burning_inside(level, cauldron, id);
+        }
+    }
+    let rain = count > 0 && fire::in_rain(level, pos, top);
+    if fire::settle(&mut count, previous, rain) {
+        let pitch = {
+            let random = level.random();
+            1.6 + (random.next_float() - random.next_float()) * 0.4
+        };
+        level.play_sound(
+            None,
+            pos.x,
+            pos.y,
+            pos.z,
+            super::sound_id(soulshale_data::names::sound_event::ENTITY_GENERIC_EXTINGUISH_FIRE),
+            crate::output::SOUND_NEUTRAL,
+            0.7,
+            pitch,
+        );
+    }
+    if level.entities.store.contains(id) {
+        fire::set_ticks(&mut level.entities, id, count);
+    }
 }

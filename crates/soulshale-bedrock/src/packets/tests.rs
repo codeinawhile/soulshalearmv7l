@@ -109,3 +109,31 @@ fn player_list_add_matches_v2225_layout() {
     }
     assert_eq!(player_list_add(&entries, v), expected);
 }
+
+#[test]
+fn a_vehicle_turns_only_to_real_angles() {
+    let v = Version::latest();
+    let input = AuthInput {
+        pitch: 0.0,
+        yaw: 0.0,
+        position: [0.0; 3],
+        move_vector: [0.0; 2],
+        head_yaw: 0.0,
+        flags: 0,
+        tick: 1,
+        delta: [0.0; 3],
+    };
+    let plain = write_auth_input(&input, v, &[]);
+    // The presence flags of the vehicle's rotation and id, then 28 bytes.
+    let at = plain.len() - 30;
+    let read = |pitch: f32, yaw: f32| {
+        let mut body = plain.clone();
+        let present = [vec![1], [pitch.to_le_bytes(), yaw.to_le_bytes()].concat()].concat();
+        body.splice(at..=at, present);
+        read_auth_input_extra(&body, v).map(|e| e.vehicle_rotation)
+    };
+    assert_eq!(read(1.0, 2.0), Ok(Some([1.0, 2.0])));
+    for (pitch, yaw) in [(f32::NAN, 0.0), (0.0, f32::INFINITY)] {
+        assert!(read(pitch, yaw).is_err());
+    }
+}

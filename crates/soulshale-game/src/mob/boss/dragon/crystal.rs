@@ -65,7 +65,7 @@ fn breath_cloud(
         radius,
         duration,
         radius_per_tick,
-        dragon_breath: true,
+        custom_particle: Some(Box::new(crate::particles::dragon_breath(1.0))),
         duration_scale: 0.25,
         contents: PotionContents {
             custom_effects: vec![EffectInstance::new(MobEffect::INSTANT_DAMAGE, 1, harm)],
@@ -100,7 +100,7 @@ pub fn spawn_crystal(
         x_rot: 0.0,
         y_head_rot: y_rot,
     };
-    let id = ents.spawn_special(new, SpecialData::EndCrystal(Box::new(crystal)));
+    let id = ents.spawn_special(level, new, SpecialData::EndCrystal(Box::new(crystal)));
     ents.spawned(
         Some(level),
         id,
@@ -131,6 +131,7 @@ pub fn spawn_fireball(
     new.rot = Rotation::default();
     let owner_uuid = ents.store.get(owner).map(|e| e.uuid());
     let id = ents.spawn_special(
+        level,
         new,
         SpecialData::DragonFireball(Box::new(Fireball {
             owner: Some(owner),
@@ -179,9 +180,12 @@ pub fn tick_crystal(t: &mut SpecialTick<'_, '_>) {
     let Some(e) = t.ents.store.get(id) else {
         return;
     };
-    let p = e.pos();
+    let (p, uuid) = (e.pos(), e.uuid());
     let pos = BlockPos::containing(p.x, p.y, p.z);
-    if t.level.block(pos).is_air() {
+    let cause = crate::hooks::codes::ignite_cause::ENDER_CRYSTAL;
+    if t.level.block(pos).is_air()
+        && crate::block::hook_events::entity_may_ignite(t.level, t.ents, pos, cause, uuid)
+    {
         // `BaseFireBlock.getState`: soul fire on soul fire bases, else fire facing its
         // flammable neighbours.
         let fire = crate::block::place::base_fire_state(t.level.game_data(), t.level, pos);
@@ -220,7 +224,9 @@ pub fn hurt_crystal(
     {
         return false;
     }
-    if crate::mob::combat::plugin_damage(None, ents, env, id, source, amount).is_none() {
+    if crate::mob::combat::plugin_damage(env.hook_world.level, ents, env, id, source, amount)
+        .is_none()
+    {
         return false;
     }
     let cause_is_dragon = source.cause.is_some_and(|c| {
@@ -233,7 +239,7 @@ pub fn hurt_crystal(
     let explodes = !env.types.is(source.kind, tag::IS_EXPLOSION);
     // Bukkit's `ExplosionPrimeEvent`: cancelled, the crystal stays.
     let radius = if explodes {
-        match crate::gameplay_actions::explosion_prime(ents, id, 6.0, false) {
+        match crate::gameplay_actions::explosion_prime(env.level, ents, id, 6.0, false) {
             Some((radius, _)) => radius,
             None => return false,
         }
@@ -244,7 +250,12 @@ pub fn hurt_crystal(
         return false;
     };
     c.removed = true;
-    cx.discarded.push(id);
+    let cause = if explodes {
+        crate::gameplay_actions::remove_cause::EXPLODE
+    } else {
+        crate::gameplay_actions::remove_cause::DEATH
+    };
+    cx.discard_for(id, cause);
     if explodes {
         cx.actions.push(WorldAction::ExplodeWith {
             source: Some(id),
@@ -285,9 +296,7 @@ pub fn kill_crystal(ents: &mut Entities, env: &Env<'_>, cx: &mut MobContext, id:
         pos: BlockPos::containing(pos.x, pos.y, pos.z),
         source: DamageSource::of(env.types.generic),
     });
-    cx.discard_causes
-        .insert(id, crate::gameplay_actions::remove_cause::DEATH);
-    cx.discarded.push(id);
+    cx.discard_for(id, crate::gameplay_actions::remove_cause::DEATH);
     cx.actions.push(WorldAction::Level(
         crate::mob::boss::warden::LevelAction::GameEvent {
             event: crate::game_events::events().entity_die,
@@ -340,7 +349,12 @@ pub fn tick_fireball(t: &mut SpecialTick<'_, '_>) {
     let inertia = if f.fluids.in_water { 0.8_f32 } else { 0.95_f32 };
     v = (v + v.normalize() * power) * f64::from(inertia);
     if !t.level.is_loaded(BlockPos::containing(pos.x, pos.y, pos.z)) {
-        t.cx.discarded.push(id);
+        t.cx.discard_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
+        return;
+    }
+    // `killIfTooHigh`.
+    if crate::mob::missile::too_high(t.level, pos) {
+        t.cx.discard_for(id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
         return;
     }
     let to = pos + v;
@@ -388,13 +402,7 @@ pub fn tick_fireball(t: &mut SpecialTick<'_, '_>) {
         e.set_velocity(v);
         // `rotateTowardsMovement(0.2)`.
         let mut rot = e.as_ref().rot();
-        let hd = (v.x * v.x + v.z * v.z).sqrt();
-        {
-            let x_rot = crate::mob::atan2_deg(v.y, hd) as f32;
-            let y_rot = crate::mob::atan2_deg(v.x, v.z) as f32;
-            rot.x_rot = lerp_rotation(rot.x_rot, x_rot);
-            rot.y_rot = lerp_rotation(rot.y_rot, y_rot);
-        }
+        crate::mob::projectile::rotate_towards_movement(&mut rot, v);
         e.set_rot(rot);
     }
     // `Projectile.tick` (`super.tick()` after the move): the first tick posts
@@ -437,18 +445,6 @@ pub(crate) fn forced_hit(t: &mut SpecialTick<'_, '_>, target: EntityId, at: Vec3
     true
 }
 
-/// `Projectile.lerpRotation(0.2)`.
-fn lerp_rotation(old: f32, new: f32) -> f32 {
-    let mut old = old;
-    while new - old < -180.0 {
-        old -= 360.0;
-    }
-    while new - old >= 180.0 {
-        old += 360.0;
-    }
-    old + (new - old) * 0.2
-}
-
 /// `DragonFireball.onHit`: a breath cloud at the hit (or at a living entity within 4 blocks).
 fn fireball_hit(t: &mut SpecialTick<'_, '_>, pos: Vec3) {
     let id = t.id;
@@ -481,7 +477,7 @@ fn fireball_hit(t: &mut SpecialTick<'_, '_>, pos: Vec3) {
     let block = BlockPos::containing(pos.x, pos.y, pos.z);
     t.cx.actions.push(WorldAction::LevelEvent(2006, block, 1));
     spawn_cloud(t.level, t.ents, cloud_pos, fireball_cloud(owner));
-    t.cx.discarded.push(id);
+    t.cx.discard_hit(id);
 }
 
 /// The synched data of the specials: crystals (beam target 8, show bottom 9).

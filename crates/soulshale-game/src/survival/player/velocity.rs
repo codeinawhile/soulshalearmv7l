@@ -48,6 +48,7 @@ pub(super) fn hurt_marked(
 /// [`hurt_marked`] of a player that died of the hit, after its death: the event's answer goes
 /// to the motion the tracker sends.
 pub fn dying_velocity(
+    level: Option<&crate::state::Level>,
     entities: &mut crate::state::Entities,
     player: EntityId,
     velocity: soulshale_base::Vec3,
@@ -60,7 +61,7 @@ pub fn dying_velocity(
         return;
     };
     // The dead player is back in the entities: plugins read it and its world.
-    let world = crate::hooks::HookWorld::entities(entities);
+    let world = crate::hooks::HookWorld::split(level, entities);
     let answer = player_velocity(&*hooks, world, uuid, velocity);
     if let Some(mut e) = entities.store.get_mut(player) {
         match answer {

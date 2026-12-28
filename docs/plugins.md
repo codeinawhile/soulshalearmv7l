@@ -21,25 +21,69 @@ Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spig
 | [Concepts](plugins-concepts.md) | Owners and contexts, handles and keys, lifecycle, threading, errors. |
 | [Events](plugins-events.md) | Subscribing, priorities, cancelling and changing events, plugin events. |
 | [Commands and permissions](plugins-commands.md) | Command trees, arguments, suggestions, permission nodes. |
-| [Items and inventories](plugins-items.md) | Item stacks, components, persistent data, inventories and menus. |
+| [Items and inventories](plugins-items.md) | Item stacks, components, persistent data, recipes, inventories and menus; names, server version, tick times, memory and CPU use. |
 | [Worlds, blocks and entities](plugins-worlds.md) | Blocks, boxes of blocks, chunks, entities, AI, extra worlds. |
 | [Scheduler](plugins-scheduler.md) | Tasks on owners, periodic and background tasks. |
 | [Packets](plugins-packets.md) | Packet listeners, sending packets, plugin channels, services off the tick (voice, web), transactions, anti-cheat checks. |
 | [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, the standard contracts (placeholders, economy, groups, protection), services between plugins. |
-| [C plugins](plugins-c.md) | Writing a plugin in C (or any language with a C interface). |
+| [Functions other plugins call](plugins-calls.md) | Offering functions to plugins of every kind and calling theirs, open or restricted; functions for AI agents; what server owners allow. |
+| [C and C++ plugins](plugins-c.md) | Writing a plugin in C or C++ (or any language with a C interface). |
 | [Coming from Paper](plugins-paper.md) | Paper's API and its counterparts here. |
+| [Moving to SDK 2.0](plugins-sdk-2.md) | What to change when a Rust plugin is rebuilt with version 2.0 of the SDK. |
 | [Building plugins with an AI agent](plugins-agents.md) | For AI agents and the people who guide them: how plugins and the server fit together, where to look things up, rules with good and bad examples, recipes, a checklist and an `AGENTS.md` template for plugin repositories. |
 | [Build a host](plugins-host.md) | Running Soulshale plugins (and the Open Bukkit Layer) on another server: the host crate and its snapshot, the contract, tiers, the events to fire first, a JVM in your process, the conformance kit. |
 
 Examples, each about one topic, are in [`examples/`](../examples): `hello` (the smallest
 plugin), `commands`, `protect`, `shop-menu`, `world-edit`, `npc`, `generator`, `packets`,
-`anticheat`, `service` and `c-plugin`.
+`anticheat`, `service`, `shop-api` and `shop-client` (functions other plugins call) and `c-plugin`.
 
 To share a plugin, see [Publishing your plugin](#publishing-your-plugin).
 
 ## A first plugin
 
-`Cargo.toml`:
+The quickest way is the tool `soulshale-wasm`. It creates a Rust project and builds it as a native
+plugin and as a [WebAssembly plugin](#webassembly-plugins), from the same code.
+
+1. Install [Rust](https://rustup.rs), [git](https://git-scm.com) and the tool:
+
+   ```sh
+   cargo install --locked --git https://github.com/hthoene/soulshale-wasm --tag v0.1.6 soulshale-wasm-pack
+   ```
+
+   `--tag` names the tool that fits this Soulshale version. When you update your server, run the
+   command from this page again.
+
+2. Create the plugin and build it. The folder's name becomes the plugin's id:
+
+   ```sh
+   soulshale-wasm new my-plugin
+   cd my-plugin
+   soulshale-wasm build
+   ```
+
+3. Copy **one** of the two files to your server and restart it:
+
+   | File | Copy it into | Runs on |
+   |---|---|---|
+   | `dist/my-plugin.soul` (native) | `plugins/` | The system you built it on |
+   | `dist/my-plugin.wasm` (WebAssembly) | `plugins/wasm/` | Every system |
+
+4. Join: the plugin greets you, and `/hello` answers. Now change `src/lib.rs`.
+
+A native library runs only on the system it was built for, but one `.soul` file can hold the
+libraries of several systems. The project's GitHub workflow builds them for Linux, Windows and
+macOS and puts them all into one `.soul` that runs everywhere: share that one. `build` says which
+systems a `.soul` is for.
+
+The tool's guide has more:
+[one `.soul` for every system](https://github.com/hthoene/soulshale-wasm/blob/main/docs/wasm-plugins.md#one-soul-for-every-system),
+[converting an existing native plugin](https://github.com/hthoene/soulshale-wasm/blob/main/docs/wasm-plugins.md#convert-an-existing-native-plugin)
+and [what `build` tells you](https://github.com/hthoene/soulshale-wasm/blob/main/docs/wasm-plugins.md#what-build-tells-you)
+when the plugin uses something WebAssembly plugins do not have.
+
+### By hand
+
+A native plugin needs no tool besides Cargo. `Cargo.toml`:
 
 ```toml
 [package]
@@ -52,7 +96,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # The SDK of the server version you build for (a release tag, or a path to a checkout).
-soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.37+mc26.4.1" }
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.41+mc26.4.1" }
 ```
 
 `src/lib.rs`:
@@ -103,16 +147,17 @@ same platform, one in each place, is refused. Libraries for another platform are
 
 | Key | Required | Meaning |
 |---|---|---|
-| `id` | yes | Unique id; the plugin's data folder is `plugins/<id>/`. |
+| `id` | yes | Unique id; the plugin's data folder is `plugins/<id>/`. The code asks for it with `soulshale_plugin::plugin_id()` (since `soulshale.lifecycle` 1.2), so a library need not be told. |
 | `name`, `version` | yes | Display name and the plugin's own version. |
 | `api` | yes | Plugin API version needed, `major.minor` (`1.0`). A plugin runs on servers with the same major version and at least that minor version. |
-| `library` | yes | Base name of the library, without prefix and extension. |
+| `library` | no | Base name of the library, without prefix and extension. Default: the id with `_` for `-`. |
 | `depends` | no | Plugin ids that must be loaded first; missing ones stop this plugin. |
 | `soft-depends` | no | Plugin ids loaded first when present. |
 | `threading` | no | `serialized` (default): never called on two threads at once. `concurrent`: the plugin is thread-safe and is called from several owners at once ([Concepts](plugins-concepts.md#threading)). |
 | `uses` | no | What the plugin uses (`files`, `network`, `admin`): shown to the admin, not enforced. |
 | `provides` | no | Slots the plugin may fill, e.g. `chunk-generator`. |
 | `sleep-safe` | no | `true`: the plugin keeps nothing running while nobody is online, so the server may sleep with it loaded (`performance.sleep`; the sleep stops it, the wake starts it again, its timers do not run meanwhile). Work in progress that a sleep would interrupt (a running job) holds the server awake with `soulshale_plugin::keep_awake(true)` until `keep_awake(false)` (`soulshale.lifecycle` 1.1). Default `false`: loaded, it keeps the server awake unless `performance.sleep.with-plugins` is set; plugins the Paper/Spigot layer hosts always do (their schedulers expect ticks). |
+| `separate-values` | no | `true`: the plugin needs each world to have its own game rules, weather, time and difficulty. It counts only while the server's setting [`worlds.separate-values`](worlds.md#game-rules-weather-time-and-difficulty) is `"auto"`; `true` or `false` there always wins. `world_flag::SEPARATE_VALUES` tells the plugin which mode is in force. Default `false`. |
 | `description`, `authors`, `website` | no | Shown by `/version <plugin>` (`authors` is a list of names). |
 
 ### Plugin data packs
@@ -142,26 +187,47 @@ with any other `%`, or one that names a missing argument, is shown as written (a
 does). Send the key as a translatable text: `Component::translatable("myplugin.greeting")
 .args([name])` (MiniMessage: `<lang:myplugin.greeting>`). Each player gets the
 pattern of their client's language, else of its language alone, else of the plugin's default
-locale (`translations::set_default_locale`, `en_us` unless set), else of `en_us`; plugins are
+locale (`translations::set_default_locale`, `en_us` unless set), else of `en_us`. Players with
+another English, such as `en_gb`, get the plugin's `en_us` texts before its default locale. Plugins are
 asked in load order, the first that has the key wins. The texts keep their colours, clicks and
 hovers; arguments and children may be translatable texts too.
 
 Rendered are the texts of chat and system messages, the action bar, titles, boss bars,
 scoreboards and teams, the tab list, menu titles, death messages, kicks and entity names.
 Item names and lore stay as they are, as on Paper: for those, take the pattern with
-`translations::pattern(key, locale)`. Keys of Minecraft and keys no plugin has reach the client
+`translations::pattern(key, locale)`, or with `translations::find`, which also tells the locale the text
+is from. `Player::locale` gives the language of a player's client. Keys of Minecraft and keys no plugin has reach the client
 unchanged, and while no plugin has a pattern the server does no work for it at all.
 
 The files are read when the plugin loads (and again on a reload or restart). At runtime,
 `soulshale_plugin::translations::register(locale, json)` adds patterns (a WebAssembly plugin,
 which has no package, registers its files this way with `include_str!`), and `clear` removes
-them all. The C ABI is `soulshale.translations` 1.0. See the `hello` example.
+them all. The C ABI is `soulshale.translations` 1.2. See the `hello` example.
+
+### Minecraft's texts in English
+
+`translations::vanilla(key)` gives Minecraft's own text of a key, for example to find an item by the
+name players see: `translations::vanilla("block.minecraft.iron_block")`. It is the text of the
+language file with its placeholders (`%s`). `translations::plain(text)` turns a whole text into words
+as the server's console shows it, without colours and with Minecraft's and the plugins' keys
+translated, for a log or a search.
+
+**Both are in English only,** whatever language a player uses: the server has no other one. For a
+text in the player's own language send `Component::translatable(key)`. `vanilla` also answers in
+`load`; there it waits until the server has the file, which it downloads at its first start. A key
+Minecraft does not have is `NotFound`. `plain` answers once the server runs, cuts its result at
+32 KiB and refuses texts of more than 256 KiB.
 
 ## Development and operation
 
-- **Reload while developing:** with `plugins.development = true`, the console command
+- **Reload while developing:** `soulshale.toml` already has a `[plugins]` section with the line
+  `#development = false`. Change this line to `development = true` and restart the server. Do not add
+  a second `[plugins]`: the server then stops with `duplicate key`. Now the console command
   `soulshale plugin reload <id>` loads a new build at runtime. The old build stays in memory;
-  `Plugin::save_state` and `restore_state` move the state across. Not for production servers.
+  `Plugin::save_state` and `restore_state` move the state across. New and changed commands work at
+  once. Everything else the old build registered (listeners, tasks, recipes, granted permissions,
+  chunk tickets, boss bars and the like) is gone before the new one loads, as when the plugin is
+  turned off; if the new build does not load, the plugin stays off. Not for production servers.
 - **Crash safety:** a crash inside a plugin's code (a fatal signal or a watchdog kill) is
   logged with the plugin's name and written to `plugins/.crashed`. The server always starts
   again, and the plugin loads again with a warning. If the same build crashed the server at the
@@ -174,8 +240,98 @@ them all. The C ABI is `soulshale.translations` 1.0. See the `hello` example.
 - **Failed plugins:** a plugin that does not load (a load or enable error, a missing
   dependency, a library built for another plugin API or game version, a pin mismatch) is
   skipped, the server keeps running, and `/plugins` shows it red with the reason on hover.
+- **Errors in events:** a native plugin whose event handler panics stays enabled, and the action
+  the event is about is cancelled ([which events](plugins-events.md#when-a-handler-panics)).
 - **Pinning:** `plugins.pins = "id=sha256,..."` refuses libraries with another hash.
 - Plugins are trusted code with the server's rights; install only plugins you trust.
+
+### Turning plugins off and on
+
+`/soulshale plugins disable <plugin>` turns a plugin off while the server runs, and
+`/soulshale plugins enable <plugin>` turns it on again. This works for native, WebAssembly and Java
+plugins. Use the name or the id `/plugins` shows. A plugin that is off **stays off after a restart**
+until you enable it.
+
+| | Native | WebAssembly | Java |
+|---|---|---|---|
+| Off | Its `disable` runs, then its events, tasks, commands and everything else it registered are gone | The same | As on Paper, with the plugins that need it |
+| On | Starts again with the build the server found at its start | Starts from its file, also a new one | Starts from its jar |
+| A new version of the file | Needs a restart | Enable or `/wasm reload` | `/soulshale plugins reload` |
+| The list of what is off | `plugins/disabled-plugins.txt` | `plugins/disabled-plugins.txt` | `plugins/openbukkit/disabled-plugins.txt` |
+
+- At the start the console names the native and WebAssembly plugins that are off and the command that
+  turns them on.
+- The server waits until the plugin's `disable` is done; nothing else runs meanwhile. After 10
+  seconds the console names the plugin. After `max-tick-time` in `server.properties` (60 seconds)
+  the server **saves worlds and players and stops** without the plugin, with exit code 1, so that a
+  service manager starts it again. The same goes for `/soulshale plugins reload`, where each plugin
+  has this time, and for the development reload.
+- `stop` on the console, by RCON or as a signal (Ctrl-C, `docker stop`) works while the server waits: it
+  saves and stops as soon as the plugin has had 10 seconds. With `max-tick-time=-1` the server waits
+  until you do that.
+- `/wasm disable` only pauses a WebAssembly plugin until the next start.
+- WebAssembly plugins cannot manage plugins, whatever they are allowed to run: no
+  `/soulshale plugins enable|disable`, no `/wasm`, no settings under `[plugins]`.
+- `enable` also starts a plugin that crashed or failed to start.
+- If a [required plugin](#required-plugins) is off, only operators can join; the answer says so.
+- The data pack of a native plugin stays on when the plugin is turned off (`/datapack disable`), and
+  one that was off at the start loads its pack at the next start.
+- If the list cannot be read, the server starts with all plugins and the console says so.
+- Native plugins can list, turn on, turn off and load plugins too:
+  [Managing other plugins](plugins-concepts.md#managing-other-plugins).
+
+Some native plugins stay on while the server runs. The answer names the reason:
+
+| Plugin | Why |
+|---|---|
+| Generates terrain (generators, density functions, populators) | Its worlds would go on without it |
+| Stores the data of the players | Players could lose data |
+| Changed the game's registries | They are fixed once the server runs |
+| Runs other plugins (Open Bukkit Layer, WebAssembly layer) | All of its plugins would stop; turn those off one by one |
+| Is needed by another plugin that runs | Turn that one off first |
+
+To run without such a plugin, stop the server and take it out of `plugins/`. A plugin that was off at
+the start and brings one of the first three starts with the next start of the server.
+
+### Required plugins
+
+By default the server keeps running without a plugin that failed, and everyone can join. Name the
+plugins your server must not run without, for example your land protection or your login plugin, in
+`soulshale.toml`:
+
+```toml
+[plugins]
+required = ["WorldGuard", "my-wasm-plugin"]
+```
+
+Native, WebAssembly and Java plugins work alike. Use the name `/plugins` shows, or the id; upper and
+lower case do not matter. The setting is read at the start.
+
+While one of them is not running, **only operators can join**. That is the case when it
+
+- is not there, or no plugin has that name (a typo counts as missing),
+- did not load or start,
+- was disabled, also before the last restart,
+- crashed, also a WebAssembly plugin until it has started again,
+- is a Java plugin and the Open Bukkit Layer failed, or a WebAssembly plugin and its layer failed.
+
+| Who | What they see |
+|---|---|
+| Players who join | "Only operators can join right now, because a plugin this server needs is not running. Please try again later." The same on Java, Bedrock and older versions, and through a proxy. |
+| Players who are online | Nothing: they stay. Who leaves cannot come back until the plugin runs. To empty the server use `/kick @a`. |
+| Console | One message when a plugin fails, with its name, the reason and what to do, and one when it runs again. |
+| Operators | `/soulshale status` names the plugins that are missing, with the reason on hover. |
+
+As soon as all of them run, everyone can join again, without a restart.
+
+- **Reloads** (`/soulshale plugins reload`, `/wasm reload`) lock nobody out: who joins in that moment
+  waits up to 20 seconds for the plugin. Only if it is not back by then, or fails, the rule above
+  applies.
+- **Restarts** with `restart.keep-players`: the players who were kept count as joining.
+- Other plugins cannot let players past this, also not those that decide about logins.
+- If several plugins have the name, all of them must run.
+- With `online-mode = false` and no proxy in front, anyone can join under an operator's name. The
+  server warns about it at the start.
 
 ## Publishing your plugin
 
@@ -186,8 +342,31 @@ WebAssembly (WASM) plugins for Soulshale. To get a plugin listed:
 2. Add the topic **`soulshale-plugin`** to the repository (the gear next to "About" on the
    repository page).
 3. Give the repository a short description of what the plugin does. It is shown in the directory.
+4. Make a [GitHub release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+   and attach the `.soul` and the `.wasm` file. The directory takes the version, the downloads and the
+   platforms from it. Take the files your GitHub workflow built: its `.soul` runs on every system.
+   Make a new release for each new version.
+5. Optional: add a file `soulshale-plugin.toml` to the main folder of the repository. It sets the
+   name, description, authors, links and image the directory shows:
 
-Nothing else is needed: there is no form and no account to create. The directory finds the
+   ```toml
+   #:schema https://soulshale.org/schemas/soulshale-plugin-1.json
+   format = 1
+   name = "Night Lanterns"
+   description = "Lanterns light up at dusk and go out at sunrise."
+   # Everything below is optional.
+   authors = ["Mira", "Tom"]
+   image = "assets/icon.png"
+   category = "gameplay"
+   website = "https://example.org/night-lanterns"
+   support = "https://example.org/night-lanterns/help"
+   ```
+
+   All fields and the rules for the image: [soulshale.org/plugin-info](https://soulshale.org/plugin-info).
+   Try your file and image at [soulshale.org/plugins/check](https://soulshale.org/plugins/check).
+   It is not the `plugin.toml` of the package, which the server reads.
+
+That is all: there is no form and no account to create. The directory finds the
 repository by its topic, a moderator reviews it and assigns a category, and it appears in the
 directory. This takes up to 48 hours. If it is not listed after 48 hours, ask on
 [Discord](https://discord.gg/yb9GuaCCjr).
@@ -198,6 +377,7 @@ directory. This takes up to 48 hours. If it is not listed after 48 hours, ask on
 - Renaming the repository or changing its description sends the listing back to review until a
   moderator approves it again. Removing the topic, making the repository private or deleting it
   removes the listing.
+- A changed `soulshale-plugin.toml` is reviewed too; the approved version stays online until then.
 
 ## WebAssembly plugins
 

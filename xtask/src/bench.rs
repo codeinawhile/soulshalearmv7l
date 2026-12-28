@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ use crate::loadtest::{self, Session, Target, bench_cmd, bench_json, round};
 use servers::{WORLD_SERVERS, target_of};
 
 mod chunks;
+mod earlier;
 mod first_join;
 mod gate;
 mod pins;
@@ -59,6 +60,7 @@ mod setups;
     reason = "re-exports the split-off items to the sibling modules"
 )]
 pub use setups::*;
+mod software;
 
 const RESULTS: &str = "benchmarks/results";
 const REMOTE_RESULTS: &str = "/opt/soulshale/bench/suite";
@@ -207,6 +209,19 @@ const SCENARIOS: &[Scenario] = &[
         headline: ("mean MSPT", "ms", Better::Lower),
         kind: Kind::Built {
             setup: cramming,
+            cycle: None,
+        },
+    },
+    Scenario {
+        name: "crowd",
+        title: "Mob crowd: 1 000 goats in one place",
+        what: "1 000 goats summoned within 6 × 6 blocks of a 12 × 12 glass pen, the \
+               max_entity_cramming game rule 0 so none die (brains, sensors, collisions, \
+               tracking for one player).",
+        servers: WORLD_SERVERS,
+        headline: ("mean MSPT", "ms", Better::Lower),
+        kind: Kind::Built {
+            setup: crowd,
             cycle: None,
         },
     },
@@ -513,11 +528,13 @@ const SCENARIOS: &[Scenario] = &[
 struct Ctx<'a> {
     host: String,
     root: &'a Path,
-    bin_dir: std::path::PathBuf,
+    bin_dir: PathBuf,
     /// Version strings from the status pings.
     versions: BTreeMap<String, String>,
     /// The reference servers' jars (`soulshale-bench jar`): file name, channel, version.
     jars: BTreeMap<String, Value>,
+    /// Version and commit of the deployed Soulshale (`software::read_soulshale`).
+    soulshale: Value,
     /// The test server's hardware (`loadtest::hardware`).
     hardware: Value,
     /// The hardware profile of the current server run (`soulshale-bench limit`).
@@ -591,7 +608,7 @@ fn checkout_revision(root: &Path) -> Result<(String, String, bool)> {
 
 fn probe_references(ctx: &mut Ctx, scenarios: &[&Scenario]) -> Result<()> {
     check_references(ctx, &["paper", "vanilla"])?;
-    prepare(ctx, scenarios, true)?;
+    prepare(ctx, scenarios, true, None)?;
     let ping = measure::fresh_start(ctx, "velocity", loadtest::Target::Velocity, None);
     let proxy = bench_cmd(&ctx.host, &["stop", "velocity"]);
     let backend = bench_cmd(&ctx.host, &["stop", "soulshale"]);
@@ -608,6 +625,7 @@ fn suite(root: &Path, args: &[&str]) -> Result<()> {
     let mut only_servers: Option<Vec<String>> = None;
     let mut publish = false;
     let mut deploy = true;
+    let mut binary: Option<PathBuf> = None;
     let mut repeat = 1;
     let mut profile = loadtest::LIMITS.to_owned();
     let mut it = args.iter();
@@ -624,6 +642,7 @@ fn suite(root: &Path, args: &[&str]) -> Result<()> {
             }
             "--publish" => publish = true,
             "--no-deploy" => deploy = false,
+            "--binary" => binary = Some(it.next().ok_or("--binary needs a file")?.into()),
             "--repeat" => {
                 repeat = it
                     .next()
@@ -645,6 +664,11 @@ fn suite(root: &Path, args: &[&str]) -> Result<()> {
         .filter(|s| names.contains(&s.name))
         .collect();
 
+    if binary.is_some() && (publish || names.iter().any(|n| ["pregen", "proxy"].contains(n))) {
+        return Err(
+            "--binary measures another server: not with --publish, pregen or proxy".to_owned(),
+        );
+    }
     let (commit, code_commit, dirty) = checkout_revision(root)?;
     if publish && profile != loadtest::LIMITS {
         return Err(format!(
@@ -662,6 +686,7 @@ fn suite(root: &Path, args: &[&str]) -> Result<()> {
         bin_dir: crate::target_dir(root).join("release-fast"),
         versions: BTreeMap::new(),
         jars: BTreeMap::new(),
+        soulshale: Value::Null,
         hardware: Value::Null,
         limits: Value::Null,
         profile,
@@ -675,11 +700,13 @@ fn suite(root: &Path, args: &[&str]) -> Result<()> {
     if probe {
         return probe_references(&mut ctx, &scenarios);
     }
-    check_references(&mut ctx, &measured(&scenarios, only_servers.as_deref()))?;
-    prepare(&ctx, &scenarios, deploy)?;
+    let servers = measured(&scenarios, only_servers.as_deref());
+    check_references(&mut ctx, &servers)?;
+    prepare(&ctx, &scenarios, deploy, binary.as_deref())?;
+    software::read_soulshale(&mut ctx, &servers);
 
     let record = !dirty && std::env::var_os("SOULSHALE_DIAGNOSE").is_none();
-    let out_dir = root.join("target/bench").join(&stamp);
+    let out_dir = crate::run_dirs::result_dir(&root.join("target/bench"), &stamp)?;
     let mut results = Map::new();
     for scenario in &scenarios {
         let mut per_server = Map::new();
@@ -694,7 +721,12 @@ fn suite(root: &Path, args: &[&str]) -> Result<()> {
         }
         for server in run {
             println!("== {} on {}", scenario.name, server);
-            let result = measure(&mut ctx, scenario, server, repeat);
+            let mut result = measure(&mut ctx, scenario, server, repeat);
+            if let Some(software) =
+                software::software(&ctx, server, matches!(scenario.kind, Kind::Pregen))
+            {
+                result["software"] = software;
+            }
             if record {
                 let _ = loadtest::store(
                     &ctx.host,
@@ -1190,6 +1222,31 @@ fn headline(scenario: &Scenario, r: &Value) -> Value {
     }
 }
 
+/// The value the scatter of repeated runs and the gate's band are judged by: the headline, for
+/// `weak` the highest MSPT p99 of its steps. Its headline is one tick of 2 400, which scatters by
+/// 30 % and more while the server is as fast as before.
+fn judged(scenario: &Scenario, r: &Value) -> Value {
+    if scenario.name == "weak" {
+        highest_p99(r)
+    } else {
+        r["headline"].clone()
+    }
+}
+
+/// The highest MSPT p99 of a result's steps; the median over its quiet runs when it was repeated.
+fn highest_p99(r: &Value) -> Value {
+    if let Some(runs) = r["repeats"]["p99"].as_array() {
+        return median(runs.iter().filter_map(Value::as_f64).collect()).into();
+    }
+    r["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s["mspt"]["p99"].as_f64())
+        .reduce(f64::max)
+        .into()
+}
+
 fn java_heap(profile: &str) -> &'static str {
     if profile == "1c1g" {
         "-Xms256M -Xmx640M"
@@ -1240,10 +1297,10 @@ fn environment(ctx: &Ctx) -> Value {
         ),
         "settings": "seed -578941029922802438, normal world, peaceful, view distance 10, simulation distance 10, offline mode, pause-when-empty off, a new world per scenario",
         "servers": {
-            "soulshale": format!("Soulshale dev {}, release-fast build, rule profile vanilla (game behaviour like Vanilla)", ctx.versions.get("soulshale").map_or("", String::as_str)),
+            "soulshale": format!("Soulshale dev {}, release-fast build with the memory allocator of the releases, rule profile vanilla (game behaviour like Vanilla)", ctx.versions.get("soulshale").map_or("", String::as_str)),
             "soulshale-paper": "the same Soulshale build with the rule profile balanced (faster than Vanilla without changes players notice: activation range, spawning and the like)",
-            "paper": format!("{}, default configuration (Paper's own optimisations on), Java 25, {heap}", paper_build(ctx)),
-            "vanilla": format!("Mojang's server.jar {}, Java 25, {heap}", ctx.jars.get("vanilla").and_then(|j| j["version"].as_str()).or_else(|| ctx.versions.get("vanilla").map(String::as_str)).unwrap_or("(version not recorded)")),
+            "paper": software::paper_text(ctx.jars.get("paper").unwrap_or(&Value::Null), ctx.versions.get("paper").map(String::as_str), heap),
+            "vanilla": software::vanilla_text(ctx.jars.get("vanilla").unwrap_or(&Value::Null), ctx.versions.get("vanilla").map(String::as_str), heap),
             "velocity": "Velocity 4.4.1 build 1, Java 25, -Xms512M -Xmx2G, modern forwarding",
             "soulshale-proxy": "soulshale-proxy from the same commit, modern forwarding",
         },
@@ -1258,27 +1315,6 @@ fn environment(ctx: &Ctx) -> Value {
         );
     }
     env
-}
-
-/// Paper's exact build as measured: version, build number, release channel and jar.
-fn paper_build(ctx: &Ctx) -> String {
-    let Some(jar) = ctx.jars.get("paper") else {
-        return format!(
-            "{} (build not recorded)",
-            ctx.versions.get("paper").map_or("PaperMC", String::as_str)
-        );
-    };
-    let name = jar["jar"].as_str().unwrap_or("?");
-    let version = jar["version"].as_str().unwrap_or("?");
-    let build = name
-        .strip_suffix(".jar")
-        .and_then(|n| n.rsplit_once('-'))
-        .map_or("?", |(_, b)| b);
-    let channel = jar["channel"]
-        .as_str()
-        .map(|c| format!(", {c} build"))
-        .unwrap_or_default();
-    format!("PaperMC {version} build {build} ({name}{channel})")
 }
 
 /// Sends console commands; returns `{sent, failed, errors}`.

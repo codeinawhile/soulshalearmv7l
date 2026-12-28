@@ -59,6 +59,30 @@ pub type SurvivalAction<'f> = &'f mut dyn FnMut(
     &mut soulshale_game::mob::MobContext,
 );
 
+/// Why a save of all worlds did not succeed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotSaved {
+    /// Something could not be written; the log has the error.
+    Failed,
+    /// A player or entity was on its way between two worlds all the time.
+    Travelling,
+    /// A chunk with entities was still loading its stored ones all the time.
+    LoadingEntities,
+}
+
+impl std::fmt::Display for NotSaved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            NotSaved::Failed => "World save failed",
+            NotSaved::Travelling => "a player or entity is still on its way between two worlds",
+            NotSaved::LoadingEntities => "the entities of some chunks are still loading",
+        })
+    }
+}
+
+/// Receives the result of a save.
+pub type AfterSave = Box<dyn FnOnce(Result<(), NotSaved>) + Send>;
+
 /// The server as command execution sees it, implemented by the server. Its methods are
 /// grouped by purpose and hand out no server internals as a whole.
 pub trait CommandFrame: Send + Sync + 'static {
@@ -73,15 +97,17 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Queues `task` on the owner of `world`; false when the server or the world is gone.
     fn queue_in_world(&self, world: WorldId, task: WorldTask) -> bool;
 
-    /// Saves every world (`/save-all`, `flush`: and waits for the disk), then passes the result
-    /// to `then`. Returns false when the request could not be queued.
-    fn save_all(&self, flush: bool, then: Box<dyn FnOnce(bool) + Send>) -> bool;
+    /// Saves every world (`/save-all`) over the next ticks, with `flush` also the light of the
+    /// blocks changed so far, then passes the result to `then`. Returns false when the request
+    /// could not be queued.
+    fn save_all(&self, flush: bool, then: AfterSave) -> bool;
 
     /// Stops the server (`/stop`).
     fn stop(&self);
 
     /// Takes entity `id` out of `level` to enter another level at `pos` with the rotation
-    /// (`Entity.teleportTo` to another level): its saved form, `None` when it cannot move.
+    /// (`Entity.teleportTo` to another level), with its motion along the relative delta axes of
+    /// `relatives`: its saved form, `None` when it cannot move.
     fn take_entity(
         &self,
         level: &mut Level,
@@ -89,6 +115,7 @@ pub trait CommandFrame: Send + Sync + 'static {
         pos: Vec3,
         y_rot: f32,
         x_rot: f32,
+        relatives: i32,
     ) -> Option<Compound>;
 
     /// Adds an entity [`CommandFrame::take_entity`] took to `level`.
@@ -156,39 +183,70 @@ pub trait CommandFrame: Send + Sync + 'static {
         to: soulshale_config::GameMode,
     ) -> bool;
 
+    /// Bukkit's `PlayerSpawnChangeEvent`: whether the respawn point of `player`, who is in the
+    /// world `at`, may be set; handlers change it and read that world.
+    fn spawn_change(
+        &self,
+        at: (WorldId, &Level),
+        player: u128,
+        change: &mut soulshale_game::hooks::SpawnChange,
+    ) -> bool;
+
     /// Bukkit's `PlayerKickEvent`: the reason to kick with, `None` when a plugin kept the
-    /// player.
-    fn player_kick(&self, world: WorldId, player: u128, reason: Component) -> Option<Component>;
+    /// player. `cause`: a `soulshale_abi::events::kick_cause`; `level`: the player's level when
+    /// the command has it at hand, which the handlers read and change as a plugin's command does.
+    fn player_kick(
+        &self,
+        at: (WorldId, Option<&mut Level>),
+        player: u128,
+        reason: Component,
+        cause: u32,
+    ) -> Option<Component>;
 
     /// Bukkit's `UnknownCommandEvent`; `at`: the level and world the command runs in, which
-    /// the handlers read.
+    /// the handlers read; `from`: the player and the id of the RCON answer (0: none).
     fn unknown_command(
         &self,
         at: Option<(&Level, WorldId)>,
-        player: Option<u128>,
+        from: (Option<u128>, u64),
         command: &str,
         message: &Component,
     ) -> UnknownCommand;
 
     /// Bukkit's `ServerCommandEvent`/`RemoteServerCommandEvent` (`sender`:
-    /// `soulshale_abi::events::command_sender`): the line that runs, `None` when cancelled.
+    /// `soulshale_abi::events::command_sender`; `from`: the RCON client's address and the id
+    /// of its answer; `typed`: whether the line was typed at the server console): the line that
+    /// runs, borrowed unless a handler set one, and whether a sandboxed plugin put it there,
+    /// `None` when cancelled.
     fn server_command<'a>(
         &self,
         sender: u32,
-        address: &str,
+        from: (&str, u64),
+        typed: bool,
         command: &'a str,
-    ) -> Option<Cow<'a, str>>;
+    ) -> Option<(Cow<'a, str>, bool)>;
 
     /// Paper's `ServerCommandEvent` of a command block or command block minecart in `world`,
     /// whose level the handlers read: `pos` the block's corner or the minecart's position,
-    /// `minecart` its UUID (0 for a block). The line that runs, `None` when cancelled.
+    /// `minecart` its UUID (0 for a block). Answers like [`Self::server_command`].
     fn block_command<'a>(
         &self,
         _at: (&Level, WorldId),
         _sender: (soulshale_base::Vec3, u128),
         command: &'a str,
-    ) -> Option<Cow<'a, str>> {
-        Some(Cow::Borrowed(command))
+    ) -> Option<(Cow<'a, str>, bool)> {
+        Some((Cow::Borrowed(command), false))
+    }
+
+    /// Paper's `AsyncChatCommandDecorateEvent` of the `message` a command sends as `player`, in the
+    /// world the command runs in, which the handlers read: the message a plugin put in its place.
+    fn command_message(
+        &self,
+        _at: (&Level, WorldId),
+        _player: Option<u128>,
+        _message: &Component,
+    ) -> Option<Component> {
+        None
     }
 
     /// Bukkit's `PlayerCommandPreprocessEvent` with the player's world readable.
@@ -201,14 +259,18 @@ pub trait CommandFrame: Send + Sync + 'static {
         command: &str,
     ) -> soulshale_plugin_host::TextDecision;
 
-    /// Runs the plugin command `command` with the command's world readable: its result,
-    /// `None` when it failed.
+    /// Whether the plugin command `command` manages sandboxed plugins: none of them may run it.
+    fn manages_sandbox(&self, _command: u64) -> bool {
+        false
+    }
+
+    /// Runs the plugin command `command` of `source` with the command's world lent whole: its
+    /// result, `None` when it failed.
     fn plugin_command(
         &self,
-        level: &Level,
-        world: WorldId,
-        command: u32,
-        sender: &soulshale_plugin_host::Sender,
+        env: &mut crate::Env<'_>,
+        source: &crate::source::CommandSource,
+        command: u64,
         input: &str,
         args: &[soulshale_plugin_host::Arg],
     ) -> Option<i32>;
@@ -249,6 +311,13 @@ pub trait CommandFrame: Send + Sync + 'static {
 
     // --- Diagnostics ---
 
+    /// Whether anyone reads the players of other worlds as those published them.
+    fn players_read_elsewhere(&self) -> bool;
+
+    /// Publishes what a command made of the player `player` of `level` (all its players when
+    /// `None`) for the readers in the other worlds, before the tick of `world` does.
+    fn player_changed(&self, level: &Level, world: WorldId, player: Option<u128>);
+
     /// Records a command of the server itself (`origin`: console, server, RCON) in the session
     /// recording.
     fn record_command(&self, origin: &str, line: &str);
@@ -287,6 +356,9 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Runs `action` once on the entities of `level` with the world's survival environment
     /// outside the tick (commands acting on any entity); delivers the effects.
     fn with_survival(&self, level: &mut Level, dimension: &str, action: SurvivalAction<'_>);
+
+    /// Runs the explosion that waits in `level` to its end: damage, pushes and blocks.
+    fn settle_explosion(&self, level: &mut Level, dimension: &str);
 
     /// `ServerPlayer.hurtServer` of player `id` of `level` by a command: whether it took damage.
     fn hurt_player(
@@ -328,6 +400,24 @@ impl dyn CommandFrame {
         task: impl FnOnce(&mut dyn WorldPorts) + Send + 'static,
     ) -> bool {
         self.queue_in_world(world, Box::new(task))
+    }
+
+    /// [`Self::run_in_world`] for a command's part that changes the player (or other entity)
+    /// `uuid` there ([`CommandFrame::player_changed`]).
+    pub fn change_in_world(
+        &self,
+        world: WorldId,
+        uuid: u128,
+        task: impl FnOnce(&mut dyn WorldPorts) + Send + 'static,
+    ) -> bool {
+        self.run_in_world(world, move |w| {
+            task(w);
+            let id = w.id();
+            let (level, frame) = w.level_and_frame();
+            if frame.players_read_elsewhere() {
+                frame.player_changed(level, id, Some(uuid));
+            }
+        })
     }
 
     /// [`CommandFrame::with_survival`] with a result.
@@ -378,9 +468,8 @@ pub fn loot_world<R>(
     }
 }
 
-/// A world as commands reach it on its owner: from another world's command, or as the world
-/// a console or RCON command runs on.
-pub trait WorldPorts {
+/// A world's game state with the server's frame: all a command that runs in the world has.
+pub trait LevelPorts {
     /// The world.
     fn id(&self) -> WorldId;
 
@@ -399,12 +488,6 @@ pub trait WorldPorts {
     /// The world's game state to change, with the frame next to it.
     fn level_and_frame(&mut self) -> (&mut Level, &dyn CommandFrame);
 
-    /// Runs `f` with the frame while the command does not use this world (an event before
-    /// it runs): the plugin calls of this thread that `f` causes reach the world at once.
-    fn idle(&mut self, f: &mut dyn FnMut(&dyn CommandFrame)) {
-        f(self.frame());
-    }
-
     /// The world's entities.
     fn entities(&self) -> &Entities {
         &self.level().entities
@@ -413,6 +496,16 @@ pub trait WorldPorts {
     /// The world's entities, to change.
     fn entities_mut(&mut self) -> &mut Entities {
         &mut self.level_mut().entities
+    }
+}
+
+/// A world as commands reach it on its owner: from another world's command, or as the world
+/// a console or RCON command runs on.
+pub trait WorldPorts: LevelPorts {
+    /// Runs `f` with the frame while the command does not use this world (an event before
+    /// it runs): the plugin calls of this thread that `f` causes reach the world at once.
+    fn idle(&mut self, f: &mut dyn FnMut(&dyn CommandFrame)) {
+        f(self.frame());
     }
 
     /// Sets the world spawn the world's players respawn at (`setRespawnData`).
@@ -423,13 +516,27 @@ pub trait WorldPorts {
     fn pair_added(&mut self);
 
     /// `Entity.teleportTo` of the entity or player `uuid` of this world to `world`;
-    /// `cause`: the plugins' teleport cause for a player (`None`: it fired already).
+    /// `relatives`: the delta axes along which it keeps its motion; `cause`: the plugins'
+    /// teleport cause for a player (`None`: it fired already).
     fn teleport_to_world(
         &mut self,
         uuid: u128,
         world: WorldId,
         pos: Vec3,
         rotation: Option<(f32, f32)>,
+        relatives: i32,
         cause: Option<u32>,
     );
+
+    /// `entities.move_to`: the entity `uuid` of this world (not a player) goes to `world` with
+    /// what rides it once the chunks there are loaded; `relatives`: the motion it keeps. Whether
+    /// it is here and can leave.
+    fn send_stack(
+        &mut self,
+        uuid: u128,
+        world: WorldId,
+        pos: Vec3,
+        rotation: (f32, f32),
+        relatives: i32,
+    ) -> bool;
 }

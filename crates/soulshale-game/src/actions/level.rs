@@ -15,6 +15,7 @@ pub(crate) trait BlockNbt {
         game_master: bool,
     ) -> bool;
     fn apply_components(level: &mut Level, pos: BlockPos, stack: &ItemStack);
+    fn block_entity_data_contains(stack: &ItemStack, key: &str) -> bool;
     fn collect_component(entity: &BlockEntity, id: u16) -> Option<Box<[u8]>>;
     fn collect_component_with(
         entity: &BlockEntity,
@@ -40,4 +41,10 @@ pub(crate) trait LevelActions {
         level: &mut Level,
         f: impl FnOnce(&Level, &mut Entities, &mut Env<'_>, &mut MobContext) -> R,
     ) -> R;
+    /// `BlockStateProvider.getOptionalState` with the level random.
+    fn provided_state(
+        level: &mut Level,
+        provider: &soulshale_gamedata::enchant::world::StateProvider,
+        pos: BlockPos,
+    ) -> Option<BlockState>;
 }

@@ -31,6 +31,8 @@ pub struct AttackPose {
     /// `fallDistance` after those moves, filled in when the moves are applied; `None`: the
     /// current one.
     pub fall_distance: Option<f64>,
+    /// When the packet arrived ([`Inbound::seq`]).
+    pub at: u64,
 }
 
 /// An attack or interaction of a player with an entity, by network id.
@@ -93,8 +95,9 @@ pub enum EntityAction {
     Spectate(i32),
     /// `pick_item_from_entity`: the entity's pick result goes to the hand.
     PickItem { entity: i32, include_data: bool },
-    /// `player_action` `STAB`: a jab with the piercing weapon in the main hand.
-    Stab,
+    /// `player_action` `STAB`: a jab with the piercing weapon in the main hand; `at`: when the
+    /// packet arrived ([`Inbound::seq`]).
+    Stab { at: u64 },
     /// `player_command` `START_FALL_FLYING`.
     StartFallFlying,
     /// `player_action` `START_DESTROY_BLOCK` of a survival player: the `hit_block` effects
@@ -114,10 +117,15 @@ pub enum EntityAction {
 pub struct HeldAt {
     /// The hotbar slot selected when the packet came.
     pub slot: usize,
-    /// A later packet of the tick swapped this hotbar slot with the offhand
-    /// (`SWAP_ITEM_WITH_OFFHAND`); a second swap of the same slot undoes it. With swaps of
-    /// two different slots only the last one is undone.
-    pub swapped: Option<usize>,
+    /// Where the stacks of the hotbar slots (0 to 8) and of the offhand ([`Self::OFFHAND`])
+    /// are now: later packets of the tick swapped hotbar slots with the offhand
+    /// (`SWAP_ITEM_WITH_OFFHAND`).
+    pub now: [u8; 10],
+}
+
+impl HeldAt {
+    /// The place of the offhand in [`Self::now`], after the hotbar.
+    pub const OFFHAND: u8 = 9;
 }
 
 /// What a player sends to steer its vehicle.
@@ -129,6 +137,9 @@ pub struct VehicleInput {
     pub paddles: (bool, bool),
     /// The last `move_vehicle` since the world took it: position, yaw, pitch, on ground.
     pub moved: Option<(Vec3, f32, f32, bool)>,
+    /// The last `move_vehicle` leads into a chunk the client has no terrain of
+    /// (`movement.unsent-chunk-check`): the vehicle stays.
+    pub held: bool,
     /// The player is in `movement.too-fast-exempt`: no "vehicle moved too quickly" check.
     pub too_fast_exempt: bool,
     /// `player_command` `START_RIDING_JUMP` with its strength, taken by the world.
@@ -161,6 +172,8 @@ pub struct Connection {
     /// `taken` holds packets of this tick that wait for the queued entity actions
     /// ([`Connection::waits_for_actions`]); [`Connection::resume_packets`] handles them.
     pub(crate) waiting: bool,
+    /// When the packet that is handled arrived ([`Inbound::seq`]).
+    pub(crate) packet_at: u64,
     /// Movement validation and teleports.
     pub movement: Movement,
     /// Chunk view and sending.

@@ -75,6 +75,8 @@ impl EventKind for PlayerMove {
 }
 
 ///  A player is about to be teleported (`PlayerTeleportEvent`); cancellable.
+///  Since 1.75 also by a chorus fruit (`CONSUMABLE`), where the player has left its
+///  vehicle already; cancelled, the fruit is still eaten.
 #[derive(Debug)]
 pub enum PlayerTeleport {}
 
@@ -102,7 +104,9 @@ impl EventKind for PlayerInteractEntity {
     type Event<'a> = InteractEntityEvent<'a>;
 }
 
-///  A player is about to attack an entity (`InteractEntityEvent`); cancellable.
+///  A player is about to attack an entity (`InteractEntityEvent`),
+///  since 1.79 also each target of a spear's jab or charge; cancellable: this target
+///  is spared.
 #[derive(Debug)]
 pub enum PlayerAttackEntity {}
 
@@ -165,8 +169,9 @@ impl EventKind for PlayerItemConsume {
     type Event<'a> = PlayerItemEvent<'a>;
 }
 
-///  A player is about to be kicked (`KickEvent`); cancellable (not for protocol
-///  errors and shutdown).
+///  A player is about to be kicked (`KickEvent`); cancellable
+///  (not every `kick_cause`). Not for packets that cannot be read, too
+///  many packets, a silent connection and shutdown.
 #[derive(Debug)]
 pub enum PlayerKick {}
 
@@ -249,8 +254,9 @@ impl EventKind for PlayerBedLeave {
     type Event<'a> = PlayerBlockEvent<'a>;
 }
 
-///  A bed or respawn anchor is about to become a player's respawn point
-///  (`PlayerBlockEvent`); cancellable.
+///  A bed, a respawn anchor or, since 1.81, `/spawnpoint` is about to set a player's
+///  respawn point (`PlayerBlockEvent`); cancellable.
+///  Since 1.81 also when a bed sets the same point again.
 #[derive(Debug)]
 pub enum PlayerSpawnChange {}
 
@@ -259,7 +265,8 @@ impl EventKind for PlayerSpawnChange {
     type Event<'a> = PlayerBlockEvent<'a>;
 }
 
-///  A player died (`PlayerDeathEvent`).
+///  A player died (`PlayerDeathEvent`); since 1.50
+///  cancellable: it lives on and nothing of the death happens.
 #[derive(Debug)]
 pub enum PlayerDeath {}
 
@@ -403,6 +410,17 @@ impl EventKind for PlayerRespawnLocation {
     type Event<'a> = RespawnLocationEvent<'a>;
 }
 
+///  Since 1.55. A command that sends a chat message (`say`, `me`, `msg`, `teammsg`) is
+///  about to send it, also when another command or a function runs it
+///  (`CommandMessageEvent`).
+#[derive(Debug)]
+pub enum CommandMessage {}
+
+impl EventKind for CommandMessage {
+    const KIND: u32 = abi::events::event::COMMAND_MESSAGE;
+    type Event<'a> = CommandMessageEvent<'a>;
+}
+
 ///  Since 1.3. A player's food level is about to change: eating, exhaustion, the
 ///  Saturation effect, cake (`FoodLevelEvent`); cancellable.
 #[derive(Debug)]
@@ -533,8 +551,12 @@ impl EventKind for PlayerRecipeBookSettings {
     type Event<'a> = RecipeBookSettingsEvent<'a>;
 }
 
-///  Since 1.3. A player's connection closed after it joined
-///  (`ConnectionCloseEvent`), after `PLAYER_LEAVE`.
+///  Since 1.3. A player's connection closed
+///  (`ConnectionCloseEvent`), after `PLAYER_LEAVE`
+///  for a player who joined. Since 1.98 also for a login that passed `PLAYER_PRE_LOGIN`
+///  and ended before the player joined: the client went away, or the server or a plugin
+///  refused it. Once per login, on the global owner. Not for a login refused in
+///  `PLAYER_PRE_LOGIN` itself, and not when the server stops.
 #[derive(Debug)]
 pub enum PlayerConnectionClose {}
 
@@ -621,6 +643,7 @@ impl EventKind for VoiceSpeak {
 }
 
 ///  An entity is about to take damage (`EntityDamageEvent`); cancellable.
+///  Since 1.73 also a lying item that fire, lava, a cactus or an explosion hurts.
 #[derive(Debug)]
 pub enum EntityDamage {}
 
@@ -668,6 +691,10 @@ impl EventKind for EntityTarget {
 }
 
 ///  An explosion is about to happen (`ExplodeEvent`); cancellable.
+///  Before it hurts anything; the event after the damage is `EXPLOSION_BLOCKS`.
+///  Since 1.67 also for the blocks an ender dragon is about to fly through (`mobGriefing`), with the
+///  dragon as the source and a radius of 0: up to three times per tick while it touches
+///  blocks, once per part of its body. Cancelled, the blocks stay and its flight goes on.
 #[derive(Debug)]
 pub enum EntityExplode {}
 
@@ -677,6 +704,8 @@ impl EventKind for EntityExplode {
 }
 
 ///  An entity picks up an item, arrow or trident (`PickupEvent`); cancellable.
+///  Since 1.64 also for a mob that does not want the item: then it arrives cancelled, and
+///  uncancelled the mob takes it all the same, in place of what it holds or wears.
 #[derive(Debug)]
 pub enum EntityPickupItem {}
 
@@ -694,7 +723,8 @@ impl EventKind for EntityTame {
     type Event<'a> = TameEvent<'a>;
 }
 
-///  Two animals are about to make a child (`BreedEvent`); cancellable.
+///  Two animals are about to make a child, since 1.75 also an egg or spawn
+///  (`BreedEvent`); cancellable.
 #[derive(Debug)]
 pub enum EntityBreed {}
 
@@ -841,7 +871,9 @@ impl EventKind for EntityShootBow {
 
 ///  Since 1.3. An entity is about to change a block (players only where Bukkit fires it
 ///  for them: melting powder snow, trampling farmland)
-///  (`ChangeBlockEvent`); cancellable.
+///  (`ChangeBlockEvent`); cancellable. A falling block
+///  whose landing is cancelled is gone, without a block and without an item: a handler
+///  that wants to keep it drops the item itself.
 #[derive(Debug)]
 pub enum EntityChangeBlock {}
 
@@ -1119,6 +1151,60 @@ impl EventKind for PlayerNaturalSpawn {
     type Event<'a> = ActionEvent<'a>;
 }
 
+///  Since 1.50. A mob or armor stand is about to die
+///  (`EntityDyingEvent`); cancellable: it lives on,
+///  keeps what it carries and neither `ENTITY_DEATH` nor `ENTITY_DROPS` follows.
+#[derive(Debug)]
+pub enum EntityDying {}
+
+impl EventKind for EntityDying {
+    const KIND: u32 = abi::events::event::ENTITY_DYING;
+    type Event<'a> = EntityDyingEvent<'a>;
+}
+
+///  Since 1.52. A player or mob drew its crossbow fully and is about to load it
+///  (`LoadCrossbowEvent`); cancellable: it stays
+///  empty and nothing is used up. Asked again every tick while it stays drawn.
+#[derive(Debug)]
+pub enum EntityLoadCrossbow {}
+
+impl EventKind for EntityLoadCrossbow {
+    const KIND: u32 = abi::events::event::ENTITY_LOAD_CROSSBOW;
+    type Event<'a> = LoadCrossbowEvent<'a>;
+}
+
+///  Since 1.73. An explosion is about to destroy or trigger blocks, after it hurt and
+///  pushed what it hit (`ExplosionBlocksEvent`).
+///  Not for an explosion that leaves the blocks alone. A handler can take single blocks
+///  out or change how likely they drop. Cancellable: every block stays and no fire
+///  starts. Also for the blocks an ender dragon is about to fly through, after
+///  `ENTITY_EXPLODE`.
+#[derive(Debug)]
+pub enum ExplosionBlocks {}
+
+impl EventKind for ExplosionBlocks {
+    const KIND: u32 = abi::events::event::EXPLOSION_BLOCKS;
+    type Event<'a> = ExplosionBlocksEvent<'a>;
+}
+
+///  Since 1.99. The entities of a world that are in another block than at the last tick
+///  (`EntitiesMovedEvent`); batched, not
+///  cancellable, at most once per tick, after the entities and block entities ticked.
+///  Mobs, items, vehicles, projectiles and every other kind, whatever moved them: also a
+///  piston, a vehicle they ride or a teleport inside the world.
+///
+///  Not for players (`PLAYERS_MOVED`, `PLAYERS_CARRIED`), and not for who comes or goes:
+///  spawns, removals, loaded and unloaded chunks and changes of world
+///  (`ENTITY_WORLD_CHANGE`). A new entity is compared with the block it was added in. The
+///  first tick after the first handler came, or after a rest, only notes the blocks.
+#[derive(Debug)]
+pub enum EntitiesMoved {}
+
+impl EventKind for EntitiesMoved {
+    const KIND: u32 = abi::events::event::ENTITIES_MOVED;
+    type Event<'a> = EntitiesMovedEvent<'a>;
+}
+
 ///  A projectile is launched (`ProjectileLaunchEvent`); cancellable: it is removed.
 #[derive(Debug)]
 pub enum ProjectileLaunch {}
@@ -1138,7 +1224,8 @@ impl EventKind for ProjectileHit {
 }
 
 ///  Since 1.3. A splash potion is about to apply its effects
-///  (`PotionSplashEvent`); cancellable.
+///  (`PotionSplashEvent`); cancellable. Since 1.59
+///  also of a potion without effects.
 #[derive(Debug)]
 pub enum PotionSplash {}
 
@@ -1156,6 +1243,21 @@ pub enum AreaEffectCloudApply {}
 
 impl EventKind for AreaEffectCloudApply {
     const KIND: u32 = abi::events::event::AREA_EFFECT_CLOUD_APPLY;
+    type Event<'a> = PotionSplashEvent<'a>;
+}
+
+///  Since 1.59. A splash or lingering potion of any contents breaks, before its water
+///  works (`PotionSplashEvent`: `entities` are those
+///  the water hurts, extinguishes or rehydrates, none for most potions; `intensities`
+///  1 for those it hurts, else 0; `water` what else it does). Cancellable: the water
+///  does nothing and puts out no fire. `POTION_SPLASH` or
+///  the action `LINGERING_SPLASH` follows;
+///  with both cancelled the potion breaks without particles and sound.
+#[derive(Debug)]
+pub enum PotionWaterSplash {}
+
+impl EventKind for PotionWaterSplash {
+    const KIND: u32 = abi::events::event::POTION_WATER_SPLASH;
     type Event<'a> = PotionSplashEvent<'a>;
 }
 
@@ -1213,7 +1315,14 @@ impl EventKind for CookieResponse {
 ///  Since 1.30. A permission of a player changed through `commands.grant`,
 ///  `commands.revoke` or a grant that ran out
 ///  (`PermissionsEvent`); the player got its
-///  command tree again. Runs on the global owner.
+///  command tree again. Since 1.69 also when the permission provider announces that
+///  any of them may have changed (`commands.permissions_changed`): the node is empty.
+///  Since 1.72 also in this way when the player became an operator, is none any more or
+///  got another operator level, however that happened (commands, plugins, `ops.json`
+///  read again); the permission provider need not announce that. Once per tick and
+///  player for all announcements together. Several nodes granted at once
+///  (`commands.grant_many`) and their end come in this way too, once for all of them;
+///  since 1.83 the record names them. Runs on the global owner.
 #[derive(Debug)]
 pub enum PermissionsChanged {}
 
@@ -1240,4 +1349,33 @@ pub enum PlayerPickEntity {}
 impl EventKind for PlayerPickEntity {
     const KIND: u32 = abi::events::event::PLAYER_PICK_ENTITY;
     type Event<'a> = PickItemEvent<'a>;
+}
+
+///  Since 1.64. A player touches an item it cannot take: nothing of it fits, or it
+///  belongs to somebody else
+///  (`PickupAttemptEvent`). Every tick while it
+///  touches the item. Cancelling changes nothing but the animation: the item stays
+///  either way, and one that can be taken after the handlers comes as
+///  `ENTITY_PICKUP_ITEM` in the next tick.
+#[derive(Debug)]
+pub enum PlayerPickupAttempt {}
+
+impl EventKind for PlayerPickupAttempt {
+    const KIND: u32 = abi::events::event::PLAYER_PICKUP_ATTEMPT;
+    type Event<'a> = PickupAttemptEvent<'a>;
+}
+
+///  Since 1.78. The players of a world whose vehicles carried them this tick, in one
+///  list after the entities ticked
+///  (`PlayersCarriedEvent`): everybody who rode
+///  at the start or the end of the tick, minecarts included, and is not where the
+///  tick's packets left it (`PLAYERS_MOVED`), and whom the teleport of its vehicle
+///  took along since the last list. To refuse the steps of a steered vehicle,
+///  use `VEHICLE_STEER`.
+#[derive(Debug)]
+pub enum PlayersCarried {}
+
+impl EventKind for PlayersCarried {
+    const KIND: u32 = abi::events::event::PLAYERS_CARRIED;
+    type Event<'a> = PlayersCarriedEvent<'a>;
 }

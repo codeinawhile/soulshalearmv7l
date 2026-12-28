@@ -124,6 +124,8 @@ fn panda_genes_follow_the_recessive_rule() {
     }
 }
 
+/// `Panda.setGeneFromParents`: the child's random chooses who gives the main gene and rolls the
+/// mutations, each parent's own random which of its genes it gives.
 #[test]
 fn panda_child_genes_come_from_the_parents() {
     use panda::gene;
@@ -135,17 +137,43 @@ fn panda_child_genes_come_from_the_parents() {
     st_mut(&mut b).hidden_gene = gene::WORRIED;
     let mut inherited = 0;
     for seed in 0..64 {
-        let mut child = MobData::new(Kind::Panda, 3);
-        let mut r = LegacyRandom::new(seed);
-        panda::breed_offspring(&a, &b, &mut child, &mut r);
+        let mut child = MobData::new(Kind::Panda, seed);
+        let mut own = child.random.clone();
+        let [mut parent, mut partner, mut level] = [1, 2, 3].map(LegacyRandom::new);
+        let mut random = crate::mob::fam::BreedRandom {
+            parent: &mut parent,
+            partner: Some(&mut partner),
+            level: &mut level,
+            biome: None,
+        };
+        panda::breed_offspring(&a, &b, &mut child, &mut random);
+        let mut expected = [1, 2, 3].map(LegacyRandom::new);
+        expected[0].next_boolean();
+        expected[1].next_boolean();
+        assert_eq!(
+            [parent.state(), partner.state(), level.state()],
+            expected.map(|r| r.state())
+        );
+        let genes = if own.next_boolean() {
+            (gene::LAZY, gene::WORRIED)
+        } else {
+            (gene::WORRIED, gene::LAZY)
+        };
         let s = st(&child);
-        if matches!(s.main_gene, gene::LAZY | gene::WORRIED)
-            && matches!(s.hidden_gene, gene::LAZY | gene::WORRIED)
-        {
-            inherited += 1;
-        }
+        inherited += i32::from((s.main_gene, s.hidden_gene) == genes);
     }
     assert!(inherited > 50, "{inherited}");
+}
+
+#[test]
+fn collar_and_wool_colours_mix_like_dyes() {
+    // White and black make gray, red and yellow orange; others keep a parent's colour.
+    let mut r = LegacyRandom::new(1);
+    assert_eq!(mixed_color(0, 15, &mut r), 7);
+    assert_eq!(mixed_color(14, 4, &mut r), 1);
+    assert_eq!(r.state(), LegacyRandom::new(1).state());
+    let first = LegacyRandom::new(1).next_boolean();
+    assert_eq!(mixed_color(1, 3, &mut r), if first { 1 } else { 3 });
 }
 
 #[test]
@@ -316,4 +344,39 @@ fn a_fox_uses_up_one_of_its_food() {
         assert!(mouth.is_empty());
         assert_eq!(drops.iter().map(|d| d.count).sum::<i32>(), count - 1);
     }
+}
+
+/// `startUsingItem` of a plugin: a fox eats the apple in its off hand over the apple's use
+/// duration and uses up exactly one; an empty hand and a second start change nothing.
+#[test]
+fn a_mob_eats_what_a_plugin_made_it_use() {
+    use crate::mob::consume::{plugin_use_tick, start_hand};
+    use crate::state::using::Hand;
+    let apples = crate::mob::equipment::stack("minecraft:apple").with_count(2);
+    let mut level = crate::level::tests::flat_level();
+    level.set_game_data(Some(crate::menu::tests::install_data()));
+    let id = crate::mob::spawn::add_mob(
+        &mut level,
+        MobData::new(Kind::Fox, 5),
+        soulshale_base::Vec3::new(4.5, -60.0, 4.5),
+        0.0,
+        SpawnReason::Command,
+    );
+    crate::mob::brain::tests::with_tick(&mut level, id, 0, |t| {
+        let (data, id) = (t.level.game_data(), t.id);
+        t.mob().equipment.set(EquipmentSlot::OffHand, apples);
+        start_hand(t.ents, data, id, Hand::MainHand);
+        assert!(t.mob_ref().plugin_use.is_none());
+        start_hand(t.ents, data, id, Hand::OffHand);
+        assert_eq!(crate::mob::kinds::living_flags(t.mob_ref()), 3);
+        for _ in 0..31 {
+            plugin_use_tick(t);
+        }
+        start_hand(t.ents, data, id, Hand::OffHand);
+        let left = |t: &Tick<'_, '_>| t.mob_ref().equipment.get(EquipmentSlot::OffHand).count;
+        assert_eq!((left(t), t.mob_ref().using_item), (2, 0));
+        plugin_use_tick(t);
+        assert_eq!((left(t), t.mob_ref().using_item), (1, -1));
+        assert!(t.mob_ref().plugin_use.is_none());
+    });
 }

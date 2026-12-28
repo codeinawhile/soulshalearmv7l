@@ -6,13 +6,14 @@
 //! scheduler::run_on(Owner::of_entity(target), 20, move |ctx| {
 //!     ctx.entity(target).teleport(&spawn)
 //! })?;
-//! scheduler::run_async(|| { /* slow I/O */ })?;
+//! scheduler::run_concurrent(|| { /* slow I/O */ })?;
 //! # Ok(()) }
 //! ```
 
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
+use soulshale_abi::scheduler::task_flag::CONCURRENT;
 use soulshale_abi::{self as abi, Status, status};
 
 use crate::ctx::{Ctx, Owner};
@@ -35,7 +36,7 @@ fn schedule<T>(
     owner: Owner,
     delay_ticks: u64,
     period_ticks: u64,
-    run: abi::scheduler::TaskFn,
+    (run, flags): (abi::scheduler::TaskFn, u32),
     task: T,
 ) -> Result<TaskId> {
     let user = Handover::new(task);
@@ -48,9 +49,11 @@ fn schedule<T>(
         drop: Some(drop_box::<T>),
         user: user.user(),
         retired: None,
-        flags: 0,
+        flags,
     };
-    user.settle(raw::scheduler::schedule(&spec)).map(TaskId)
+    // SAFETY: the functions match `user`, which stays valid until the host drops it.
+    user.settle(unsafe { raw::scheduler::schedule(&spec) })
+        .map(TaskId)
 }
 
 type Once = Mutex<Option<Box<dyn FnOnce(&Ctx<'_>) -> Result<()> + Send>>>;
@@ -89,16 +92,17 @@ pub fn run_on(
     f: impl FnOnce(&Ctx<'_>) -> Result<()> + Send + 'static,
 ) -> Result<TaskId> {
     let task: Once = Mutex::new(Some(Box::new(f)));
-    schedule(owner, delay_ticks, 0, run_once, task)
+    schedule(owner, delay_ticks, 0, (run_once, 0), task)
 }
 
-/// Requests a chunk of `world` from any thread without waiting ([`crate::World::request_chunk`]).
+/// Requests a chunk of `world` from any thread without waiting ([`crate::World::request_chunk`]);
+/// the request's id.
 pub(crate) fn request_chunk(
     world: abi::WorldHandle,
     (x, z): (i32, i32),
     flags: u32,
     f: impl FnOnce(&Ctx<'_>) -> Result<()> + Send + 'static,
-) -> Result<()> {
+) -> Result<u64> {
     let task: Once = Mutex::new(Some(Box::new(f)));
     let user = Handover::new(task);
     let spec = abi::chunks::ChunkRequestSpec {
@@ -107,8 +111,8 @@ pub(crate) fn request_chunk(
         drop: Some(drop_box::<Once>),
         user: user.user(),
     };
-    user.settle(raw::chunks::request(world, x, z, flags, &spec))
-        .map(drop)
+    // SAFETY: the functions match `user`, which stays valid until the host drops it.
+    user.settle(unsafe { raw::chunks::request(world, x, z, flags, &spec) })
 }
 
 /// Runs `f` on `owner` every `period_ticks` (at least 1), first after `delay_ticks`, until
@@ -120,16 +124,60 @@ pub fn every(
     f: impl Fn(&Ctx<'_>) -> Result<()> + Send + Sync + 'static,
 ) -> Result<TaskId> {
     let task: Repeat = Box::new(f);
-    schedule(owner, delay_ticks, period_ticks.max(1), run_repeat, task)
+    schedule(
+        owner,
+        delay_ticks,
+        period_ticks.max(1),
+        (run_repeat, 0),
+        task,
+    )
 }
 
-/// Runs `f` on a background thread (slow work: files, databases, the network). It may not
-/// touch the game; it schedules on owners for that.
+/// Runs `f` on a background thread. It may not touch the game; it schedules on owners for that.
+/// The task counts as a callback, so the calls for a plugin's own threads
+/// ([`crate::World::write_chunk_queued`]) fail in it.
+///
+/// In a serialized plugin ([`crate::Plugin`]) it counts as the one callback that runs at a time:
+/// the plugin's events and commands, and the world with them, wait until `f` returns. For work
+/// that waits (files, databases, the network) use [`run_concurrent`].
 pub fn run_async(f: impl FnOnce() + Send + 'static) -> Result<TaskId> {
     run_on(Owner::Background, 0, move |_| {
         f();
         Ok(())
     })
+}
+
+/// [`run_async`] beside the plugin's other callbacks, also in a serialized plugin: its events and
+/// commands go on while `f` waits for a file, a database or the network. Several such tasks run at
+/// once, so two that write the same file need a lock of their own around it.
+pub fn run_concurrent(f: impl FnOnce() + Send + 'static) -> Result<TaskId> {
+    let task: Once = Mutex::new(Some(Box::new(move |_| {
+        f();
+        Ok(())
+    })));
+    schedule(Owner::Background, 0, 0, (run_once, CONCURRENT), task)
+}
+
+/// Runs `f` on a background thread every `period_ticks` (at least 1), first after `delay_ticks`,
+/// until cancelled, beside the plugin's other callbacks as [`run_concurrent`] does. The next run
+/// is counted from the end of the last one, so `f` never runs twice at once.
+pub fn every_concurrent(
+    delay_ticks: u64,
+    period_ticks: u64,
+    f: impl Fn() + Send + Sync + 'static,
+) -> Result<TaskId> {
+    let task: Repeat = Box::new(move |_| {
+        f();
+        Ok(())
+    });
+    let run = (run_repeat as abi::scheduler::TaskFn, CONCURRENT);
+    schedule(
+        Owner::Background,
+        delay_ticks,
+        period_ticks.max(1),
+        run,
+        task,
+    )
 }
 
 /// The owner of an entity ([`Owner::Entity`]): a task on it follows the entity.

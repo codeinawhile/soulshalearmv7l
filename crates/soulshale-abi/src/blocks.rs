@@ -1,6 +1,7 @@
 //! `soulshale.blocks`: blocks of a world on their owner: states, boxes of states, block
 //! entities, biomes and light.
 
+pub use super::events::EditSource;
 use super::prelude::*;
 
 decl! {
@@ -17,7 +18,7 @@ decl! {
             NO_PHYSICS = 1,
             /// Since 1.8. A bit for `UPDATE` or `NO_PHYSICS`: a block entity the change removes
             /// goes without its side effects (Vanilla's `UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`),
-            /// as Bukkit's `Block.setType` removes it first: container contents, a furnace's
+            /// as where a structure is placed over it: container contents, a furnace's
             /// experience, a jukebox's record and a lectern's book are not dropped but lost.
             SKIP_BLOCK_ENTITY_DROPS = 1 << 8,
             /// Since 1.13. A bit for `set` with `UPDATE` (other calls and `NO_PHYSICS` ignore
@@ -88,6 +89,17 @@ decl! {
             CLEAR_EXIT_PORTAL = 14,
             /// Since 1.11. Write true to clear a beehive's flower position.
             CLEAR_FLOWER = 15,
+            /// Since 1.16. The loot table seed of a container or brushable block, an INT. It
+            /// stays when the table is rolled or removed, but is saved only next to a table.
+            LOOT_SEED = 16,
+            /// Since 1.16. When a container last rolled a loot table (Paper's `lastFilled`),
+            /// an INT of milliseconds since 1970, -1 never; read only. Saved in
+            /// `Paper.LootableData`, as on Paper only next to a table.
+            LOOT_LAST_FILLED = 17,
+            /// Since 1.16. When a container may be filled again (Paper's `nextRefill`), an INT
+            /// of milliseconds since 1970, -1 for none. Only kept and saved like
+            /// `LOOT_LAST_FILLED`: the server refills nothing.
+            LOOT_NEXT_REFILL = 18,
         }
         /// Since 1.7. Actions of [`Blocks::act`] on the block at a position. Each says what it
         /// takes from [`BlockActionSpec`] and what it writes; [`status::INVALID_ARGUMENT`] for
@@ -245,12 +257,15 @@ interface! {
     /// Blocks on their owner. States are numeric ([`BlockState`]); `parse_state` and
     /// `state_text` convert them from and to text. Block arrays over a [`BlockBox`] are indexed
     /// `((y - min.y) * size_z + (z - min.z)) * size_x + (x - min.x)`.
-    pub interface Blocks = "soulshale.blocks" (1, 15), export soulshale_blocks {
+    pub interface Blocks = "soulshale.blocks" (1, 20), export soulshale_blocks {
         /// The state of a text (`minecraft:stone`, `minecraft:oak_log[axis=x]`).
+        /// Also in `load`.
         fn parse_state(plugin: PluginId, text: Str) -> BlockState [global];
         /// The text of a state, e.g. `minecraft:oak_log[axis=y]`.
+        /// Also in `load`.
         fn state_text(plugin: PluginId, state: BlockState) -> Str [global];
         /// The block type of a state.
+        /// Also in `load`.
         fn state_type(plugin: PluginId, state: BlockState) -> Key [global];
         /// The state at a position; [`status::NOT_LOADED`] outside loaded chunks.
         fn get(ctx: Ctx, world: WorldHandle, pos: BlockPos) -> BlockState [read(world, pos)];
@@ -275,9 +290,9 @@ interface! {
         /// The biome at a position.
         fn biome(ctx: Ctx, world: WorldHandle, pos: BlockPos) -> Key [read(world, pos)];
         /// Sets the biome of a box as `/fillbiome` (loaded chunks; clients get the chunks
-        /// again).
+        /// again); [`status::NOT_LOADED`] when one of its chunks is not loaded.
         fn set_biome(ctx: Ctx, world: WorldHandle, area: BlockBox, biome: Key) [write(world)];
-        /// The sky and block light at a position.
+        /// The sky and block light at a position; [`status::NOT_LOADED`] outside loaded chunks.
         fn light(ctx: Ctx, world: WorldHandle, pos: BlockPos) -> Light [read(world, pos)];
         /// Since 1.1. Destroys the block as Vanilla's `destroyBlock`: it becomes the fluid it
         /// holds; `flags` from [`destroy_flag`]. The loot is rolled with `tool`
@@ -318,10 +333,12 @@ interface! {
         fn add_bee(ctx: Ctx, world: WorldHandle, pos: BlockPos, bee: Uuid) -> Bool [write(world, pos)];
         /// Since 1.4. Whether a face of a state gives a support (`isFaceSturdy` on an empty
         /// level; `face` from [`face`], `support` from [`support_type`]).
+        /// Also in `load`.
         fn face_sturdy(plugin: PluginId, state: BlockState, face: u32, support: u32) -> Bool [global];
         /// Since 1.4. The collision boxes of a state at `pos` without an entity
         /// (`getCollisionShape`), relative to the block's corner: the random offset of bamboo
         /// and pointed dripstone at `pos` included.
+        /// Also in `load`.
         fn state_shape(plugin: PluginId, state: BlockState, pos: BlockPos) -> Each<Aabb> [global];
         /// Since 1.5. A dispenser or dropper dispenses once as on a redstone pulse
         /// (`dispenseFrom`, Bukkit's `Dispenser.dispense` and `Dropper.drop`); false for
@@ -338,9 +355,11 @@ interface! {
         /// (`BlockState.isSuffocating`).
         fn is_suffocating(ctx: Ctx, world: WorldHandle, pos: BlockPos) -> Bool [read(world, pos)];
         /// Since 1.6. A property of the block position ([`block_prop`]);
-        /// [`status::INVALID_ARGUMENT`] where the block has none.
+        /// [`status::INVALID_ARGUMENT`] where the block has none, [`status::NOT_LOADED`] outside
+        /// loaded chunks.
         fn prop(ctx: Ctx, world: WorldHandle, pos: BlockPos, prop: u32) -> Value [read(world, pos)];
-        /// Since 1.6. Sets a property of the block position ([`block_prop`]).
+        /// Since 1.6. Sets a property of the block position ([`block_prop`]);
+        /// [`status::NOT_LOADED`] outside loaded chunks.
         fn set_prop(ctx: Ctx, world: WorldHandle, pos: BlockPos, prop: u32, value: In<Value>) [write(world, pos)];
         /// Since 1.7. Runs an action of the block at `pos` ([`block_action`]); the
         /// [`Value`] it wrote. [`status::NOT_LOADED`] outside loaded chunks.
@@ -376,12 +395,58 @@ interface! {
         /// empty name).
         fn merge_entity_nbt_bytes(ctx: Ctx, world: WorldHandle, pos: BlockPos, nbt: Bytes) [write(world, pos)];
         /// Since 1.12. Commit state and block entity together before physics. False for
-        /// a type or identity mismatch. A later physics change does not undo success.
+        /// a type or identity mismatch and outside the world's height. A later physics change does not
+        /// undo success. `id`, `x`, `y` and `z` in the data are ignored, so data that were read
+        /// can be written back. [`status::INVALID_ARGUMENT`] with a message that names the entry,
+        /// and nothing set, for data the block would not keep as given; what an entry leaves out
+        /// gets its default (a sign with only its lines). Servers before `soulshale.events` 1.93
+        /// answer false for both.
         fn update_state(ctx: Ctx, world: WorldHandle, pos: BlockPos, spec: In<BlockUpdate>) -> Bool [write(world, pos)];
         /// Since 1.14. The outline (selection) boxes of a state at `pos` without an entity
         /// (`getShape`, Bukkit's `Block.getBoundingBox`), relative to the block's corner: the
         /// random offset of flowers and other offset outlines at `pos` included.
+        /// Also in `load`.
         fn state_outline(plugin: PluginId, state: BlockState, pos: BlockPos) -> Each<Aabb> [global];
+        /// Since 1.17. Mirrors and then rotates block states, as placing a structure template
+        /// does (`state.mirror(mirror).rotate(rotation)`): `out[i]` is `states[i]` turned;
+        /// `rotation` and `mirror` as in a `PlaceSpec` of `soulshale.structures`.
+        /// [`block_state::NONE`] stays, and so does a state without a direction. `out` has the length of `states` and does not overlap it.
+        /// [`status::INVALID_ARGUMENT`] for another length, an unknown state, rotation or mirror;
+        /// nothing is written then. Reads no world. It turns only the states: positions, block
+        /// entity data (e.g. the text of a sign, a jigsaw's joint) and entities are the caller's.
+        fn transform_states(plugin: PluginId, states: Items<BlockState>, rotation: u32, mirror: u32, out: ItemsMut<BlockState>) [global];
+        /// Since 1.18. The state this server has for the text of a block state saved with an
+        /// older data version (`minecraft:stone[variant=granite]`), with all properties as that
+        /// version saved them. Properties the block no longer has are ignored, missing ones get
+        /// their default, as Vanilla reads saved states.
+        ///
+        /// [`status::NOT_FOUND`]: valid text, but there is no such block now.
+        /// [`status::INVALID_ARGUMENT`]: no block state text (`name` or
+        /// `name[key=value,key=value]`; without a namespace `minecraft`).
+        /// [`status::UNSUPPORTED`]: a data version below 1139 (Minecraft 1.12) or above the
+        /// server's. [`status::LIMIT`]: more than 4096 bytes. The form is checked alike for
+        /// every data version.
+        ///
+        /// The number is valid until the server stops, like every [`BlockState`]: on disk
+        /// belongs the text, with the data version (`Data::game`). Any thread; also in `load`.
+        fn upgrade_state(plugin: PluginId, data_version: i32, text: Str) -> BlockState [global];
+        /// Since 1.19. `updateNeighborsAt(pos, block)`: the six neighbours of `pos` get a neighbour
+        /// update (`neighborChanged`) from the block of `source`, whatever stands at `pos`, so
+        /// redstone, pistons and rails without support react. `skip` leaves out the neighbour at a
+        /// [`face`](crate::face) (`updateNeighborsAtExceptFromFacing`), [`u32::MAX`] none.
+        /// While other updates run they come after the running one, as in Vanilla. Neighbours in
+        /// chunks that are not loaded load them; [`status::NOT_LOADED`] when that of `pos` is not.
+        fn update_neighbors(ctx: Ctx, world: WorldHandle, pos: BlockPos, source: BlockState, skip: u32) [write(world, pos)];
+        /// Since 1.19. `neighborChanged`: the block at `pos` alone gets a neighbour update from the
+        /// block of `source`. `state` is the state that gets it, [`block_state::NONE`] the one that
+        /// stands there when its turn comes; `moved` tells it that a piston moved `source` (only
+        /// with a `state`). Order and chunks as for `update_neighbors`.
+        fn neighbor_changed(ctx: Ctx, world: WorldHandle, pos: BlockPos, source: BlockState, state: BlockState, moved: Bool) [write(world, pos)];
+        /// Since 1.20. `set_box` that names its edit for the plugins that hear of it
+        /// ([`BLOCKS_EDITED`](crate::events::event::BLOCKS_EDITED), which `set_box` fires too).
+        /// [`status::INVALID_ARGUMENT`] for an unknown [`EditSource::cause`] or a label that is
+        /// too long or has control characters; nothing is set then.
+        fn set_box_as(ctx: Ctx, world: WorldHandle, area: BlockBox, states: Items<BlockState>, mode: u32, source: In<EditSource>) -> u64 [write(world)];
     }
 }
 

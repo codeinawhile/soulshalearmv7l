@@ -249,7 +249,7 @@ pub fn create_mob(level: &mut Level, data: &SpawnData, pos: Vec3) -> Option<(Mob
             ]),
         );
     }
-    let loaded = Game::load_mob(&tag, seed)?;
+    let loaded = Game::load_mob(&tag, seed, &level.settings.attribute_limits)?;
     Some((loaded.data, loaded.pos))
 }
 

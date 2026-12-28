@@ -232,7 +232,7 @@ pub fn spit_tick(t: &mut MissileTick<'_, '_>) {
     let to = pos + velocity;
     let block_hit = physics::clip(t.level as &dyn Blocks, pos, to);
     let end = block_hit.map_or(to, |(_, p)| p);
-    let margin = crate::mob::missile::margin(d.life);
+    let margin = crate::mob::missile::margin(d.tick_count);
     let hit = first_entity_hit(
         t.ents, t.id, d.owner, left_owner, pos, end, aabb, velocity, margin,
     );
@@ -253,6 +253,8 @@ pub fn spit_tick(t: &mut MissileTick<'_, '_>) {
         if let Some(m) = t.ents.missile_mut(t.id) {
             m.removed = true;
         }
+        let hit = crate::gameplay_actions::remove_cause::HIT;
+        t.cx.discard_causes.insert(t.id, hit);
         return;
     }
     // The position update.
@@ -433,7 +435,7 @@ pub fn trader_despawn(t: &mut Tick<'_, '_>) {
         None => s.despawn_delay - 1,
     };
     if s.despawn_delay <= 0 {
-        m.removed = true;
+        m.remove_for(crate::gameplay_actions::remove_cause::DESPAWN);
         crate::mob::tame::drop_leash(t.ents, t.env, t.id, false);
     }
 }

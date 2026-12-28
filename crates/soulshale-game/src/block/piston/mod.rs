@@ -214,10 +214,22 @@ fn base_trigger_event(
         // Bukkit names the blocks the piston moves or breaks.
         let mut moved = Structure::default();
         let extending = b0 == TRIGGER_EXTEND;
-        if (extending || sticky)
-            && !Resolver::new(pos, direction, extending).resolve(level, &mut moved)
-        {
-            moved = Structure::default();
+        if extending {
+            // Nothing extends, so nobody is asked.
+            if !Resolver::new(pos, direction, true).resolve(level, &mut moved) {
+                return false;
+            }
+        } else if sticky && b0 == TRIGGER_CONTRACT {
+            let two = offset(pos, direction, 2);
+            let arm = pos.relative(direction);
+            let left = moving::state_without_arm(level, arm);
+            if can_pull(level, level.block(two), two, direction)
+                && !Resolver::new(pos, direction, false)
+                    .with_block(arm, left)
+                    .resolve(level, &mut moved)
+            {
+                moved = Structure::default();
+            }
         }
         let mut ev = crate::hooks::Event {
             pos,
@@ -229,7 +241,9 @@ fn base_trigger_event(
             extra: i64::try_from(moved.to_push.len()).unwrap_or(i64::MAX),
             ..crate::hooks::Event::new(crate::hooks::EventKind::BlockPiston)
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+        // The blocks to move and to break are looked up again below: what the handlers took
+        // away is neither moved nor dropped.
+        hooks.event_level(&mut crate::hooks::LentLevel::of(level), &mut ev);
         if ev.cancelled {
             return false;
         }
@@ -278,15 +292,10 @@ fn base_trigger_event(
                 piston_piece = true;
             }
             if !piston_piece {
-                if b0 != TRIGGER_CONTRACT
-                    || moving.is_air()
-                    || !is_pushable(moving, level, two, direction.opposite(), false, direction)
-                    || (push_reaction_of(moving) != PushReaction::PushPull
-                        && !is_piston_base(moving))
-                {
-                    remove_arm(level, arm);
-                } else {
+                if b0 == TRIGGER_CONTRACT && can_pull(level, moving, two, direction) {
                     move_blocks(level, pos, direction, false, sticky);
+                } else {
+                    remove_arm(level, arm);
                 }
             }
         } else {
@@ -299,6 +308,13 @@ fn base_trigger_event(
         level.game_event_block(events().block_deactivate, pos, context);
     }
     true
+}
+
+/// Whether a sticky piston facing `direction` pulls `state` at `pos`, two blocks in front of it.
+fn can_pull(level: &Level, state: BlockState, pos: BlockPos, direction: Direction) -> bool {
+    !state.is_air()
+        && is_pushable(state, level, pos, direction.opposite(), false, direction)
+        && (push_reaction_of(state) == PushReaction::PushPull || is_piston_base(state))
 }
 
 /// `level.removeBlock(pos.relative(direction), false)` of a retracting piston; with
@@ -340,79 +356,83 @@ fn move_blocks(
     delete.clear();
     shapes.clear();
     to_update.clear();
-    for &pos in &s.to_push {
-        let state = level.block(pos);
-        shapes.push(state);
-        delete.push((pos, state, true));
-    }
-    let push_direction = if extending {
-        direction
-    } else {
-        direction.opposite()
-    };
-    for &pos in s.to_destroy.iter().rev() {
-        let state = level.block(pos);
-        super::drops::drop_resources_by(level, pos, state, None, Some(piston_pos));
-        level.set_block(pos, BlockState::AIR, update::KNOWN_SHAPE | update::CLIENTS);
-        let context = GameEventContext::with_state(None, state);
-        level.game_event_block(events().block_destroy, pos, context);
-        to_update.push(state);
-    }
-    let unmark = |delete: &mut Vec<(BlockPos, BlockState, bool)>, pos: BlockPos| {
-        if let Some(entry) = delete.iter_mut().find(|e| e.0 == pos) {
-            entry.2 = false;
+    // From here until the old places are cleared the blocks are read, set and in two places:
+    // plugin writes in the events of these changes wait, so they cannot copy or lose one.
+    level.while_moving_items(|level| {
+        for &pos in &s.to_push {
+            let state = level.block(pos);
+            shapes.push(state);
+            delete.push((pos, state, true));
         }
-    };
-    let moving_flags =
-        update::INVISIBLE | update::MOVE_BY_PISTON | update::SKIP_BLOCK_ENTITY_SIDEEFFECTS;
-    for i in (0..s.to_push.len()).rev() {
-        let from = s.to_push[i];
-        let state = level.block(from);
-        let pos = from.relative(push_direction);
-        unmark(&mut delete, pos);
-        let moving = ids::MOVING_PISTON.default_state().set(FACING, direction);
-        level.set_block(pos, moving, moving_flags);
-        // The TNT duplication switch (D1) decides what a primed TNT block moves as.
-        let moved = crate::block::tnt::piston_moved_state(level, shapes[i], state);
-        level.set_block_entity(
-            pos,
-            BlockEntity::MovingPiston(Box::new(MovingPiston::new(
-                moved, direction, extending, false,
-            ))),
-        );
-        to_update.push(state);
-    }
-    if extending {
-        let piston_type = if sticky {
-            PistonType::Sticky
+        let push_direction = if extending {
+            direction
         } else {
-            PistonType::Normal
+            direction.opposite()
         };
-        let head = ids::PISTON_HEAD
-            .default_state()
-            .set(FACING, direction)
-            .set(PISTON_TYPE, piston_type);
-        let moving = ids::MOVING_PISTON
-            .default_state()
-            .set(FACING, direction)
-            .set(PISTON_TYPE, piston_type);
-        unmark(&mut delete, arm);
-        level.set_block(arm, moving, moving_flags);
-        level.set_block_entity(
-            arm,
-            BlockEntity::MovingPiston(Box::new(MovingPiston::new(head, direction, true, true))),
-        );
-    }
-    // `deleteAfterMove` is a `HashMap`: its keys go in Java's hash order.
-    delete.retain(|e| e.2);
-    java_hash_order(&mut delete, s.to_push.len());
-    for &(pos, _, _) in &delete {
-        level.set_block(
-            pos,
-            BlockState::AIR,
-            update::CLIENTS | update::KNOWN_SHAPE | update::MOVE_BY_PISTON,
-        );
-    }
+        for &pos in s.to_destroy.iter().rev() {
+            let state = level.block(pos);
+            super::drops::drop_resources_by(level, pos, state, None, Some(piston_pos));
+            level.set_block(pos, BlockState::AIR, update::KNOWN_SHAPE | update::CLIENTS);
+            let context = GameEventContext::with_state(None, state);
+            level.game_event_block(events().block_destroy, pos, context);
+            to_update.push(state);
+        }
+        let unmark = |delete: &mut Vec<(BlockPos, BlockState, bool)>, pos: BlockPos| {
+            if let Some(entry) = delete.iter_mut().find(|e| e.0 == pos) {
+                entry.2 = false;
+            }
+        };
+        let moving_flags =
+            update::INVISIBLE | update::MOVE_BY_PISTON | update::SKIP_BLOCK_ENTITY_SIDEEFFECTS;
+        for i in (0..s.to_push.len()).rev() {
+            let from = s.to_push[i];
+            let state = level.block(from);
+            let pos = from.relative(push_direction);
+            unmark(&mut delete, pos);
+            let moving = ids::MOVING_PISTON.default_state().set(FACING, direction);
+            level.set_block(pos, moving, moving_flags);
+            // The TNT duplication switch (D1) decides what a primed TNT block moves as.
+            let moved = crate::block::tnt::piston_moved_state(level, shapes[i], state);
+            level.set_block_entity(
+                pos,
+                BlockEntity::MovingPiston(Box::new(MovingPiston::new(
+                    moved, direction, extending, false,
+                ))),
+            );
+            to_update.push(state);
+        }
+        if extending {
+            let piston_type = if sticky {
+                PistonType::Sticky
+            } else {
+                PistonType::Normal
+            };
+            let head = ids::PISTON_HEAD
+                .default_state()
+                .set(FACING, direction)
+                .set(PISTON_TYPE, piston_type);
+            let moving = ids::MOVING_PISTON
+                .default_state()
+                .set(FACING, direction)
+                .set(PISTON_TYPE, piston_type);
+            unmark(&mut delete, arm);
+            level.set_block(arm, moving, moving_flags);
+            level.set_block_entity(
+                arm,
+                BlockEntity::MovingPiston(Box::new(MovingPiston::new(head, direction, true, true))),
+            );
+        }
+        // `deleteAfterMove` is a `HashMap`: its keys go in Java's hash order.
+        delete.retain(|e| e.2);
+        java_hash_order(&mut delete, s.to_push.len());
+        for &(pos, _, _) in &delete {
+            level.set_block(
+                pos,
+                BlockState::AIR,
+                update::CLIENTS | update::KNOWN_SHAPE | update::MOVE_BY_PISTON,
+            );
+        }
+    });
     for &(pos, old, _) in &delete {
         level.update_indirect_neighbour_shapes(old, pos, update::CLIENTS, UPDATE_LIMIT);
         level.update_neighbour_shapes(BlockState::AIR, pos, update::CLIENTS, UPDATE_LIMIT);

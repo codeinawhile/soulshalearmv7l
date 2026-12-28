@@ -36,11 +36,11 @@ use crate::{
 };
 
 /// `bukkit.yml`.
-const BUKKIT_YML: &str = "bukkit.yml";
+pub(crate) const BUKKIT_YML: &str = "bukkit.yml";
 /// `spigot.yml`.
 const SPIGOT_YML: &str = "spigot.yml";
 /// Paper's server-wide configuration.
-const PAPER_GLOBAL: &str = "config/paper-global.yml";
+pub(crate) const PAPER_GLOBAL: &str = "config/paper-global.yml";
 /// Paper's defaults of every world.
 const PAPER_WORLD_DEFAULTS: &str = "config/paper-world-defaults.yml";
 /// Paper's per-world file, in a world's (Paper 26: a dimension's) folder.
@@ -132,6 +132,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     }
     if let Some(yml) = &spigot {
         m.bungeecord(yml, read(BUNGEEGUARD).as_ref());
+        m.attribute_maxima(yml);
     }
     if let Some(yml) = &paper_defaults {
         m.paper_world(&Scope::Global, PAPER_WORLD_DEFAULTS, yml, None);
@@ -209,14 +210,12 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
 
     let kind = if paper { "Paper" } else { "Spigot" };
     let mut text = crate::soulshale_toml(profile, &m.global_overrides(), &intro(kind));
+    m.render_attributes(&mut text);
     m.render_worlds(&mut text, &extra);
     // A migration never stops the server: an unloadable result falls back to the default.
-    let check = text
-        .parse::<toml::Table>()
-        .map_err(|e| e.to_string())
-        .and_then(|t| {
-            crate::Config::from_parts(properties.clone(), t, &EnvOverrides::default()).map(|_| ())
-        });
+    let check = soulshale_toml::parse(&text).and_then(|t| {
+        crate::Config::from_parts(properties.clone(), t, &EnvOverrides::default()).map(|_| ())
+    });
     if let Err(e) = check {
         let mut log = m.log;
         log.extend(broken.take());
@@ -283,6 +282,11 @@ fn success_log(
                 .iter()
                 .map(move |(k, e)| format!("worlds.\"{d}\".{k} = {}", crate::loggable(k, &e.value)))
         }))
+        .chain(
+            m.attributes
+                .iter()
+                .map(|(k, e)| format!("attributes.max.{k} = {}", e.value)),
+        )
         .collect();
     if migrated.is_empty() {
         log.push(format!(
@@ -1171,9 +1175,6 @@ const PAPER_WORLD_MAP: &[Mapping] = &[
     ),
 ];
 
-/// YAML paths that carry no setting.
-const IGNORED: &[&str] = &["_version", "config-version", "verbose", "settings.debug"];
-
 /// Collects the migrated values.
 struct Migrator {
     base_server: ServerRules,
@@ -1182,6 +1183,8 @@ struct Migrator {
     defaults: WorldRules,
     global: BTreeMap<String, Entry>,
     worlds: BTreeMap<String, BTreeMap<String, Entry>>,
+    /// The attribute maxima that differ from Vanilla's, by the attribute's name.
+    attributes: BTreeMap<&'static str, Entry>,
     /// YAML paths read, per file.
     used: BTreeMap<String, BTreeSet<String>>,
     /// YAML paths without an equivalent, per file.
@@ -1200,6 +1203,7 @@ impl Migrator {
             defaults: WorldRules::for_profile(profile),
             global: BTreeMap::new(),
             worlds: BTreeMap::new(),
+            attributes: BTreeMap::new(),
             used: BTreeMap::new(),
             unmapped: BTreeMap::new(),
             problems: Vec::new(),
@@ -1258,13 +1262,15 @@ impl Migrator {
             }
             Err(e) => self
                 .problems
-                .push(format!("{file}: {full} = {raw} is not migrated: {e}")),
+                .push(format!("{file}: {full} is not migrated: {e}")),
         }
     }
 
     /// Sets `keys` to `value` in `scope`; a value equal to the one below (the profile's, for a
     /// world the migrated defaults) removes an earlier entry.
     fn set(&mut self, scope: &Scope, keys: &[&str], value: &toml::Value, source: &str) {
+        // The source ends in the value, which belongs into the new file but not into the log.
+        let place = source.split_once(": ").map_or(source, |(place, _)| place);
         for &key in keys {
             let server_rule = ServerRules::RULES.iter().any(|r| r.key == key);
             match scope {
@@ -1290,7 +1296,7 @@ impl Migrator {
                         Ok(false) => {}
                         Err(e) => self
                             .problems
-                            .push(format!("{source} is not migrated to {key}: {e}")),
+                            .push(format!("{place} is not migrated to {key}: {e}")),
                     }
                 }
                 Scope::World(dimension) => {
@@ -1298,7 +1304,7 @@ impl Migrator {
                         let mut probe = self.server.clone();
                         if probe.set(key, value).is_ok() && probe.get(key) != self.server.get(key) {
                             self.problems.push(format!(
-                                "{source} is not migrated: {key} is server-wide in Soulshale, \
+                                "{place} is not migrated: {key} is server-wide in Soulshale, \
                                  the server keeps {}",
                                 self.server
                                     .get(key)
@@ -1330,7 +1336,7 @@ impl Migrator {
                         }
                         Ok(false) => {}
                         Err(e) => self.problems.push(format!(
-                            "{source} is not migrated to worlds.\"{dimension}\".{key}: {e}"
+                            "{place} is not migrated to worlds.\"{dimension}\".{key}: {e}"
                         )),
                     }
                 }
@@ -1359,9 +1365,9 @@ impl Migrator {
                 (false, _) => Some("disabled"),
                 (true, Some("2" | "3")) => Some("obfuscate"),
                 (true, Some("1") | None) => Some("hide"),
-                (true, Some(other)) => {
+                (true, Some(_)) => {
                     self.problems.push(format!(
-                        "{file}: anticheat.anti-xray.engine-mode = {other} is not migrated: \
+                        "{file}: anticheat.anti-xray.engine-mode is not migrated: \
                          Soulshale has the modes 1 (hide) and 2 (obfuscate)"
                     ));
                     None
@@ -1436,9 +1442,7 @@ impl Migrator {
         let used = self.used.get(file).cloned().unwrap_or_default();
         let entry = self.unmapped.entry(file.to_owned()).or_default();
         for leaf in leaves {
-            let ignored = IGNORED
-                .iter()
-                .any(|i| leaf == *i || leaf.ends_with(&format!(".{i}")));
+            let ignored = yaml::is_ignored(&leaf);
             // A section of spigot.yml for a world the server does not have stays unused.
             if !ignored && !used.contains(&leaf) {
                 entry.insert(leaf);
@@ -1484,6 +1488,7 @@ impl Migrator {
     }
 }
 
+mod maxima;
 mod merged;
 mod proxy;
 #[cfg(test)]

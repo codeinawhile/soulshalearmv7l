@@ -20,9 +20,10 @@ world) reaches the world it is in, like any other player's.
 
 1. **Request** (source world, its tick or a task sent to it): the route and the plugins' event
    that may redirect or cancel it (`EntityPortalEvent`, `PlayerTeleportEvent` of commands and
-   pearls) as today. The source records a `Departure`; a newer request for the same player
-   replaces it (its ticket goes). Requests from another world (a pearl landing there) go to the
-   source as a task.
+   pearls) as today. For a nether portal it also sets how the exit is searched and built
+   (`ExitSearch`), which the route carries. The source records a `Departure`; a newer request for
+   the same player replaces it (its ticket goes). Requests from another world (a pearl landing
+   there) go to the source as a task.
 2. **Wait** (target): the area of the route gets a ticket. Meanwhile the player is ticked,
    saved, tracked and reachable in the source like any player, except that it enters no
    portal (no `EntityPortalEnterEvent`: Vanilla's teleport takes no time).
@@ -48,18 +49,27 @@ world) reaches the world it is in, like any other player's.
      taken. A handler may send it elsewhere: within the target it lands there, into another world
      the departure's target changes and the step runs again at once with that world. An anchor's
      charge is used only when nobody moved the player; what a death does not leave the player goes
-     before the handlers, so it keeps what they give it. An unusable place counts as unchanged; a
+     before the handlers, so it keeps what they give it (with Paper plugins nothing goes at a
+     respawn: the death emptied the inventory, what reached it since stays). An unusable place counts as unchanged; a
      world that goes between the choice and the step makes the player ask again
      (`ServerWorld::target_gone`). A bed or anchor that is gone in another world than the default
      spawn's sends the departure to that one the same way, before the plugins are asked. Nobody
      listening costs one mask check.
    - *`PlayerTeleportEvent`* of portals fires against the source (the player is there), the
      target held. Cancelled: aborted as above.
-   - *Take and place:* `take_player` in the source (menu close, bed, untrack events while it is
-     still there), then `place` in the target at once. No plugin event runs between the two.
-     Events after placement run in the target, the source held: `PlayerChangedWorldEvent`
-     first, then the rest of a portal's player tick (its portal events in the target). A
+   - *Take and place:* `take_player` in the source (menu close, bed, untrack events and the
+     removal event while it is still there, then the plugin writes that wait; for a rider before
+     its vehicle is copied, so nothing moves out of a copy), then `place` in the target at once. No plugin event runs between the two.
+     Events after placement run in the target, the source held: the event of its arrival
+     (`ADD_TO_WORLD`, Paper's `EntityAddToWorldEvent`) before the level info and the inventory are
+     sent, `PlayerChangedWorldEvent` or the respawn event after them, then the rest of a portal's player tick (its portal events in the target). A
      command tree held back for plugins goes out in the next server tick, as on Paper.
+   - *Menus over the slots of a player that respawns after a death* stay open, as on Paper, and
+     move no item: they only name the new entity. Menus in the same world do it in `place`
+     (`hand_over_menus`); menus elsewhere are parked, take no click, and the server's common
+     phase hands them over (`Respawns`, `LentWorlds::follow_owners`): an ordinary menu where
+     viewer and owner share a world now, else a remote one. Any other change of world, a leave
+     and the End's exit portal close them.
 4. Same-world departures (`target == source`) run the same step on one world.
 
 `move_player_now` (a plugin task with both worlds lent) is a call of the same step after its
@@ -79,7 +89,31 @@ dimensions) they take the step at once instead, as Vanilla does. A vehicle with 
 an entity on a lead always depart by the step: vehicle, its passengers and its players (also
 those riding its passengers) are taken and placed together. A plugin's teleport of an entity to another world
 (`entities.move_now`) takes and places the stack the same way, at once with both worlds lent;
-what rides a passenger comes along too and rides it again.
+what rides a passenger comes along too and rides it again. `entities.move_to` queues the same as a
+`Departure` (`Route::Passenger`), without an exclusive task: it holds the entity's id and nothing else.
+`/tp` of a ridden entity into another world is such a departure too (`Departure::by_command`).
+
+Before a stack is taken (`step_vehicle`, `travel/riders.rs`):
+
+- The vehicle is alive and the same entity, also after the handlers of the events and the writes
+  they queued: a dying mob stays in the store for a second, and its items may lie about already. A
+  dead rider stays behind; for `move_to` nothing moves then.
+- No entity of the target has a UUID of the stack. Vanilla removes the entity from its world and then
+  loses it (`addEntityUuid`). Here the whole stack stays, before an exit portal is built; an entity on
+  its own that left already goes back (`travel/refused.rs`).
+- Every riding player gets its `PlayerTeleportEvent`. For `move_to` all are asked while they still
+  ride: one cancelled or changed event and nothing moves. For portals, commands and `move_now` it is as on
+  Paper: all get off first, a player whose event is cancelled stays alone, one sent to a third world
+  goes there alone.
+- Through a portal the vehicle itself and every other rider get their `EntityTeleportEvent`
+  (`ENTITY_TELEPORT`) too, the vehicle first, each rider before what rides it. A cancelled vehicle
+  stays with all on it; a cancelled rider gets off and keeps its own riders. A vehicle sent elsewhere
+  keeps its departure, which then waits for the chunks there and asks nobody twice
+  (`Departure::answered`). While a plugin listens, single entities take the step as well: the event
+  needs their landing while they are still here. A falling block that also landed here has no time to
+  wait and is asked only when its landing is known at once.
+- Through an End gateway (`ask_through_gateway`) the same events come, but the riders keep their seats:
+  only another world as destination changes something for them.
 
 ## Dupes and losses
 

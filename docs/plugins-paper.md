@@ -15,49 +15,65 @@ of Paper's API:
 | Custom `Event` classes | Plugin events by name (`load.on_custom`, `ctx.fire`) |
 | Brigadier commands (Paper command API) | `Command::literal`, `Command::argument`, `ArgType` |
 | `Permission`, `hasPermission` | `load.permission`, `Player::has_permission` |
-| `BukkitScheduler`, Folia's region and entity schedulers | `scheduler::run_on(Owner::..)`, `every`, `run_async` |
+| `Bukkit.createCommandSender` | `NewProgram` ([Commands for programs](plugins-commands.md#commands-for-programs)): with the rights the plugin gives it, not the console's |
+| `isPermissionSet`, `permissionValue` | `Player::permission_state`, `permission_states` ([Permissions](plugins-commands.md#permissions)) |
+| `BukkitScheduler`, Folia's region and entity schedulers | `scheduler::run_on(Owner::..)`, `every`, `run_concurrent` |
 | The main thread | Owners: a world, a region, an entity; `Exclusive` for every world |
 | `Player.sendMessage`, titles, action bar, tab list, sounds, particles | `Player::send`, `title`, `action_bar`, `tab_list`, `sound`, `particles` |
 | `Player.teleport` across worlds | `Player::move_to` |
-| `OfflinePlayer`, `getOfflinePlayers`, `isOp`, `isWhitelisted`, `BanList` of players | `OfflinePlayer` (`all`, `find`, `profile`, `name`, `play_times`, `saved_data`, `set_op`, `ban`) |
+| `Entity.teleport` across worlds | `EntityMut::move_to_world`, with its riders |
+| `Player.getRespawnLocation`, `setRespawnLocation` | `respawn_point`, `set_respawn_point`, `clear_respawn_point` of `ctx.player(p)` |
+| `OfflinePlayer`, `getOfflinePlayers`, `isOp`, `isWhitelisted`, `BanList` of players | `OfflinePlayer` (`all`, `find`, `profile`, `name`, `play_times`, `saved_data`, `data_on_disk`, `set_op`, `ban`) |
 | `Entity` and its subtypes | `ctx.entity(uuid)` with properties, attributes, effects, data |
 | `Metadatable` (`setMetadata`, `getMetadata`) | `EntityMeta<T>`, `BlockMeta<T>`: values while the server runs, cleared when an entity is gone for good or a world unloads |
 | `PersistentDataContainer` | Persistent data of entities, players and item stacks |
-| `MobGoals`, `Pathfinder` | `Goal`, `navigate`, `move_to`, `set_target` |
+| `MobGoals`, `Pathfinder` | `Goal`, `ContextGoal`, `navigate`, `move_to`, `set_target` |
 | `Block`, `BlockData` | `ctx.world(w).block(pos)`, `BlockState` |
+| `BlockData.rotate`, `mirror` | `BlockState::transformed`, `raw::blocks::transform_states` |
 | `TileState` | `block_entity`, `merge_block_entity` |
 | `World` (time, weather, game rules, border) | `World`, `WorldMut` |
-| `WorldCreator` | `World::create` |
+| `WorldCreator` | `World::create`, `NewWorld` |
 | `ChunkGenerator`, `BlockPopulator` | `slots::generator`, `slots::populator` |
 | `ItemStack`, `ItemMeta`, data components | `ItemStack` with `ItemMeta`, components and persistent data |
 | `Inventory`, custom inventories | `slot`, `set_slot`, `give`, `Menu` |
 | `Scoreboard` (main), `Objective`, `Team`, `KeyedBossBar` | `scoreboard::Objective`, `scoreboard::Team`, `bossbar::KeyedBossBar` |
 | `getNewScoreboard`, `Bukkit.createBossBar`, a boss's bar | `scoreboard::Board`, `bossbar::BossBar`, `ctx.entity(e).boss_bar()` |
-| `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client`; `PlayerView`, `FakeEntity`, `TabEntry` ([Client views](plugins-packets.md#client-views)) |
+| `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `PlayerView`, `FakeEntity`, `TabEntry`, `Player::server_links`; `raw::client::store_cookie` ([Client views](plugins-packets.md#client-views)) |
 | `ServicesManager` | `provide_service`, `find_service` |
 | Vault `Economy`, `Chat`, `Permission` groups; PlaceholderAPI; WorldGuard queries | `services::Economy`, `services::Groups`, `services::resolve_placeholders`, `services::may` ([Standard contracts](plugins-providers.md#standard-contracts)) |
 | ProtocolLib, PacketEvents | `network::listen`, transactions |
 | Adventure components, MiniMessage, `LegacyComponentSerializer` | `Component`, `Text::mini` / `text!`, `Text::legacy` |
 | Adventure's `GlobalTranslator`, `TranslationStore` (the plugin's own translation keys) | `lang/<locale>.json` in the package or `soulshale_plugin::translations::register`; the server renders the keys per player like Paper, `translations::pattern` for item texts ([Plugin translations](plugins.md#plugin-translations)) |
-| `Player.playSound`, `World.playSound`, `stopSound`, `setResourcePack`, `addResourcePack` | `Player::sound`, `raw::worlds::play_sound`, `Player::stop_sound`, `raw::players::push_resource_pack`, `pop_resource_pack` |
+| `Player.playSound`, `World.playSound`, `stopSound`, `setResourcePack`, `addResourcePack` | `Player::play_sound`, `World::play_sound`, `Player::stop_sound`, `push_resource_pack`, `pop_resource_pack` |
+| `Player.spawnParticle`, `World.spawnParticle` | `Player::show_particles`, `World::show_particles` |
+| `Bukkit.addRecipe`, `getRecipe`, `removeRecipe`, `discoverRecipe` | `Recipe` with `add`, `get` and `remove`, `ctx.player(p).discover_recipe` ([Recipes](plugins-items.md#recipes)) |
+| `World.generateTree` | `Feature` with `ctx.world(w).place_feature` |
+| `World.locateNearestStructure`, `locateNearestBiome` | `World::locate_structure`, `World::locate_biome` |
+| `MapRenderer`, `MapCanvas` | `raw::maps::set_plugin_drawn`, `PlayerView::map` with `MapCanvas` |
+| `RegistryEntryAddEvent` | `load.modify_registry` |
 | `Jukebox`, `JukeboxSong`, custom music discs | A data pack `jukebox_song` in the plugin package, the item's `minecraft:jukebox_playable` component, the sound in a resource pack ([Custom music discs](plugins-items.md#custom-music-discs)) |
 | `StructureManager`, `Structure.place`, `fill` | `raw::structures` ([Structure templates](plugins-worlds.md#structure-templates)) |
 | `Player.displayName`, `playerListName` | `Player::display_name`, `set_display_name`, `list_name`, `set_list_name` ([Names](plugins-items.md#names-message-of-the-day-and-server-version)) |
+| `Player.hideEntity`, `showEntity`, `canSee` | `PlayerView::hide_entity`, `show_entity`, `Player::can_see`, `hidden` ([What one player sees](plugins-items.md#what-one-player-sees)) |
+| `Server.getTPS`, `getAverageTickTime`; memory and CPU use | `server::stats`, `server::resources` ([Tick times, memory and CPU use](plugins-items.md#tick-times-memory-and-cpu-use)) |
 | `Bukkit.getMinecraftVersion`, `getName`, `getVersion`, `motd` | `server::version`, `server::motd` |
 | `PaperServerListPingEvent` | `event::ServerListPing` |
 | `AsyncPlayerConnectionConfigureEvent` with `sendResourcePacks` | `event::PlayerConfigure`, `add_resource_pack` |
-| `AsyncTabCompleteEvent`, `TabCompleteEvent` | `event::TabComplete`; `command_flag::ASYNC_SUGGEST` |
+| `AsyncTabCompleteEvent`, `TabCompleteEvent` | `event::TabComplete`; for own commands `Command::suggests_async` |
 | `ServerTickStartEvent`, `ServerTickEndEvent` | `event::TickStart`, `event::TickEnd` |
 | `PluginEnableEvent`, `PluginDisableEvent` | `event::PluginEnable`, `event::PluginDisable` |
 | `ServerResourcesReloadedEvent` | `event::ResourcesReloaded` |
 | `EntitiesLoadEvent`, `EntitiesUnloadEvent` | `event::EntitiesLoad`, `event::EntitiesUnload` |
 | `PlayerEditBookEvent`, `PlayerHarvestBlockEvent`, `PlayerItemFrameChangeEvent` | `event::PlayerEditBook`, `event::PlayerHarvestBlock`, `event::PlayerItemFrameChange` |
 | `PlayerPickBlockEvent`, `PlayerPickEntityEvent` | `event::PlayerPickBlock`, `event::PlayerPickEntity` |
+| `EntityPickupItemEvent`, `PlayerPickupItemEvent` | `event::EntityPickupItem` |
+| `PlayerAttemptPickupItemEvent` for an item that does not fit or belongs to somebody else | `event::PlayerPickupAttempt` |
+| `StructureGrowEvent`, `BlockFertilizeEvent` with `getBlocks` | `event::GrowthBlocks` ([Growing trees and bone meal](plugins-events.md#growing-trees-and-bone-meal)); `event::StructureGrow`, `event::BlockFertilize` to refuse the whole |
 | `PlayerTrackEntityEvent`, `PlayerUntrackEntityEvent` | `event::PlayerTrackEntity`, `event::PlayerUntrackEntity` |
-| `PermissionAttachment` | `raw::commands::grant`, `revoke`; `event::PermissionsChanged` |
+| `PermissionAttachment` | `raw::commands::grant`, `grant_many`, `revoke`; `event::PermissionsChanged` |
 | `Player.retrieveCookie` | `raw::client::request_cookie`, `event::CookieResponse` |
-| `Audience.sendMessage(message, ChatType.Bound)`, `deleteMessage` | `raw::players::send_chat`, `delete_chat` |
-| `Toast` (Adventure), `UnsafeValues` toasts | `raw::advancements::toast` |
+| `Audience.sendMessage(message, ChatType.Bound)`, `deleteMessage` | `Player::send_chat`, `raw::players::delete_chat` with `PlayerTextEvent::signature` |
+| `Toast` (Adventure), `UnsafeValues` toasts | `Player::toast` |
 | `DatapackRegistrar` (a data pack shipped in the plugin) | `pack.mcmeta` and `data/` in the plugin package ([Plugin data packs](plugins.md#plugin-data-packs)) |
 
 Villager trades are no API of their own yet; the Open Bukkit Layer covers them for Paper

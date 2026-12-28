@@ -8,8 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use soulshale_plugin_host::GeneratorFailure;
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::clientbound::SystemChat;
-use soulshale_protocol::text::style;
-use soulshale_protocol::text::{Arg, ClickEvent, Component};
+use soulshale_protocol::text::{Arg, Component, style};
 
 use crate::global::Global;
 use crate::world::WorldId;
@@ -34,8 +33,8 @@ fn t(key: &str, fallback: &str, args: Vec<Arg>) -> Component {
         .fallback(fallback)
 }
 
-fn name(text: &str) -> Arg {
-    Arg::Component(Box::new(style::name(text)))
+fn faulty(text: &str) -> Arg {
+    Arg::Component(Box::new(style::faulty(text)))
 }
 
 /// Tells the operators and the players in failed worlds what they were not told yet.
@@ -63,7 +62,7 @@ pub(crate) fn tick(global: &Global, frame: &std::sync::Arc<crate::frame::Frame>,
             for failure in &failures {
                 if !entry.failures.contains(&failure.world) {
                     entry.failures.push(failure.world.clone());
-                    lines.extend(operator_message(failure));
+                    lines.extend(global.roster.chat.look.answer(operator_message(failure)));
                 }
             }
         }
@@ -73,7 +72,7 @@ pub(crate) fn tick(global: &Global, frame: &std::sync::Arc<crate::frame::Frame>,
         } else if entry.inside != Some(player.world) {
             entry.inside = Some(player.world);
             if lines.is_empty() {
-                lines.push(player_notice());
+                lines.push(global.roster.chat.look.message(player_notice()));
             }
         }
         if lines.is_empty() {
@@ -98,23 +97,25 @@ pub(crate) fn tick(global: &Global, frame: &std::sync::Arc<crate::frame::Frame>,
 
 /// The operators' message: which plugin, which world, what it means and what to do.
 fn operator_message(failure: &GeneratorFailure) -> Vec<Component> {
-    let restart = style::button(
-        Component::text("Restart"),
-        Component::text("/soulshale restart\nRestarts the server after a countdown"),
-        ClickEvent::SuggestCommand("/soulshale restart ".to_owned()),
-    );
-    let plugins = style::button(
-        Component::text("Plugins"),
-        Component::text("/soulshale plugins\nLists the plugins and their state"),
-        ClickEvent::RunCommand("/soulshale plugins".to_owned()),
-    );
+    let clicks = style::joined([
+        style::fill(
+            Component::text("restart"),
+            "/soulshale restart ",
+            Component::text("Fills in /soulshale restart"),
+        ),
+        style::run(
+            Component::text("plugins"),
+            "/soulshale plugins",
+            Component::text("Click to show the plugins and their state"),
+        ),
+    ]);
     vec![
-        style::header(t("title", "World generator failed", vec![])),
+        style::title(t("title", "World generator failed", vec![])),
         style::hover(
             style::error(t(
                 "operator",
                 "The world generator of plugin %s failed in world %s.",
-                vec![name(&failure.plugin), name(&failure.world)],
+                vec![faulty(&failure.plugin), faulty(&failure.world)],
             )),
             Component::text(format!(
                 "{}\nPlugin: {} (registered by {})",
@@ -123,7 +124,7 @@ fn operator_message(failure: &GeneratorFailure) -> Vec<Component> {
         ),
         style::text(t(
             "meaning",
-            "No new chunks are generated there until the next restart; saved chunks still \
+            "No new chunks are generated there until the next restart, saved chunks still \
              load and the other worlds are not affected.",
             vec![],
         )),
@@ -132,15 +133,15 @@ fn operator_message(failure: &GeneratorFailure) -> Vec<Component> {
             "Check the plugin's errors in the server log or update it, then restart the server.",
             vec![],
         )),
-        restart.append(Component::text(" ")).append(plugins),
+        clicks,
     ]
 }
 
 /// The short notice for players in the world.
 fn player_notice() -> Component {
-    style::warning(t(
+    style::error(t(
         "player",
-        "New terrain cannot be generated in this world right now; explored areas are fine.",
+        "New terrain cannot be generated in this world right now, explored areas are fine.",
         vec![],
     ))
 }

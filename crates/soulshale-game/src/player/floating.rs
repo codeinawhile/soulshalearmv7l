@@ -198,13 +198,7 @@ pub fn float_tick(level: &Level, id: EntityId) -> Option<FloatTick> {
     let gravity = if entity.flags().contains(EntityFlags::NO_GRAVITY) {
         0.0
     } else {
-        crate::mob::attack::player_data_attribute(
-            player,
-            names::attribute::GRAVITY,
-            PLAYER_GRAVITY,
-            -1.0,
-            1.0,
-        )
+        crate::mob::attack::player_data_attribute(player, names::attribute::GRAVITY, PLAYER_GRAVITY)
     };
     let mut root = id;
     while let Some(v) = ents.vehicle_of(root) {

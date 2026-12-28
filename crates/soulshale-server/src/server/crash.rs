@@ -179,6 +179,7 @@ pub(super) fn emergency_save(
                 || asked != owners
                 || !unsaved.is_empty()
                 || j.in_transit()
+                || global.held_commands.waiting()
                 || !writer.publish_now())
         {
             log::error!("Incomplete emergency save, keeping the previous common recovery point");

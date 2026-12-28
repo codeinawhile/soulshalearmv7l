@@ -30,8 +30,11 @@ crate::props::prop_methods! {
     get xp_progress: f64 = prop::PLAYER_XP_PROGRESS;
     /// Sets [`xp_progress`](Self::xp_progress).
     set set_xp_progress: f64 = prop::PLAYER_XP_PROGRESS;
-    /// Players: total experience points (read only).
+    /// Players: total experience points. Setting them changes neither the level nor the
+    /// progress.
     get xp_total: i64 = prop::PLAYER_XP_TOTAL;
+    /// Sets [`xp_total`](Self::xp_total).
+    set set_xp_total: i64 = prop::PLAYER_XP_TOTAL;
     /// Players: game mode, one of `game_mode` (set: as `/gamemode`, with its event).
     get game_mode: i64 = prop::PLAYER_GAME_MODE;
     /// Sets [`game_mode`](Self::game_mode).

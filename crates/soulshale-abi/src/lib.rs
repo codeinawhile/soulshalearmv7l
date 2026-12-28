@@ -33,7 +33,8 @@
 //! # Owners
 //!
 //! Functions annotated `[global]` take the calling [`PluginId`], are thread-safe and may be
-//! called from any thread after `load`. Functions annotated `[read(x)]` or `[write(x)]` take the
+//! called from any thread after `load`; the ones whose docs say so answer in `load` too, the
+//! others with [`status::WRONG_PHASE`]. Functions annotated `[read(x)]` or `[write(x)]` take the
 //! [`Ctx`] of the callback that runs and touch state of the owner of their subject `x` (an
 //! entity, a world, a block): they answer [`status::WRONG_OWNER`] when the context does not
 //! own it (schedule a task on its owner instead, [`scheduler`]). Contracts name "the owner of
@@ -42,8 +43,9 @@
 //! is refused with [`status::WRONG_PHASE`]. `[read]` functions also answer in read-only contexts
 //! (events fired while the world is ticking). Inside the handlers of `PLAYER_INTERACT`,
 //! `INVENTORY_CLICK`, `INVENTORY_DRAG`, `CRAFT_ITEM` (a container's menu) and
-//! `INVENTORY_MOVE_ITEM` the event's world lends its level: block, block entity and block
-//! container writes apply at once there, and the action after the event runs on them. A loaded
+//! `INVENTORY_MOVE_ITEM` the event's world lends its level: block, block entity and container
+//! writes (of blocks, minecarts and boats) apply at once there, and the action after the event
+//! runs on them; `INVENTORY_PICKUP_ITEM` lends its entities as well. A loaded
 //! chunk's plugin data (`worlds::set_plugin_data` with `data_scope::CHUNK`) is writable there
 //! too and inside `BLOCK_GROW`, `BLOCK_FORM`, `BLOCK_SPREAD`, `BLOCK_FADE`,
 //! `FLUID_LEVEL_CHANGE` and `BLOCK_FLUID_FLOW`; other writes and other in-tick events answer
@@ -96,6 +98,7 @@ pub mod layout;
 pub mod advancements;
 pub mod ai;
 pub mod audio;
+pub mod backups;
 pub mod bedrock;
 pub mod blocks;
 pub mod bossbars;
@@ -108,6 +111,7 @@ pub mod entities;
 pub mod events;
 pub mod fakeplayers;
 pub mod hosting;
+pub mod interop;
 pub mod inventories;
 pub mod items;
 pub mod lifecycle;
@@ -565,6 +569,7 @@ decl! {
         /// A UUID as two big-endian halves (`hi` holds the first 8 bytes). Players and entities
         /// are identified by it; a UUID that is no longer present fails with
         /// [`status::NOT_FOUND`].
+        #[derive(PartialEq, Eq, Hash)]
         pub struct Uuid {
             /// Most significant bits.
             pub hi: u64,
@@ -572,6 +577,7 @@ decl! {
             pub lo: u64,
         }
         /// A block position.
+        #[derive(PartialEq, Eq, Hash)]
         pub struct BlockPos {
             /// X.
             pub x: i32,
@@ -625,6 +631,7 @@ decl! {
         }
         /// A world: its index and the generation of that index. A handle of a world that was
         /// unloaded is refused with [`status::NOT_FOUND`], also when the index is used again.
+        #[derive(PartialEq, Eq, Hash)]
         pub struct WorldHandle {
             /// The index.
             pub index: u32,
@@ -887,10 +894,12 @@ pub const UNITS: &[(&str, &crate::layout::Abi)] = &[
     ("client", &client::LAYOUT),
     ("structures", &structures::LAYOUT),
     ("trim", &trim::LAYOUT),
+    ("backups", &backups::LAYOUT),
     ("services", &services::LAYOUT),
     ("audio", &audio::LAYOUT),
     ("fakeplayers", &fakeplayers::LAYOUT),
     ("translations", &translations::LAYOUT),
+    ("interop", &interop::LAYOUT),
 ];
 
 /// A unit of one interface: its records and constants (the `declared` module of its file) and

@@ -163,10 +163,10 @@ fn random_float(t: &mut Tick<'_, '_>) -> f32 {
 /// `LookAtPlayerGoal.canUse` for players or any mob.
 fn find_look_target(t: &mut Tick<'_, '_>, players: bool, distance: f32) -> Option<EntityId> {
     // The target Vanilla looks at first is always replaced by the search.
-    let d = f64::from(distance);
     if players {
-        goals::nearest_player(t, false, d, true)
+        goals::nearest_player_to_look_at(t, distance)
     } else {
+        let d = f64::from(distance);
         // `getNearestEntity(getEntitiesOfClass(Mob, box.inflate(d, 3, d)), conditions, ...)`.
         let area = t.aabb().inflate(d, 3.0, d);
         let mut candidates = std::mem::take(&mut t.cx.ids);
@@ -236,7 +236,7 @@ fn update_drinking(t: &mut Tick<'_, '_>) {
     let remaining = remaining - 1;
     state_mut(t.mob()).trader.use_remaining = remaining;
     if remaining == 0 {
-        crate::mob::consume::finish_using_item(t, Some(sound));
+        crate::mob::consume::finish_using_item(t, EquipmentSlot::MainHand, Some(sound));
         crate::mob::projectile::stop_using_item(t);
     }
 }
@@ -309,7 +309,7 @@ impl FamilyHooks for Hooks {
         _random: &mut crate::mob::fam::SpawnRandom,
     ) {
     }
-    fn after_base_tick(t: &mut Tick<'_, '_>) {
+    fn after_base_tick(t: &mut Tick<'_, '_>, _pre_air: i32) {
         update_drinking(t);
     }
     /// `aiStep`: `maybeDespawn`.
@@ -320,7 +320,8 @@ impl FamilyHooks for Hooks {
         if tr.despawn_delay > 0 && !busy {
             tr.despawn_delay -= 1;
             if tr.despawn_delay == 0 {
-                t.mob().removed = true;
+                t.mob()
+                    .remove_for(crate::gameplay_actions::remove_cause::DESPAWN);
             }
         }
     }
@@ -363,7 +364,9 @@ impl FamilyHooks for Hooks {
         s.trader.despawn_delay = int("DespawnDelay");
         s.trader.wander_target = uuid_tag(tag, "wander_target");
     }
-    fn pick_up_items(_t: &mut Tick<'_, '_>) {}
+    fn pick_up_items(t: &mut Tick<'_, '_>) {
+        crate::mob::equipment::pick_up_any(t);
+    }
 
     fn goal_flags(g: &Goal) -> u8 {
         match g {

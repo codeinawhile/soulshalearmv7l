@@ -75,7 +75,10 @@ const NOT_REGISTRY_NAMES: &[(&str, &str)] = &[
     ("minecraft:world_border", "saved data"),
     ("minecraft:world_clocks", "saved data"),
     ("minecraft:world_gen_settings", "saved data"),
+    // Commands.
+    ("minecraft:stop", "a command with its namespace"),
     // Attribute modifier ids.
+    ("minecraft:baby", "attribute modifier"),
     ("minecraft:covered", "attribute modifier"),
     ("minecraft:creative_mode_block_range", "attribute modifier"),
     ("minecraft:creative_mode_entity_range", "attribute modifier"),
@@ -116,6 +119,7 @@ const NOT_REGISTRY_NAMES: &[(&str, &str)] = &[
     ("minecraft:wake_up_from_sleep", "timeline marker"),
     // Plugin channels, feature flags, data packs, chat types the client knows by itself.
     ("minecraft:brand", "plugin channel"),
+    ("minecraft:mod_list", "plugin channel"),
     ("minecraft:register", "plugin channel"),
     ("minecraft:minecart_improvements", "feature flag"),
     ("minecraft:redstone_experiments", "feature flag"),
@@ -123,6 +127,7 @@ const NOT_REGISTRY_NAMES: &[(&str, &str)] = &[
     ("minecraft:vanilla", "data pack and feature flag"),
     ("minecraft:raw", "the chat type of `ChatType.RAW`"),
     // Command parts and saved forms that are no registry entry.
+    ("minecraft:bonus_chest", "configured feature"),
     ("minecraft:function_tag", "timer callback type"),
     ("minecraft:load", "function tag"),
     ("minecraft:tick", "function tag"),

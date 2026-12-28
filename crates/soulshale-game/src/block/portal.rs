@@ -504,9 +504,10 @@ pub fn gateway_exit_now(level: &Level, entry: BlockPos, in_end: bool) -> Gateway
 
 // --- The End's exit portal and the dragon fight's gateways --------------------------------
 
-/// `EndPodiumFeature.place` at `origin` (the portal layer's centre) on the live world;
-/// `active` fills the portal.
-pub fn place_podium(level: &mut Level, origin: BlockPos, active: bool) {
+/// What `EndPodiumFeature.place` at `origin` (the portal layer's centre) sets, in its order:
+/// `set(pos, state, drops)`, where a block that `drops` breaks with its drops, unless it is of
+/// the kind it becomes (`dropPreviousAndSetBlock`). `active` fills the portal.
+fn podium(origin: BlockPos, active: bool, mut set: impl FnMut(BlockPos, BlockState, bool)) {
     let bedrock = ids::BEDROCK.default_state();
     for z in origin.z - 4..=origin.z + 4 {
         for y in origin.y - 1..=origin.y + 32 {
@@ -519,24 +520,24 @@ pub fn place_podium(level: &mut Level, origin: BlockPos, active: bool) {
                 }
                 if y < origin.y {
                     if inside_rim {
-                        level.set_block_and_update(pos, bedrock);
+                        set(pos, bedrock, false);
                     } else {
-                        set_or_drop(level, pos, ids::END_STONE, active);
+                        set(pos, ids::END_STONE.default_state(), active);
                     }
                 } else if y > origin.y {
-                    set_or_drop(level, pos, ids::AIR, active);
+                    set(pos, BlockState::AIR, active);
                 } else if !inside_rim {
-                    level.set_block_and_update(pos, bedrock);
+                    set(pos, bedrock, false);
                 } else if active {
-                    drop_previous_and_set(level, pos, ids::END_PORTAL);
+                    set(pos, ids::END_PORTAL.default_state(), true);
                 } else {
-                    level.set_block_and_update(pos, BlockState::AIR);
+                    set(pos, BlockState::AIR, false);
                 }
             }
         }
     }
     for y in 0..4 {
-        level.set_block_and_update(origin.offset(0, y, 0), bedrock);
+        set(origin.offset(0, y, 0), bedrock, false);
     }
     let pillar = origin.offset(0, 2, 0);
     // `Direction.Plane.HORIZONTAL` order.
@@ -547,15 +548,68 @@ pub fn place_podium(level: &mut Level, origin: BlockPos, active: bool) {
         Direction::West,
     ] {
         let torch = ids::WALL_TORCH.default_state().set(FACING, dir);
-        level.set_block_and_update(pillar.relative(dir), torch);
+        set(pillar.relative(dir), torch, false);
     }
 }
 
-fn set_or_drop(level: &mut Level, pos: BlockPos, block: BlockId, active: bool) {
-    if active {
-        drop_previous_and_set(level, pos, block);
-    } else {
-        level.set_block_and_update(pos, block.default_state());
+/// `EndPodiumFeature.place` at `origin` on the live world; `active` fills the portal.
+pub fn place_podium(level: &mut Level, origin: BlockPos, active: bool) {
+    podium(origin, active, |pos, state, drops| {
+        if drops {
+            drop_previous_and_set(level, pos, state.block());
+        } else {
+            level.set_block_and_update(pos, state);
+        }
+    });
+}
+
+/// Whether plugins let the game place the podium at `origin` (`PORTAL_CREATE` of the kind
+/// `END`; Paper has no event for it). `dragon` is the one whose death opens it (0 for none).
+/// `cleared` names the frames that go to end stone first ([`clear_frame`]); it is only asked
+/// for when a plugin listens.
+pub fn podium_may_form(
+    level: &Level,
+    origin: BlockPos,
+    active: bool,
+    dragon: u128,
+    cleared: impl FnOnce() -> Vec<BlockPos>,
+) -> bool {
+    let Some(hooks) = level.hooks_for(crate::hooks::EventKind::PortalCreate) else {
+        return true;
+    };
+    let mut blocks: Vec<(BlockPos, BlockState)> = Vec::new();
+    for frame in cleared() {
+        let gone = portal_box(frame).filter(|p| is_frame_block(level, *p));
+        blocks.extend(gone.map(|p| (p, ids::END_STONE.default_state())));
+    }
+    podium(origin, active, |pos, state, _| {
+        blocks.retain(|(p, _)| *p != pos);
+        blocks.push((pos, state));
+    });
+    let mut ev = crate::hooks::Event {
+        pos: origin.offset(-3, -1, -3),
+        entity: dragon,
+        cause: crate::hooks::codes::portal_kind::END,
+        text: blocks_text(&blocks),
+        ..crate::hooks::Event::new(crate::hooks::EventKind::PortalCreate)
+    };
+    hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+    !ev.cancelled
+}
+
+/// Whether a respawn takes the block at `pos` out of an old frame.
+fn is_frame_block(level: &Level, pos: BlockPos) -> bool {
+    let block = level.block(pos).block();
+    block == ids::BEDROCK || block == ids::END_PORTAL
+}
+
+/// Turns the frame and the portal blocks of the exit portal at `c` to end stone
+/// (`EnderDragonFight.respawnDragon`).
+pub fn clear_frame(level: &mut Level, c: BlockPos) {
+    for p in portal_box(c) {
+        if is_frame_block(level, p) {
+            level.set_block_and_update(p, ids::END_STONE.default_state());
+        }
     }
 }
 
@@ -596,7 +650,7 @@ pub fn portal_frame_at(level: &Level, c: BlockPos) -> bool {
 }
 
 /// Every position of the frame's 7×5×7 box (for clearing it before a respawn).
-pub fn portal_box(c: BlockPos) -> impl Iterator<Item = BlockPos> {
+fn portal_box(c: BlockPos) -> impl Iterator<Item = BlockPos> {
     (-3..=3).flat_map(move |x| (-1..=3).flat_map(move |y| (-3..=3).map(move |z| c.offset(x, y, z))))
 }
 

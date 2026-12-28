@@ -25,13 +25,14 @@ pub mod packet;
 pub mod section;
 pub mod sky_sources;
 pub mod slots;
+mod step_claim;
 pub mod store;
 pub mod wire;
 
 #[cfg(test)]
 mod test_support;
 
-pub use chunk::Chunk;
+pub use chunk::{Chunk, SectionWrite};
 pub use cold::{ColdCodec, ColdPacking};
 pub use container::{Biomes, BlockBiomes, BlockStates, ContainerData, PalettedContainer, Strategy};
 pub use dense::{DenseBlocks, DensePool, DenseSectionMut, SectionBlocks};

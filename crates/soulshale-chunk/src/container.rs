@@ -474,29 +474,35 @@ impl<S: Strategy> PalettedContainer<S> {
         if values.iter().all(|&v| v == first) {
             return Self::new(first);
         }
-        let mut palette = vec![first];
-        let mut indices = vec![0u8; S::ENTRIES];
-        let (mut last, mut last_id) = (first, 0u8);
-        for (slot, &value) in indices.iter_mut().zip(values) {
-            if value != last {
-                last = value;
-                last_id = match find(&palette, value) {
-                    Some(id) => id as u8,
-                    None if palette.len() < 256 => {
-                        palette.push(value);
-                        (palette.len() - 1) as u8
+        let mut palette = [0u16; 256];
+        let mut len = 0usize;
+        let mut indices = [0u8; bits::MAX_ENTRIES];
+        // Where each value's palette index plus one is, by the value's low bits, linear probing:
+        // at most 256 of 1024 slots are taken. Values mixed at random cost no more than runs.
+        let mut slots = [0u16; 1024];
+        for (index, &value) in indices.iter_mut().zip(values) {
+            let mut at = usize::from(value);
+            *index = loop {
+                let slot = &mut slots[at % 1024];
+                match palette[..len].get(usize::from(*slot).wrapping_sub(1)) {
+                    Some(&known) if known == value => break (*slot - 1) as u8,
+                    Some(_) => at += 1,
+                    None if len < 256 => {
+                        palette[len] = value;
+                        len += 1;
+                        *slot = len as u16;
+                        break (len - 1) as u8;
                     }
                     None => return Self::direct(values),
-                };
-            }
-            *slot = last_id;
+                }
+            };
         }
-        let needed = (palette.len() - 1).bit_width() as u8;
+        let needed = (len - 1).bit_width() as u8;
         match S::indirect_bits(needed.max(1)) {
             Some(bits) => Self::wrap(ContainerData::Indirect {
                 bits,
                 data: bits::pack(S::ENTRIES, bits, |i| u32::from(indices[i])),
-                palette,
+                palette: palette[..len].to_vec(),
             }),
             None => Self::direct(values),
         }
@@ -665,7 +671,7 @@ impl<S: Strategy> PalettedContainer<S> {
                 data,
             } => {
                 let mut counts = [0u32; 256];
-                bits::for_each(data, *bits, S::ENTRIES, |_, id| counts[id as usize] += 1);
+                bits::histogram(data, *bits, S::ENTRIES, &mut counts);
                 for (value, &count) in palette.iter().zip(&counts) {
                     if count > 0 {
                         f(*value, count);
@@ -829,6 +835,41 @@ impl<S: Strategy> PalettedContainer<S> {
         *input = rest;
         let (data, _) = head.as_chunks::<8>();
         Self::from_parts(bits, &palette, data)
+    }
+}
+
+impl PalettedContainer<BlockBiomes> {
+    /// Sets the 4³ blocks of every cell that has a biome in `cells` (index
+    /// `(y << 4) | (z << 2) | x`), in one pass over the section. Whether a block's biome changed.
+    pub fn set_cells(&mut self, cells: &[Option<u16>; 64]) -> bool {
+        let Some(first) = cells.iter().find_map(|&cell| cell) else {
+            return false;
+        };
+        let whole = cells.iter().all(|&cell| cell == Some(first));
+        match self.single() {
+            Some(old) if cells.iter().flatten().all(|&biome| biome == old) => return false,
+            Some(_) if whole => {
+                *self = Self::new(first);
+                return true;
+            }
+            _ => {}
+        }
+        let mut values = [0; BlockBiomes::ENTRIES];
+        self.copy_to(&mut values);
+        let mut changed = false;
+        for (row, values) in values.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+            let cell = ((row >> 6) << 4) | (((row >> 2) & 3) << 2);
+            for (x, value) in values.iter_mut().enumerate() {
+                if let Some(biome) = cells[cell | (x >> 2)] {
+                    changed |= *value != biome;
+                    *value = biome;
+                }
+            }
+        }
+        if changed {
+            *self = Self::from_values(&values);
+        }
+        changed
     }
 }
 
@@ -1057,6 +1098,31 @@ mod tests {
     use crate::test_support;
 
     type Blocks = PalettedContainer<BlockStates>;
+
+    /// [`PalettedContainer::set_cells`] gives what setting every block of the cells gives.
+    #[test]
+    fn cells_set_their_blocks() {
+        type Zoomed = PalettedContainer<BlockBiomes>;
+        test_support::install();
+        let mut mixed = Zoomed::new(1);
+        mixed.set_at(5, 6, 7, 2);
+        let some = std::array::from_fn(|i| (i % 5 == 0).then_some((i % 3) as u16));
+        for start in [Zoomed::new(1), mixed] {
+            for cells in [[None; 64], [Some(1); 64], [Some(3); 64], some] {
+                let (mut at_once, mut one_by_one) = (start.clone(), start.clone());
+                let mut changed = false;
+                for (i, value) in (0..4096_u32).map(|i| (i, (i & 15, i >> 8, (i >> 4) & 15))) {
+                    let (x, y, z) = value;
+                    let cell = ((y >> 2) << 4) | ((z >> 2) << 2) | (x >> 2);
+                    if let Some(biome) = cells[cell as usize] {
+                        changed |= one_by_one.set(i as usize, biome) != biome;
+                    }
+                }
+                assert_eq!(at_once.set_cells(&cells), changed);
+                assert!((0..4096).all(|i| at_once.get(i) == one_by_one.get(i)));
+            }
+        }
+    }
 
     /// A save and a load (`pack`, `unpack`) leave the palette in first-occurrence order
     /// without unused entries; a packed container stays as it is.

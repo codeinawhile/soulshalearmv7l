@@ -1,0 +1,155 @@
+{
+  "description": "A resting villager walks to an item an attacked iron golem and a spider stand by: resting starts before going to the wanted item (#132 seed 20832279).",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 40,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        13.5,
+        -60.0,
+        10.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:iron_pickaxe",
+          1
+        ],
+        [
+          1,
+          "minecraft:bone_meal",
+          8
+        ],
+        [
+          2,
+          "minecraft:bread",
+          8
+        ],
+        [
+          3,
+          "minecraft:cobblestone",
+          32
+        ],
+        [
+          4,
+          "minecraft:oak_log",
+          8
+        ],
+        [
+          5,
+          "minecraft:dirt",
+          32
+        ],
+        [
+          23,
+          "minecraft:torch",
+          16
+        ],
+        [
+          14,
+          "minecraft:golden_apple",
+          2
+        ],
+        [
+          21,
+          "minecraft:iron_sword",
+          1
+        ]
+      ],
+      "food": 7
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:iron_golem",
+      "pos": [
+        15.5,
+        -60,
+        10.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "seed": 751072,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:villager",
+      "pos": [
+        15.5,
+        -60,
+        8.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "seed": 984150
+    },
+    {
+      "name": "m2",
+      "type": "minecraft:spider",
+      "pos": [
+        14.5,
+        -60,
+        8.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "seed": 331018,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 12,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402e6f92ad156235c04e0000000000004021906d52ea9dcb01",
+      "what": "MovePlayerPos { x: 15.217915924892717, y: -60.0, z: 8.782084075107283, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 17,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402f333333333333c04e00000000000040200b3c4807aafa03",
+      "what": "MovePlayerPos { x: 15.6, y: -60.0, z: 8.021944285331745, flags: MoveFlags { on_ground: true, horizontal_collision: true } }"
+    },
+    {
+      "tick": 19,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m0"
+    }
+  ]
+}

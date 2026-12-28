@@ -85,7 +85,8 @@ pub struct Brain {
     /// The status of each node, apart from the nodes: the scans over all behaviours of a tick
     /// read one small array instead of one cache line per node (#592).
     pub(crate) status: Vec<Status>,
-    /// `availableBehaviorsByPriority`: `(priority, activity, node)` sorted by priority.
+    /// `availableBehaviorsByPriority`: `(priority, activity, node)` in the order
+    /// Vanilla visits them.
     pub(crate) by_priority: Vec<(i32, Activity, u16)>,
     pub(crate) activities: Vec<ActivityData>,
     pub(crate) core: u32,
@@ -96,6 +97,10 @@ pub struct Brain {
     pub(crate) running: Vec<u16>,
     /// Whether the behaviour being stopped timed out (`Behavior.timedOut` in `stop`).
     pub stop_timed_out: bool,
+    /// Ticks the mob did not think since its last [`crate::mob::brain::tick`] (dynamic
+    /// activation, crowds), and how many ticks the running one stands for.
+    pub(crate) skipped: u8,
+    pub(crate) elapsed: u8,
 }
 
 /// A brain's memories name entities and positions, never stacks.

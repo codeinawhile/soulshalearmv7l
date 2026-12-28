@@ -8,7 +8,9 @@ use soulshale_data::block::{BlockId, BlockState, INSTRUMENTS, STATE_COUNT};
 use soulshale_data::item::ItemId;
 use soulshale_data::names;
 use soulshale_data::registry::{DATA_COMPONENT_TYPE, GAME_EVENT};
-use soulshale_game::effect::{Category, MobEffect, Operation, attribute::Attribute};
+use soulshale_game::effect::{
+    Category, MobEffect, Operation, attribute::Attribute, limits::AttributeLimits,
+};
 use soulshale_game::level;
 use soulshale_game::poi::PoiType;
 use soulshale_game::recipe::crafting_remainder;
@@ -16,14 +18,14 @@ use soulshale_game::survival::{Rule, RuleType};
 use soulshale_protocol::components_nbt::is_transient;
 
 /// The entry's facts as JSON, `None` for other registries or unknown entries.
-pub(super) fn entry(registry: &str, entry: &str) -> Option<String> {
+pub(super) fn entry(registry: &str, entry: &str, limits: &AttributeLimits) -> Option<String> {
     let value = match registry {
         names::registry::GAME_RULE => game_rule(entry)?,
         names::registry::MOB_EFFECT => mob_effect(entry)?,
         names::registry::POTION => potion(entry)?,
         names::registry::ENTITY_TYPE => entity_type(entry)?,
         names::registry::GAME_EVENT => event(entry)?,
-        names::registry::ATTRIBUTE => attribute(entry)?,
+        names::registry::ATTRIBUTE => attribute(entry, limits)?,
         names::registry::POINT_OF_INTEREST_TYPE => poi_type(entry)?,
         names::registry::ITEM => item(entry)?,
         names::registry::DATA_COMPONENT_TYPE => component(entry)?,
@@ -117,9 +119,9 @@ fn event(name: &str) -> Option<Value> {
     }))
 }
 
-fn attribute(name: &str) -> Option<Value> {
+fn attribute(name: &str, limits: &AttributeLimits) -> Option<Value> {
     let a = Attribute::by_name(name)?;
-    let (min, max) = a.range();
+    let (min, max) = limits.range(a);
     Some(json!({
         "default": a.default_value(),
         "min": min,
@@ -167,8 +169,12 @@ fn block(name: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::entry;
+    use super::AttributeLimits;
     use serde_json::{Value, json};
+
+    fn entry(registry: &str, entry: &str) -> Option<String> {
+        super::entry(registry, entry, &AttributeLimits::default())
+    }
 
     fn facts(registry: &str, name: &str) -> Value {
         let text = entry(registry, name).unwrap_or_default();

@@ -6,6 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{Lend, Refused, Slot, Wait, as_generator, as_part, end_leases, owner_wait, waker};
 
+#[path = "help_tests.rs"]
+mod help_tests;
+#[path = "open_tests.rs"]
+mod open_tests;
+
 /// A world of the tests: a list of what was done to it.
 struct Log;
 
@@ -210,10 +215,16 @@ fn a_chain_of_three_owners_finishes() {
 /// Owners in a ring, each holding only the view of a step, ask the next one for its view and
 /// then for its whole world, over and over: lends nest in the waits, and a request that closes
 /// a cycle is declined at once, also after a nested lend ended inside the wait. No call waits
-/// until the wait is reported ([`crate::REPORT_AFTER`]).
+/// for half the time after which the wait is reported ([`crate::REPORT_AFTER`]).
 #[test]
 fn a_ring_of_owners_with_views_of_a_step_never_stalls() {
-    const ROUNDS: usize = 32;
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 32 };
+    // The interpreter needs seconds for a call that never sleeps: there the bound only shows a hang.
+    const LONGEST: std::time::Duration = if cfg!(miri) {
+        std::time::Duration::from_secs(30)
+    } else {
+        std::time::Duration::from_millis(500)
+    };
     let slots: Vec<_> = ["a", "b", "c"]
         .into_iter()
         .map(|n| Arc::new(Slot::<Log>::new(n)))
@@ -250,10 +261,7 @@ fn a_ring_of_owners_with_views_of_a_step_never_stalls() {
         .collect();
     for thread in threads {
         let longest = thread.join().expect("owner");
-        assert!(
-            longest < crate::REPORT_AFTER / 2,
-            "a call waited {longest:?}"
-        );
+        assert!(longest < LONGEST, "a call waited {longest:?}");
     }
 }
 
@@ -262,17 +270,22 @@ fn a_ring_of_owners_with_views_of_a_step_never_stalls() {
 /// waits instead of being declined.
 #[test]
 fn an_idle_lease_on_the_way_is_no_cycle() {
-    const ROUNDS: usize = 100_000;
+    const ROUNDS: usize = if cfg!(miri) { 20 } else { 100_000 };
     let first = Arc::new(Slot::<Log>::new("first"));
     let second = Arc::new(Slot::<Log>::new("second"));
     let done = Arc::new(AtomicBool::new(false));
+    // The lender stays until the owner is gone: the owner may be in a call on the first world
+    // when `done` is set, and nobody would lend it to that call.
+    let owner_gone = Arc::new(AtomicBool::new(false));
     let lender = {
-        let (first, done) = (Arc::clone(&first), Arc::clone(&done));
+        let (first, owner_gone) = (Arc::clone(&first), Arc::clone(&owner_gone));
         spawn(move || {
             let _owned = first.own();
             let mut world = Vec::new();
             first.hold(&mut world, true, || {
-                owner_wait(Wait::Join, || done.load(Ordering::Acquire).then_some(()));
+                owner_wait(Wait::Join, || {
+                    owner_gone.load(Ordering::Acquire).then_some(())
+                });
             });
         })
     };
@@ -297,9 +310,96 @@ fn an_idle_lease_on_the_way_is_no_cycle() {
         .count();
     end_leases();
     done.store(true, Ordering::Release);
-    owner.join().expect("owner");
+    let owner = owner.join();
+    owner_gone.store(true, Ordering::Release);
+    owner.expect("owner");
     lender.join().expect("lender");
     assert_eq!(refused, 0, "of {ROUNDS} calls");
+}
+
+/// Runs `calls` (its index, the slots) as the owners of three worlds, each holding only the view
+/// of a step; how many calls were refused.
+fn refused_in_a_ring(calls: fn(usize, &[Slot<Log>]) -> usize) -> usize {
+    let slots: Arc<[_; 3]> = Arc::new(["a", "b", "c"].map(Slot::<Log>::new));
+    let done = Arc::new([const { AtomicBool::new(false) }; 3]);
+    let threads = [0, 1, 2].map(|i| {
+        let (slots, done) = (Arc::clone(&slots), Arc::clone(&done));
+        spawn(move || {
+            let _owned = slots[i].own();
+            let mut world = Vec::new();
+            let refused = slots[i].hold(&mut world, false, || calls(i, &slots[..]));
+            end_leases();
+            done[i].store(true, Ordering::Release);
+            while !done.iter().all(|d| d.load(Ordering::Acquire)) {
+                slots[i].serve(&mut world, true);
+                std::thread::yield_now();
+            }
+            refused
+        })
+    });
+    threads.map(|t| t.join().expect("owner")).iter().sum()
+}
+
+/// Owners that each lend the view of their step while they wait for the next one: a borrower
+/// that ends its call and asks for another world is on no cycle, however the lender's look at
+/// the wait chain falls between the two. No call is declined.
+#[test]
+fn a_call_that_ended_while_its_lender_looked_is_no_cycle() {
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 20_000 };
+    let refused = refused_in_a_ring(|i, slots| {
+        let calls = (0..ROUNDS).flat_map(|_| [(i + 1) % 3, (i + 2) % 3]);
+        calls
+            .filter(|&at| slots[at].call(false, |_, _| ()).is_err())
+            .count()
+    });
+    assert_eq!(refused, 0);
+}
+
+/// A call that uses a lent world asks for another one (a listener of what the call fired), whose
+/// owner waits for the lent one: that owner lends its view meanwhile, so the call ends and
+/// nothing is declined.
+#[test]
+fn a_nested_call_whose_owner_can_lend_is_no_cycle() {
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 20_000 };
+    let refused = refused_in_a_ring(|i, slots| {
+        let mut refused = 0;
+        for _ in 0..ROUNDS {
+            refused += match i {
+                0 => usize::from(slots[1].call(false, |_, _| ()).is_err()),
+                1 => usize::from(slots[2].call(false, |_, _| ()).is_err()),
+                _ => slots[1]
+                    .call(false, |_, _| slots[0].call(false, |_, _| ()).is_err())
+                    .map_or(1, usize::from),
+            };
+            end_leases();
+        }
+        refused
+    });
+    assert_eq!(refused, 0);
+}
+
+/// The nested call needs the other owner's whole world, which has only the view of its step: a
+/// real cycle. The call for the whole world is declined, never the one a view answers.
+#[test]
+fn a_cycle_declines_the_call_for_the_whole_world() {
+    const ROUNDS: usize = if cfg!(miri) { 4 } else { 5_000 };
+    let refused = refused_in_a_ring(|i, slots| {
+        let mut refused = 0;
+        for _ in 0..ROUNDS {
+            let result = match i {
+                0 => slots[1].call(false, |_, _| ()),
+                1 => Ok(()),
+                _ => slots[1].call(false, |_, _| {
+                    let whole = slots[0].call(true, |_, _| ());
+                    assert!(matches!(whole, Ok(()) | Err(Refused::Cycle)), "{whole:?}");
+                }),
+            };
+            refused += usize::from(result.is_err());
+            end_leases();
+        }
+        refused
+    });
+    assert_eq!(refused, 0);
 }
 
 /// A lock whose waiters keep serving, as the plugin lock is.
@@ -802,11 +902,146 @@ fn a_chain_through_a_lock_wait_ends_by_a_help() {
     assert_eq!(c_world, ["b's event", "a's call"]);
 }
 
+/// A thread that waits for a world runs a call handed to it, which needs the same world: the
+/// owner lends to that call and not to the wait around it, which cannot take the world before.
+#[test]
+fn a_call_handed_to_a_waiting_thread_gets_the_world_first() {
+    let slot = Arc::new(Slot::<Log>::new("a"));
+    let (inside, done) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let owner = {
+        let (slot, inside, done) = (Arc::clone(&slot), Arc::clone(&inside), Arc::clone(&done));
+        spawn(move || {
+            let mut world = Vec::new();
+            while !inside.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            while !done.load(Ordering::Acquire) {
+                slot.serve(&mut world, true);
+                std::thread::yield_now();
+            }
+            world
+        })
+    };
+    let holder = waker();
+    let helped = {
+        let slot = Arc::clone(&slot);
+        spawn(move || {
+            while !slot.pending() {
+                std::thread::yield_now();
+            }
+            let mut nested = None;
+            let helped = crate::offer_help(&holder, || None::<()>, &mut || {
+                inside.store(true, Ordering::Release);
+                nested = Some(slot.call(false, |w, _| w.push("handed")));
+                true
+            });
+            (helped.ran, nested)
+        })
+    };
+    assert_eq!(slot.call(false, |w, _| w.push("own")), Ok(()));
+    end_leases();
+    done.store(true, Ordering::Release);
+    assert_eq!(helped.join().expect("helped"), (true, Some(Ok(()))));
+    assert_eq!(owner.join().expect("owner"), ["handed", "own"]);
+}
+
+/// When the thread B handed its call to is done with it, against the call another thread
+/// handed to B meanwhile, which needs B's own world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ends {
+    /// It did not begin: B takes its call back first.
+    Never,
+    /// Before the other call asks for the world.
+    Before,
+    /// While the other call waits for it.
+    During,
+}
+
+fn a_thread_that_handed_its_call_over_uses_its_own_world(ends: Ends) {
+    fn until(flag: &AtomicBool) {
+        while !flag.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+    }
+    let slot = Arc::new(Slot::<Log>::new("b"));
+    let flags: Arc<[AtomicBool; 4]> = Arc::default();
+    let [ready, running, nested, done] = [0, 1, 2, 3];
+    let me = waker();
+    let (tell, holder) = std::sync::mpsc::channel();
+    let a = {
+        let flags = Arc::clone(&flags);
+        spawn(move || {
+            tell.send(waker()).expect("b listens");
+            if ends == Ends::Never {
+                until(&flags[done]);
+            }
+            owner_wait(Wait::PluginLock, || {
+                if flags[running].load(Ordering::Acquire) {
+                    // After B's call: its end is told.
+                    flags[ready].store(true, Ordering::Release);
+                }
+                flags[done].load(Ordering::Acquire).then_some(())
+            });
+        })
+    };
+    let holder = holder.recv().expect("a");
+    let c = {
+        let (slot, flags) = (Arc::clone(&slot), Arc::clone(&flags));
+        spawn(move || {
+            if ends != Ends::Never {
+                until(&flags[running]);
+            }
+            let mut result = None;
+            let helped = crate::offer_help(&me, || None::<()>, &mut || {
+                flags[nested].store(true, Ordering::Release);
+                if ends == Ends::Before {
+                    until(&flags[ready]);
+                }
+                result = Some(slot.call(true, |w, _| w.push("c's call")));
+                true
+            });
+            flags[done].store(true, Ordering::Release);
+            (helped.ran, result)
+        })
+    };
+    let mut world = Vec::new();
+    let ran = slot.hold(&mut world, true, || {
+        let helped = crate::offer_help(&holder, || None::<()>, &mut || {
+            flags[running].store(true, Ordering::Release);
+            until(&flags[nested]);
+            while ends == Ends::During && !slot.pending() {
+                std::thread::yield_now();
+            }
+            true
+        });
+        helped.ran
+    });
+    assert_eq!(ran, ends != Ends::Never, "{ends:?}");
+    assert_eq!(c.join().expect("c"), (true, Some(Ok(()))), "{ends:?}");
+    a.join().expect("a");
+    assert_eq!(world, ["c's call"], "{ends:?}");
+    assert!(!slot.pending());
+}
+
+/// A thread that handed its call to another one runs a call handed to it meanwhile, which needs
+/// the world lent with the first one: it gets it back, however far the first call is.
+#[test]
+fn a_call_handed_to_a_thread_that_handed_its_own_over_gets_its_world() {
+    for ends in [Ends::Never, Ends::Before, Ends::During] {
+        a_thread_that_handed_its_call_over_uses_its_own_world(ends);
+    }
+}
+
 /// A synchronous chunk load declines only the generator threads that run one of its jobs; a
 /// generator of another world's job waits and is served at the owner's next point.
 #[test]
 fn a_chunk_load_declines_only_the_generators_of_its_jobs() {
     let slot = Arc::new(Slot::<Log>::new("a"));
+    // An owner that serves between its ticks.
+    slot.wake_with(|| ());
     let call = |jobs: u64| {
         let slot = Arc::clone(&slot);
         spawn(move || {
@@ -838,144 +1073,199 @@ fn a_chunk_load_declines_only_the_generators_of_its_jobs() {
     assert_eq!(world, ["generator"]);
 }
 
-/// Waits as plugin code does (a Java plugin's `awaitTermination`): without serving anything,
-/// at most `limit`; whether `done` came.
-fn plugin_wait(done: &AtomicBool, limit: std::time::Duration) -> bool {
-    let start = std::time::Instant::now();
-    while !done.load(Ordering::Acquire) {
-        if start.elapsed() > limit {
-            return false;
-        }
-        std::thread::yield_now();
-    }
-    true
-}
-
-#[test]
-fn a_caller_takes_an_open_world_while_its_holder_blocks_in_plugin_code() {
-    let slot = Arc::new(Slot::<Log>::new("a"));
-    let done = Arc::new(AtomicBool::new(false));
-    let caller = {
-        let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
-        spawn(move || {
-            let result = slot.call(false, |w, _| w.push("caller"));
-            done.store(true, Ordering::Release);
-            result
+/// Runs a generator call on `slot` in a chunk job of `jobs` on another thread.
+fn generator(
+    slot: &Arc<Slot<Log>>,
+    jobs: u64,
+    whole: bool,
+) -> std::thread::JoinHandle<Result<(), Refused>> {
+    let slot = Arc::clone(slot);
+    spawn(move || {
+        crate::as_job(jobs, || {
+            as_generator(|| {
+                let result = slot.call(whole, |w, _| w.push("generator"));
+                end_leases();
+                result
+            })
         })
-    };
-    let mut world = vec!["holder"];
-    let waited = slot.open(&mut world, true, || {
-        crate::away(|| plugin_wait(&done, std::time::Duration::from_secs(20)))
-    });
-    assert!(waited, "the caller did not take the open world");
-    assert_eq!(caller.join().expect("caller"), Ok(()));
-    assert_eq!(world, ["holder", "caller"]);
+    })
 }
 
+/// A chunk load that lends a view answers generator code, also on its own thread, declines the
+/// calls of its jobs for the whole world and leaves everyone else to the owner's next safe
+/// point: on the owner's thread and on one that borrowed the world.
 #[test]
-fn a_host_call_takes_the_open_worlds_back() {
+fn a_chunk_load_lends_a_view_to_generators_only() {
     let slot = Arc::new(Slot::<Log>::new("a"));
-    let done = Arc::new(AtomicBool::new(false));
-    let mut world = Vec::new();
-    let caller = slot.open(&mut world, true, || {
-        crate::away(|| {
-            let host_call = crate::back();
-            let caller = {
-                let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
-                spawn(move || {
-                    let result = slot.call(false, |w, _| w.push("caller"));
-                    done.store(true, Ordering::Release);
+    let wakes = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    slot.wake_with({
+        let wakes = Arc::clone(&wakes);
+        move || {
+            wakes.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    for own in [true, false] {
+        let owned = own.then(|| slot.own());
+        let plugin = {
+            let slot = Arc::clone(&slot);
+            spawn(move || {
+                let result = slot.call(false, |w, _| w.push("plugin"));
+                end_leases();
+                result
+            })
+        };
+        while !slot.pending() {
+            std::thread::yield_now();
+        }
+        let (view, whole) = (generator(&slot, 1, false), generator(&slot, 1, true));
+        let mut world = Vec::new();
+        let mut load = crate::PollingWait::for_jobs(Wait::ChunkLoad, 1);
+        while !view.is_finished() || !whole.is_finished() {
+            slot.hold_for_generators(&mut world, false, || load.serve());
+            std::thread::yield_now();
+        }
+        slot.hold_for_generators(&mut world, false, || {
+            assert_eq!(slot.call(false, |w, _| w.push("inline")), Ok(()));
+            assert_eq!(slot.call(true, |_, _| ()), Err(Refused::Reentrant));
+        });
+        drop(load);
+        assert_eq!(view.join().expect("view"), Ok(()));
+        assert_eq!(whole.join().expect("whole"), Err(Refused::Generator));
+        assert_eq!(world, ["generator", "inline"]);
+        assert!(!plugin.is_finished(), "a chunk load served a plugin thread");
+        // The requests woke the owner, not every turn of the load.
+        assert!(wakes.load(Ordering::Relaxed) <= 3);
+        while !plugin.is_finished() {
+            slot.serve(&mut world, true);
+            std::thread::yield_now();
+        }
+        assert_eq!(plugin.join().expect("plugin"), Ok(()));
+        drop(owned);
+        wakes.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Two worlds each load a chunk whose generator code reads the other world: both are answered.
+#[test]
+fn two_chunk_loads_whose_generators_ask_the_other_world_end() {
+    let slots = [
+        Arc::new(Slot::<Log>::new("a")),
+        Arc::new(Slot::<Log>::new("b")),
+    ];
+    let loads = [(0, 1), (1, 2)].map(|(own, jobs)| {
+        let (slot, other) = (Arc::clone(&slots[own]), Arc::clone(&slots[1 - own]));
+        spawn(move || {
+            let _owned = slot.own();
+            let job = generator(&other, jobs, false);
+            let mut world = Vec::new();
+            let mut load = crate::PollingWait::for_jobs(Wait::ChunkLoad, jobs);
+            while !job.is_finished() {
+                slot.hold_for_generators(&mut world, false, || load.serve());
+                std::thread::yield_now();
+            }
+            // Until both loads ended the other one may still wait for this world.
+            let answer = job.join().expect("job");
+            let end = soulshale_platform::time::now() + std::time::Duration::from_millis(200);
+            while soulshale_platform::time::now() < end {
+                slot.serve(&mut world, true);
+                std::thread::yield_now();
+            }
+            answer
+        })
+    });
+    for load in loads {
+        assert_eq!(load.join().expect("load"), Ok(()));
+    }
+}
+
+/// The loading thread runs a listener that waits for its plugin's lock, whose holder is
+/// generator code on another thread that reads the world: the lock wait serves it.
+#[test]
+fn a_chunk_load_serves_the_generator_that_holds_the_lock_it_waits_for() {
+    let slot = Arc::new(Slot::<Log>::new("a"));
+    let released = Arc::new(AtomicBool::new(false));
+    let (send, holder) = std::sync::mpsc::channel();
+    let job = {
+        let (slot, released) = (Arc::clone(&slot), Arc::clone(&released));
+        spawn(move || {
+            send.send(crate::thread_token()).expect("send");
+            crate::as_job(1, || {
+                as_generator(|| {
+                    let result = slot.call(false, |w, _| w.push("holder"));
+                    end_leases();
+                    released.store(true, Ordering::Release);
                     result
                 })
-            };
-            assert!(
-                !plugin_wait(&done, std::time::Duration::from_millis(50)),
-                "a caller took the world during the holder's host call"
-            );
-            drop(host_call);
-            assert!(plugin_wait(&done, std::time::Duration::from_secs(20)));
-            caller
+            })
         })
+    };
+    let holder = holder.recv().expect("holder");
+    let _owned = slot.own();
+    let mut world = Vec::new();
+    slot.hold_for_generators(&mut world, false, || {
+        crate::as_job(1, || {
+            as_generator(|| {
+                crate::owner_wait_for(Wait::PluginLock, Some(holder), || {
+                    (released.load(Ordering::Acquire) || job.is_finished()).then_some(())
+                });
+            });
+        });
     });
-    assert_eq!(caller.join().expect("caller"), Ok(()));
-    assert_eq!(world, ["caller"]);
+    assert_eq!(job.join().expect("job"), Ok(()));
+    assert_eq!(world, ["holder"]);
 }
 
+/// A chunk job of a new world that asks for it while nobody has it, its spawn search over and
+/// not handed to the thread that ticks it yet: the job may hold a plugin's lock that thread waits
+/// for, so it gets no world instead of waiting for it.
 #[test]
-fn a_world_opened_inside_a_hold_stays_with_its_holder() {
-    // A hold is a wait of a step (a plugin lock wait of an event): what the step holds is no
-    // safe point, so a world it opens there is not taken.
+fn generators_of_a_world_its_owner_gave_up_end() {
     let slot = Arc::new(Slot::<Log>::new("a"));
-    let other = Slot::<Log>::new("b");
-    let done = Arc::new(AtomicBool::new(false));
+    let owned = slot.own();
+    let job = generator(&slot, 1, false);
+    while !slot.pending() {
+        std::thread::yield_now();
+    }
+    drop(owned);
+    assert_eq!(job.join().expect("job"), Err(Refused::Generator));
+    let late = generator(&slot, 1, false);
+    assert_eq!(late.join().expect("late"), Err(Refused::Generator));
+
+    // With its next owner it is lent again.
+    let (woken, wakes) = std::sync::mpsc::channel();
+    slot.wake_with(move || {
+        let _ = woken.send(());
+    });
+    let job = generator(&slot, 1, false);
+    wakes.recv().expect("wake");
+    let mut world = Vec::new();
+    slot.serve(&mut world, true);
+    assert_eq!(job.join().expect("job"), Ok(()));
+}
+
+/// A plugin's own thread that asks for such a world waits for its next owner, unless it holds a
+/// lock another thread waits for: that one may be the thread that gives the world its owner.
+#[test]
+fn a_lock_holder_does_not_wait_for_a_world_nobody_has() {
+    let slot = Arc::new(Slot::<Log>::new("a"));
+    drop(slot.own());
+    let lock = Arc::new(HelpLock::default());
+    let (send, holder) = std::sync::mpsc::channel();
     let caller = {
-        let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
+        let (slot, lock) = (Arc::clone(&slot), Arc::clone(&lock));
         spawn(move || {
-            let result = slot.call(false, |w, _| w.push("caller"));
-            end_leases();
-            done.store(true, Ordering::Release);
+            lock.lock();
+            send.send(waker()).expect("send");
+            let result = slot.call(false, |w, _| w.push("holder"));
+            lock.unlock();
             result
         })
     };
-    let mut step = Vec::new();
-    let mut world = Vec::new();
-    other.hold(&mut step, true, || {
-        slot.open(&mut world, true, || {
-            crate::away(|| {
-                assert!(
-                    !plugin_wait(&done, std::time::Duration::from_millis(100)),
-                    "a caller took a world opened inside a hold"
-                );
-            });
-        });
-    });
-    while !done.load(Ordering::Acquire) {
-        slot.serve(&mut world, true);
+    let holder = holder.recv().expect("holder");
+    while !slot.pending() {
         std::thread::yield_now();
     }
-    assert_eq!(caller.join().expect("caller"), Ok(()));
-    assert_eq!(world, ["caller"]);
-}
-
-#[test]
-fn a_host_call_uses_and_lends_the_worlds_it_opened() {
-    // A console command's other worlds (sequential dimensions, a player in the Nether): the
-    // command opened them and reaches them only through their slots. Its host calls use them,
-    // and a plugin lock wait inside one lends them to the threads that wait for them.
-    let overworld_slot = Slot::<Log>::new("overworld");
-    let nether_slot = Arc::new(Slot::<Log>::new("nether"));
-    let done = Arc::new(AtomicBool::new(false));
-    let mut overworld = Vec::new();
-    let mut nether = Vec::new();
-    overworld_slot.open(&mut overworld, true, || {
-        nether_slot.open(&mut nether, true, || {
-            crate::away(|| {
-                let _host_call = crate::back();
-                nether_slot
-                    .call(true, |w, _| w.push("holder"))
-                    .expect("its own open world");
-                let caller = {
-                    let (slot, done) = (Arc::clone(&nether_slot), Arc::clone(&done));
-                    spawn(move || {
-                        let result = slot.call(false, |w, _| w.push("caller"));
-                        end_leases();
-                        done.store(true, Ordering::Release);
-                        result
-                    })
-                };
-                assert!(nether_slot.opened_here());
-                nether_slot
-                    .call(true, |w, whole| {
-                        nether_slot.hold(w, whole, || {
-                            owner_wait(Wait::PluginLock, || {
-                                done.load(Ordering::Acquire).then_some(())
-                            });
-                        });
-                    })
-                    .expect("held through its slot");
-                assert_eq!(caller.join().expect("caller"), Ok(()));
-            });
-        });
-    });
-    assert_eq!(nether, ["holder", "caller"]);
+    let ran_on = lock.run(&holder, || ());
+    assert_eq!(ran_on, crate::thread_token());
+    assert_eq!(caller.join().expect("caller"), Err(Refused::Cycle));
 }

@@ -342,8 +342,7 @@ impl PlacementOptions {
                     )));
                 }
             },
-            allow_water: field(json, "allow_water_placement")?
-                .as_bool()
+            allow_water: soulshale_nbt::json::as_bool(field(json, "allow_water_placement")?)
                 .ok_or_else(|| Error::new("placement_options: allow_water_placement"))?,
         })
     }

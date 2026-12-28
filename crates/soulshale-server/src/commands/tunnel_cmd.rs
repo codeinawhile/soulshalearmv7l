@@ -10,10 +10,9 @@ use soulshale_command_exec::syntax::{CommandId, SoulshaleOp};
 use soulshale_config::edit::{self, KeyPath};
 use soulshale_config::toml;
 use soulshale_net::tunnel::TunnelState;
-use soulshale_protocol::text::style::{self, Rating};
-use soulshale_protocol::text::{ClickEvent, Component, HoverEvent};
+use soulshale_protocol::text::{ClickEvent, Component, style};
 
-use super::soulshale_cmd::{field, not_running, t};
+use super::soulshale_cmd::{arg, copied, field, not_running, reload_failed, t};
 use super::source::CommandSource;
 use crate::server::Server;
 
@@ -40,7 +39,7 @@ pub(super) fn run(
             "%s",
             vec![ErrArg::Component(Box::new(t(
                 "tunnel.bad_name",
-                "A tunnel name has 3 to 32 characters: a-z, 0-9 and - (not at the start or end)",
+                "A tunnel name has 3 to 32 characters: a-z, 0-9 and -, not at the start or end.",
                 vec![],
             )))],
         ));
@@ -52,11 +51,10 @@ pub(super) fn run(
                 offline_refusal()
             }
             SoulshaleOp::TunnelOn | SoulshaleOp::TunnelOnConfirm => {
-                let mut lines = Vec::new();
+                let mut lines = change(s, "tunnel.enabled", &toml::Value::Boolean(true));
                 if !s.config().properties.online_mode {
                     lines.push(offline_warning());
                 }
-                lines.extend(change(s, "tunnel.enabled", &toml::Value::Boolean(true)));
                 lines
             }
             SoulshaleOp::TunnelOff => change(s, "tunnel.enabled", &toml::Value::Boolean(false)),
@@ -67,9 +65,7 @@ pub(super) fn run(
             ),
             _ => status(s),
         };
-        for line in lines {
-            source.send_system(&source.global(), line);
-        }
+        source.answer(&source.global(), lines);
     });
     Ok(1)
 }
@@ -81,9 +77,9 @@ fn refuses_offline(online_mode: bool, op: SoulshaleOp) -> bool {
 
 /// The danger of a tunnel to a server in offline mode.
 fn offline_warning() -> Component {
-    style::warning(t(
+    style::error(t(
         "tunnel.offline",
-        "online-mode=false: through the tunnel anyone on the internet can join under any name, also as an operator, and the connections are not encrypted",
+        "online-mode is false: through the tunnel anyone on the internet can join under any name, also as an operator, and the connections are not encrypted.",
         vec![],
     ))
 }
@@ -92,19 +88,11 @@ fn offline_warning() -> Component {
 fn offline_refusal() -> Vec<Component> {
     vec![
         offline_warning(),
-        style::text(
-            t(
-                "tunnel.offline_confirm",
-                "The tunnel stays off. To publish the server anyway:",
-                vec![],
-            )
-            .append(Component::text(" "))
-            .append(button(
-                "Turn on anyway",
-                "on confirm",
-                "Publish this offline-mode server through the tunnel",
-            )),
-        ),
+        style::text(t(
+            "tunnel.offline_confirm",
+            "The tunnel stays off. Type %s to publish the server anyway.",
+            vec![arg(style::command(&format!("{COMMAND} on confirm")))],
+        )),
     ]
 }
 
@@ -131,51 +119,39 @@ fn change(server: &mut Server, key: &str, value: &toml::Value) -> Vec<Component>
         Ok(None) => return Vec::new(),
         Err(lines) => return lines,
     };
-    let mut lines = Vec::new();
     if let Err(e) = reload {
-        lines.push(style::error(t(
-            "reload.failed",
-            "Reloading soulshale.toml failed, the old values stay:",
-            vec![],
-        )));
-        lines.push(style::item(style::value(e)));
-        return lines;
+        return reload_failed(&e);
     }
+    let mut lines = status(server);
     if let Some((env, _)) = edit::env_override(&path) {
-        lines.push(style::warning(t(
-            "config.env",
-            "The environment variable %s overrides it: the server keeps %s until it is removed",
-            vec![
-                super::soulshale_cmd::name(env),
-                super::soulshale_cmd::value(edit::shown(&path, value)),
-            ],
-        )));
+        lines.push(super::config_cmd::env_wins(env, edit::shown(&path, value)));
     }
-    lines.extend(status(server));
     lines
 }
 
-/// A button that runs a tunnel subcommand.
-fn button(label: &str, sub: &str, what: &str) -> Component {
-    style::button(
+/// The state and, behind it, the click that fills in a tunnel subcommand.
+fn state(state: Component, click: Component) -> Component {
+    field("tunnel.state", "State", style::joined([state, click]))
+}
+
+/// A click that fills in a tunnel subcommand.
+fn click(label: &str, sub: &str, what: &str) -> Component {
+    style::fill(
         Component::text(label),
-        Component::text(what),
-        ClickEvent::RunCommand(format!("{COMMAND} {sub}")),
+        &format!("{COMMAND} {sub}"),
+        Component::text(format!("{what}\nClick to put it into the chat field")),
     )
 }
 
 /// `soulshale tunnel [status]`.
 fn status(server: &Server) -> Vec<Component> {
     let rules = &server.config().server.tunnel;
-    let mut lines = vec![style::header(t("tunnel.title", "Tunnel", vec![]))];
+    let mut lines = vec![style::title(t("tunnel.title", "Tunnel", vec![]))];
     let relay = style::value(rules.relay.clone());
     let Some(tunnel) = server.tunnel() else {
-        lines.push(field(
-            "tunnel.state",
-            "State",
-            style::rated("off", Rating::Fair)
-                .append(Component::text(" "))
-                .append(button("Turn on", "on", "Connect to the relay")),
+        lines.push(state(
+            style::value("off"),
+            click("turn on", "on", "Connects to the relay"),
         ));
         lines.push(field("tunnel.relay", "Relay", relay));
         lines.push(style::text(t(
@@ -185,7 +161,7 @@ fn status(server: &Server) -> Vec<Component> {
         )));
         return lines;
     };
-    let off = button("Turn off", "off", "Disconnect from the relay");
+    let off = click("turn off", "off", "Disconnects from the relay");
     match tunnel.state() {
         TunnelState::Online {
             address,
@@ -194,119 +170,88 @@ fn status(server: &Server) -> Vec<Component> {
             relay: via,
             ..
         } => {
-            lines.push(field(
-                "tunnel.state",
-                "State",
-                style::rated("online", Rating::Good)
-                    .append(Component::text(" "))
-                    .append(off),
-            ));
+            lines.push(state(style::value("online"), off));
             lines.push(field(
                 "tunnel.address",
                 "Address",
-                style::name(address.clone())
-                    .hover(HoverEvent::ShowText(Component::text(
-                        "Click to copy: friends add this server address",
-                    )))
-                    .click(ClickEvent::CopyToClipboard(address)),
+                copied(&address, &address),
             ));
             lines.push(field(
                 "tunnel.relay",
                 "Relay",
-                relay.append(style::value(format!(" ({via})"))),
+                style::joined([relay, style::value(via.clone())]),
             ));
             lines.push(field(
                 "tunnel.details",
                 "Details",
-                style::value(format!(
-                    "up to {max_players} players at once, {} connection{} so far, online {}",
-                    tunnel.streams(),
-                    if tunnel.streams() == 1 { "" } else { "s" },
-                    minutes(since.elapsed().as_secs())
-                )),
+                style::joined([
+                    style::text(t(
+                        "tunnel.players",
+                        "up to %s players at once",
+                        vec![arg(style::value(max_players.to_string()))],
+                    )),
+                    style::text(t(
+                        "tunnel.connections",
+                        "connections so far: %s",
+                        vec![arg(style::value(tunnel.streams().to_string()))],
+                    )),
+                    style::text(t(
+                        "tunnel.since",
+                        "online %s",
+                        vec![arg(style::value(minutes(since.elapsed().as_secs())))],
+                    )),
+                ]),
             ));
         }
         TunnelState::Connecting { .. } => {
-            lines.push(field(
-                "tunnel.state",
-                "State",
-                style::rated("connecting", Rating::Fair)
-                    .append(Component::text(" "))
-                    .append(off),
-            ));
+            lines.push(state(style::value("connecting"), off));
             lines.push(field("tunnel.relay", "Relay", relay));
         }
         TunnelState::Retrying { error, at } => {
             let left = at.saturating_duration_since(soulshale_platform::time::now());
-            lines.push(field(
-                "tunnel.state",
-                "State",
-                style::rated(
-                    format!("waiting, next try in {} s", left.as_secs()),
-                    Rating::Fair,
-                )
-                .append(Component::text(" "))
-                .append(off),
+            lines.push(state(
+                style::value(format!("waiting, next try in {} s", left.as_secs())),
+                off,
             ));
             lines.push(field("tunnel.relay", "Relay", relay));
-            lines.push(style::item(style::value(error)));
+            lines.push(style::error(Component::text(error)));
         }
         TunnelState::Captcha { link, message } => {
-            lines.push(field(
-                "tunnel.state",
-                "State",
-                style::rated("waiting for the captcha", Rating::Fair)
-                    .append(Component::text(" "))
-                    .append(off),
-            ));
+            lines.push(state(style::value("waiting for the captcha"), off));
             lines.push(field("tunnel.relay", "Relay", relay));
             if link.is_empty() {
-                lines.push(style::item(style::value(message)));
+                lines.push(style::text(Component::text(message)));
             } else {
                 lines.push(style::text(t(
                     "tunnel.captcha",
-                    "Confirm once in a browser that a person runs this server; it connects by itself afterwards:",
+                    "Confirm once in a browser that a person runs this server, it connects by itself afterwards.",
                     vec![],
                 )));
-                lines.push(style::item(
-                    style::name(link.clone())
-                        .hover(HoverEvent::ShowText(Component::text("Click to open")))
-                        .click(ClickEvent::OpenUrl(link)),
+                lines.push(style::click(
+                    Component::text(link.clone()),
+                    Component::text("Click to open"),
+                    ClickEvent::OpenUrl(link),
                 ));
             }
         }
         TunnelState::Refused { code, message } => {
-            lines.push(field(
-                "tunnel.state",
-                "State",
-                style::rated("refused by the relay", Rating::Bad)
-                    .append(Component::text(" "))
-                    .append(off),
-            ));
+            lines.push(state(style::measured("refused by the relay", true), off));
             lines.push(field("tunnel.relay", "Relay", relay));
-            lines.push(style::item(style::error(Component::text(message))));
+            lines.push(style::error(Component::text(message)));
             if code == NAMES_OFF {
-                lines.push(style::text(
-                    t(
+                lines.push(style::joined([
+                    style::text(t(
                         "tunnel.names_off",
-                        "This relay gives every server a generated name.",
+                        "This relay gives every server a generated name",
                         vec![],
-                    )
-                    .append(Component::text(" "))
-                    .append(button(
-                        "Use the generated name",
-                        "name",
-                        "Clear tunnel.name",
                     )),
-                ));
+                    click("use the generated name", "name", "Clears tunnel.name"),
+                ]));
             } else {
                 lines.push(style::text(t(
                     "tunnel.rename",
-                    "Choose another name with %s",
-                    vec![super::soulshale_cmd::arg(style::usage(
-                        &format!("{COMMAND} name"),
-                        "<name>",
-                    ))],
+                    "Choose another name with %s.",
+                    vec![arg(style::usage(&format!("{COMMAND} name"), "<name>"))],
                 )));
             }
         }

@@ -1,11 +1,13 @@
 //! What happens before a block's menu opens: its lock (`LockCode.canUnlock`, Bukkit's
-//! `BlockLockCheckEvent`) and a crafter's first results, at the opening itself or ahead of it
+//! `BlockLockCheckEvent`), its loot and a crafter's first results, at the opening itself or ahead of it
 //! for a plugin ([`prepare_with`]).
 
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_protocol::text::Component;
 
-use super::{MenuKind, MenuRequest, Opener, PreparedMenu, Storage, built_menu, with_view};
+use super::{
+    MenuKind, MenuRequest, Opener, PreparedMenu, Storage, built_menu, unpack_loot, with_view,
+};
 use crate::inventory::PlayerInventory;
 use crate::level::Level;
 use crate::sink::PacketSink;
@@ -121,8 +123,8 @@ pub(super) fn unlock(
 }
 
 /// What [`open_with`] does before the player sees a block's menu, for a plugin that opens it
-/// with the same `session` next: the lock and a crafter's first results. The menu open now
-/// stays the player's. Whether the block may open.
+/// with the same `session` next: the lock, the loot table and a crafter's first results. The
+/// menu open now stays the player's. Whether the block may open.
 pub(super) fn prepare_with(
     inv: &mut PlayerInventory,
     level: &mut Level,
@@ -133,9 +135,15 @@ pub(super) fn prepare_with(
 ) -> bool {
     let (title, storage) = (request.title.clone(), request.storage);
     // No window id: it never shows.
-    let menu = built_menu(level, request, 0, None);
-    let open = inv.container.replace(Box::new(menu));
-    let unlocked = unlock(inv, level, &title, who.spectator, sink);
+    let menu = built_menu(level, request, (0, 0), None);
+    let mut open = inv.container.replace(Box::new(menu));
+    let mut unlocked = unlock(inv, level, &title, who.spectator, sink);
+    // Without a session [`open_with`] follows at once and turns a spectator away.
+    if unlocked && (session != 0 || !who.spectator) {
+        let menu = std::mem::replace(&mut inv.container, open);
+        unlocked = unpack_loot(inv, level, storage, request.player, who, sink);
+        open = std::mem::replace(&mut inv.container, menu);
+    }
     if unlocked {
         crafter_built(inv, level);
     }

@@ -16,6 +16,8 @@ use crate::player_list::PlayerList;
 pub struct Roster {
     /// Online players.
     pub players: PlayerList,
+    /// The logins on their way into the game.
+    pub logins: crate::logins::Logins,
     /// Operators and whitelist.
     pub access: Access,
     /// Network entity ids of all worlds.
@@ -24,8 +26,11 @@ pub struct Roster {
     pub chat: ChatSettings,
     /// Network ids of the chat types.
     pub chat_types: ChatTypes,
-    /// `online-mode`.
+    /// Whether names belong to Minecraft accounts: `online-mode`, or a proxy whose players
+    /// are checked (`proxy.online-mode`).
     pub online_mode: bool,
+    /// Account names in commands of players without operator rights.
+    pub lookups: soulshale_net::profiles::PlayerLookup,
     /// `force-gamemode`.
     pub force_game_mode: bool,
 }
@@ -55,6 +60,9 @@ pub struct WorldState {
     pub spawn_protection: std::sync::atomic::AtomicI32,
     /// `allow-flight`: nobody is kicked for floating too long.
     pub allow_flight: bool,
+    /// The highest value of every attribute: Vanilla's, then those of `[attributes.max]`, then
+    /// what plugins set. The one table of the server; each world and its entities hold handles.
+    pub attribute_limits: soulshale_game::effect::limits::AttributeLimits,
 }
 
 /// The server clock and the tick rate. Owner: the tick loop.
@@ -66,6 +74,11 @@ pub struct Ticking {
     pub tick_rate: std::sync::Mutex<crate::tick_rate::TickRateManager>,
     /// The durations of the last ticks (`/tick query`, `/soulshale tps`).
     pub tick_times: std::sync::Mutex<crate::tick_rate::TickTimes>,
+    /// The seconds without players after which the server pauses (`pause-when-empty-seconds`, or
+    /// what a plugin set since the start); 0 or less: never.
+    pub pause_when_empty: std::sync::atomic::AtomicI32,
+    /// How far the running tick is, for the time plugins have left in it.
+    pub tick_left: crate::tick_left::TickClock,
 }
 
 impl WorldState {
@@ -101,11 +114,46 @@ impl WorldState {
 }
 
 impl Ticking {
+    /// Vanilla's tick rate and no ticks yet; the empty server pauses after `pause_when_empty`
+    /// seconds.
+    pub fn new(clock: Clock, pause_when_empty: i32) -> Self {
+        Ticking {
+            clock,
+            tick_rate: std::sync::Mutex::default(),
+            tick_times: std::sync::Mutex::default(),
+            pause_when_empty: pause_when_empty.into(),
+            tick_left: crate::tick_left::TickClock::default(),
+        }
+    }
+
     /// The tick rate state, locked for one read or change.
     pub fn tick_rate(&self) -> std::sync::MutexGuard<'_, crate::tick_rate::TickRateManager> {
         self.tick_rate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The next tick runs now ([`TickClock::schedule`]); returns the time.
+    ///
+    /// [`TickClock::schedule`]: crate::tick_left::TickClock::schedule
+    pub fn schedule(&self, due: u64, length: u64) -> u64 {
+        let now = self.clock.now();
+        self.tick_left.schedule(due, length, now);
+        now
+    }
+
+    /// The worlds of the running tick start now ([`TickClock::worlds_began`]).
+    ///
+    /// [`TickClock::worlds_began`]: crate::tick_left::TickClock::worlds_began
+    pub fn worlds_began(&self) {
+        self.tick_left.worlds_began(self.clock.now());
+    }
+
+    /// The worlds of the running tick are done ([`TickClock::worlds_ended`]).
+    ///
+    /// [`TickClock::worlds_ended`]: crate::tick_left::TickClock::worlds_ended
+    pub fn worlds_ended(&self) {
+        self.tick_left.worlds_ended(self.clock.now());
     }
 
     /// The tick state packets (`ClientboundTickingStatePacket.from`,

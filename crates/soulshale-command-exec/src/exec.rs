@@ -5,7 +5,8 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use soulshale_base::Vec3;
+use soulshale_abi::events::kick_cause;
+use soulshale_base::{Vec3, math::wrap_degrees_f};
 use soulshale_command::coords::Coordinates;
 use soulshale_command::error::CommandError;
 use soulshale_command::values::GameMode as ArgGameMode;
@@ -18,6 +19,7 @@ use soulshale_protocol::packets::play::clientbound::{PlayerInfoUpdate, info_acti
 use soulshale_protocol::text::{Arg, ClickEvent, Color, Component, HoverEvent, NamedColor};
 use soulshale_world::entity::{EntityFlags, Rotation};
 
+use super::Env;
 use super::select::Target;
 use super::source::CommandSource;
 use crate::Parts;
@@ -105,7 +107,7 @@ fn apply_game_mode(
 /// [`apply_game_mode`] on the world of a player of another world, between its ticks.
 fn apply_in_world(frame: &dyn crate::CommandFrame, target: &Target, mode: GameMode) {
     let (uuid, world) = (target.uuid, target.world);
-    frame.run_in_world(world, move |w| {
+    frame.change_in_world(world, uuid, move |w| {
         let frame = w.frame().arc();
         apply_game_mode(
             w.level_mut(),
@@ -230,18 +232,6 @@ pub fn in_spawnable_bounds(pos: Vec3) -> bool {
         && (-20_000_000.0..20_000_000.0).contains(&y)
 }
 
-/// `Mth.wrapDegrees`.
-fn wrap_degrees(v: f32) -> f32 {
-    let w = v % 360.0;
-    if w >= 180.0 {
-        w - 360.0
-    } else if w < -180.0 {
-        w + 360.0
-    } else {
-        w
-    }
-}
-
 /// `TeleportCommand.performTeleport` for an entity in this world. Players fire the plugins'
 /// teleport event with `cause` (`soulshale_abi::events::teleport_cause`): cancelled, they stay; a
 /// destination in another world sends them there.
@@ -283,14 +273,15 @@ pub fn teleport_local(
                 world,
                 place.vec(),
                 Some((place.yaw, place.pitch)),
+                0,
                 None,
             );
             return Ok(());
         }
-        apply_teleport(level, id, pos, relatives, y_rot, x_rot, how);
+        teleport_stack(level, id, pos, relatives, y_rot, x_rot, how);
     } else {
         let (pos, yaw, pitch) = (place.vec(), place.yaw, place.pitch);
-        apply_teleport(level, id, pos, relatives, yaw, pitch, how);
+        teleport_stack(level, id, pos, relatives, yaw, pitch, how);
     }
     Ok(())
 }
@@ -362,6 +353,7 @@ pub fn teleport_entity(
     teleport_stack(level, id, pos, relatives, y_rot, x_rot, how)
 }
 
+/// [`apply_teleport`] with what rides `id`, unless it is a player (`ServerPlayer.teleport`).
 fn teleport_stack(
     level: &mut Level,
     id: soulshale_world::entity::EntityId,
@@ -372,7 +364,12 @@ fn teleport_stack(
     how: Teleport,
 ) -> bool {
     let data = level.game_data_arc().cloned();
-    for p in level.entities.passengers_of(id).to_vec() {
+    let riders = match level.entities.player(id) {
+        Some(_) => Vec::new(),
+        None => level.entities.passengers_of(id).to_vec(),
+    };
+    for p in riders {
+        let seat = level.entities.store.get(p).map(|e| e.pos());
         soulshale_game::riding::position_rider(data.as_deref(), &mut level.entities, id, p);
         let store = &level.entities.store;
         let (Some(vehicle), Some(rider)) = (store.get(id), store.get(p)) else {
@@ -393,6 +390,7 @@ fn teleport_stack(
             x_rot + (rot.x_rot - turned.x_rot),
             Teleport::Passenger,
         );
+        level.carried.came_along(&level.entities.store, p, seat);
     }
     apply_teleport(level, id, pos, relatives, y_rot, x_rot, how)
 }
@@ -441,7 +439,10 @@ fn apply_teleport(
     if matches!(how, Teleport::Command | Teleport::Plugin)
         && level.entities.vehicle_of(id).is_some()
     {
-        soulshale_game::riding::stop_riding_in_level(level, id);
+        soulshale_game::riding::remove_vehicle_in_level(level, id);
+    }
+    if how != Teleport::Passenger {
+        level.carried.itself(id);
     }
     let known = soulshale_game::spear::known_movement(&level.entities, id);
     let entities = &mut level.entities;
@@ -470,7 +471,7 @@ fn apply_teleport(
     // Only the command wraps them (`TeleportCommand.performTeleport`); `Entity.setXRot` limits
     // the pitch.
     let (y, x) = if how == Teleport::Command {
-        (wrap_degrees(y), wrap_degrees(x))
+        (wrap_degrees_f(y), wrap_degrees_f(x))
     } else if relatives & relative::X_ROT != 0 {
         (y, x)
     } else {
@@ -734,7 +735,7 @@ pub fn teleport(
                         ));
                     }
                     let world = env.world;
-                    if !move_now(env, target, world, pos, Some((y_rot, x_rot))) {
+                    if !move_now(env, target, world, pos, Some((y_rot, x_rot)), 0) {
                         move_to_world(
                             global,
                             env.frame,
@@ -742,6 +743,7 @@ pub fn teleport(
                             world,
                             pos,
                             Some((y_rot, x_rot)),
+                            0,
                             Some(soulshale_abi::events::teleport_cause::COMMAND),
                         );
                     }
@@ -772,7 +774,7 @@ pub fn teleport(
                             vec![],
                         ));
                     }
-                    if !move_now(env, target, source.world, pos, rot) {
+                    if !move_now(env, target, source.world, pos, rot, bits) {
                         move_to_world(
                             global,
                             env.frame,
@@ -780,6 +782,7 @@ pub fn teleport(
                             source.world,
                             pos,
                             rot,
+                            bits,
                             Some(soulshale_abi::events::teleport_cause::COMMAND),
                         );
                     }
@@ -857,6 +860,7 @@ fn teleport_to_remote(
                 world,
                 pos,
                 Some((rot.y_rot, rot.x_rot)),
+                0,
                 Some(soulshale_abi::events::teleport_cause::COMMAND),
             );
         }
@@ -867,60 +871,62 @@ fn teleport_to_remote(
 }
 
 /// Moves a target of another world than the command's to `world` at once
-/// (`Entity.teleportTo(level, ...)`), when it is not a player and both levels are at hand:
-/// whether it did.
+/// (`Entity.teleportTo(level, ...)`), when it is not a player, nothing rides it and both levels
+/// are at hand: whether it did.
 fn move_now(
     env: &mut super::Env<'_>,
     target: &Target,
     world: WorldId,
     pos: Vec3,
     rotation: Option<(f32, f32)>,
+    relatives: i32,
 ) -> bool {
     // The destination must take the entity once it left its world: a level in use now (the
     // command runs inside a plugin call on it) moves it on the destination's thread instead.
-    if target.is_player() || target.world == world || env.level_of(world).is_none() {
+    // What rides it needs both worlds whole (`move_to_world`).
+    let free = !target.is_player() && target.world != world && !super::select::ridden(env, target);
+    if !free || env.in_level(world, |_| ()).is_none() {
         return false;
     }
     let frame = env.frame;
-    let Some(mut level) = env.level_of(target.world) else {
+    let taken = env.in_level(target.world, |level| {
+        let id = super::select::find_uuid(&level.entities, target.uuid)?;
+        let rot = level.entities.store.get(id).map(|e| e.rot())?;
+        let (y_rot, x_rot) = rotation.unwrap_or((rot.y_rot, rot.x_rot));
+        frame.take_entity(
+            level,
+            id,
+            pos,
+            wrap_degrees_f(y_rot),
+            wrap_degrees_f(x_rot),
+            relatives,
+        )
+    });
+    let Some(taken) = taken else {
         return false;
     };
-    let Some(id) = super::select::find_uuid(&level.entities, target.uuid) else {
-        return true;
-    };
-    let Some(rot) = level.entities.store.get(id).map(|e| e.rot()) else {
-        return true;
-    };
-    let (y_rot, x_rot) = rotation.unwrap_or((rot.y_rot, rot.x_rot));
-    let nbt = frame.take_entity(
-        &mut level,
-        id,
-        pos,
-        soulshale_base::math::wrap_degrees_f(y_rot),
-        soulshale_base::math::wrap_degrees_f(x_rot),
-    );
-    // The level the entity left is lent again before the one it arrives in fires its events.
-    drop(level);
-    let Some(nbt) = nbt else {
-        return true;
-    };
-    match env.level_of(world) {
-        Some(mut level) => frame.load_moved(&mut level, nbt),
-        // Never lost: should the destination be in use after all, it takes the entity on its
-        // thread.
-        None => {
-            frame.run_in_world(world, move |w| {
-                let frame = w.frame().arc();
-                frame.load_moved(w.level_mut(), nbt);
-            });
-        }
+    let mut nbt = taken;
+    if nbt.is_some() {
+        env.in_level(world, |level| {
+            if let Some(nbt) = nbt.take() {
+                frame.load_moved(level, nbt);
+            }
+        });
+    }
+    // Never lost: should the destination be in use after all, it takes the entity on its thread.
+    if let Some(nbt) = nbt {
+        frame.run_in_world(world, move |w| {
+            let frame = w.frame().arc();
+            frame.load_moved(w.level_mut(), nbt);
+        });
     }
     true
 }
 
 /// Moves a target of another world than the command's to `world` on the target's world
 /// thread (`Entity.teleportTo(level, ...)`). A player fires the plugins' teleport event with
-/// `cause` there (`None`: it already did).
+/// `cause` there (`None`: it already did). `relatives`: the axes along which it keeps its motion.
+#[allow(clippy::too_many_arguments, reason = "the parts of one teleport")]
 pub fn move_to_world(
     global: &Parts<'_>,
     frame: &dyn crate::CommandFrame,
@@ -928,6 +934,7 @@ pub fn move_to_world(
     world: WorldId,
     pos: Vec3,
     rotation: Option<(f32, f32)>,
+    relatives: i32,
     cause: Option<u32>,
 ) {
     let dims = global.world.dimensions.clone();
@@ -935,7 +942,7 @@ pub fn move_to_world(
     let uuid = target.uuid;
     frame.run_in_world(target.world, move |w| {
         if dims.is_loaded(world) && dims.generation(world) == generation {
-            w.teleport_to_world(uuid, world, pos, rotation, cause);
+            w.teleport_to_world(uuid, world, pos, rotation, relatives, cause);
         }
     });
 }
@@ -967,9 +974,12 @@ pub fn format_list(items: Vec<Component>) -> Component {
     out
 }
 
-/// `ListPlayersCommand`.
+/// `ListPlayersCommand`; a player gets those it may see, as on Paper.
 pub fn list(source: &CommandSource, global: &Parts<'_>, uuids: bool) -> i32 {
-    let players = global.roster.players.snapshot();
+    let players = match source.uuid() {
+        Some(viewer) => global.roster.players.visible_to(Uuid(viewer)),
+        None => global.roster.players.snapshot(),
+    };
     let names: Vec<Component> = players
         .iter()
         .map(|p| {
@@ -1094,22 +1104,37 @@ pub fn msg(
     i32::try_from(targets.len()).unwrap_or(i32::MAX)
 }
 
+/// Bukkit's `PlayerKickEvent` of `player` in `world` ([`crate::CommandFrame::player_kick`]), with
+/// the level of `world` when the command has it at hand.
+pub(crate) fn ask_kick(
+    env: &mut Env<'_>,
+    world: crate::WorldId,
+    player: u128,
+    reason: &Component,
+    cause: u32,
+) -> Option<Component> {
+    let frame = env.frame;
+    env.in_level(world, |level| {
+        frame.player_kick((world, Some(level)), player, reason.clone(), cause)
+    })
+    .unwrap_or_else(|| frame.player_kick((world, None), player, reason.clone(), cause))
+}
+
 /// `KickCommand`.
 pub fn kick(
     source: &CommandSource,
-    global: &Parts<'_>,
+    env: &mut Env<'_>,
     targets: &[Target],
     reason: &Component,
 ) -> i32 {
+    let global = env.global;
     for target in targets {
         if let Some((sink, _)) = global.roster.players.connection(Uuid(target.uuid)) {
-            match source
-                .frame
-                .player_kick(target.world, target.uuid, reason.clone())
+            // A cancelled `PlayerKickEvent` keeps the player; the answer is the same, as on Paper.
+            if let Some(reason) =
+                ask_kick(env, target.world, target.uuid, reason, kick_cause::COMMAND)
             {
-                Some(reason) => sink.kick(reason),
-                // A plugin kept the player (Bukkit's cancelled `PlayerKickEvent`).
-                None => continue,
+                sink.kick(reason);
             }
         }
         source.send_success(
@@ -1198,27 +1223,56 @@ pub fn deop(
     Ok(count)
 }
 
-/// `PlayerList.kickUnlistedPlayers` when `enforce-whitelist` is on.
-pub fn kick_unlisted(global: &Parts<'_>) {
+/// `MinecraftServer.kickUnlistedPlayers` when `enforce-whitelist` is on. `env`: of the command.
+pub fn kick_unlisted(
+    global: &Parts<'_>,
+    frame: &dyn crate::CommandFrame,
+    mut env: Option<&mut Env<'_>>,
+) {
     if !global.roster.access.enforce_whitelist() || !global.roster.access.whitelist_enabled() {
         return;
     }
     for p in global.roster.players.snapshot() {
         if !global.roster.access.is_whitelisted(p.uuid.0) {
-            p.sink.kick(Component::translatable(
-                "multiplayer.disconnect.not_whitelisted",
-                vec![],
-            ));
+            let reason = Component::translatable("multiplayer.disconnect.not_whitelisted", vec![]);
+            // A plugin may keep the player.
+            let asked = match &mut env {
+                Some(env) => ask_kick(env, p.world, p.uuid.0, &reason, kick_cause::WHITELIST),
+                None => frame.player_kick((p.world, None), p.uuid.0, reason, kick_cause::WHITELIST),
+            };
+            if let Some(reason) = asked {
+                p.sink.kick(reason);
+            }
         }
     }
+}
+
+/// `DedicatedServer.setUsingWhitelist` with Paper's `WhitelistToggleEvent` before it
+/// (`WHITELIST_TOGGLE`); `level`: that of `world` when the caller has it at hand.
+pub fn switch_whitelist(
+    global: &Parts<'_>,
+    frame: &dyn crate::CommandFrame,
+    (world, level): (crate::WorldId, Option<&Level>),
+    on: bool,
+) {
+    use soulshale_game::hooks::{Event, EventKind};
+    if frame.wants_event(soulshale_abi::events::event::WHITELIST_TOGGLE) {
+        let mut event = Event {
+            value: i64::from(on),
+            ..Event::new(EventKind::WhitelistToggle)
+        };
+        frame.fire_event(world, level, &mut event);
+    }
+    global.roster.access.set_whitelist_enabled(on);
 }
 
 /// `whitelist on|off`.
 pub fn whitelist_switch(
     source: &CommandSource,
-    global: &Parts<'_>,
+    env: &mut Env<'_>,
     on: bool,
 ) -> Result<i32, CommandError> {
+    let global = env.global;
     if global.roster.access.whitelist_enabled() == on {
         let key = if on {
             "commands.whitelist.alreadyOn"
@@ -1227,7 +1281,11 @@ pub fn whitelist_switch(
         };
         return Err(CommandError::new(key, vec![]));
     }
-    global.roster.access.set_whitelist_enabled(on);
+    {
+        let level = env.level_ref(source.world);
+        let place = (source.world, level.as_deref());
+        switch_whitelist(global, env.frame, place, on);
+    }
     let key = if on {
         "commands.whitelist.enabled"
     } else {
@@ -1235,7 +1293,7 @@ pub fn whitelist_switch(
     };
     source.send_success(global, Component::translatable(key, vec![]), true);
     if on {
-        kick_unlisted(global);
+        kick_unlisted(global, env.frame, Some(env));
     }
     Ok(1)
 }
@@ -1265,21 +1323,53 @@ pub fn whitelist_list(source: &CommandSource, global: &Parts<'_>) -> i32 {
     i32::try_from(names.len()).unwrap_or(i32::MAX)
 }
 
+/// Puts a player on the whitelist or takes it off, with Paper's `WhitelistStateUpdateEvent`
+/// before it (`WHITELIST_CHANGE`); whether the list changed. `level`: that of `world` when the
+/// caller has it at hand.
+pub fn change_whitelist(
+    global: &Parts<'_>,
+    frame: &dyn crate::CommandFrame,
+    (world, level): (crate::WorldId, Option<&Level>),
+    (player, name): (u128, &str),
+    add: bool,
+) -> bool {
+    use soulshale_game::hooks::{Event, EventKind};
+    if frame.wants_event(soulshale_abi::events::event::WHITELIST_CHANGE) {
+        let mut event = Event {
+            entity: player,
+            text: name.to_owned(),
+            value: i64::from(add),
+            ..Event::new(EventKind::WhitelistChange)
+        };
+        frame.fire_event(world, level, &mut event);
+        if event.cancelled {
+            return false;
+        }
+    }
+    if add {
+        global.roster.access.whitelist_add(player, name)
+    } else {
+        global.roster.access.whitelist_remove(player)
+    }
+}
+
 /// `whitelist add|remove`.
 pub fn whitelist_change(
     source: &CommandSource,
-    global: &Parts<'_>,
+    env: &mut Env<'_>,
     profiles: &[Profile],
     add: bool,
 ) -> Result<i32, CommandError> {
+    let global = env.global;
     let mut count = 0;
+    let listed = global.roster.access.whitelisted();
     for p in profiles {
-        let changed = if add {
-            global.roster.access.whitelist_add(p.uuid, &p.name)
-        } else {
-            global.roster.access.whitelist_remove(p.uuid)
-        };
-        if changed {
+        if listed.contains(&p.uuid) != add {
+            // As on Paper, the command reports the change also when a plugin refused it.
+            let level = env.level_ref(source.world);
+            let place = (source.world, level.as_deref());
+            change_whitelist(global, env.frame, place, (p.uuid, &p.name), add);
+            drop(level);
             count += 1;
             let key = if add {
                 "commands.whitelist.add.success"
@@ -1302,20 +1392,28 @@ pub fn whitelist_change(
         return Err(CommandError::new(key, vec![]));
     }
     if !add {
-        kick_unlisted(global);
+        kick_unlisted(global, env.frame, Some(env));
     }
     Ok(count)
 }
 
 /// `whitelist reload`.
-pub fn whitelist_reload(source: &CommandSource, global: &Parts<'_>) -> i32 {
-    global.roster.access.reload();
+pub fn whitelist_reload(source: &CommandSource, env: &mut Env<'_>) -> i32 {
+    let (global, frame) = (env.global, env.frame);
+    let operators = global.roster.access.reload();
+    if !operators.is_empty() {
+        for player in global.roster.players.snapshot() {
+            if operators.contains(&player.uuid.0) {
+                super::listed_permissions_changed(global, frame, &player);
+            }
+        }
+    }
     source.send_success(
         global,
         Component::translatable("commands.whitelist.reloaded", vec![]),
         true,
     );
-    kick_unlisted(global);
+    kick_unlisted(global, frame, Some(env));
     1
 }
 
@@ -1333,19 +1431,23 @@ pub fn save_all(
         false,
     );
     let reply = source.clone();
-    let then = move |saved| {
-        if saved {
-            reply.send_success(
-                &reply.global(),
-                Component::translatable("commands.save.success", vec![]),
-                true,
-            );
-        } else {
-            reply.send_failure(
-                &reply.global(),
-                Component::translatable("commands.save.failed", vec![]),
-            );
-        }
+    let then = move |saved| match saved {
+        Ok(()) => reply.send_success(
+            &reply.global(),
+            Component::translatable("commands.save.success", vec![]),
+            true,
+        ),
+        // Vanilla's text asks about the disk space.
+        Err(crate::NotSaved::Failed) => reply.send_failure(
+            &reply.global(),
+            Component::translatable("commands.save.failed", vec![]),
+        ),
+        Err(why) => reply.send_failure(
+            &reply.global(),
+            Component::text(format!(
+                "Unable to save the game now: {why}. It is tried again on its own"
+            )),
+        ),
     };
     if frame.save_all(flush, Box::new(then)) {
         1

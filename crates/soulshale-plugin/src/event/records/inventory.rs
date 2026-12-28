@@ -144,9 +144,16 @@ impl<'a> ClickEvent<'a> {
     pub fn flags(&self) -> u32 {
         self.raw.flags
     }
+
+    ///  Since 1.65. One of `click_action`: what the click does to the slot and the cursor
+    ///  as they are before the handlers run; it stays when a handler changes them.
+    pub fn action(&self) -> u32 {
+        self.raw.action
+    }
 }
 
-///  `INVENTORY_DRAG`.
+///  `INVENTORY_DRAG`: the end of a drag over two slots or more. Since 1.53 a drag over one
+///  slot is the click it is run as (`INVENTORY_CLICK`).
 ///
 /// The record of [`InventoryDrag`](super::super::InventoryDrag).
 #[derive(Debug)]
@@ -187,7 +194,7 @@ impl<'a> DragEvent<'a> {
         self.lent.str(self.raw.menu_type)
     }
 
-    ///  The slots.
+    ///  The slots; since 1.53 only those that take some of the cursor's stack.
     pub fn slots(&self) -> &'a [i32] {
         self.lent.items(self.raw.slots)
     }
@@ -197,7 +204,7 @@ impl<'a> DragEvent<'a> {
         self.raw.drag
     }
 
-    ///  The cursor's stack.
+    ///  The cursor's stack before the drag.
     pub fn cursor(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.cursor)
     }
@@ -205,6 +212,17 @@ impl<'a> DragEvent<'a> {
     ///  Bits of `menu_flag`.
     pub fn flags(&self) -> u32 {
         self.raw.flags
+    }
+
+    ///  Since 1.53. The stack of each of `slots` after the drag.
+    pub fn results(&self) -> Vec<crate::event::ItemRef<'a>> {
+        self.lent.items(self.raw.results).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
+    }
+
+    ///  Since 1.53. What is left on the cursor after the drag; changeable (write another
+    ///  stack, which the host copies, or change this one).
+    pub fn rest(&self) -> crate::event::ItemRef<'a> {
+        crate::event::ItemRef::new(self.raw.rest)
     }
 }
 
@@ -258,6 +276,13 @@ impl<'a> CraftPrepareEvent<'a> {
     ///  Since 1.43. Bits of `craft_prepare`.
     pub fn flags(&self) -> u32 {
         self.raw.flags
+    }
+
+    ///  Since 1.84. The menu type: `minecraft:inventory` for the 2 × 2 grid of the player's
+    ///  own inventory, `minecraft:crafting` for a crafting table, `minecraft:crafter_3x3`
+    ///  for a crafter.
+    pub fn menu_type(&self) -> &'a str {
+        self.lent.str(self.raw.menu_type)
     }
 }
 
@@ -315,6 +340,17 @@ impl<'a> CraftEvent<'a> {
     ///  The click's button.
     pub fn button(&self) -> i32 {
         self.raw.button
+    }
+
+    ///  Since 1.65. One of `click_action`, see `ClickEvent::action`.
+    pub fn action(&self) -> u32 {
+        self.raw.action
+    }
+
+    ///  Since 1.84. The menu type: `minecraft:inventory` for the 2 × 2 grid of the player's
+    ///  own inventory, `minecraft:crafting` for a crafting table.
+    pub fn menu_type(&self) -> &'a str {
+        self.lent.str(self.raw.menu_type)
     }
 }
 
@@ -381,13 +417,14 @@ impl<'a> AnvilPrepareEvent<'a> {
 #[derive(Debug)]
 pub struct SmeltEvent<'a> {
     raw: &'a mut abi::events::SmeltEvent,
+    lent: crate::event::Lent,
 }
 
 impl<'a> Event<'a> for SmeltEvent<'a> {
     type Raw = abi::events::SmeltEvent;
 
-    fn wrap(raw: &'a mut abi::events::SmeltEvent, _lent: crate::event::Lent) -> Self {
-        Self { raw }
+    fn wrap(raw: &'a mut abi::events::SmeltEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
     }
 
     fn header(&self) -> &abi::EventHeader {
@@ -428,6 +465,11 @@ impl<'a> SmeltEvent<'a> {
     ///  The result; changeable.
     pub fn result(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.result)
+    }
+
+    ///  Since 1.58. The recipe; empty for a campfire's item without one.
+    pub fn recipe(&self) -> &'a str {
+        self.lent.str(self.raw.recipe)
     }
 }
 
@@ -548,19 +590,30 @@ impl<'a> FurnaceExtractEvent<'a> {
     }
 }
 
-///  `INVENTORY_MOVE_ITEM`.
+///  `INVENTORY_MOVE_ITEM`: a hopper, hopper minecart or dropper moves one item. Since 1.72
+///  also a crafter that puts a stack it crafted (the result, then each remainder) into the
+///  container in front: cancelled, the stack drops there; its ingredients are used up either
+///  way. Since 1.75 also a copper golem (`entity`) that takes a stack out of a chest or puts
+///  it into one: cancelled, the items stay where they are and the golem looks for another
+///  container. Since 1.102 also a jukebox under a chest that swaps its disc for the next
+///  one in the chest: before the swap one event for the disc from the chest into the jukebox
+///  (`pushed` 0), then, if the jukebox holds one, another for that disc into the chest
+///  (`pushed` 1). Cancelling either stops the whole swap: the jukebox goes on as if the chest
+///  had no other disc, and asks again 8 ticks later at the earliest. Nothing moves either
+///  when a handler changed one of the two places.
 ///
 /// The record of [`InventoryMoveItem`](super::super::InventoryMoveItem).
 #[derive(Debug)]
 pub struct ItemMoveEvent<'a> {
     raw: &'a mut abi::events::ItemMoveEvent,
+    lent: crate::event::Lent,
 }
 
 impl<'a> Event<'a> for ItemMoveEvent<'a> {
     type Raw = abi::events::ItemMoveEvent;
 
-    fn wrap(raw: &'a mut abi::events::ItemMoveEvent, _lent: crate::event::Lent) -> Self {
-        Self { raw }
+    fn wrap(raw: &'a mut abi::events::ItemMoveEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
     }
 
     fn header(&self) -> &abi::EventHeader {
@@ -583,12 +636,12 @@ impl<'a> ItemMoveEvent<'a> {
         self.raw.world
     }
 
-    ///  The source container's centre.
+    ///  The source container's centre; the golem's place when a copper golem puts items down.
     pub fn from(&self) -> abi::Vec3 {
         self.raw.from
     }
 
-    ///  The target container's centre.
+    ///  The target container's centre; the golem's place when a copper golem takes items.
     pub fn to(&self) -> abi::Vec3 {
         self.raw.to
     }
@@ -598,9 +651,58 @@ impl<'a> ItemMoveEvent<'a> {
         self.raw.minecart
     }
 
-    ///  The stack moved.
+    ///  The stack moved. Since 1.53 changeable: write another stack, which the host
+    ///  copies and puts into the target. A hopper gives one item for it; a dropper keeps
+    ///  its item then, so there is one item more, unless `takes_own` says otherwise. Not
+    ///  changeable for a copper golem or a jukebox.
+    ///  Later handlers read what earlier ones set.
     pub fn item(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.item)
+    }
+
+    ///  Since 1.72. Whether the source moves it (a hopper, dropper or crafter that puts it
+    ///  into the target), not a hopper that takes it out of the source. For a copper golem:
+    ///  it puts the items into the target; for a jukebox: its own disc goes into the chest.
+    pub fn pushed(&self) -> bool {
+        self.raw.pushed != 0
+    }
+
+    ///  Since 1.75. The copper golem that moves the items (`Uuid::NIL` for none).
+    pub fn entity(&self) -> abi::Uuid {
+        self.raw.entity
+    }
+
+    ///  Since 1.76. The entity the source container belongs to: a chest or hopper minecart
+    ///  or a chest boat (`Uuid::NIL` for a block).
+    pub fn from_entity(&self) -> abi::Uuid {
+        self.raw.from_entity
+    }
+
+    ///  Since 1.76. The entity the target container belongs to (`Uuid::NIL` for a block);
+    ///  for a hopper minecart that takes an item the same as `minecart`.
+    pub fn to_entity(&self) -> abi::Uuid {
+        self.raw.to_entity
+    }
+
+    ///  Since 1.85. Replaces `item`: a list of one stack, which the host copies during the
+    ///  call, or an empty one for no item. The effect is that of another stack in `item`.
+    pub fn set_item(&mut self, items: &[abi::ItemStack]) {
+        self.raw.takes_own = 1;
+        self.lent.set_items(self.raw.item_out, items);
+    }
+
+    ///  Since 1.100. Changeable. Whether a dropper gives one item for another stack in
+    ///  `item`, as a hopper always does: the other stack is its own item changed. It gives
+    ///  nothing when that stack does not fit whole, and with no item in `item` its own is
+    ///  gone. 0 at first: the dropper keeps its item. Without another stack, and for all
+    ///  other sources, it has no effect. The Rust SDK's `set_item` sets it.
+    pub fn takes_own(&self) -> bool {
+        self.raw.takes_own != 0
+    }
+
+    /// Changes `takes_own`.
+    pub fn set_takes_own(&mut self, value: bool) {
+        self.raw.takes_own = abi::Bool::from(value);
     }
 }
 
@@ -640,24 +742,45 @@ impl<'a> EnchantEvent<'a> {
         self.raw.player
     }
 
-    ///  The enchanting table.
+    ///  The enchanting table; in a menu a plugin opened without one, the player's block.
     pub fn pos(&self) -> abi::BlockPos {
         self.raw.pos
     }
 
-    ///  The item.
+    ///  The item. Since 1.53 changeable (write another stack, which the host copies, or
+    ///  change this one); a changed item is put into its slot even when the event is
+    ///  cancelled.
     pub fn item(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.item)
     }
 
-    ///  The level cost.
+    ///  The level cost: the levels the player must have (the button takes 1 to 3 of them).
+    ///  Since 1.53 changeable; above the player's level nothing is enchanted.
     pub fn cost(&self) -> i32 {
         self.raw.cost
     }
 
+    /// Changes `cost`.
+    pub fn set_cost(&mut self, value: i32) {
+        self.raw.cost = value;
+    }
+
     ///  The enchantments as SNBT.
+    ///  Later handlers read what earlier ones set.
     pub fn enchantments(&self) -> &'a str {
         self.lent.str(self.raw.enchantments)
+    }
+
+    ///  Since 1.53. The button (0 to 2).
+    pub fn button(&self) -> i32 {
+        self.raw.button
+    }
+
+    ///  Since 1.53. Replaces the enchantments, as SNBT like `enchantments`; with none
+    ///  nothing is enchanted. Since 1.53 the event also fires with no `enchantments`
+    ///  (plugins changed the offers), so that handlers can add some.
+    pub fn set_enchantments(&mut self, text: &crate::Text) {
+        self.lent.set_text(self.raw.enchantments_out, text);
     }
 }
 
@@ -703,6 +826,7 @@ impl<'a> BrewEvent<'a> {
     }
 
     ///  The results.
+    ///  Later handlers read what earlier ones set.
     pub fn results(&self) -> Vec<crate::event::ItemRef<'a>> {
         self.lent.items(self.raw.results).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
     }

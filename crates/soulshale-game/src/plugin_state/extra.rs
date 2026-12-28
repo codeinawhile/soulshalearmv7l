@@ -193,14 +193,6 @@ impl Entities {
         }
     }
 
-    /// Why and where an entity was added, when known.
-    pub fn spawn_info(&self, id: EntityId) -> Option<SpawnInfo> {
-        if self.kinds.spawn_info.is_empty() {
-            return None;
-        }
-        self.kinds_of(id)?.spawn_info.get(&id).copied()
-    }
-
     /// Writes Paper's keys of the spawn info of `id` to its saved data.
     pub(crate) fn save_spawn_info(&self, id: EntityId, out: &mut Compound) {
         let Some(info) = self.spawn_info(id) else {

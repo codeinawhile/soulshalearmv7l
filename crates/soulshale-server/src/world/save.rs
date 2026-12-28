@@ -1,6 +1,8 @@
 //! A world's save (`saveEverything`): the players, the dimension's saved data and the chunks,
 //! in full or as a journal cut.
 
+use std::sync::Arc;
+
 use super::ServerWorld;
 
 impl ServerWorld {
@@ -11,18 +13,35 @@ impl ServerWorld {
     /// but with the journal it writes as a journal cut (`Level::save_cut`).
     pub(crate) fn save(&mut self, flush: bool, skip_chunks: bool, full: bool) {
         log::debug!("Saving {} (flush: {flush})", self.dimension);
+        if !skip_chunks {
+            // Ahead of the players: an item a plugin moves in the event is saved in one place.
+            self.fire_save();
+        }
         self.players.save_all(&self.level);
         if skip_chunks {
             // Like the main world's, with `/save-off` too.
             self.save_values();
         } else {
-            self.fire_save();
             let journal = self.frame.global.world.level.writer().journal().is_some();
             self.save_world_with(flush, full || flush || !journal);
         }
     }
 
-    pub(crate) fn fire_save(&self) {
+    /// [`ServerWorld::save`] whose round runs in the next ticks; with `flush` it has the stored
+    /// entities of every chunk and the light of every block changed so far.
+    pub(crate) fn save_in_ticks(&mut self, flush: bool, skip_chunks: bool, full: bool) {
+        if flush && !skip_chunks {
+            self.level.load_pending_entities();
+        }
+        self.save(false, skip_chunks, full || flush);
+        if flush && !skip_chunks {
+            self.level.chunks.save_with_light();
+        }
+    }
+
+    /// The plugins' `WORLD_SAVE`. What they write in it is in the world when it returns, so the
+    /// save has it, as on Paper: after an unload no later save would.
+    pub(crate) fn fire_save(&mut self) {
         if let Some(hooks) = self
             .level
             .hooks_for(soulshale_game::hooks::EventKind::WorldSave)
@@ -31,6 +50,8 @@ impl ServerWorld {
                 soulshale_game::hooks::HookWorld::of(&self.level),
                 &mut soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldSave),
             );
+            let global = Arc::clone(&self.frame.global);
+            self.apply_waiting_writes(&global);
         }
     }
 
@@ -71,16 +92,33 @@ impl ServerWorld {
         self.save_world_with(flush, true);
     }
 
-    fn save_world_with(&mut self, flush: bool, full: bool) {
-        self.save_values();
-        if let Some(border) = self.level.border.take_dirty() {
-            self.data.write(crate::border::SAVED_DATA, border.to_nbt());
+    pub(super) fn save_world_with(&mut self, flush: bool, full: bool) {
+        self.save_data();
+        if full {
+            self.level.save(flush);
+        } else {
+            self.level.save_cut(&soulshale_game::level::inline_fork);
         }
+    }
+
+    /// Queues the writes of the dimension's saved data that changed.
+    pub(crate) fn save_data(&mut self) {
+        self.save_values();
+        self.save_settings();
         if self.level.structure_refs().take_dirty() {
             self.data.write(
                 soulshale_game::level::STRUCTURE_REFS_SAVED_DATA,
                 self.level.structure_refs().to_nbt(),
             );
+        }
+        self.data.save();
+    }
+
+    /// Queues the writes of the world border, the chunk tickets and an extra world's spawn if they
+    /// changed: every joint cut has them too.
+    pub(super) fn save_settings(&mut self) {
+        if let Some(border) = self.level.border.take_dirty() {
+            self.data.write(crate::border::SAVED_DATA, border.to_nbt());
         }
         if self.level.forced.take_dirty() | std::mem::take(&mut self.tickets_dirty) {
             crate::chunk_tickets::save(&self.data, &self.level, &self.saved_tickets());
@@ -95,12 +133,6 @@ impl ServerWorld {
                 &self.frame.global.world.level,
                 &self.level.values,
             );
-        }
-        self.data.save();
-        if full {
-            self.level.save(flush);
-        } else {
-            self.level.save_cut(&soulshale_game::level::inline_fork);
         }
     }
 }

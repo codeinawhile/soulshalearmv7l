@@ -97,7 +97,7 @@ pub(super) fn spawn_ominous_item_spawner(level: &mut Level, pos: BlockPos) {
         crate::seeds::new_uuid(&level.seeds),
         at,
     );
-    let id = level.entities.spawn_special(
+    let id = level.entities.make_special(
         new,
         crate::state::mob::boss::special::SpecialData::OminousItemSpawner(Box::new(
             OminousItemSpawner {
@@ -107,6 +107,7 @@ pub(super) fn spawn_ominous_item_spawner(level: &mut Level, pos: BlockPos) {
             },
         )),
     );
+    level.added(id);
     if !level.spawned(id, crate::hooks::codes::spawn_reason::DEFAULT, 0) {
         return;
     }
@@ -200,6 +201,7 @@ fn position_to_spawn_item_spawner(level: &mut Level, pos: BlockPos) -> Option<Ve
 /// `entity_place` game event of the new entity, and the spawner dies (`entity_die`).
 pub fn tick_item_spawner(level: &mut Level, id: EntityId) {
     use crate::state::mob::boss::special::SpecialData;
+    crate::entity_fire::tick_base_only(&mut level.entities, id);
     let Some(SpecialData::OminousItemSpawner(s)) = level.entities.special_mut(id) else {
         return;
     };
@@ -235,7 +237,7 @@ pub fn tick_item_spawner(level: &mut Level, id: EntityId) {
                 let shot = super::super::dispenser::spawn_projectile_item(
                     level,
                     pos,
-                    Direction::Down,
+                    (Direction::Down, Vec3::new(0.0, -1.0, 0.0)),
                     &item,
                     power,
                     uncertainty,
@@ -273,13 +275,13 @@ pub fn tick_item_spawner(level: &mut Level, id: EntityId) {
         pos,
         crate::output::GameEventContext::of(Some(id)),
     );
-    level.despawn(id);
+    level.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
 }
 
 /// The synched data of an ominous item spawner: `DATA_ITEM` (8).
 pub fn item_spawner_entity_data(out: &mut Vec<u8>, s: &OminousItemSpawner, all: bool) {
     use soulshale_protocol::codec::Encode;
-    if all {
+    if all || !s.item.is_empty() {
         // `EntityDataSerializers.ITEM_STACK`.
         crate::entity_data::item(out, 8, 7, |o| s.item.encode(o));
     }

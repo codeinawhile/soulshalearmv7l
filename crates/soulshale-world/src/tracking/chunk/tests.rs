@@ -301,3 +301,102 @@ fn data_without_viewers_is_noted_as_sent() {
     }
     assert_eq!(run(&store), (true, false, vec![far]));
 }
+
+/// The checks of a crowd by groups of chunks give the messages of the checks of each pair, in
+/// their order, with spectators, hidden players, chunks not sent yet and views that lag.
+#[test]
+fn checks_by_groups_match_the_checks_of_each_pair() {
+    let settings =
+        TrackerSettings::new(4, 100, &WorldRules::for_profile(Profile::Vanilla).tracking);
+    let mut store = EntityStore::new();
+    let mut seed = 23u64;
+    let place = |seed: &mut u64| {
+        let (x, z) = (next(seed) * 176.0 - 88.0, next(seed) * 176.0 - 88.0);
+        Vec3::new(x, 64.0, z)
+    };
+    let ids: Vec<EntityId> = (0..260u16)
+        .map(|n| {
+            let kind = match n {
+                0..180 => ids::PLAYER,
+                180..230 => ids::ZOMBIE,
+                _ => ids::ITEM,
+            };
+            let pos = place(&mut seed);
+            let new = NewEntity::new(kind, NetworkId(i32::from(n) + 1), u128::from(n), pos);
+            store.spawn(new, |_| u32::from(n))
+        })
+        .collect();
+    let mut grouped = (ChunkTracker::new(settings.clone()), SeenBy::default());
+    grouped.0.group_from = 1;
+    let mut single = (ChunkTracker::new(settings), SeenBy::default());
+    single.0.group_from = usize::MAX;
+    for round in 0..40u16 {
+        // Every other round only small steps: nearly every group stays as it was.
+        for (n, &id) in ids.iter().enumerate() {
+            let Some(mut e) = store.get_mut(id) else {
+                continue;
+            };
+            let pos = e.as_ref().pos();
+            if round % 2 == 0 {
+                let mut step = || next(&mut seed) * 0.2 - 0.1;
+                e.set_pos(pos + Vec3::new(step(), 0.0, step()));
+            } else if next(&mut seed) < 0.3 {
+                e.set_pos(place(&mut seed));
+            }
+            if round > 20 && n < 180 {
+                let odd = next(&mut seed);
+                e.set_flags(EntityFlags::SPECTATOR, odd < 0.02);
+                e.set_flags(EntityFlags::HIDDEN_BY_DEFAULT, (0.02..0.04).contains(&odd));
+                e.set_flags(EntityFlags::VIEW_FILTERED, (0.04..0.08).contains(&odd));
+            }
+        }
+        let viewers: Vec<Viewer> = (0u16..)
+            .zip(&ids[..180])
+            .filter(|(n, _)| (n + round / 8) % 9 != 0)
+            .map(|(n, &entity)| {
+                let pos = store.get(entity).map_or(Vec3::ZERO, |e| e.pos());
+                let lag = i32::from(n % 7 == 0);
+                let view_center = ChunkPos::new(
+                    ((pos.x.floor() as i32) >> 4) + lag,
+                    (pos.z.floor() as i32) >> 4,
+                );
+                Viewer {
+                    entity,
+                    view_center,
+                    view_distance: 4 - i32::from(n % 11 == 0),
+                    sent_radius: if n % 5 == 0 { 2 } else { 5 },
+                }
+            })
+            .collect();
+        let moved: Vec<EntityId> = ids[..180].iter().copied().skip(1).step_by(2).collect();
+        let pending = |player: EntityId, chunk: ChunkPos| {
+            (index(player) + chunk.x.unsigned_abs()).is_multiple_of(4)
+        };
+        let mut texts = Vec::new();
+        for (tracker, seen) in [&mut grouped, &mut single] {
+            let input = TrackerInput {
+                entities: &store,
+                viewers: &viewers,
+                chunk_pending: &pending,
+                moved_viewers: &moved,
+                shown: &|_, uuid| (uuid % 3 == 0).then_some(uuid % 2 == 0),
+                update_scale: 1,
+                threads: 1,
+                fork: &inline_fork,
+            };
+            let mut out = TrackerOutput::default();
+            tracker.update(&input, seen, &mut out);
+            let grouped = tracker.groups(&input).is_some();
+            assert_eq!(grouped, tracker.group_from == 1, "round {round}");
+            tracker.send_changes(&input, seen, &mut out);
+            let lists: Vec<_> = out
+                .messages()
+                .iter()
+                .map(|m| out.viewers_of(m, seen).to_vec())
+                .collect();
+            texts.push(format!("{out:?} {lists:?}"));
+        }
+        assert!(texts[0] == texts[1], "round {round} differs");
+        store.clear_changes();
+    }
+}

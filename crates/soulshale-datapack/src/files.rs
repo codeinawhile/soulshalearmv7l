@@ -5,10 +5,11 @@
 //! fast disk but minutes on slow storage (an SD card), so [`crate::vanilla::ensure_vanilla_pack`]
 //! writes the extracted folder once more as one bundle file (`<cache>/vanilla/<sha1>.bundle`)
 //! and mounts it: the bundle is read once from start to end and checked, its index stays in
-//! memory (about half a MiB) and the files' bytes are read from it when asked for. Everything
-//! that lists or reads pack files goes through [`read_dir`], [`read`], [`is_dir`] and
-//! [`is_file`], which serve the paths below a mounted folder from its bundle and every other
-//! path from the file system, unchanged. A bundle that is missing, broken or of another format
+//! memory (about 0.7 MiB; an empty server drops it until the next access, [`release_index`])
+//! and the files' bytes are read from it when asked for. Everything that lists or reads pack
+//! files goes through [`read_dir`], [`read`], [`is_dir`] and [`is_file`], which serve the paths
+//! below a mounted folder from its bundle and every other path from the file system,
+//! unchanged. A bundle that is missing, broken or of another format
 //! or pack is built again; when that fails the folder is read as before. The folder stays: it
 //! is what the bundle is built from.
 //!
@@ -25,7 +26,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use bundle::{Bundle, Item};
+use bundle::{Bundle, Item, Pack};
 
 /// The mounted pack folders and their bundles.
 static MOUNTS: RwLock<Vec<Mount>> = RwLock::new(Vec::new());
@@ -38,7 +39,7 @@ struct Mount {
     /// Its bundle file with links resolved: folders that reach one cache through links (a
     /// server folder per test world) share one opened bundle instead of an index each.
     file: PathBuf,
-    bundle: Arc<Bundle>,
+    bundle: Arc<Pack>,
 }
 
 /// The bundle file of the pack folder `dir`.
@@ -55,11 +56,20 @@ fn resolve(path: &Path) -> Option<(Arc<Bundle>, Option<Item>)> {
     if mounts.is_empty() {
         return None;
     }
-    let (rel, bundle) = mounts
+    let (rel, pack) = mounts
         .iter()
         .find_map(|m| Some((path.strip_prefix(&m.dir).ok()?, &m.bundle)))?;
-    let bundle = Arc::clone(bundle);
+    let pack = Arc::clone(pack);
     drop(mounts);
+    let bundle = pack
+        .bundle()
+        .inspect_err(|e| {
+            log::warn!(
+                "Reading the index of the bundle with {} failed ({e}); reading the folder instead",
+                path.display()
+            );
+        })
+        .ok()?;
     let mut item = Bundle::root();
     for component in rel.components() {
         match component {
@@ -256,7 +266,7 @@ pub(crate) fn mount_pack(dir: &Path, fresh: bool) {
 
 /// Mounts `bundle` (the file `real`) for `dir`. Folders whose bundle file is gone (a removed
 /// test server folder) are dropped with their bundle; folders on the same file get this one.
-fn put(dir: &Path, real: PathBuf, bundle: Arc<Bundle>) {
+fn put(dir: &Path, real: PathBuf, bundle: Arc<Pack>) {
     let mut mounts = MOUNTS.write().unwrap_or_else(PoisonError::into_inner);
     mounts.retain(|m| m.dir != dir && bundle_path(&m.dir).exists());
     for m in mounts.iter_mut().filter(|m| m.file == real) {
@@ -277,6 +287,13 @@ pub(crate) fn unmount_pack(dir: &Path) {
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|m| m.dir != dir);
     let _ = soulshale_platform::fs::remove_file(bundle_path(dir));
+}
+
+/// Drops the indexes of the mounted bundles until their next access (an empty server).
+pub fn release_index() {
+    for mount in &*MOUNTS.read().unwrap_or_else(PoisonError::into_inner) {
+        mount.bundle.release_index();
+    }
 }
 
 /// Release all bundle handles between embedded servers.
@@ -397,6 +414,9 @@ mod tests {
         let file = dir.join("data/minecraft/function/a.mcfunction");
         assert!(read_dir(&file).is_err());
         assert!(read(&dir.join("data")).is_err());
+        // An index dropped while the server is empty is read again.
+        release_index();
+        assert_eq!(snapshot(&dir), from_folder);
         // A second start opens the same bundle.
         forget(&dir);
         mount_pack(&dir, false);

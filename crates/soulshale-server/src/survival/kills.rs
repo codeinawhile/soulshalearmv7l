@@ -102,8 +102,8 @@ pub(super) fn spawn_with_deaths(
     }
 }
 
-/// [`spawn_with_deaths`] of a player's death: its death count, then the kill by a player of
-/// this world, or `ENTITY_KILLED_BY` of a killer in another world (which gets its part
+/// [`spawn_with_deaths`] of a player's death: its menu closes for the plugins, its death count,
+/// then the kill by a player of this world, or `ENTITY_KILLED_BY` of a killer in another world (which gets its part
 /// there).
 fn player_died(
     level: &mut Level,
@@ -121,6 +121,7 @@ fn player_died(
     else {
         return;
     };
+    crate::players::close_menu_of_dead(level, victim);
     let here = killer.filter(|&k| k != victim);
     let elsewhere = if here.is_some() { None } else { killer_kind };
     let none = crate::scoreboard::died(
@@ -196,10 +197,19 @@ fn award_player_kill(
     );
     crate::scoreboard::player_killed(&global.parts(), &mut level.entities, victim, killer);
     let hooks = crate::plugins::hooks(global, dimension);
+    // `ServerPlayer.die` counts the death after `awardKillScore`: its event follows the killer's.
+    let deaths = level
+        .entities
+        .player_mut(victim)
+        .map(|p| p.stats.hold_from(soulshale_game::stats::custom::DEATHS));
     for player in [victim, killer] {
         fire_stats(level, &hooks, player);
         settle(level, global, frame, dimension, player);
     }
+    if let (Some(p), Some(deaths)) = (level.entities.player_mut(victim), deaths) {
+        p.stats.release(deaths);
+    }
+    fire_stats(level, &hooks, victim);
 }
 
 /// The advancement triggers of `player` with their events and rewards, at once.

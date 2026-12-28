@@ -4,7 +4,8 @@
 //! - **Crates:** every crate in `crates/` has a layer in [`CRATE_LAYERS`]; a normal dependency
 //!   may only point to a crate of the same layer or a lower one. A new crate names its layer here.
 //! - **Game modules:** dependencies stay within a layer or point downwards. Neither the
-//!   top-level modules nor the domains within `state` may form a dependency cycle.
+//!   top-level modules nor the domains within `state` may form a dependency cycle. Paths show
+//!   most of them, method calls the rest ([`crate::layer_methods`]).
 //!
 //! The layers are described in `docs/architecture/README.md` (Layers).
 
@@ -28,6 +29,8 @@ const CRATE_LAYERS: [(&str, &[&str]); 7] = [
             "soulshale-nbt",
             "soulshale-platform",
             "soulshale-plugin",
+            "soulshale-release",
+            "soulshale-toml",
         ],
     ),
     (
@@ -87,6 +90,7 @@ const GAME_LAYERS: &[(&str, &[&str])] = &[
             "blocking",
             "boss_bar",
             "clipping",
+            "command_marks",
             "cooldowns",
             "event",
             "game_events",
@@ -124,6 +128,8 @@ const GAME_LAYERS: &[(&str, &[&str])] = &[
             "durability",
             "edge",
             "entity_data",
+            "entity_fields",
+            "entity_fire",
             "equip",
             "gameplay_actions",
             "inventory",
@@ -182,8 +188,10 @@ const GAME_LAYERS: &[(&str, &[&str])] = &[
 
 pub fn check(root: &Path) -> Result<()> {
     let mut problems = crate_problems(&crate::crate_map::actual(root)?);
-    let (graph, state) = module_graph(&root.join(GAME_SRC))?;
+    let files = game_files(&root.join(GAME_SRC))?;
+    let (graph, state) = module_graph(&root.join(GAME_SRC), &files)?;
     problems.extend(module_problems(&graph));
+    problems.extend(method_problems(root, &files)?);
     problems.extend(
         cycle_problems(&state)
             .into_iter()
@@ -230,32 +238,48 @@ fn crate_problems(deps: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
 /// (`crate::x`, with the place of the first use).
 type Graph = BTreeMap<String, BTreeMap<String, String>>;
 
-fn module_graph(src: &Path) -> Result<(Graph, Graph)> {
+/// The non-test files of the game: top-level module, path below `src`, source.
+fn game_files(src: &Path) -> Result<Vec<(String, String, String)>> {
+    let mut paths = Vec::new();
+    collect(src, &mut paths)?;
+    let mut files = Vec::new();
+    for file in paths {
+        let path = file.strip_prefix(src).map_err(|e| e.to_string())?;
+        if path != Path::new("lib.rs") {
+            let text = crate::layer_methods::read(&file)?;
+            files.push((module_name(path), path.display().to_string(), text));
+        }
+    }
+    Ok(files)
+}
+
+fn method_problems(root: &Path, files: &[(String, String, String)]) -> Result<Vec<String>> {
+    let layer_of = |name: &str| GAME_LAYERS.iter().position(|(_, m)| m.contains(&name));
+    let below: Vec<_> = CRATE_LAYERS
+        .iter()
+        .take_while(|(layer, _)| *layer != "simulation")
+        .flat_map(|(_, crates)| *crates)
+        .map(|name| root.join("crates").join(name).join("src"))
+        .collect();
+    crate::layer_methods::problems(files, layer_of, &below)
+}
+
+fn module_graph(src: &Path, files: &[(String, String, String)]) -> Result<(Graph, Graph)> {
     let exports = root_exports(&src.join("lib.rs"), "crate::")?;
     let state_exports = root_exports(&src.join("state.rs"), "crate::state::")?;
     let mut game = Graph::new();
     let mut state = Graph::new();
-    let mut files = Vec::new();
-    collect(src, &mut files)?;
-    for file in files {
-        let path = file.strip_prefix(src).map_err(|e| e.to_string())?;
-        let place = path.display().to_string();
-        if place == "lib.rs" {
-            continue;
-        }
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{place}: {e}"))?;
+    for (module, place, text) in files {
+        let path = Path::new(place);
         let depth = path.components().count() - usize::from(path.ends_with("mod.rs"));
-        let module = module_name(path);
-        record(
-            &exports, &mut game, &module, &place, &text, "crate::", depth,
-        );
+        record(&exports, &mut game, module, place, text, "crate::", depth);
         if let Ok(child) = path.strip_prefix("state") {
             record(
                 &state_exports,
                 &mut state,
                 &module_name(child),
-                &place,
-                &text,
+                place,
+                text,
                 "crate::state::",
                 depth - 1,
             );
@@ -362,7 +386,7 @@ fn record(
 }
 
 /// The non-test Rust files under `path` (a file or a directory).
-fn collect(path: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
+pub(crate) fn collect(path: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
     if path.is_dir() {
         for entry in std::fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))? {
             let entry = entry.map_err(|e| e.to_string())?;

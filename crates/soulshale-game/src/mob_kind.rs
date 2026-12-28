@@ -214,3 +214,14 @@ impl Kind {
             .flatten()
     }
 }
+
+/// `getMaxAirSupply` of a type: dolphins 4800, axolotls 6000, all others 300.
+pub fn default_max_air(kind: EntityTypeId) -> i32 {
+    if kind == entity_ids::DOLPHIN {
+        4800
+    } else if kind == entity_ids::AXOLOTL {
+        6000
+    } else {
+        300
+    }
+}

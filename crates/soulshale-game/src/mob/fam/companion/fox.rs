@@ -74,20 +74,23 @@ fn flag_of(m: &MobData, f: u8) -> bool {
 }
 
 fn set_flag(t: &mut Tick<'_, '_>, f: u8, on: bool) {
-    // Paper's `EntityToggleSitEvent` of `Fox.setSitting`.
-    if f == SITTING && flag_of(t.mob_ref(), SITTING) != on {
-        let id = t.id;
-        let world = crate::hooks::HookWorld::split(t.level, t.ents);
-        if !crate::gameplay_events::toggle_of(
-            t.ents,
-            world,
-            id,
-            crate::gameplay_events::toggle_kind::SIT,
-            on,
-        ) {
-            return;
-        }
+    if f == SITTING && flag_of(t.mob_ref(), SITTING) != on && !crate::mob::tame::may_sit(t, on) {
+        return;
     }
+    write_flag(t, f, on);
+}
+
+/// `Fox.isSitting`.
+pub fn is_sitting(m: &MobData) -> bool {
+    flag_of(m, SITTING)
+}
+
+/// `Fox.setSitting` after its event.
+pub fn sit(t: &mut Tick<'_, '_>, on: bool) {
+    write_flag(t, SITTING, on);
+}
+
+fn write_flag(t: &mut Tick<'_, '_>, f: u8, on: bool) {
     let s = st_mut(t.mob());
     let before = s.fox_flags;
     if on {
@@ -471,7 +474,7 @@ pub fn ai_step_start(t: &mut Tick<'_, '_>) {
     if can_eat {
         if since > 600 {
             st_mut(t.mob()).eating = true;
-            crate::mob::consume::finish_using_item(t, None);
+            crate::mob::consume::finish_using_item(t, EquipmentSlot::MainHand, None);
             if !t.exists() {
                 return;
             }
@@ -546,21 +549,22 @@ pub fn on_die(_h: &mut Hurt<'_, '_>) {}
 /// `Fox.dropAllDeathLoot`: the item in the mouth always drops, before the other loot and
 /// whatever `mob_drops` says. Moved out of the slot, so the equipment drops leave it alone.
 /// A fox its food kills has used up one of the stack: the dropped stack is the one it eats.
-pub fn take_mouth_item(m: &mut MobData) -> (ItemStack, crate::equip::MobEquipped) {
+/// The stack held and the one that drops; `None` for other mobs.
+pub fn take_mouth_item(m: &mut MobData) -> Option<(ItemStack, ItemStack)> {
     if m.kind != Kind::Fox {
-        return Default::default();
+        return None;
     }
-    let (mut stack, equipped) =
-        crate::equip::mob_swap_slot(m, EquipmentSlot::MainHand, ItemStack::default());
+    let hand = usize::from(EquipmentSlot::MainHand.ordinal());
+    let held = std::mem::take(&mut m.equipment.items[hand]);
+    let mut stack = held.clone();
     if st(m).eating {
         stack.shrink(1);
     }
-    (stack, equipped)
+    Some((held, stack))
 }
 
-/// `getBreedOffspring`: a parent's variant; the players that fed the parents are trusted. A
-/// bred kit gets no prey target goals (`setTargetGoals` runs only in `finalizeSpawn` and
-/// when it is loaded).
+/// `getBreedOffspring`: a parent's variant. A bred kit gets no prey target goals
+/// (`setTargetGoals` runs only in `finalizeSpawn` and when it is loaded).
 pub fn breed_offspring(
     parent: &MobData,
     partner: &MobData,
@@ -572,18 +576,6 @@ pub fn breed_offspring(
     } else {
         partner.variant
     };
-    let mut trusted = [None, None];
-    if let Some(a) = parent.love_cause {
-        trusted[0] = Some(a);
-        if let Some(b) = partner.love_cause
-            && b != a
-        {
-            trusted[1] = Some(b);
-        }
-    } else if let Some(b) = partner.love_cause {
-        trusted[0] = Some(b);
-    }
-    st_mut(child).trusted = trusted;
 }
 
 /// `addTrustedEntity`: the first free trusted slot, else the second.
@@ -667,6 +659,10 @@ pub fn can_hold(m: &MobData, s: &ItemStack) -> bool {
 
 /// `Fox.pickUpItem`: one item into the mouth, the rest and the old item thrown out.
 pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
+    use crate::mob::equipment::{PickupAnswer, pickup_event};
+    if pickup_event(t, item, true) != PickupAnswer::Take {
+        return false;
+    }
     let Some(stack) = t.ents.item(item).map(|d| d.stack.clone()) else {
         return false;
     };
@@ -687,8 +683,12 @@ pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
     let m = t.mob();
     m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
     st_mut(m).ticks_since_eaten = 0;
-    crate::mob::equipment::take(t, item, count);
-    t.cx.discarded.push(item);
+    // Vanilla splits the last one off before `take(entity, itemStack.getCount())`: always 0.
+    crate::mob::equipment::take(t, item, 0);
+    if let Some(d) = t.ents.item_mut(item) {
+        d.stack.shrink(count);
+    }
+    t.cx.discard_for(item, crate::gameplay_actions::remove_cause::PICKUP);
     crate::mob::equipment::broadcast(t);
     true
 }
@@ -1357,6 +1357,12 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
     match state.block().name() {
         names::block::SWEET_BERRY_BUSH => {
             let age: i32 = state.get(AGE).unwrap_or(0);
+            if state
+                .with(AGE, 1)
+                .is_some_and(|s| !t.may_change_block(pos, s))
+            {
+                return;
+            }
             let mut count = 1 + t.env.random.next_int_bounded(2) + i32::from(age == 3);
             if t.mob_ref()
                 .equipment

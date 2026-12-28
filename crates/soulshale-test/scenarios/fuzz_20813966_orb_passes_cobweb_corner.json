@@ -1,0 +1,177 @@
+{
+  "description": "Random parity scenario (#132), seed 20813966: an experience orb gets stuck in a cobweb it only touches on the axis by axis way of its move.",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 133,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        12,
+        -49,
+        4
+      ],
+      "block": "minecraft:dirt"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        4
+      ],
+      "block": "minecraft:cobweb"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        12.5,
+        -48.0,
+        4.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:wheat",
+          8
+        ],
+        [
+          1,
+          "minecraft:lava_bucket",
+          1
+        ],
+        [
+          27,
+          "minecraft:dirt",
+          32
+        ],
+        [
+          30,
+          "minecraft:wooden_axe",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:chicken",
+      "pos": [
+        14.5,
+        -60,
+        7.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 385028,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:chicken",
+      "pos": [
+        9.5,
+        -60,
+        5.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "seed": 864192,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "000000030000004fcf0101",
+      "what": "PlayerActionPacket { action: StartDestroyBlock, pos: BlockPos { x: 12, y: -49, z: 4 }, direction: 1, sequence: 1 }"
+    },
+    {
+      "tick": 16,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "030000030000004fcf0102",
+      "what": "PlayerActionPacket { action: StopDestroyBlock, pos: BlockPos { x: 12, y: -49, z: 4 }, direction: 1, sequence: 2 }"
+    },
+    {
+      "tick": 78,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4024f5bf40c29e5ec04de73c34cabd4c401a14817e7ac34300",
+      "what": "MovePlayerPos { x: 10.479974769360691, y: -59.806524847978466, z: 6.520025230639308, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 79,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4024f4ab716c4634c04e000000000000401a16a91d27739701",
+      "what": "MovePlayerPos { x: 10.477870506732053, y: -60.0, z: 6.522129493267946, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 87,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m1"
+    },
+    {
+      "tick": 107,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m1"
+    },
+    {
+      "tick": 117,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m1"
+    },
+    {
+      "tick": 128,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m1"
+    }
+  ]
+}

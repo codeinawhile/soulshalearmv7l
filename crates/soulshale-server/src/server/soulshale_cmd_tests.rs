@@ -52,12 +52,15 @@ fn soulshale_commands_answer() {
     for _ in 0..5 {
         step(&mut server);
     }
-    let help = run(&mut server, "soulshale", "Page");
-    assert!(help.contains("--- Soulshale commands (1/3) ---"), "{help}");
-    assert!(help.contains("/soulshale profile [<seconds>] - "), "{help}");
-    let page = run(&mut server, "soul help 3", "Page");
+    let help = run(&mut server, "soulshale", "next page");
     assert!(
-        page.contains("(3/3)") && page.contains("/soulshale dump"),
+        help.contains("Soulshale » Commands · page 1 of 3  /soulshale"),
+        "{help}"
+    );
+    assert!(help.contains("  /soulshale profile · "), "{help}");
+    let page = run(&mut server, "soul help 3", "previous page");
+    assert!(
+        page.contains("page 3 of 3") && page.contains("/soulshale dump"),
         "{page}"
     );
     let usage = run(&mut server, "soul debug", "Usage");
@@ -82,14 +85,14 @@ fn soulshale_commands_answer() {
     assert!(!plain.starts_with("TPS"), "{plain}");
 
     let status = run(&mut server, "soul status", "Total");
-    assert!(status.contains("Soulshale status"), "{status}");
-    assert!(status.contains(" • overworld: "), "{status}");
+    assert!(status.contains("Soulshale » Status"), "{status}");
+    assert!(status.contains("  overworld · "), "{status}");
     assert!(status.contains("Memory: "), "{status}");
     assert!(status.contains("Total: "), "{status}");
 
     let memory = run(&mut server, "soul memory", "Other");
-    assert!(memory.contains(" • Chunks: "), "{memory}");
-    assert!(memory.contains(" • Other: "), "{memory}");
+    assert!(memory.contains("  Chunks: "), "{memory}");
+    assert!(memory.contains("  Other: "), "{memory}");
 
     let chunks = run(&mut server, "soul chunks minecraft:overworld", "Top");
     assert!(chunks.contains("Top chunks in overworld"), "{chunks}");
@@ -100,7 +103,7 @@ fn soulshale_commands_answer() {
     );
     assert!(entities.contains("Entities in overworld: "), "{entities}");
     assert!(
-        entities.contains("Chunks with the most zombie:"),
+        entities.contains("Chunks with the most zombie"),
         "{entities}"
     );
 
@@ -111,11 +114,11 @@ fn soulshale_commands_answer() {
     .unwrap();
     let reload = run(&mut server, "soul reload config", "Reloaded");
     assert!(reload.contains("Reloaded soulshale.toml"), "{reload}");
-    assert!(reload.contains("Apply after a restart:"), "{reload}");
+    assert!(reload.contains("Apply after a restart: "), "{reload}");
     assert!(reload.contains("performance.threads.compute"), "{reload}");
 
     let debug = run(&mut server, "soul debug nobody", "");
-    assert!(!debug.contains("Debug of"), "{debug}");
+    assert!(!debug.contains("Connection of"), "{debug}");
 
     let profile = run(&mut server, "soul profile 1", "Report");
     assert!(profile.contains("Profiling for 1 s"), "{profile}");
@@ -244,7 +247,7 @@ fn control_socket_suggests_without_blocked_commands() {
     );
     let answer = ask(
         &mut server,
-        serde_json::json!({"op": "run", "line": "soulshale version", "colors": true}),
+        serde_json::json!({"op": "run", "line": "no_such_command", "colors": true}),
     );
     assert!(answer["feedback"].to_string().contains('§'), "{answer}");
     let answer = ask(
@@ -268,7 +271,7 @@ fn a_plugin_command_runs_at_once_with_its_result() {
         Worlds::Sequential(worlds) => worlds[0].as_mut().unwrap(),
         Worlds::Parallel(_) => panic!("sequential worlds"),
     };
-    let mut run = |line: &str| plugin_run::run(world, &*frame, Sender::Console, line).unwrap();
+    let mut run = |line: &str| plugin_run::run(world, &*frame, &Sender::Console, line).unwrap();
 
     let added = run("scoreboard objectives add t dummy");
     assert!(
@@ -297,7 +300,10 @@ fn schedule_commands_change_the_file_and_answer() {
     let (dir, mut server) = start("schedule", toml);
     step(&mut server);
     let empty = run(&mut server, "soul schedule", "scheduled");
-    assert!(empty.contains("No tasks are scheduled"), "{empty}");
+    assert!(
+        empty.contains("Soulshale » No tasks are scheduled."),
+        "{empty}"
+    );
     let added = run(
         &mut server,
         "soul schedule add hello announce \"every 30m\" &6Hi",
@@ -315,7 +321,7 @@ fn schedule_commands_change_the_file_and_answer() {
     let bad = run(
         &mut server,
         "soul schedule add x backup daily 25:00",
-        "Invalid",
+        "no time",
     );
     assert!(bad.contains("no time of day"), "{bad}");
     let twice = run(
@@ -326,7 +332,7 @@ fn schedule_commands_change_the_file_and_answer() {
     assert!(twice.contains("A task hello exists already"), "{twice}");
     let list = run(&mut server, "soul schedule list", "hello");
     assert!(list.contains("hello · announce · every 30m"), "{list}");
-    assert!(list.contains("[run] [skip] [pause] [remove]"), "{list}");
+    assert!(list.contains(" · run · skip · pause · remove"), "{list}");
     let skip = run(&mut server, "soul schedule skip hello", "skipped");
     assert!(skip.contains("The next run of hello is skipped"), "{skip}");
     let paused = run(&mut server, "soul schedule pause hello", "Paused");
@@ -368,12 +374,12 @@ fn schedule_commands_change_the_file_and_answer() {
 /// Runs a line with a silent source like a function line, with or without its prepared steps:
 /// (successes, result sum).
 fn run_silent(world: &mut ServerWorld, global: &Global, line: &str, prepare: bool) -> (i32, i32) {
-    use soulshale_command_exec::WorldPorts;
+    use soulshale_command_exec::LevelPorts;
     use soulshale_command_exec::engine::{Accumulator, Callback, Line};
     use soulshale_command_exec::prepared::Prepared;
     use std::sync::atomic::AtomicI32;
     let parts = global.parts();
-    let (level, frame) = WorldPorts::level_and_frame(world);
+    let (level, frame) = LevelPorts::level_and_frame(world);
     let source = soulshale_command_exec::functions::game_loop_sender(&parts, frame).unwrap();
     let parsed = parts
         .systems
@@ -539,5 +545,29 @@ fn prepared_score_lines_run_like_the_interpreter() {
     );
     assert_eq!(scores[0], scores[1]);
     drop(board);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Only a plugin that cancels a backup is named as the reason.
+#[test]
+fn backup_says_what_it_waits_for() {
+    let (dir, mut server) = start("backup-waits", "profile = \"vanilla\"\n");
+    step(&mut server);
+    let opening = "minecraft:arena".to_owned();
+    server.preparing.insert(opening.clone(), WorldId(99));
+    let said = run(&mut server, "soulshale backup", "written");
+    assert!(
+        said.contains("The backup starts when the worlds being opened"),
+        "{said}"
+    );
+    assert!(!said.contains("plugin"), "{said}");
+    server.preparing.remove(&opening);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while server.backup_running() && Instant::now() < deadline {
+        step(&mut server);
+    }
+    let made = soulshale_storage::backup::list(&dir.join("backups"), "world");
+    assert_eq!(made.len(), 1);
+    server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

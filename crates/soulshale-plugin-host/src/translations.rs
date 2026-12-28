@@ -175,18 +175,21 @@ impl Own {
     }
 
     /// Adventure's `TranslationRegistry.translate`: the locale, its language, the default
-    /// locale, `en_us`.
-    fn lookup(&self, locale: &str, key: &str) -> Option<&Pattern> {
+    /// locale, `en_us`. Unlike there, English locales ask `en_us` before the default: that is
+    /// the name of Minecraft's English file, so a plugin has no `en`.
+    fn lookup<'s: 'l, 'l>(&'s self, locale: &'l str, key: &str) -> Option<(&'l str, &'s Pattern)> {
         let language = locale.split_once('_').map(|(l, _)| l);
+        let english = language.unwrap_or(locale) == "en";
         [
             Some(locale),
             language,
+            english.then_some(FALLBACK),
             Some(self.default.as_deref().unwrap_or(FALLBACK)),
             Some(FALLBACK),
         ]
         .into_iter()
         .flatten()
-        .find_map(|l| self.get(l, key))
+        .find_map(|l| Some((l, self.get(l, key)?)))
     }
 
     fn keys(&self) -> usize {
@@ -214,6 +217,15 @@ pub(crate) struct Catalog {
 impl Catalog {
     /// The pattern of `key` for a player of `locale`: the first plugin that has one.
     pub(crate) fn pattern(&self, key: &str, locale: &str) -> Option<&Pattern> {
+        self.find(key, locale).map(|(_, pattern)| pattern)
+    }
+
+    /// [`Self::pattern`] with the locale it is registered for.
+    pub(crate) fn find<'s: 'l, 'l>(
+        &'s self,
+        key: &str,
+        locale: &'l str,
+    ) -> Option<(&'l str, &'s Pattern)> {
         if !self.keys.contains(key.as_bytes()) {
             return None;
         }
@@ -559,12 +571,17 @@ impl Translations {
 
     /// The locale of a player (`en_us` until its client reported one).
     pub(crate) fn locale(&self, player: u128) -> Box<str> {
+        self.reported_locale(player)
+            .unwrap_or_else(|| FALLBACK.into())
+    }
+
+    /// The locale a player's client reported.
+    pub(crate) fn reported_locale(&self, player: u128) -> Option<Box<str>> {
         self.locales
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&player)
             .cloned()
-            .unwrap_or_else(|| FALLBACK.into())
     }
 
     /// A clientbound play body for `player` with the plugins' patterns rendered; `None` when
@@ -589,6 +606,19 @@ impl Translations {
             return None;
         }
         protocol.encode_value(state, direction, id, &value).ok()
+    }
+}
+
+impl crate::PluginHost {
+    /// The plugins' English pattern of a text key, for texts the server shows itself (console,
+    /// log, RCON); `None` when no plugin has the key.
+    pub fn english_pattern(&self, key: &str) -> Option<String> {
+        let translations = &self.inner.packets.translations;
+        if !translations.active() {
+            return None;
+        }
+        let catalog = translations.catalog.load();
+        catalog.pattern(key, FALLBACK).map(|p| p.raw().to_owned())
     }
 }
 

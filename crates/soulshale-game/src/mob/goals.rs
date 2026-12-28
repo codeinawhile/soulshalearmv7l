@@ -9,7 +9,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{ArmorStand, Game};
+use crate::actions::{ArmorStand, Game, RidingActions};
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Vec3};
@@ -20,10 +20,11 @@ use super::living::has_line_of_sight;
 use super::{MobData, Tick, kinds};
 use crate::rules::Difficulty;
 
+mod names;
 pub mod plugin;
-mod removal;
-pub use removal::vanilla_key;
+pub use names::{ALL as GOAL_CLASSES, GoalClass, class_of};
 mod alert;
+mod removal;
 pub(crate) use alert::alert_other;
 
 mod conditions;
@@ -52,7 +53,9 @@ pub fn reduced(ticks: i32) -> i32 {
     (ticks + 1) / 2
 }
 
-pub use crate::state::mob::goals::{Goal, GoalSelector, MeleeKind, Slot, TargetState, TemptItems};
+pub use crate::state::mob::goals::{
+    Goal, GoalSelector, MeleeKind, Presence, Slot, TargetState, TemptItems, number,
+};
 
 impl TargetState {
     /// The state of a new target goal.
@@ -297,6 +300,7 @@ impl Default for GoalSelector {
             slots: Vec::new(),
             locked: [NO_SLOT; 4],
             disabled: 0,
+            next: 0,
         }
     }
 }
@@ -313,9 +317,24 @@ impl GoalSelector {
 
     /// `addGoal`.
     pub fn add(&mut self, priority: u8, goal: Goal) {
+        let number = self.next;
+        self.next = (number + 1) % number::RESERVED;
+        self.add_as(number, priority, goal);
+    }
+
+    /// [`GoalSelector::add`] of a goal the mob takes out and adds again itself ([`number`]).
+    pub fn add_as(&mut self, number: u16, priority: u8, goal: Goal) {
+        // The plugin goals after the Vanilla ones move up one place.
+        for l in &mut self.locked {
+            if *l != NO_SLOT && usize::from(*l) >= self.slots.len() {
+                *l += 1;
+            }
+        }
         self.slots.push(Slot {
-            priority,
+            priority: i32::from(priority),
+            number,
             running: false,
+            presence: Presence::Here,
             goal,
         });
     }
@@ -357,19 +376,28 @@ fn selector_of(m: &MobData, which: Which) -> &GoalSelector {
     }
 }
 
-/// Runs `f` on the goal of slot `i` (copied out and written back).
+/// Runs `f` on the goal of slot `i` (copied out and written back, also when a plugin moved the
+/// goal to another slot meanwhile).
 fn with_goal<R>(
     t: &mut Tick<'_, '_>,
     which: Which,
     i: usize,
     f: impl FnOnce(&mut Tick<'_, '_>, &mut Goal) -> R,
 ) -> Option<R> {
-    let mut goal = selector_ref(t, which).slots.get(i)?.goal;
+    let Slot {
+        mut goal, number, ..
+    } = *selector_ref(t, which).slots.get(i)?;
     let r = f(t, &mut goal);
-    if t.exists()
-        && let Some(slot) = selector(t, which).slots.get_mut(i)
-    {
-        slot.goal = goal;
+    if t.exists() {
+        let slots = &mut selector(t, which).slots;
+        let at = if slots.get(i).is_some_and(|s| s.number == number) {
+            Some(i)
+        } else {
+            slots.iter().position(|s| s.number == number)
+        };
+        if let Some(slot) = at.and_then(|i| slots.get_mut(i)) {
+            slot.goal = goal;
+        }
     }
     Some(r)
 }
@@ -384,6 +412,9 @@ fn stop_slot(t: &mut Tick<'_, '_>, which: Which, i: usize) {
     }
     if let Some(s) = selector(t, which).slots.get_mut(i) {
         s.running = false;
+        if s.presence == Presence::Again {
+            s.presence = Presence::Here;
+        }
     }
     with_goal(t, which, i, stop);
 }
@@ -407,6 +438,8 @@ fn start_slot(t: &mut Tick<'_, '_>, which: Which, i: usize) {
 #[derive(Clone, Copy, Debug)]
 struct Unit {
     running: bool,
+    /// Whether it is in the selector ([`Slot::presence`]).
+    presence: Presence,
     flags: u8,
     priority: i32,
     interruptable: bool,
@@ -429,8 +462,9 @@ fn unit_in(t: &Tick<'_, '_>, s: &GoalSelector, which: Which, n: usize, i: usize)
     let slot = s.slots.get(i)?;
     Some(Unit {
         running: slot.running,
+        presence: slot.presence,
         flags: slot.goal.flags(),
-        priority: i32::from(slot.priority),
+        priority: slot.priority,
         interruptable: slot.goal.interruptable(),
         every_tick: slot.goal.every_tick(),
     })
@@ -483,7 +517,6 @@ fn tick_unit(t: &mut Tick<'_, '_>, which: Which, n: usize, i: usize) {
 
 /// `GoalSelector.tick`.
 pub fn tick_selector(t: &mut Tick<'_, '_>, which: Which) {
-    removal::clear_vanilla(t, which);
     let n = selector_ref(t, which).slots.len();
     let total = n + plugin::count(t, which);
     for i in 0..total {
@@ -494,7 +527,9 @@ pub fn tick_selector(t: &mut Tick<'_, '_>, which: Which) {
             continue;
         };
         if u.running {
-            let stop_it = u.flags & disabled != 0 || !unit_can_continue(t, which, n, i);
+            let stop_it = u.presence != Presence::Here
+                || u.flags & disabled != 0
+                || !unit_can_continue(t, which, n, i);
             if stop_it {
                 stop_unit(t, which, n, i);
             }
@@ -516,7 +551,7 @@ pub fn tick_selector(t: &mut Tick<'_, '_>, which: Which) {
         let Some(u) = u else {
             continue;
         };
-        if u.running || u.flags & disabled != 0 {
+        if u.running || u.presence == Presence::Gone || u.flags & disabled != 0 {
             continue;
         }
         let replaceable = {
@@ -568,7 +603,7 @@ pub fn tick_running(t: &mut Tick<'_, '_>, which: Which, force: bool) {
         let Some(u) = unit_in(t, selector_of(m, which), which, n, i) else {
             return;
         };
-        if u.running && (force || u.every_tick) {
+        if u.running && u.presence == Presence::Here && (force || u.every_tick) {
             tick_unit(t, which, n, i);
         }
     }
@@ -672,13 +707,22 @@ pub(crate) fn has_target(
     difficulty: Difficulty,
     id: EntityId,
 ) -> bool {
-    let Some(m) = ents.mob(id) else {
-        return false;
-    };
-    m.target.is_some_and(|target| {
-        let lent = ents.player(target).is_none() && ents.player_row(target).is_some();
-        lent || mob_can_attack(ents, difficulty, (id, m), target, None)
-    })
+    ents.mob(id)
+        .and_then(|m| m.target)
+        .is_some_and(|target| is_valid_target(ents, difficulty, id, target))
+}
+
+/// `Mob.asValidTarget` of a target the mob `id` remembers, as [`has_target`] reads it.
+fn is_valid_target(
+    ents: &crate::state::Entities,
+    difficulty: Difficulty,
+    id: EntityId,
+    target: EntityId,
+) -> bool {
+    let lent = ents.player(target).is_none() && ents.player_row(target).is_some();
+    lent || ents
+        .mob(id)
+        .is_some_and(|m| mob_can_attack(ents, difficulty, (id, m), target, None))
 }
 
 /// `TargetingConditions.test` for a player target.
@@ -723,6 +767,14 @@ pub(crate) fn nearest_player(
     nearest_player_with(t, combat, range, line_of_sight, |_, _| true)
 }
 
+/// The player a `LookAtPlayerGoal` finds: the nearest one that does not ride the mob, also not
+/// through other vehicles (`EntitySelector.notRiding`).
+pub(crate) fn nearest_player_to_look_at(t: &mut Tick<'_, '_>, distance: f32) -> Option<EntityId> {
+    nearest_player_with(t, false, f64::from(distance), true, |t, id| {
+        std::iter::successors(t.ents.vehicle_of(id), |&v| t.ents.vehicle_of(v)).all(|v| v != t.id)
+    })
+}
+
 /// [`nearest_player`] among the players `selector` accepts (`TargetingConditions.selector`).
 pub(crate) fn nearest_player_with(
     t: &mut Tick<'_, '_>,
@@ -732,7 +784,27 @@ pub(crate) fn nearest_player_with(
     selector: impl Fn(&Tick<'_, '_>, EntityId) -> bool,
 ) -> Option<EntityId> {
     let p = t.pos();
-    let at = Vec3::new(p.x, t.eye_y(), p.z);
+    nearest_player_to(
+        t,
+        Vec3::new(p.x, t.eye_y(), p.z),
+        combat,
+        range,
+        line_of_sight,
+        selector,
+    )
+}
+
+/// [`nearest_player_with`] measured from `at` (`getNearestPlayer(conditions, mob)` takes the
+/// mob's feet).
+pub(crate) fn nearest_player_to(
+    t: &mut Tick<'_, '_>,
+    at: Vec3,
+    combat: bool,
+    range: f64,
+    line_of_sight: bool,
+    selector: impl Fn(&Tick<'_, '_>, EntityId) -> bool,
+) -> Option<EntityId> {
+    let p = t.pos();
     let r = range.max(2.0);
     let area = Aabb::new(p.x - r, p.y - r, p.z - r, p.x + r, p.y + r, p.z + r);
     let mut candidates = std::mem::take(&mut t.cx.ids);
@@ -843,7 +915,7 @@ pub(crate) fn within_melee_range(t: &Tick<'_, '_>, target: EntityId) -> bool {
     if t.mob_ref().kind == Kind::Ravager {
         b = b.inflate(-0.05, 0.0, -0.05);
     }
-    b.intersects(&o.aabb)
+    b.intersects(&Game::rider_hitbox(t.ents, target, o.aabb))
 }
 
 /// `Mob.getAttackBoundingBox`: a rider reaches as far as its mount does sideways.
@@ -928,7 +1000,7 @@ pub(crate) fn set_target_why(t: &mut Tick<'_, '_>, target: Option<EntityId>, rea
     // `asValidTarget`: a creative or spectator player, or what `canAttack` refuses, is none.
     let target = target.filter(|&id| can_attack(t, id));
     let old = t.mob_ref().target;
-    if !target_event(t.ents, t.id, old, target, reason) {
+    if !target_event(t.level, t.ents, t.id, old, target, reason) {
         return false;
     }
     let had_target = t.mob_ref().kind == Kind::ZombifiedPiglin && t.target().is_some();
@@ -962,8 +1034,9 @@ pub(crate) fn enderman_set_target(t: &mut Tick<'_, '_>, target: Option<EntityId>
 /// The plugins' target event (`crate::hooks::EventKind::EntityTarget`) of the mob `id` about
 /// to change its target from `old` to `new` for `reason`: whether it may. Without listeners
 /// (or without a change) one branch.
-pub(crate) fn target_event(
-    ents: &crate::state::Entities,
+pub(crate) fn target_event<'a>(
+    level: impl Into<Option<&'a crate::state::Level>>,
+    ents: &'a crate::state::Entities,
     id: EntityId,
     old: Option<EntityId>,
     new: Option<EntityId>,
@@ -991,7 +1064,7 @@ pub(crate) fn target_event(
         cause: reason,
         ..crate::hooks::Event::new(crate::hooks::EventKind::EntityTarget)
     };
-    hooks.event(crate::hooks::HookWorld::entities(ents), &mut ev);
+    hooks.event(crate::hooks::HookWorld::split(level, ents), &mut ev);
     !ev.cancelled
 }
 

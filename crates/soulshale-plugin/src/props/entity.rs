@@ -32,7 +32,8 @@ crate::props::prop_methods! {
     get air: i64 = prop::AIR;
     /// Sets [`air`](Self::air).
     set set_air: i64 = prop::AIR;
-    /// Fall distance in blocks.
+    /// Fall distance in blocks. Since 1.38 it can be set below 0: that much of the next
+    /// fall does not count.
     get fall_distance: f64 = prop::FALL_DISTANCE;
     /// Sets [`fall_distance`](Self::fall_distance).
     set set_fall_distance: f64 = prop::FALL_DISTANCE;
@@ -138,13 +139,13 @@ crate::props::prop_methods! {
     /// The hand (`hand`) whose item a living entity uses now, -1 while it uses none
     /// (read only).
     get item_use_hand: i64 = prop::ITEM_USE_HAND;
-    /// Ticks the item use still takes (0 while none goes on). Set (players): the use
+    /// Ticks the item use still takes (0 while none goes on). Set: the use
     /// going on ends that many ticks from now.
     get item_use_remaining: i64 = prop::ITEM_USE_REMAINING;
     /// Sets [`item_use_remaining`](Self::item_use_remaining).
     set set_item_use_remaining: i64 = prop::ITEM_USE_REMAINING;
     /// Setting it to a hand (`hand`) starts using the item in that hand as
-    /// `LivingEntity.startUsingItem` does (players; reads 0).
+    /// `LivingEntity.startUsingItem` does (reads 0).
     set set_item_use_start: i64 = prop::ITEM_USE_START;
     /// Setting it ends the item use as one of `item_use_end` says; mobs take only
     /// `STOP` (reads 0).
@@ -349,8 +350,8 @@ crate::props::prop_methods! {
     /// `value_tag::VEC3`; `value_tag::NONE` when it is not known. Recorded with
     /// `prop::SPAWN_REASON`, saved as Paper's `Paper.Origin`; read only.
     get origin: Option<Vec3> = prop::ORIGIN;
-    /// Since 1.8. The world of `prop::ORIGIN`, a `value_tag::UUID` (Java's
-    /// `UUID.nameUUIDFromBytes` of its dimension key); nil without an origin. Read only.
+    /// Since 1.8. The world of `prop::ORIGIN`, a `value_tag::UUID`: the world's `uid`
+    /// (`WorldInfo.uid`); nil without an origin. Read only.
     get origin_world: Option<Uuid> = prop::ORIGIN_WORLD;
     /// Since 1.8. Whether the entity moves through blocks without collisions
     /// (`Entity.noPhysics`). Mobs keep a plugin's value (not saved, as on Paper); Vanilla
@@ -362,7 +363,8 @@ crate::props::prop_methods! {
     /// the `gravity` attribute), a `value_tag::FLOAT`; read only.
     get default_gravity: f64 = prop::DEFAULT_GRAVITY;
     /// Since 1.8. A living entity jumps (`LivingEntity.jumping`; its next tick may
-    /// change it, as in Vanilla).
+    /// change it, as in Vanilla). Since 1.27 also a player, which then jumps on the server
+    /// about every ten ticks until this is false.
     get jumping: bool = prop::JUMPING;
     /// Sets [`jumping`](Self::jumping).
     set set_jumping: bool = prop::JUMPING;
@@ -855,4 +857,58 @@ crate::props::prop_methods! {
     set set_clear_potion_color: bool = prop::CLEAR_POTION_COLOR;
     /// Since 1.18. Write true to remove only the arrow or cloud's base potion.
     set set_clear_base_potion: bool = prop::CLEAR_BASE_POTION;
+    /// Since 1.27. A tameable animal, fox, camel or panda sits (`isInSittingPose`,
+    /// `isSitting`). Setting it runs the game's setter: `ENTITY_TOGGLE` may keep it from
+    /// that, a camel sits down or stands up with its sound.
+    get sitting: bool = prop::SITTING;
+    /// Sets [`sitting`](Self::sitting).
+    set set_sitting: bool = prop::SITTING;
+    /// Since 1.28. The loot table seed of a chest or hopper minecart or chest boat, an
+    /// INT. It stays when the table is rolled or removed, but is saved only next to a
+    /// table.
+    get loot_seed: i64 = prop::LOOT_SEED;
+    /// Sets [`loot_seed`](Self::loot_seed).
+    set set_loot_seed: i64 = prop::LOOT_SEED;
+    /// Since 1.28. When such a vehicle last rolled a loot table (Paper's `lastFilled`),
+    /// an INT of milliseconds since 1970, -1 never; read only. Saved in
+    /// `Paper.LootableData`, as on Paper only next to a table.
+    get loot_last_filled: i64 = prop::LOOT_LAST_FILLED;
+    /// Since 1.28. When such a vehicle may be filled again (Paper's `nextRefill`), an
+    /// INT of milliseconds since 1970, -1 for none. Only kept and saved like
+    /// `LOOT_LAST_FILLED`: the server refills nothing.
+    get loot_next_refill: i64 = prop::LOOT_NEXT_REFILL;
+    /// Sets [`loot_next_refill`](Self::loot_next_refill).
+    set set_loot_next_refill: i64 = prop::LOOT_NEXT_REFILL;
+    /// Since 1.29. A vex lives only for a while (`hasLimitedLife`). Turned off, the
+    /// ticks left stay as they are.
+    get vex_limited_life: bool = prop::VEX_LIMITED_LIFE;
+    /// Sets [`vex_limited_life`](Self::vex_limited_life).
+    set set_vex_limited_life: bool = prop::VEX_LIMITED_LIFE;
+    /// Since 1.29. The ticks a vex has left (`limitedLifeTicks`), also while its limited
+    /// life is off; setting them does not turn it on. Saved only while it is on.
+    get vex_life_ticks: i64 = prop::VEX_LIFE_TICKS;
+    /// Sets [`vex_life_ticks`](Self::vex_life_ticks).
+    set set_vex_life_ticks: i64 = prop::VEX_LIFE_TICKS;
+    /// Since 1.29. The ticks until a zombie villager is cured, an INT, -1 while it is not
+    /// being cured. Setting them starts the cure as `startConverting` (weakness goes,
+    /// strength comes, `ENTITY_POTION_EFFECT` for both), below 0 stops it.
+    get villager_cure_ticks: i64 = prop::VILLAGER_CURE_TICKS;
+    /// Sets [`villager_cure_ticks`](Self::villager_cure_ticks).
+    set set_villager_cure_ticks: i64 = prop::VILLAGER_CURE_TICKS;
+    /// Since 1.29. What a shulker bullet flies to (`finalTarget`), a
+    /// `value_tag::UUID` (nil: none). Setting it, nil too, makes the bullet choose its
+    /// direction again as a new one does.
+    get bullet_target: Option<Uuid> = prop::BULLET_TARGET;
+    /// Sets [`bullet_target`](Self::bullet_target).
+    set set_bullet_target: Option<Uuid> = prop::BULLET_TARGET;
+    /// Since 1.33. Who lit a primed TNT or a sulfur cube with TNT, or who shot or threw a
+    /// projectile (`owner`), a `value_tag::UUID`; nil: nobody, or not known. The one it
+    /// names can be gone. Read only.
+    get owner: Option<Uuid> = prop::OWNER;
+    /// Since 1.34. What holds a mob or boat on a leash (`getLeashHolder`: a player, another
+    /// entity or the knot on a fence), a `value_tag::UUID`; nil: nothing. Just after a
+    /// chunk loaded, before the entity's first tick finds its holder again, it is the UUID
+    /// that was saved, and nil for a knot. Read only: `entity_action::LEASH` ties and
+    /// unties.
+    get leash_holder: Option<Uuid> = prop::LEASH_HOLDER;
 }

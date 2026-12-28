@@ -683,6 +683,7 @@ pub fn custom_server_ai_step(t: &mut Tick<'_, '_>) {
         for player in cursed {
             crate::effect::living::add_detached_by(
                 t.level.game_data(),
+                Some(t.level),
                 t.ents,
                 player,
                 curse_effect(),

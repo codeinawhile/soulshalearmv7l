@@ -11,13 +11,12 @@
 
 use soulshale_data::names;
 use soulshale_platform::time::{Duration, Instant};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use soulshale_base::ChunkPos;
-use soulshale_protocol::text::{Arg, Color, Component, NamedColor};
+use soulshale_protocol::text::{Arg, Component, style};
 
 use super::lock;
 use crate::commands::CommandSource;
@@ -733,7 +732,7 @@ pub(crate) fn start(
         disk_before: spec.disk_before,
         source,
     });
-    if !super::events::pregen(&global, job.event(), None) {
+    if !super::events::pregen(server, job.event(), None) {
         return Err(StartError::Cancelled);
     }
     lock(&jobs.list).push(Arc::clone(&job));
@@ -906,7 +905,7 @@ pub(crate) fn report(global: &Global, frame: &std::sync::Arc<crate::frame::Frame
                 .connection(crate::player_list::Uuid(*uuid))
                 .is_some()
         {
-            source.send_system(&global.parts(), progress_line(&job));
+            source.answer(&global.parts(), [progress_line(&job)]);
         }
     }
 }
@@ -917,31 +916,51 @@ fn permille(job: &Job) -> u64 {
     done.saturating_mul(1000) / job.total.max(1)
 }
 
-/// `Pregenerating overworld: 12.5% (1,234/9,801 chunks, 120.0 chunks/s, 1m 11s left, 12 MiB)`
-/// for the starter, coloured.
+/// `Pregenerating overworld · 12.5% · 120.0 chunks per second · 1m 11s left · 12 MiB on disk`
+/// for the starter.
 pub(crate) fn progress_line(job: &Job) -> Component {
-    use soulshale_protocol::text::style;
-    let done = job.done.load(Ordering::Relaxed).min(job.total);
     let p = permille(job);
-    let mut details = format!(
-        " ({}/{} chunks, {:.1} chunks/s",
-        style::number(done),
-        style::number(job.total),
-        job.rate()
-    );
-    if let Some(secs) = job.seconds_left() {
-        let _ = write!(details, ", {} left", super::restart::duration_text(secs));
+    let world = job
+        .dimension
+        .strip_prefix("minecraft:")
+        .unwrap_or(&job.dimension);
+    let mut parts = vec![
+        style::text(t("running", "Pregenerating %s", vec![style::value(world)])),
+        style::value(format!("{}.{}%", p / 10, p % 10)),
+    ];
+    parts.extend(rate_parts(job, true));
+    style::joined(parts)
+}
+
+/// `120.0 chunks per second`, `1m 11s left` (if wanted and known) and `12 MiB on disk`.
+pub(crate) fn rate_parts(job: &Job, left: bool) -> Vec<Component> {
+    let mut parts = vec![style::text(t(
+        "rate",
+        "%s chunks per second",
+        vec![style::value(format!("{:.1}", job.rate()))],
+    ))];
+    if let Some(secs) = job.seconds_left().filter(|_| left) {
+        parts.push(style::text(t(
+            "left",
+            "%s left",
+            vec![style::value(super::restart::duration_text(secs))],
+        )));
     }
-    let _ = write!(details, ", {})", crate::diagnostics::bytes(job.disk_used()));
-    style::colored("Pregenerating ", style::TEXT)
-        .append(style::name(
-            job.dimension
-                .strip_prefix("minecraft:")
-                .unwrap_or(&job.dimension),
-        ))
-        .append(style::colored(": ", style::TEXT))
-        .append(style::value(format!("{}.{}%", p / 10, p % 10)))
-        .append(style::colored(details, style::TEXT))
+    parts.push(style::text(t(
+        "on_disk",
+        "%s on disk",
+        vec![style::value(crate::diagnostics::bytes(job.disk_used()))],
+    )));
+    parts
+}
+
+/// A text of the pregeneration: key `soulshale.command.pregen.<key>`, English fallback.
+fn t(key: &str, fallback: &str, args: Vec<Component>) -> Component {
+    let args = args
+        .into_iter()
+        .map(|arg| Arg::Component(Box::new(arg)))
+        .collect();
+    Component::translatable_args(format!("soulshale.command.pregen.{key}"), args).fallback(fallback)
 }
 
 /// `Pregenerating minecraft:overworld: 12.5% (1234/9801 chunks, 120.0 chunks/s, about 1m 11s
@@ -987,33 +1006,34 @@ fn finish(frame: &std::sync::Arc<crate::frame::Frame>, job: Arc<Job>, finished: 
             *lock(&jobs.idle_done) = Some((job.dimension.clone(), job.area));
         }
         jobs.save(frame.operator.dir());
-        super::events::pregen(&global, job.event(), Some(finished));
+        super::events::pregen(server, job.event(), Some(finished));
         let done = job.done.load(Ordering::Relaxed).min(job.total);
-        let disk = Arg::String(crate::diagnostics::bytes(job.disk_used()));
         let line = if finished {
-            Component::translatable_args(
-                "soulshale.command.pregen.finished",
+            t(
+                "finished",
+                "Pregeneration of %s finished: %s chunks, %s on disk",
                 vec![
-                    Arg::String(job.dimension.clone()),
-                    Arg::String(done.to_string()),
-                    disk,
+                    style::value(job.dimension.clone()),
+                    style::value(done.to_string()),
+                    style::value(crate::diagnostics::bytes(job.disk_used())),
                 ],
             )
-            .fallback("Pregeneration of %s finished: %s chunks, %s on disk")
-            .color(Color::Named(NamedColor::Green))
         } else {
-            Component::translatable_args(
-                "soulshale.command.pregen.cancelled",
+            t(
+                "cancelled",
+                "Pregeneration of %s cancelled after %s of %s chunks",
                 vec![
-                    Arg::String(job.dimension.clone()),
-                    Arg::String(done.to_string()),
-                    Arg::String(job.total.to_string()),
+                    style::value(job.dimension.clone()),
+                    style::value(done.to_string()),
+                    style::value(job.total.to_string()),
                 ],
             )
-            .fallback("Pregeneration of %s cancelled after %s of %s chunks")
-            .color(Color::Named(NamedColor::Yellow))
         };
-        log::info!("{}", global.edge.console_text(&line));
+        let line = style::text(line);
+        log::info!(
+            "{}",
+            global.edge.console_text(&style::colorless(line.clone()))
+        );
         let failed = job.failed.load(Ordering::Relaxed);
         if failed > 0 {
             log::warn!(
@@ -1025,7 +1045,7 @@ fn finish(frame: &std::sync::Arc<crate::frame::Frame>, job: Arc<Job>, finished: 
         if let Some(source) = &job.source
             && !matches!(source.kind, crate::commands::SourceKind::Console)
         {
-            source.send_system(&global.parts(), line);
+            source.answer(&global.parts(), [line]);
         }
     });
 }

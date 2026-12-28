@@ -21,11 +21,11 @@ soulshale_abi::soulshale_lifecycle!(crate::api::generate::host_interface {
     global LifecycleGlobal, read LifecycleRead, write LifecycleWrite, host LifecycleHost;
 });
 
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 
 use crate::api::{Error, HostCall, Result};
-use crate::{Inner, Plugin, Service, Shared};
+use crate::{Change, Inner, Plugin, PluginHost, PluginState, Service, Shared, TargetKind};
 
 /// The longest service name in bytes.
 const MAX_SERVICE_NAME: usize = 256;
@@ -67,8 +67,13 @@ impl Inner {
             .retain(|s| !(s.plugin == plugin.local && s.name == name));
     }
 
-    /// The newest offer of a service by an enabled plugin: its version and table.
-    pub(crate) fn find_service(&self, name: &str) -> Result<(u32, *const std::ffi::c_void)> {
+    /// The newest offer of a service by an enabled plugin: its version and table. `user` may
+    /// call the table from now on.
+    pub(crate) fn find_service(
+        &self,
+        user: &Plugin,
+        name: &str,
+    ) -> Result<(u32, *const std::ffi::c_void)> {
         let services = self.services.read().unwrap_or_else(PoisonError::into_inner);
         services
             .iter()
@@ -79,7 +84,10 @@ impl Inner {
                         .plugin(s.plugin)
                         .is_some_and(|p| p.enabled.load(Ordering::Acquire))
             })
-            .map(|s| (s.version, s.table.0.cast_const()))
+            .map(|s| {
+                self.uses_service(user, s);
+                (s.version, s.table.0.cast_const())
+            })
             .ok_or_else(|| Error::not_found(format!("no plugin offers the service {name}")))
     }
 }
@@ -117,7 +125,7 @@ impl LifecycleHost for HostCall<'_> {
     }
 
     fn find_service(&self, name: &str) -> Result<ServiceInfo> {
-        let (version, table) = self.inner.find_service(name)?;
+        let (version, table) = self.inner.find_service(self.plugin, name)?;
         Ok(ServiceInfo {
             size: soulshale_abi::size_of::<ServiceInfo>(),
             version,
@@ -128,5 +136,66 @@ impl LifecycleHost for HostCall<'_> {
     fn keep_awake(&self, awake: bool) -> Result<()> {
         self.plugin.keeps_awake.store(awake, Ordering::Relaxed);
         Ok(())
+    }
+
+    fn plugin_id(&self) -> Result<String> {
+        Ok(self.plugin.id().to_owned())
+    }
+
+    fn all_plugins(&self, out: &mut dyn FnMut(&PluginStatus)) -> Result<()> {
+        use soulshale_abi::interop::plugin_kind;
+        let host = PluginHost {
+            inner: Arc::clone(self.inner),
+        };
+        for plugin in host.overview() {
+            out(&PluginStatus {
+                size: soulshale_abi::size_of::<PluginStatus>(),
+                kind: match plugin.kind {
+                    TargetKind::Native => plugin_kind::NATIVE,
+                    TargetKind::Child => plugin_kind::SANDBOXED,
+                    TargetKind::Hosted => plugin_kind::HOSTED,
+                },
+                state: match plugin.state {
+                    PluginState::Running => plugin_state::RUNNING,
+                    PluginState::Disabled => plugin_state::DISABLED,
+                    PluginState::Failed => plugin_state::FAILED,
+                    PluginState::NextStart => plugin_state::NEXT_START,
+                    PluginState::Starting => plugin_state::STARTING,
+                },
+                id: Str::new(&plugin.id),
+                key: Str::new(&plugin.key()),
+                name: Str::new(&plugin.name),
+                version: Str::new(&plugin.version),
+                group: Str::new(plugin.group.as_deref().unwrap_or_default()),
+                reason: Str::new(&plugin.reason),
+                file: Str::new(&plugin.file),
+            });
+        }
+        Ok(())
+    }
+
+    fn set_plugin_enabled(&self, id: &str, on: bool, spec: &ChangeSpec) -> Result<()> {
+        let change = if on { Change::On(id) } else { Change::Off(id) };
+        self.inner.change_plugin(self.plugin, change, spec)
+    }
+
+    fn load_plugin(&self, file: &str, spec: &ChangeSpec) -> Result<()> {
+        self.inner
+            .change_plugin(self.plugin, Change::Load(file), spec)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interop::tests::on;
+
+    #[test]
+    fn each_plugin_is_told_its_own_id() {
+        let host = crate::PluginHost::empty();
+        for id in ["shop", "bank"] {
+            let plugin = crate::api::route::tests::plugin_named(&host, id, None);
+            assert_eq!(on(&host, &plugin).plugin_id().ok().as_deref(), Some(id));
+        }
     }
 }

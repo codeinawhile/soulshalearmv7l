@@ -21,7 +21,7 @@ use soulshale_world::entity::{EntityFlags, EntityId};
 
 use super::super::super::missile::{MissileData, MissileKind, MissileTick};
 use super::super::super::physics::{self, Blocks};
-use super::super::super::projectile::{lerp_rotation, segment_box};
+use super::super::super::projectile::{lerp_rotation, rotate_towards_movement, segment_box};
 use super::super::super::{ExplosionRequest, WorldAction, atan2_deg, combat};
 use super::potion::{self, Potion};
 use crate::effect as effects;
@@ -105,7 +105,7 @@ fn hit_on_move(
         .aabb()
         .expand_towards(v.x, v.y, v.z)
         .inflate(1.0, 1.0, 1.0);
-    let m = margin(d.life);
+    let m = margin(d.tick_count);
     let mut best: Option<(EntityId, f64, Vec3)> = None;
     ents.store.for_each_in(&area, false, |other| {
         if !can_hit(ents, d, me, other) {
@@ -174,20 +174,29 @@ fn source(ents: &Entities, kind: DamageKind, me: EntityId, d: &MissileData) -> D
     }
 }
 
-/// Moves the projectile and rotates it towards its motion (`rotateTowardsMovement`).
-fn place(ents: &mut Entities, me: EntityId, pos: Vec3, v: Vec3) {
+/// Moves the projectile and turns it by `rotate` with its motion.
+fn place(
+    ents: &mut Entities,
+    me: EntityId,
+    pos: Vec3,
+    v: Vec3,
+    rotate: fn(&mut soulshale_world::entity::Rotation, Vec3),
+) {
     let Some(mut e) = ents.store.get_mut(me) else {
         return;
     };
     let mut rot = e.as_ref().rot();
-    let y_rot = atan2_deg(v.x, v.z) as f32;
-    let hd = (v.x * v.x + v.z * v.z).sqrt();
-    let x_rot = atan2_deg(v.y, hd) as f32;
-    rot.x_rot = lerp_rotation(rot.x_rot, x_rot);
-    rot.y_rot = lerp_rotation(rot.y_rot, y_rot);
+    rotate(&mut rot, v);
     e.set_pos(pos);
     e.set_velocity(v);
     e.set_rot(rot);
+}
+
+/// `Projectile.updateRotation` of a thrown potion.
+fn update_rotation(rot: &mut soulshale_world::entity::Rotation, v: Vec3) {
+    let hd = (v.x * v.x + v.z * v.z).sqrt();
+    rot.x_rot = lerp_rotation(rot.x_rot, atan2_deg(v.y, hd) as f32);
+    rot.y_rot = lerp_rotation(rot.y_rot, atan2_deg(v.x, v.z) as f32);
 }
 
 /// `AbstractHurtingProjectile.applyInertia`: the push along the flight, then the drag (0.95,
@@ -245,12 +254,19 @@ fn discard(t: &mut MissileTick<'_, '_>) {
     }
 }
 
+/// [`discard`] of a missile that hit something: plugins see the removal cause `HIT`.
+fn discard_hit(t: &mut MissileTick<'_, '_>) {
+    discard(t);
+    let hit = crate::gameplay_actions::remove_cause::HIT;
+    t.cx.discard_causes.insert(t.id, hit);
+}
+
 // --- Fireballs --------------------------------------------------------------------------------
 
 /// `AbstractHurtingProjectile.tick`.
 fn fireball_tick(t: &mut MissileTick<'_, '_>) {
     let me = t.id;
-    let Some(mut d) = t.ents.missile(me).cloned() else {
+    let Some(mut d) = t.ents.missile(me).map(crate::state::cut::lent_copy) else {
         return;
     };
     let Some(e) = t.ents.store.get(me) else {
@@ -265,12 +281,22 @@ fn fireball_tick(t: &mut MissileTick<'_, '_>) {
         discard(t);
         return;
     }
+    // `killIfTooHigh`: a ghast's fireball explodes there.
+    if crate::mob::missile::too_high(t.level, pos) {
+        if d.kind == MissileKind::Fireball {
+            explode_fireball(t, &d, pos);
+        }
+        discard(t);
+        t.cx.discard_causes
+            .insert(me, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
+        return;
+    }
     let hit = hit_on_move(t.level, t.ents, me, &d, pos, v);
     let new_pos = hit.location().unwrap_or(pos + v);
-    place(t.ents, me, new_pos, v);
+    place(t.ents, me, new_pos, v, rotate_towards_movement);
     check_left_owner(t.ents, me, &mut d);
     if let Some(slot) = t.ents.missile_mut(me) {
-        *slot = d.clone();
+        *slot = crate::state::cut::lent_copy(&d);
     }
     crate::mob::missile::shoot_after_move(t);
     crate::mob::missile::update_fluids(t);
@@ -326,7 +352,7 @@ fn fireball_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit, at: Vec3
             src.cause = src.cause.or(Some(me));
             if d.kind == MissileKind::SmallFireball {
                 let before = fire_ticks(t.ents, target);
-                crate::mob::living::ignite_by(t.level.game_data(), t.ents, target, 100, Some(me));
+                crate::mob::living::ignite_by(t.level, t.ents, target, 100, Some(me));
                 if combat::hurt(t.level, t.ents, t.env, t.cx, target, src, 5.0) {
                     crate::mob::attack::post_attack_effects(
                         t.level, t.ents, t.env, t.cx, target, &src,
@@ -347,7 +373,12 @@ fn fireball_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit, at: Vec3
                 if t.ents.incendiary(me).unwrap_or(vanilla) {
                     let (x, y, z) = super::shulker::step(face);
                     let fire_pos = BlockPos::new(pos.x + x, pos.y + y, pos.z + z);
-                    if t.level.block(fire_pos).is_air() {
+                    let shooter = owner(t.ents, d);
+                    if t.level.block(fire_pos).is_air()
+                        && crate::block::hook_events::may_projectile_ignite(
+                            t.level, t.ents, fire_pos, me, shooter,
+                        )
+                    {
                         let below =
                             t.level
                                 .block(BlockPos::new(fire_pos.x, fire_pos.y - 1, fire_pos.z));
@@ -365,30 +396,34 @@ fn fireball_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit, at: Vec3
     }
     land(t, hit);
     if d.kind == MissileKind::Fireball {
-        // `LargeFireball.onHit`: the explosion (`ExplosionInteraction.MOB`), with fire when
-        // mobs may grief (or as a plugin set Paper's `isIncendiary`).
-        let radius = d.explosion_power as f32;
-        let fire = t
-            .ents
-            .incendiary(me)
-            .unwrap_or_else(|| t.env.rules.bool(Rule::MOB_GRIEFING));
-        let Some((radius, fire)) =
-            crate::gameplay_actions::explosion_prime(t.ents, me, radius, fire)
-        else {
-            discard(t);
-            return;
-        };
-        t.cx.actions.push(WorldAction::Explode(ExplosionRequest {
-            source: Some(me),
-            indirect: owner(t.ents, d),
-            pos: at,
-            radius,
-            mob: true,
-            resistance: crate::level::explosion::BlockResistance::Default,
-            fire,
-        }));
+        explode_fireball(t, d, at);
     }
-    discard(t);
+    discard_hit(t);
+}
+
+/// `LargeFireball.explode`: the explosion (`ExplosionInteraction.MOB`), with fire when mobs may
+/// grief (or as a plugin set Paper's `isIncendiary`).
+fn explode_fireball(t: &mut MissileTick<'_, '_>, d: &MissileData, at: Vec3) {
+    let me = t.id;
+    let radius = d.explosion_power as f32;
+    let fire = t
+        .ents
+        .incendiary(me)
+        .unwrap_or_else(|| t.env.rules.bool(Rule::MOB_GRIEFING));
+    let Some((radius, fire)) =
+        crate::gameplay_actions::explosion_prime(Some(t.level), t.ents, me, radius, fire)
+    else {
+        return;
+    };
+    t.cx.actions.push(WorldAction::Explode(ExplosionRequest {
+        source: Some(me),
+        indirect: owner(t.ents, d),
+        pos: at,
+        radius,
+        mob: true,
+        resistance: crate::level::explosion::BlockResistance::Default,
+        fire,
+    }));
 }
 
 fn fire_ticks(ents: &Entities, id: EntityId) -> i32 {
@@ -410,6 +445,29 @@ fn set_fire_ticks(ents: &mut Entities, id: EntityId, ticks: i32) {
 
 fn face_step(face: i32) -> (i32, i32, i32) {
     super::shulker::step(u8::try_from(face).unwrap_or(0))
+}
+
+/// Paper's `ShulkerBullet.setTarget`: the bullet flies to `target` from now on (`None`: down)
+/// and chooses its direction as a new one. Whether `me` is a shulker bullet.
+pub fn aim_bullet(
+    level: &Level,
+    ents: &mut Entities,
+    me: EntityId,
+    target: Option<EntityId>,
+) -> bool {
+    let uuid = target.and_then(|t| ents.store.get(t)).map(|e| e.uuid());
+    let Some(d) = ents
+        .missile_mut(me)
+        .filter(|d| d.kind == MissileKind::ShulkerBullet)
+    else {
+        return false;
+    };
+    d.target = target;
+    d.target_uuid = uuid;
+    // `currentMoveDirection = UP`, then along any axis but x.
+    d.ints[0] = 1;
+    select_next_move_direction(level, ents, me, Some(2));
+    true
 }
 
 /// `ShulkerBullet.selectNextMoveDirection(avoidAxis, target)` (axes: 0 y, 1 z, 2 x).
@@ -520,7 +578,7 @@ fn bullet_tick(t: &mut MissileTick<'_, '_>) {
         discard(t);
         return;
     }
-    let Some(mut d) = t.ents.missile(me).cloned() else {
+    let Some(mut d) = t.ents.missile(me).map(crate::state::cut::lent_copy) else {
         return;
     };
     let Some(e) = t.ents.store.get(me) else {
@@ -558,7 +616,7 @@ fn bullet_tick(t: &mut MissileTick<'_, '_>) {
     let hit = hit_on_move(t.level, t.ents, me, &d, pos, v);
     let new_pos = pos + v;
     if let Some(slot) = t.ents.missile_mut(me) {
-        *slot = d.clone();
+        *slot = crate::state::cut::lent_copy(&d);
     }
     if let Some(mut e) = t.ents.store.get_mut(me) {
         e.set_pos(new_pos);
@@ -650,7 +708,7 @@ fn bullet_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit) {
         Hit::Miss => return,
     }
     land(t, hit);
-    discard(t);
+    discard_hit(t);
 }
 
 /// `ShulkerBullet.hurtServer`: any hit makes the hurt sound and crit particles and destroys it
@@ -680,6 +738,8 @@ pub fn hurt_bullet(
         d.removed = true;
     }
     cx.discarded.push(id);
+    let death = crate::gameplay_actions::remove_cause::DEATH;
+    cx.discard_causes.insert(id, death);
     crate::output::game_event(
         env.out,
         crate::game_events::events().entity_damage,
@@ -726,7 +786,7 @@ fn land(t: &mut MissileTick<'_, '_>, hit: Hit) {
 /// `EvokerFangs.tick`.
 fn fangs_tick(t: &mut MissileTick<'_, '_>) {
     let me = t.id;
-    let Some(mut d) = t.ents.missile(me).cloned() else {
+    let Some(mut d) = t.ents.missile(me).map(crate::state::cut::lent_copy) else {
         return;
     };
     d.ints[0] -= 1;
@@ -815,7 +875,7 @@ fn fangs_bite(t: &mut MissileTick<'_, '_>, d: &MissileData) {
 /// `ThrowableProjectile.tick` of a thrown potion.
 fn potion_tick(t: &mut MissileTick<'_, '_>) {
     let me = t.id;
-    let Some(mut d) = t.ents.missile(me).cloned() else {
+    let Some(mut d) = t.ents.missile(me).map(crate::state::cut::lent_copy) else {
         return;
     };
     let Some(e) = t.ents.store.get(me) else {
@@ -828,10 +888,10 @@ fn potion_tick(t: &mut MissileTick<'_, '_>) {
     v = v * f64::from(if d.fluids.in_water { 0.8_f32 } else { 0.99_f32 });
     let hit = hit_on_move(t.level, t.ents, me, &d, pos, v);
     let new_pos = hit.location().unwrap_or(pos + v);
-    place(t.ents, me, new_pos, v);
+    place(t.ents, me, new_pos, v, update_rotation);
     check_left_owner(t.ents, me, &mut d);
     if let Some(slot) = t.ents.missile_mut(me) {
-        *slot = d.clone();
+        *slot = crate::state::cut::lent_copy(&d);
     }
     crate::mob::missile::shoot_after_move(t);
     crate::mob::missile::update_fluids(t);
@@ -864,7 +924,7 @@ fn potion_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit, at: Vec3) 
         .push(WorldAction::LevelEvent(event, block, color));
     t.cx.actions.push(WorldAction::LevelEvent(sound, block, 0));
     let _ = me;
-    discard(t);
+    discard_hit(t);
 }
 
 /// `onHitAsPotion` of a splash potion: the effects on the living around the impact.
@@ -885,7 +945,7 @@ fn splash(t: &mut MissileTick<'_, '_>, d: &MissileData, p: Potion, at: Vec3) {
         bb.max_z + off.z,
     );
     let area = potion_aabb.inflate(4.0, 2.0, 4.0);
-    let m = margin(d.life);
+    let m = margin(d.tick_count);
     let mut ids = std::mem::take(&mut t.cx.ids);
     ids.clear();
     t.ents.store.for_each_in(&area, false, |id| ids.push(id));
@@ -1140,6 +1200,8 @@ pub fn attacked_by_player(t: &mut MissileTick<'_, '_>, player: EntityId) {
     crate::output::game_event(t.env.out, event, pos, Some(t.id));
     discard(t);
     t.cx.discarded.push(t.id);
+    let death = crate::gameplay_actions::remove_cause::DEATH;
+    t.cx.discard_causes.insert(t.id, death);
     // The hit counts (`causeFoodExhaustion(0.1F)`).
     if let Some(p) = t.ents.player_mut(player) {
         crate::survival::player::cause_food_exhaustion(

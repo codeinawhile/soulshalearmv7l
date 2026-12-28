@@ -24,7 +24,6 @@ use soulshale_protocol::types::{GameProfile, Identifier, RawBytes, Uuid};
 use soulshale_protocol::{Bucket, Direction, Error, InboundSender, State};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -112,16 +111,6 @@ struct PacketRate {
     average: f32,
 }
 
-struct KeepAlive {
-    enabled: bool,
-    next: Instant,
-    pending: Option<(i64, Instant)>,
-    latency: Latency,
-    /// In play until the game wrote its first packet: the `SentLog::written` count on
-    /// entering play.
-    login_mark: Option<usize>,
-}
-
 pub(crate) struct Conn {
     shared: Arc<Shared>,
     /// Held from entering play until the connection has ended ([`crate::ending`]).
@@ -182,6 +171,8 @@ pub(crate) use handover::{adopt, unix_millis};
 mod playing;
 
 mod handshake_tap;
+mod keepalive;
+use keepalive::KeepAlive;
 mod ping;
 mod resource_pack;
 use ping::status_hook;
@@ -278,12 +269,14 @@ const LAST_PACKETS_ON_CLOSE: usize = 24;
 const SUMMARY_KINDS: usize = 4;
 
 impl Conn {
+    /// A connection from a socket; its handshake has to arrive until `deadline`.
     pub(crate) fn tcp(
         shared: Arc<Shared>,
         addr: SocketAddr,
         read: soulshale_platform::net::tcp::OwnedReadHalf,
         out: Outbound,
         guard: ConnectionGuard,
+        deadline: Option<Instant>,
     ) -> Self {
         let mut decoder = Box::new(FrameDecoder::new());
         // Legacy forwarding and plugins that read the handshake (Floodgate) carry data in its
@@ -296,7 +289,9 @@ impl Conn {
             decoder,
             buf: vec![0; 8192].into_boxed_slice(),
         };
-        Self::new(shared, addr, source, out, None, Some(guard))
+        let mut conn = Self::new(shared, addr, source, out, None, Some(guard));
+        conn.deadline = deadline;
+        conn
     }
 
     pub(crate) fn virtual_(
@@ -352,6 +347,7 @@ impl Conn {
                 enabled: false,
                 next: now,
                 pending: None,
+                ask_again: None,
                 latency: Latency::default(),
                 login_mark: None,
             },
@@ -402,6 +398,7 @@ impl Conn {
             injector,
             Arc::clone(&self.holds),
             Arc::clone(&self.login_profile),
+            Arc::clone(&self.details),
         );
         let cleanup = crate::connections::Cleanup {
             connections,
@@ -552,6 +549,7 @@ impl Conn {
 
     fn enter(&mut self, state: State, timeout: Option<Duration>) {
         self.state = state;
+        self.details.set_state(state);
         self.out.control(Out::State(state));
         self.source.set_state(state);
         self.out.sent_log().set_state(state);
@@ -564,6 +562,7 @@ impl Conn {
         // outbound protocol, and the client then disconnects with "Pipeline has no outbound
         // protocol configured" (#135).
         self.keepalive.pending = None;
+        self.keepalive.ask_again = None;
         // Vanilla sends `login` right when the play listener is created; here the game sends
         // it once it placed the player, which can take longer than an interval under load. A
         // keepalive before `login` breaks the client, so the play keepalive starts after the
@@ -711,7 +710,9 @@ impl Conn {
             let mut wake = [self.deadline, read_deadline].into_iter().flatten().min();
             if self.keepalive.enabled {
                 let ka = match self.keepalive.pending {
-                    Some((_, sent)) => sent.checked_add(self.shared.config.keepalive_interval),
+                    Some((_, sent)) => sent
+                        .checked_add(self.shared.config.keepalive_interval)
+                        .max(self.keepalive.ask_again),
                     None => Some(self.keepalive.next),
                 };
                 wake = [wake, ka].into_iter().flatten().min();
@@ -792,7 +793,7 @@ impl Conn {
             Some((_, sent))
                 if now.saturating_duration_since(sent) >= self.shared.config.keepalive_interval =>
             {
-                Err(End::Timeout)
+                self.keepalive_missed(now)
             }
             None if now >= self.keepalive.next => {
                 let id = i64::try_from(
@@ -814,27 +815,6 @@ impl Conn {
                 Ok(())
             }
             Some(_) | None => Ok(()),
-        }
-    }
-
-    fn keepalive_answer(&mut self, id: i64) -> Result<()> {
-        match self.keepalive.pending {
-            Some((expected, sent)) if expected == id => {
-                let rtt = u32::try_from(Instant::now().saturating_duration_since(sent).as_millis())
-                    .unwrap_or(u32::MAX);
-                let old = self.keepalive.latency.0.load(Ordering::Relaxed);
-                let smoothed = (u64::from(old)
-                    .saturating_mul(3)
-                    .saturating_add(u64::from(rtt)))
-                    / 4;
-                self.keepalive.latency.0.store(
-                    u32::try_from(smoothed).unwrap_or(u32::MAX),
-                    Ordering::Relaxed,
-                );
-                self.keepalive.pending = None;
-                Ok(())
-            }
-            _ => Err(End::Timeout),
         }
     }
 
@@ -907,14 +887,15 @@ impl Conn {
                 }
                 let config = &self.shared.config;
                 let legacy =
-                    crate::bungee::accept(config, &hs.host, self.addr.ip()).map_err(|text| {
-                        log::warn!("{}: {text} (BungeeCord forwarding)", self.shown());
-                        kick(Component::text(text))
-                    })?;
+                    crate::bungee::accept(config, &hs.host, self.addr.ip(), self.details.via())
+                        .map_err(|text| {
+                            log::warn!("{}: {text} (BungeeCord forwarding)", self.shown());
+                            kick(Component::text(text))
+                        })?;
                 if let Some(f) = &legacy {
                     // A valid token proves a proxy, like a valid Velocity forward.
                     if config.bungeeguard_tokens.is_some() {
-                        self.shared.limiter.trust(self.addr.ip());
+                        self.trust_proxy();
                     }
                     self.addr = SocketAddr::new(f.address, self.addr.port());
                 }
@@ -1238,6 +1219,8 @@ impl Conn {
                             soulshale_protocol::codec::Reader::new(&p.data.0).string(128)
                     {
                         self.details.set_brand(brand);
+                    } else if p.channel.as_str() == soulshale_protocol::packets::common::MOD_LIST {
+                        self.details.append_mods(&p.data.0)?;
                     }
                 }
                 // `handleCookieResponse`: the server never asks for cookies.

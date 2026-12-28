@@ -305,13 +305,15 @@ impl Conn {
         Ok(done)
     }
 
-    /// A pack status in any state: declining a required pack disconnects.
+    /// A pack status in any state: declining a required pack disconnects,
+    /// in play once the plugins heard of it.
     pub(super) fn resource_pack_answer(&self, id: Uuid, action: ResourcePackAction) -> Result<()> {
         if action == ResourcePackAction::Declined && self.packs.required(id) {
-            return Err(kick(Component::translatable(
-                "multiplayer.requiredTexturePrompt.disconnect",
-                vec![],
-            )));
+            let reason =
+                Component::translatable("multiplayer.requiredTexturePrompt.disconnect", vec![]);
+            if !self.game_kicks(&reason, crate::KickCause::ResourcePack) {
+                return Err(kick(reason));
+            }
         }
         Ok(())
     }

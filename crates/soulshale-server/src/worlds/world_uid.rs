@@ -11,10 +11,16 @@
 //! Paper it is noted in [`FILE`]. Which worlds those are is decided once for a world folder,
 //! at the first start that reads the UUIDs ([`settle`]); that file, also an empty one, says it
 //! is done.
+//!
+//! An extra world whose UUID is in its file says so in its `level.dat`
+//! ([`LevelData::uuid_in_file`]). If the file is gone, it is a copy or another world put in its
+//! place and gets a random UUID, as on Paper. A world without that mark may be one an older
+//! version ran, and gets the UUID of its name.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use soulshale_nbt::{Compound, Tag};
 use soulshale_platform::fs;
@@ -186,6 +192,14 @@ fn read_kept(folder: &Path) -> io::Result<Option<KeptWorlds>> {
     Ok(Some(kept))
 }
 
+/// Held while a world's note changes: a world can move on a plugin's thread while another one opens,
+/// and both may be in the default world's file.
+static CHANGES: Mutex<()> = Mutex::new(());
+
+fn changes() -> MutexGuard<'static, ()> {
+    CHANGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn write_kept(folder: &Path, kept: &KeptWorlds) -> io::Result<()> {
     let worlds: serde_json::Map<String, serde_json::Value> = kept
         .iter()
@@ -206,16 +220,17 @@ fn write_kept(folder: &Path, kept: &KeptWorlds) -> io::Result<()> {
 /// Whether Soulshale was the last server that saved the world in `folder`: Paper, Spigot and
 /// Vanilla drop its own part of `level.dat` when they save it.
 fn ran_here_last(folder: &Path) -> bool {
-    LevelData::read(folder).is_ok_and(|l| l.is_some_and(|l| l.saved_by_soulshale()))
+    level_is(folder, LevelData::saved_by_soulshale)
 }
 
-/// Whether Soulshale ever saved the world in `folder`.
-pub(crate) fn ran_here(folder: &Path) -> bool {
-    LevelData::read(folder).is_ok_and(|l| {
-        l.is_some_and(|l| {
-            l.saved_by_soulshale() || l.server_brands.iter().any(|b| b == "soulshale")
-        })
-    })
+/// Whether Soulshale ever saved the world of `level`.
+fn ran_here(level: &LevelData) -> bool {
+    level.saved_by_soulshale() || level.server_brands.iter().any(|b| b == "soulshale")
+}
+
+/// Whether the `level.dat` in `folder` is one that `f` accepts.
+fn level_is(folder: &Path, f: impl FnOnce(&LevelData) -> bool) -> bool {
+    LevelData::read(folder).is_ok_and(|l| l.is_some_and(|l| f(&l)))
 }
 
 /// Decides, once, which of `worlds` (key, place, the folder of its `level.dat`) in the world
@@ -269,7 +284,7 @@ pub(crate) fn settle_default_world(
         .map(|(key, dir)| (key, in_dimension_folder(&dir), dir));
     let kept =
         settle(&level_dir, defaults.chain(extra)).map_err(|e| StartError::io(&level_dir, &e))?;
-    let ran = ran_here(&level_dir);
+    let ran = level_is(&level_dir, ran_here);
     let mut taken: Vec<u128> = Vec::new();
     for (id, key, _) in dimensions.iter() {
         let mut uid = resolve(key, &place(key), &kept, ran);
@@ -286,6 +301,27 @@ pub(crate) fn settle_default_world(
         dimensions.set_uid(id, uid);
     }
     Ok(())
+}
+
+/// The UUID of the extra world `key` that is not loaded, in the world folder `folder`; `own` when
+/// that is a folder beside the default world. Without a file the one derived from its name.
+pub(crate) fn of_stored_world(level_dir: &Path, key: &str, folder: &Path, own: bool) -> u128 {
+    let place = UidPlace {
+        paper: !own,
+        ..in_dimension_folder(folder)
+    };
+    let Ok(Some((paper, _))) = place.read() else {
+        return by_name(key);
+    };
+    let kept = read_kept(level_dir).ok().flatten().unwrap_or_default();
+    kept_or(&kept, key, paper)
+}
+
+/// The UUID the world `key` keeps from before, else `paper`, the one in its file.
+fn kept_or(kept: &KeptWorlds, key: &str, paper: u128) -> u128 {
+    kept.get(key)
+        .filter(|k| k.paper == paper)
+        .map_or(paper, |k| k.uid)
 }
 
 fn in_dimension_folder(dir: &Path) -> UidPlace {
@@ -321,30 +357,102 @@ fn extra_dimensions(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) 
     }
 }
 
+/// Where the UUID of the extra world in `folder` is, whose chunks are in `dimension`.
+fn extra_place(folder: &super::WorldFolder, dimension: &Path) -> UidPlace {
+    if folder.direct {
+        return in_dimension_folder(&folder.path);
+    }
+    UidPlace {
+        dimension: dimension.to_path_buf(),
+        world: folder.path.clone(),
+        paper: false,
+    }
+}
+
+/// [`of_extra_world`] of the world `from`, which exists and gets the key `to`: the UUID plugins
+/// know it by, and the one in its file, which moves with its folder. Fails when it would have
+/// another UUID as `to`.
+pub(super) fn before_move(
+    level_dir: &Path,
+    (from, to): (&str, &str),
+    folder: &super::WorldFolder,
+    dimension: &Path,
+) -> Result<(u128, u128), StartError> {
+    let path = folder.path.as_path();
+    let (uid, _) = of_extra_world(level_dir, from, folder, dimension, false)?;
+    let stored = extra_place(folder, dimension)
+        .read()
+        .map_err(|e| StartError::io(path, &e))?;
+    let Some((paper, true)) = stored else {
+        return Err(StartError::Io(format!(
+            "cannot save the UUID of the world in {}",
+            path.display()
+        )));
+    };
+    let noted = if folder.direct { level_dir } else { path };
+    for (notes, counts) in [(level_dir, noted == level_dir), (path, noted == path)] {
+        let kept = read_kept(notes).map_err(|e| StartError::io(notes, &e))?;
+        let kept = kept.unwrap_or_default();
+        if counts && kept_or(&kept, from, paper) != uid {
+            return Err(StartError::Io(format!(
+                "cannot read the UUID of the world in {}",
+                path.display()
+            )));
+        }
+        let own = kept.get(from).filter(|k| k.paper == paper);
+        let fits = kept.get(to).is_none_or(|other| match own {
+            Some(own) => own == other,
+            None => other.paper != paper,
+        });
+        if !fits {
+            return Err(StartError::Io(format!(
+                "{} keeps the UUID of an earlier world {to}: remove it there if that world is gone",
+                notes.join(FILE).display()
+            )));
+        }
+    }
+    Ok((uid, paper))
+}
+
+/// Gives the UUID that the world folder `folder` notes for the world `from`, whose file has
+/// `paper`, to `to`; nothing without one.
+pub(super) fn rename_kept(folder: &Path, from: &str, to: &str, paper: u128) -> io::Result<()> {
+    let _changes = changes();
+    let Some(mut kept) = read_kept(folder)? else {
+        return Ok(());
+    };
+    if kept.get(from).is_none_or(|k| k.paper != paper) {
+        return Ok(());
+    }
+    if let Some(entry) = kept.remove(from) {
+        kept.insert(to.to_owned(), entry);
+    }
+    write_kept(folder, &kept)?;
+    files::sync_parent(&folder.join(FILE))
+}
+
 /// The UUID of the extra world `key` in `folder`, whose chunks are in `dimension`; `new` for one
-/// that is created now. Asked before the world is saved.
+/// that is created now, and whether that UUID is in its file
+/// ([`LevelData::set_uuid_in_file`]). Asked before the world is saved.
 pub(crate) fn of_extra_world(
     level_dir: &Path,
     key: &str,
     folder: &super::WorldFolder,
     dimension: &Path,
     new: bool,
-) -> Result<u128, StartError> {
+) -> Result<(u128, bool), StartError> {
     let path = folder.path.as_path();
     let error = |e: &io::Error| StartError::io(path, e);
+    let place = extra_place(folder, dimension);
     let (place, kept) = if folder.direct {
         let kept = read_kept(level_dir).map_err(|e| StartError::io(level_dir, &e))?;
-        (in_dimension_folder(path), kept.unwrap_or_default())
+        (place, kept.unwrap_or_default())
     } else {
-        let place = UidPlace {
-            dimension: dimension.to_path_buf(),
-            world: path.to_path_buf(),
-            paper: false,
-        };
         let world = (key.to_owned(), place.clone(), path.to_path_buf());
         let kept = settle(path, [world]).map_err(|e| error(&e))?;
         // Paper moves the world into the default world and drops the rest of its folder.
         if let Some(entry) = kept.get(key) {
+            let _changes = changes();
             let mut level = read_kept(level_dir)
                 .map_err(|e| StartError::io(level_dir, &e))?
                 .unwrap_or_default();
@@ -354,11 +462,14 @@ pub(crate) fn of_extra_world(
         }
         (place, kept)
     };
-    Ok(resolve(key, &place, &kept, !new && ran_here(path)))
+    let by_name = !new && level_is(path, |l| ran_here(l) && !l.uuid_in_file());
+    let uid = folder.write(|| resolve(key, &place, &kept, by_name));
+    let in_file = matches!(place.read(), Ok(Some((file, _))) if file == uid);
+    Ok((uid, in_file))
 }
 
 /// The UUID of the world `key` in `place`, written there when it has none: the one derived from
-/// its name when Soulshale `ran` it before, else a random one, as on Paper.
+/// its name when Soulshale `ran` it before without one, else a random one, as on Paper.
 fn resolve(key: &str, place: &UidPlace, kept: &KeptWorlds, ran: bool) -> u128 {
     let (uid, write) = match place.read() {
         Ok(Some((paper, first))) => {
@@ -371,10 +482,7 @@ fn resolve(key: &str, place: &UidPlace, kept: &KeptWorlds, ran: bool) -> u128 {
                 }
                 Err(e) => log::warn!("World {key}: cannot save its UUID for Paper: {e}"),
             }
-            return kept
-                .get(key)
-                .filter(|k| k.paper == paper)
-                .map_or(paper, |k| k.uid);
+            return kept_or(kept, key, paper);
         }
         Ok(None) if ran => (by_name(key), place.write(by_name(key))),
         Ok(None) => {
@@ -398,6 +506,11 @@ fn resolve(key: &str, place: &UidPlace, kept: &KeptWorlds, ran: bool) -> u128 {
             by_name(key)
         }
     }
+}
+
+/// Gives the world in the dimension folder `dir`, a copy of another one, a UUID of its own.
+pub(super) fn assign_new(dir: &Path) -> io::Result<()> {
+    in_dimension_folder(dir).write(random())
 }
 
 /// `UUID.randomUUID`.

@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{EntityTraveller, Route, arrival_area, portal};
+use super::{EntityTraveller, Route, arrival_area};
 use crate::global::Global;
 use crate::player_list::Uuid;
 use crate::world::{ServerWorld, TickContext, WorldId};
@@ -63,14 +63,12 @@ impl ServerWorld {
 
     fn has_area_of(&self, route: &Route) -> bool {
         let area = match route {
-            Route::NetherPortal {
-                scaled, to_nether, ..
-            } => {
+            Route::NetherPortal { scaled, search, .. } => {
                 let approx = self
                     .level
                     .border
                     .clamp_to_bounds(scaled.x, scaled.y, scaled.z);
-                Some((approx.chunk(), portal::search_chunk_radius(*to_nether)))
+                Some((approx.chunk(), search.chunk_radius()))
             }
             route => arrival_area(route),
         };
@@ -117,7 +115,9 @@ impl ServerWorld {
             cooldown,
             ..
         } = traveller;
+        let uuid = soulshale_game::mob::uuid_of(&nbt).unwrap_or(0);
         let Some(id) = self.level.load_travelled_entity(nbt) else {
+            log::error!("Entity {uuid:032x} is lost on its way back: its UUID is in use here too");
             return;
         };
         self.level.travelled(id);

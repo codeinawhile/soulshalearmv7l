@@ -69,6 +69,7 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
         return Flight::Gone;
     };
     let (owner, mut left, life) = (d.owner, d.left_owner, d.life);
+    let ticks = d.tick_count;
     let kind = d.kind;
     let in_water = d.fluids.in_water;
     let Some(core) = t.core() else {
@@ -107,7 +108,7 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
         to = at;
     }
     let search = expand_towards(aabb, v).inflate(1.0, 1.0, 1.0);
-    let m = crate::mob::missile::margin(life);
+    let m = crate::mob::missile::margin(ticks);
     let mut found = std::mem::take(&mut t.cx.ids);
     found.clear();
     t.ents
@@ -196,12 +197,12 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
         return Flight::Away;
     }
     crate::mob::missile::update_fluids(t);
-    if t.core()
-        .is_some_and(|e| e.pos().y < f64::from(t.level.min_y() - 64))
-    {
+    if t.core().is_some_and(|e| t.level.below_world(e.pos().y)) {
         if let Some(d) = t.data() {
             d.removed = true;
         }
+        t.cx.discard_causes
+            .insert(t.id, crate::gameplay_actions::remove_cause::OUT_OF_WORLD);
         return Flight::Gone;
     }
     // `hitTargetOrDeflectSelf`: a breeze turns it back (once in a row) instead of a hit.
@@ -478,6 +479,7 @@ pub fn player_throw(
     };
     if crate::mob::missile::spawn_from_rotation(
         env.seeds,
+        env.hook_world.level,
         ents,
         network_ids,
         player,
@@ -554,6 +556,7 @@ fn egg_or_bottle_hit(
         let (hatching, count, hatched) = egg_throw_event(t, owner, hatching, count);
         // Paper's `ThrownEggHatchEvent`: the hatching and the number may change.
         let (hatching, count) = match crate::gameplay_actions::fire(
+            t.level,
             t.ents,
             crate::gameplay_actions::action::EGG_HATCH,
             t.id,
@@ -582,6 +585,7 @@ fn egg_or_bottle_hit(
         }
         break_event(t);
     } else {
+        let hit_block = block;
         if let Some(block) = block {
             crate::mob::missile::hit_block(t.level, t.cx, t.id, block, hit_at);
         }
@@ -591,14 +595,19 @@ fn egg_or_bottle_hit(
         let amount = 3 + random.next_int_bounded(5) + random.next_int_bounded(5);
         // Bukkit's `ExpBottleEvent`: the experience and the effect may change.
         let (amount, show) = match crate::gameplay_actions::fire(
+            t.level,
             t.ents,
             crate::gameplay_actions::action::EXP_BOTTLE,
             t.id,
             |a| {
-                a.other_of(t.ents, target)
-                    .pos(block)
-                    .value(i64::from(amount))
-                    .flags(1)
+                let a = a.other_of(t.ents, target).value(i64::from(amount));
+                match hit_block {
+                    Some(hit) => a
+                        .pos(hit)
+                        .cause(crate::mob::missile::face_at(hit, hit_at))
+                        .flags(1 | 2),
+                    None => a.pos(block).flags(1),
+                }
             },
         ) {
             Some(f) => (
@@ -648,6 +657,8 @@ fn egg_or_bottle_hit(
         d.random_state = random.state();
         d.removed = true;
     }
+    t.cx.discard_causes
+        .insert(t.id, crate::gameplay_actions::remove_cause::HIT);
 }
 
 /// The unit normal of the face of block `b` the point `at` lies on.
@@ -713,6 +724,7 @@ fn spawn_chick(t: &mut MissileTick<'_, '_>, at: Vec3, y_rot: f32, variant: i32) 
     };
     let network_ids = std::sync::Arc::clone(t.level.network_ids_arc());
     crate::mob::spawn(
+        Some(t.level),
         t.ents,
         &network_ids,
         crate::seeds::new_uuid(&t.level.seeds),
@@ -753,7 +765,6 @@ fn egg_throw_event(
         entities: Some(&*t.ents),
         player: None,
         attributes: None,
-        held: None,
     };
     let Some(e) = crate::gameplay_events::player_event(&*hooks, world, kind, player, |e| {
         e.other = egg;
@@ -780,6 +791,7 @@ fn spawn_hatched(t: &mut MissileTick<'_, '_>, kind: Kind, at: Vec3, y_rot: f32) 
     let mob = crate::state::MobData::new(kind, crate::seeds::new_entity_seed(&t.level.seeds));
     let network_ids = std::sync::Arc::clone(t.level.network_ids_arc());
     crate::mob::spawn(
+        Some(t.level),
         t.ents,
         &network_ids,
         crate::seeds::new_uuid(&t.level.seeds),

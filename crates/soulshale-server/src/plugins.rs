@@ -25,10 +25,24 @@ pub(crate) fn services(
         &(Arc::clone(frame) as Arc<dyn PluginFrame>),
         Arc::new(move |job| compute.spawn_plugin(BACKGROUND_PRIORITY, job)),
         config,
-        crate::server::VANILLA_DIMENSIONS[0],
         dir,
         player_store,
     )
+}
+
+/// Connects the plugins with the server: from here on they reach `services`. Areas they generate
+/// on threads of their own take at most half as many cores as `compute` has workers.
+/// The areas share a part of `memory_limit`.
+pub(crate) fn connect(
+    global: &Global,
+    services: Services,
+    compute: &crate::compute::Compute,
+    memory_limit: Option<u64>,
+) {
+    let plugins = &global.plugin.plugins;
+    plugins.set_area_places(compute.scheduler().workers() / 2);
+    plugins.set_area_memory(memory_limit);
+    plugins.set_server(Arc::new(services));
 }
 
 /// The game hooks of the world with this dimension key.
@@ -44,6 +58,41 @@ pub(crate) fn hooks_of_world(global: &Global, world: WorldId) -> Hooks<'_> {
 /// The game hooks a level keeps, of the world `world`.
 pub(crate) fn world_hooks(global: &Global, world: WorldId) -> WorldHooks {
     WorldHooks::new(&global.plugin, &global.world, world)
+}
+
+/// Attaches the plugins to the level of `world`: its events, apply points and slot. Worlds built
+/// while no plugin runs go without; the server attaches them when one is turned on
+/// (`LentWorlds::lend`) or when the world gets its owner.
+pub(crate) fn attach_level(
+    global: &Global,
+    level: &mut soulshale_game::level::Level,
+    world: WorldId,
+) {
+    let hooks = world_hooks(global, world)
+        .with_own_spawn(level.own_spawn.clone())
+        .with_terrain(level.generation.clone(), (level.min_y(), level.max_y()));
+    level.set_hooks(Arc::new(hooks));
+}
+
+/// Whether Paper or Spigot plugins run on this server, also ones added since the start
+/// (`soulshale plugins reload`): what they expect of Paper applies where it differs from Vanilla.
+pub(crate) fn java_plugins(global: &Global) -> bool {
+    global.world.level.java_plugins() || global.plugin.plugins.hosts_plugins(OPENBUKKIT_ID)
+}
+
+/// Fires a game event of `world`, whose `level` its handlers read.
+pub(crate) fn fire_in(
+    global: &Global,
+    world: WorldId,
+    level: &soulshale_game::level::Level,
+    event: &mut soulshale_game::hooks::Event,
+) {
+    let wanted = soulshale_plugin_bridge::game_codes::abi_kind(event.kind);
+    if global.plugin.plugins.wants(wanted) {
+        let hooks = hooks_of_world(global, world);
+        let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+        hooks.event_in(Some(&mut view), event);
+    }
 }
 
 /// Fires a game event of `world` from outside its tick ([`soulshale_plugin_bridge::fire_detached`]).
@@ -76,7 +125,7 @@ pub(crate) fn wake_owner_with(
         let global = global.clone();
         queue(Box::new(move |w: &mut ServerWorld| {
             if let Some(global) = global.upgrade() {
-                w.serve_plugin_calls(&global, None);
+                w.serve_between_ticks(&global);
             }
         }));
     });
@@ -126,8 +175,14 @@ pub(crate) fn open_worlds(global: &Global, worlds: &mut [&mut ServerWorld], f: &
 }
 
 /// Runs `f` while this thread holds `worlds` whole: the waits inside `f` lend them to the
-/// threads that wait for them (H).
-pub(crate) fn hold_worlds(global: &Global, worlds: &mut [&mut ServerWorld], f: &mut dyn FnMut()) {
+/// threads that wait for them (H), with `generators` only to generator code
+/// ([`soulshale_handover::Slot::hold_for_generators`]).
+pub(crate) fn hold_worlds(
+    global: &Global,
+    worlds: &mut [&mut ServerWorld],
+    generators: bool,
+    f: &mut dyn FnMut(),
+) {
     let Some((first, rest)) = worlds.split_first_mut() else {
         return f();
     };
@@ -135,11 +190,14 @@ pub(crate) fn hold_worlds(global: &Global, worlds: &mut [&mut ServerWorld], f: &
         Some(slot) => {
             let frame = Arc::clone(first.frame());
             let world: &mut ServerWorld = first;
-            slot.handover
-                .hold(&mut PluginWorld(world, &*frame), true, || {
-                    hold_worlds(global, rest, f);
-                });
+            let mut world = PluginWorld(world, &*frame);
+            let rest = || hold_worlds(global, rest, generators, f);
+            if generators {
+                slot.handover.hold_for_generators(&mut world, true, rest);
+            } else {
+                slot.handover.hold(&mut world, true, rest);
+            }
         }
-        None => hold_worlds(global, rest, f),
+        None => hold_worlds(global, rest, generators, f),
     }
 }

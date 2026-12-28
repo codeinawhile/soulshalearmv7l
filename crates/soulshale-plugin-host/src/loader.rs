@@ -63,6 +63,9 @@ pub struct Manifest {
     /// `sleep-safe`: it keeps nothing running for nobody, so a server with it loaded may sleep
     /// (`performance.sleep`); the sleep stops it and the wake starts it again.
     pub sleep_safe: bool,
+    /// `separate-values`: it expects each world to have its own game rules, weather, time and
+    /// difficulty (`worlds.separate-values = "auto"`).
+    pub separate_values: bool,
 }
 
 fn strings(table: &toml::Table, key: &str) -> Result<Vec<String>, String> {
@@ -119,7 +122,7 @@ pub(crate) fn reserved_child_id(id: &str) -> bool {
 impl Manifest {
     /// Parses `plugin.toml`.
     pub fn parse(text: &str) -> Result<Manifest, String> {
-        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+        let table = soulshale_toml::parse(text)?;
         let string = |key: &str| -> Result<Option<String>, String> {
             match table.get(key) {
                 None => Ok(None),
@@ -155,6 +158,11 @@ impl Manifest {
         if let Some(bad) = depends.iter().find(|d| !valid_id(d)) {
             return Err(format!("depends: invalid id {bad:?}"));
         }
+        let flag = |key: &str| match table.get(key) {
+            None => Ok(false),
+            Some(toml::Value::Boolean(b)) => Ok(*b),
+            Some(_) => Err(format!("{key}: expected true or false")),
+        };
         Ok(Manifest {
             name: string("name")?.unwrap_or_else(|| id.clone()),
             version: string("version")?.unwrap_or_else(|| "0.0.0".to_owned()),
@@ -168,11 +176,8 @@ impl Manifest {
             description: string("description")?.unwrap_or_default(),
             authors: strings(&table, "authors")?,
             website: string("website")?.unwrap_or_default(),
-            sleep_safe: match table.get("sleep-safe") {
-                None => false,
-                Some(toml::Value::Boolean(b)) => *b,
-                Some(_) => return Err("sleep-safe: expected true or false".to_owned()),
-            },
+            sleep_safe: flag("sleep-safe")?,
+            separate_values: flag("separate-values")?,
             id,
         })
     }
@@ -188,7 +193,7 @@ pub fn library_file(name: &str) -> String {
 }
 
 /// A discovered package, before loading.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Package {
     /// The directory or `.soul` file.
     pub path: PathBuf,

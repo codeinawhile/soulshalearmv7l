@@ -1,17 +1,22 @@
 //! `soulshale.server` for plugins: tick statistics, the server list's message, messages
 //! to everyone and the access lists, as `/op`, `/whitelist`, `/ban` and `/ban-ip` change them.
 
+use std::mem::offset_of;
+
 use soulshale_abi::server::{
-    AccessEntry, ServerStats, ServerVersion, TickWindowStats, access_list, tick_flag,
+    AccessEntry, PlannedRestart, ServerStats, TickWindowStats, access_list, server_setting,
+    tick_flag,
 };
 use soulshale_abi::{Str, Uuid as AbiUuid, WorldHandle, status};
+use soulshale_command_exec::bans::{self, BanChange};
+use soulshale_command_exec::exec;
 use soulshale_plugin_host::Text;
 use soulshale_plugin_host::api::{Caller, Error, Result, ServerGlobal};
 use soulshale_protocol::text::Component;
 
 use super::{Services, component};
 use crate::PluginFrame;
-use crate::access::{Ban, IpBan, UserBan};
+use crate::access::{Ban, IpBan, UserBan, canonical_ip};
 use crate::player_list::Uuid;
 
 /// Whether a player (or address) is on an access list.
@@ -32,39 +37,62 @@ pub(super) fn access_get(
     }
 }
 
-/// Adds an entry to an access list or removes it; whether the list changed.
-pub(super) fn access_set(
-    global: &dyn PluginFrame,
-    frame: &std::sync::Arc<dyn crate::PluginFrame>,
-    list: u32,
-    player: u128,
-    name: &str,
+/// The ban an entry of a ban list asks for.
+fn ban_from(entry: &AccessEntry) -> Result<Ban> {
+    let reason = super::field_str(entry, entry.reason)?;
+    let reason = (!reason.is_empty()).then(|| reason.to_owned());
+    // The record of server 1.16 and older ends before `expires`.
+    if (entry.size as usize) < offset_of!(AccessEntry, created) {
+        return Ok(Ban::now("Server", reason));
+    }
+    let source = match super::field_str(entry, entry.source)? {
+        "" => "Server",
+        source => source,
+    };
+    let mut ban = Ban::now(source, reason);
+    if entry.expires != 0 {
+        let expires = Ban::expiry(entry.expires);
+        ban.expires = Some(expires.ok_or_else(|| Error::invalid("no time a ban can end"))?);
+    }
+    // The record of server 1.17 ends before `created`.
+    if (entry.size as usize) >= size_of::<AccessEntry>() && entry.created != 0 {
+        let created = Ban::expiry(entry.created);
+        ban.created = created.ok_or_else(|| Error::invalid("no time a ban can be made"))?;
+    }
+    Ok(ban)
+}
+
+/// Adds an entry to an access list or removes it; whether the list changed. `quiet`: nobody is
+/// kicked and the whitelist's events are not fired.
+fn access_set(
+    global: &std::sync::Arc<dyn PluginFrame>,
+    entry: &AccessEntry,
     add: bool,
-    reason: &str,
+    quiet: bool,
 ) -> Result<bool> {
     let access = &global.parts().roster.access;
-    let reason = (!reason.is_empty()).then(|| reason.to_owned());
+    let place = (soulshale_server_state::WorldId(0), None);
+    let change_bans = |change| bans::change_bans(access, &**global, place, change);
+    let (list, player) = (entry.list, entry.player.to_u128());
+    let name = super::field_str(entry, entry.name)?;
     let changed = match (list, add) {
-        (access_list::OPERATOR, op) => {
-            let changed = if op {
-                access.op(player, name)
-            } else {
-                access.deop(player)
-            };
-            if changed {
-                soulshale_command_exec::permissions_changed(&global.parts(), &**frame, player);
-            }
-            changed
+        (access_list::OPERATOR, true) => access.op(player, name),
+        (access_list::OPERATOR, false) => access.deop(player),
+        (access_list::WHITELIST, true) if quiet => access.whitelist_add(player, name),
+        (access_list::WHITELIST, false) if quiet => access.whitelist_remove(player),
+        (access_list::WHITELIST, add) => {
+            exec::change_whitelist(&global.parts(), &**global, place, (player, name), add)
         }
-        (access_list::WHITELIST, true) => access.whitelist_add(player, name),
-        (access_list::WHITELIST, false) => access.whitelist_remove(player),
         (access_list::BAN, true) => {
-            access.ban(UserBan {
+            let ban = ban_from(entry)?;
+            let kicks = !quiet && !ban.expired();
+            change_bans(BanChange::Ban(UserBan {
                 uuid: Uuid(player),
                 name: name.to_owned(),
-                ban: Ban::now("Server", reason),
-            });
-            if let Some((sink, _)) = global.parts().roster.players.connection(Uuid(player)) {
+                ban,
+            }));
+            if kicks && let Some((sink, _)) = global.parts().roster.players.connection(Uuid(player))
+            {
                 sink.kick(Component::translatable(
                     "multiplayer.disconnect.banned",
                     vec![],
@@ -72,22 +100,25 @@ pub(super) fn access_set(
             }
             true
         }
-        (access_list::BAN, false) => access.pardon(player),
+        (access_list::BAN, false) => change_bans(BanChange::Pardon(player)),
         (access_list::IP_BAN, true) => {
-            if name.parse::<std::net::IpAddr>().is_err() {
+            let ip = canonical_ip(name);
+            if ip.parse::<std::net::IpAddr>().is_err() {
                 return Err(Error::invalid("not an IP address"));
             }
-            access.ban_ip(IpBan {
-                ip: name.to_owned(),
-                ban: Ban::now("Server", reason),
-            });
+            let ban = ban_from(entry)?;
+            let kicks = !quiet && !ban.expired();
+            change_bans(BanChange::BanIp(IpBan {
+                ip: ip.clone(),
+                ban,
+            }));
             for p in global
                 .parts()
                 .roster
                 .players
                 .snapshot()
                 .iter()
-                .filter(|p| p.ip == name)
+                .filter(|p| kicks && canonical_ip(&p.ip) == ip)
             {
                 p.sink.kick(Component::translatable(
                     "multiplayer.disconnect.ip_banned",
@@ -96,26 +127,36 @@ pub(super) fn access_set(
             }
             true
         }
-        (access_list::IP_BAN, false) => access.pardon_ip(name),
+        (access_list::IP_BAN, false) => change_bans(BanChange::PardonIp(name)),
         (access_list::WHITELIST_ON, on) => {
             let changed = access.whitelist_enabled() != on;
-            access.set_whitelist_enabled(on);
+            if quiet {
+                access.set_whitelist_enabled(on);
+            } else {
+                exec::switch_whitelist(&global.parts(), &**global, place, on);
+            }
             changed
         }
         _ => return Err(Error::invalid("unknown access list")),
     };
     if list == access_list::OPERATOR && changed {
-        soulshale_command_exec::permissions_changed(&global.parts(), &**frame, player);
+        soulshale_command_exec::permissions_changed(&global.parts(), &**global, player);
     }
     let unlisted = if add {
         access_list::WHITELIST_ON
     } else {
         access_list::WHITELIST
     };
-    if list == unlisted {
-        soulshale_command_exec::exec::kick_unlisted(&global.parts());
+    if list == unlisted && !quiet {
+        exec::kick_unlisted(&global.parts(), &**global, None);
     }
     Ok(changed)
+}
+
+impl Services {
+    fn change_access(&self, entry: &AccessEntry, add: bool, quiet: bool) -> Result<()> {
+        access_set(&self.live()?, entry, add, quiet).map(drop)
+    }
 }
 
 impl ServerGlobal for Services {
@@ -153,24 +194,19 @@ impl ServerGlobal for Services {
         })
     }
 
-    fn version(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&ServerVersion)) -> Result<()> {
-        out(&ServerVersion {
-            size: soulshale_abi::size_of::<ServerVersion>(),
-            protocol: soulshale_data::version::PROTOCOL_VERSION,
-            game: Str::new(soulshale_data::version::VERSION_ID),
-            software: Str::new("Soulshale"),
-            software_version: Str::new(env!("CARGO_PKG_VERSION")),
-        });
-        Ok(())
-    }
-
     fn motd(&self, _caller: &Caller<'_>) -> Result<String> {
         Ok(self.live()?.motd().as_ref().clone())
     }
 
     fn set_motd(&self, _caller: &Caller<'_>, motd: Text<'_>) -> Result<()> {
-        self.live()?.set_motd(component(motd));
-        Ok(())
+        if self.live()?.set_motd(component(motd)) {
+            Ok(())
+        } else {
+            Err(Error::invalid(
+                "the message of the day is too long: clients read at most 32767 characters of \
+                 the server list answer, the icon included",
+            ))
+        }
     }
 
     fn broadcast(&self, _caller: &Caller<'_>, message: Text<'_>) -> Result<()> {
@@ -186,20 +222,11 @@ impl ServerGlobal for Services {
     }
 
     fn access_set(&self, _caller: &Caller<'_>, entry: &AccessEntry, add: bool) -> Result<()> {
-        let (name, reason) = (
-            super::field_str(entry, entry.name)?,
-            super::field_str(entry, entry.reason)?,
-        );
-        access_set(
-            &*self.live()?,
-            &self.live()?,
-            entry.list,
-            entry.player.to_u128(),
-            name,
-            add,
-            reason,
-        )
-        .map(drop)
+        self.change_access(entry, add, false)
+    }
+
+    fn access_write(&self, _caller: &Caller<'_>, entry: &AccessEntry, add: bool) -> Result<()> {
+        self.change_access(entry, add, true)
     }
 
     fn access_get(
@@ -223,7 +250,11 @@ impl ServerGlobal for Services {
         let players: Vec<u128> = match list {
             access_list::OPERATOR => access.ops().iter().map(|o| o.uuid.0).collect(),
             access_list::WHITELIST => access.whitelisted(),
-            access_list::BAN => access.bans().iter().map(|b| b.uuid.0).collect(),
+            access_list::BAN => {
+                let bans = access.bans();
+                let running = bans.iter().filter(|b| !b.ban.expired());
+                running.map(|b| b.uuid.0).collect()
+            }
             _ => {
                 return Err(Error::new(
                     status::INVALID_ARGUMENT,
@@ -253,6 +284,12 @@ impl ServerGlobal for Services {
             out(&Str::new(&entry.to_string()));
         }
         Ok(())
+    }
+
+    fn utc_offset(&self, _caller: &Caller<'_>, unix_ms: i64) -> Result<i32> {
+        self.live()?
+            .utc_offset(unix_ms)
+            .ok_or_else(|| Error::invalid("the time is out of range"))
     }
 
     fn idle_timeout(&self, _caller: &Caller<'_>) -> Result<i32> {
@@ -319,8 +356,42 @@ impl ServerGlobal for Services {
 
     fn set_whitelist_enforced(&self, _caller: &Caller<'_>, enforced: bool) -> Result<()> {
         let global = self.live()?;
-        global.parts().roster.access.set_enforce_whitelist(enforced);
-        soulshale_command_exec::exec::kick_unlisted(&global.parts());
+        let access = &global.parts().roster.access;
+        access.set_enforce_whitelist(enforced, false);
+        exec::kick_unlisted(&global.parts(), &*global, None);
+        Ok(())
+    }
+
+    fn set_setting(&self, _caller: &Caller<'_>, setting: u32, value: i32) -> Result<()> {
+        let global = self.live()?;
+        let parts = global.parts();
+        let access = &parts.roster.access;
+        match setting {
+            server_setting::WHITELIST => access.set_whitelist_enabled(value != 0),
+            server_setting::WHITELIST_ENFORCED => access.set_enforce_whitelist(value != 0, true),
+            server_setting::IDLE_TIMEOUT => access.set_idle_timeout(value),
+            server_setting::MAX_PLAYERS => {
+                let max = usize::try_from(value)
+                    .map_err(|_| Error::invalid("the maximum is negative"))?;
+                if parts.roster.players.max_players() == max {
+                    return Ok(());
+                }
+                parts.roster.players.set_max_players(max);
+                access.write_property("max-players", &value.to_string());
+            }
+            server_setting::DEFAULT_GAME_MODE => {
+                if !(0..=3).contains(&value) {
+                    return Err(Error::invalid("unknown game mode"));
+                }
+                parts.world.level.set_default_game_type(value);
+            }
+            _ => return Err(Error::invalid("unknown setting")),
+        }
+        Ok(())
+    }
+
+    fn reload_whitelist(&self, _caller: &Caller<'_>) -> Result<()> {
+        self.live()?.parts().roster.access.reload_whitelist();
         Ok(())
     }
 
@@ -367,7 +438,8 @@ impl ServerGlobal for Services {
         Err(Error::unsupported())
     }
 
-    fn schedule_restart(&self, _caller: &Caller<'_>, seconds: u32, reason: &str) -> Result<()> {
+    fn schedule_restart(&self, caller: &Caller<'_>, seconds: u32, reason: &str) -> Result<()> {
+        self.not_blocked(*caller, "soulshale restart")?;
         running(
             self.live()?
                 .schedule_restart(u64::from(seconds), reason.to_owned()),
@@ -376,23 +448,45 @@ impl ServerGlobal for Services {
 
     fn cancel_restart(&self, _caller: &Caller<'_>) -> Result<bool> {
         let frame = self.live()?;
-        let scheduled = frame.restart_scheduled();
+        let scheduled = frame.planned_restart().is_some_and(|plan| !plan.running);
         running(frame.cancel_restart())?;
         Ok(scheduled)
     }
 
-    fn start_backup(&self, _caller: &Caller<'_>) -> Result<()> {
+    fn show_on_console(&self, caller: &Caller<'_>, text: &str, log: &str) -> Result<()> {
+        soulshale_plugin_host::server_log::show(caller, text, log)
+    }
+
+    fn planned_restart(
+        &self,
+        _caller: &Caller<'_>,
+        out: &mut dyn FnMut(&PlannedRestart),
+    ) -> Result<()> {
+        if let Some(plan) = self.live()?.planned_restart() {
+            out(&PlannedRestart {
+                size: soulshale_abi::size_of::<PlannedRestart>(),
+                seconds: u32::try_from(plan.seconds).unwrap_or(u32::MAX),
+                running: plan.running.into(),
+                reason: Str::new(&plan.reason),
+            });
+        }
+        Ok(())
+    }
+
+    fn start_backup(&self, caller: &Caller<'_>) -> Result<()> {
+        self.not_blocked(*caller, "soulshale backup now")?;
         running(self.live()?.start_backup())
     }
 
     fn start_pregen(
         &self,
-        _caller: &Caller<'_>,
+        caller: &Caller<'_>,
         world: WorldHandle,
         center_x: i32,
         center_z: i32,
         radius: i32,
     ) -> Result<()> {
+        self.not_blocked(*caller, "soulshale pregen start")?;
         let global = self.live()?;
         let world = super::owners::world_of(&*global, world)
             .ok_or_else(|| Error::not_found("the world is not loaded"))?;
@@ -461,7 +555,21 @@ impl ServerGlobal for Services {
     }
 
     fn set_pause_when_empty(&self, _caller: &Caller<'_>, seconds: i32) -> Result<()> {
-        running(self.live()?.set_pause_when_empty(seconds))
+        self.live()?
+            .parts()
+            .ticking
+            .pause_when_empty
+            .store(seconds, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn pause_when_empty(&self, _caller: &Caller<'_>) -> Result<i32> {
+        Ok(self
+            .live()?
+            .parts()
+            .ticking
+            .pause_when_empty
+            .load(std::sync::atomic::Ordering::Relaxed))
     }
 
     fn set_respawn_world(&self, _caller: &Caller<'_>, world: WorldHandle) -> Result<()> {
@@ -496,6 +604,7 @@ impl ServerGlobal for Services {
                 pos,
                 spawn.yaw,
                 spawn.pitch,
+                true,
             );
         });
         Ok(())
@@ -536,6 +645,39 @@ impl ServerGlobal for Services {
             .tick_rate()
             .frozen_ticks_to_run();
         Ok(i32::try_from(steps).unwrap_or(i32::MAX))
+    }
+
+    fn start_lag(&self, caller: &Caller<'_>, seconds: u32) -> Result<u64> {
+        if !(1..=300).contains(&seconds) {
+            return Err(Error::invalid("a measurement takes 1 to 300 seconds"));
+        }
+        self.not_blocked(*caller, "soulshale lag")?;
+        self.live()?.start_lag(seconds)
+    }
+
+    fn report(&self, _caller: &Caller<'_>, kind: u32) -> Result<String> {
+        self.live()?.report(kind)
+    }
+}
+
+impl Services {
+    /// `DENIED` when `commands.blocked` has `command`, which does the same as the call.
+    pub(super) fn not_blocked(&self, caller: Caller<'_>, command: &str) -> Result<()> {
+        let frame = self.live()?;
+        let systems = frame.parts().systems;
+        let commands = systems.commands();
+        let blocked = soulshale_command_exec::blocked_by(&commands, command, &systems.blocked);
+        let Some(entry) = blocked else {
+            return Ok(());
+        };
+        log::warn!(
+            "[{}] may not do what /{command} does: commands.blocked has {entry:?}",
+            caller.id()
+        );
+        Err(Error::new(
+            status::DENIED,
+            format!("/{command} is blocked on this server (commands.blocked: {entry:?})"),
+        ))
     }
 }
 

@@ -8,7 +8,6 @@ use soulshale_game::entities::Entities;
 use soulshale_game::mob::plugin_state::{self, Flag};
 use soulshale_world::entity::EntityId;
 
-use super::PluginWorld;
 use super::player_props::whole;
 
 type Result<T> = std::result::Result<T, i32>;
@@ -46,11 +45,11 @@ pub(super) fn get(entities: &Entities, id: EntityId, p: u32) -> Option<Result<f6
 
 /// Sets one of this module's properties, `None` for the others. Flags take 0 or 1, `SPELL` an
 /// `IllagerSpell` id, `ANGER_END` a whole game time.
-pub(super) fn set(w: &mut PluginWorld<'_>, id: EntityId, p: u32, value: f64) -> Option<Result<()>> {
+pub(super) fn set(entities: &mut Entities, id: EntityId, p: u32, value: f64) -> Option<Result<()>> {
     if !ours(p) {
         return None;
     }
-    Some(set_mob(w.0.entities_mut(), id, p, value))
+    Some(set_mob(entities, id, p, value))
 }
 
 fn set_mob(entities: &mut Entities, id: EntityId, p: u32, value: f64) -> Result<()> {

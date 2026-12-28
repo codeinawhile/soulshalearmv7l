@@ -9,6 +9,7 @@ use soulshale_protocol::components::ids;
 
 use crate::io::{self, Reader, Result};
 
+mod framed;
 mod tags;
 pub use tags::Tags;
 
@@ -1066,16 +1067,15 @@ impl Items {
         soulshale_protocol::codec::Reader::new(raw).varint().ok()
     }
 
-    /// The user data of a stack: NBT with the damage of tools, the `map_uuid` of filled maps
+    /// The NBT of a stack:  the damage of tools, the `map_uuid` of filled maps
     /// and the pages, title and author of books.
-    fn write_user_data(
+    fn tags(
         &self,
-        out: &mut Vec<u8>,
         stack: &ItemStack,
         shield: bool,
         net_id: i32,
         enchantments: &Enchantments,
-    ) {
+    ) -> Nbt {
         let mut nbt = Nbt::default();
         if net_id > 0 && enchantments.tags().is_bundle(stack.item) {
             // The contents are the Bedrock dynamic container of this id (the stack id).
@@ -1117,6 +1117,19 @@ impl Items {
         if let Some(handle) = lodestone_target(stack).map(|(dim, pos)| tracking_handle(dim, pos)) {
             nbt.int("trackingHandle", handle);
         }
+        nbt
+    }
+
+    /// The user data of a stack: its NBT, can-place-on and can-break lists.
+    fn write_user_data(
+        &self,
+        out: &mut Vec<u8>,
+        stack: &ItemStack,
+        shield: bool,
+        net_id: i32,
+        enchantments: &Enchantments,
+    ) {
+        let nbt = self.tags(stack, shield, net_id, enchantments);
         let place_on = stack.component(ids::CAN_PLACE_ON);
         let can_break = stack.component(ids::CAN_BREAK);
         if nbt.is_empty() && place_on.is_none() && can_break.is_none() {

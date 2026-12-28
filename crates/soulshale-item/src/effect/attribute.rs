@@ -10,6 +10,7 @@ use soulshale_data::entity::{ATTRIBUTES, EntityTypeId};
 use soulshale_data::names;
 
 use super::Operation;
+use super::limits::{self, AttributeLimits};
 
 /// A `minecraft:attribute` registry id (the index into `ATTRIBUTES`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -22,9 +23,12 @@ impl Attribute {
     pub const ATTACK_DAMAGE: Attribute = Attribute(3);
     pub const ATTACK_KNOCKBACK: Attribute = Attribute(4);
     pub const ATTACK_SPEED: Attribute = Attribute(5);
+    pub const BOUNCINESS: Attribute = Attribute(9);
     pub const EXPLOSION_KNOCKBACK_RESISTANCE: Attribute = Attribute(12);
     pub const FLYING_SPEED: Attribute = Attribute(15);
     pub const FRICTION_MODIFIER: Attribute = Attribute(17);
+    pub const MINING_EFFICIENCY: Attribute = Attribute(24);
+    pub const SUBMERGED_MINING_SPEED: Attribute = Attribute(34);
     pub const MOVEMENT_EFFICIENCY: Attribute = Attribute(25);
     pub const STEP_HEIGHT: Attribute = Attribute(33);
     pub const TEMPT_RANGE: Attribute = Attribute(36);
@@ -88,15 +92,6 @@ impl Attribute {
             .map_or_else(|| self.default_value(), |&(_, v)| v)
     }
 
-    /// `RangedAttribute` minimum and maximum.
-    #[inline]
-    pub fn range(self) -> (f64, f64) {
-        RANGES
-            .get(usize::from(self.0))
-            .copied()
-            .unwrap_or((f64::MIN, f64::MAX))
-    }
-
     /// Looks an attribute up by its registry name.
     pub fn by_name(name: &str) -> Option<Self> {
         ATTRIBUTES
@@ -105,61 +100,7 @@ impl Attribute {
             .and_then(|i| u8::try_from(i).ok())
             .map(Self)
     }
-
-    /// `RangedAttribute.sanitizeValue`: NaN becomes the minimum, the rest is clamped.
-    pub fn sanitize(self, value: f64) -> f64 {
-        let (min, max) = self.range();
-        if value.is_nan() {
-            min
-        } else {
-            value.clamp(min, max)
-        }
-    }
 }
-
-/// `RangedAttribute` minimum and maximum, by registry id.
-const RANGES: [(f64, f64); 40] = [
-    (0.0, 2048.0),     // air_drag_modifier
-    (0.0, 30.0),       // armor
-    (0.0, 20.0),       // armor_toughness
-    (0.0, 2048.0),     // attack_damage
-    (0.0, 5.0),        // attack_knockback
-    (0.0, 1024.0),     // attack_speed
-    (0.0, 512.0),      // below_name_distance
-    (0.0, 1024.0),     // block_break_speed
-    (0.0, 64.0),       // block_interaction_range
-    (0.0, 1.0),        // bounciness
-    (0.0, 1024.0),     // burning_time
-    (0.0, 32.0),       // camera_distance
-    (0.0, 1.0),        // explosion_knockback_resistance
-    (0.0, 64.0),       // entity_interaction_range
-    (0.0, 100.0),      // fall_damage_multiplier
-    (0.0, 1024.0),     // flying_speed
-    (0.0, 2048.0),     // follow_range
-    (0.0, 2048.0),     // friction_modifier
-    (-1.0, 1.0),       // gravity
-    (0.0, 32.0),       // jump_strength
-    (-2.0, 1.0),       // knockback_resistance
-    (-1024.0, 1024.0), // luck
-    (0.0, 2048.0),     // max_absorption
-    (1.0, 1024.0),     // max_health
-    (0.0, 1024.0),     // mining_efficiency
-    (0.0, 1.0),        // movement_efficiency
-    (0.0, 1024.0),     // movement_speed
-    (0.0, 512.0),      // name_tag_distance
-    (0.0, 1024.0),     // oxygen_bonus
-    (-1024.0, 1024.0), // safe_fall_distance
-    (0.0625, 16.0),    // scale
-    (0.0, 1.0),        // sneaking_speed
-    (0.0, 1.0),        // spawn_reinforcements
-    (0.0, 10.0),       // step_height
-    (0.0, 20.0),       // submerged_mining_speed
-    (0.0, 1.0),        // sweeping_damage_ratio
-    (0.0, 2048.0),     // tempt_range
-    (0.0, 1.0),        // water_movement_efficiency
-    (0.0, 6.0e7),      // waypoint_transmit_range
-    (0.0, 6.0e7),      // waypoint_receive_range
-];
 
 /// One `AttributeModifier` on an attribute.
 #[derive(Clone, Debug, PartialEq)]
@@ -185,6 +126,18 @@ pub struct Modifiers {
     /// Attributes with at least one modifier in `list`: a query of any other attribute does
     /// not read the list (#592).
     present: u64,
+    limits: LimitsHandle,
+}
+
+/// The highest values the entity's attributes are clamped to: those of the server its world is
+/// in ([`Modifiers::set_limits`]), Vanilla's until then. Never makes two modifier sets differ.
+#[derive(Clone, Debug, Default)]
+struct LimitsHandle(Option<AttributeLimits>);
+
+impl PartialEq for LimitsHandle {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Modifiers {
@@ -192,6 +145,44 @@ impl Modifiers {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.list.is_empty() && self.bases.is_none()
+    }
+
+    /// Clamps to the maxima of `limits` from now on. An entity gets them when it is loaded or
+    /// enters a world ([`AttributeLimits`]).
+    pub fn set_limits(&mut self, limits: &AttributeLimits) {
+        self.limits = LimitsHandle(Some(limits.clone()));
+    }
+
+    /// Clamps to the same maxima as `other` (the same player with new data).
+    pub fn share_limits(&mut self, other: &Modifiers) {
+        self.limits = other.limits.clone();
+    }
+
+    /// In debug builds: the entity has the server's limits. One that was built past
+    /// [`Modifiers::set_limits`] would silently be clamped to Vanilla's.
+    #[inline]
+    #[track_caller]
+    pub fn debug_assert_limits(&self) {
+        debug_assert!(
+            self.limits.0.is_some(),
+            "a living entity without its world's attribute limits"
+        );
+    }
+
+    /// `RangedAttribute.sanitizeValue` with the entity's limits.
+    #[inline]
+    pub fn sanitize(&self, attribute: Attribute, value: f64) -> f64 {
+        let (min, max) = self.range(attribute);
+        limits::clamp(value, min, max)
+    }
+
+    /// Minimum and maximum of `attribute` for this entity.
+    #[inline]
+    pub fn range(&self, attribute: Attribute) -> (f64, f64) {
+        match &self.limits.0 {
+            Some(limits) => limits.range(attribute),
+            None => limits::vanilla(attribute),
+        }
     }
 
     /// The own base value of `attribute`, if one is set.
@@ -325,7 +316,7 @@ impl Modifiers {
             Some(_) => self.base(attribute).unwrap_or(base),
         };
         if !self.may_have(attribute) {
-            return attribute.sanitize(base);
+            return self.sanitize(attribute, base);
         }
         let mut base = base;
         for m in self.of(attribute) {
@@ -344,7 +335,7 @@ impl Modifiers {
                 result *= 1.0 + m.amount;
             }
         }
-        attribute.sanitize(result)
+        self.sanitize(attribute, result)
     }
 
     /// [`Self::value`] with `extra`'s modifiers of `attribute` added (a player's equipment),
@@ -379,7 +370,7 @@ impl Modifiers {
                 result *= 1.0 + m.amount;
             }
         }
-        attribute.sanitize(result)
+        self.sanitize(attribute, result)
     }
 
     /// The attributes changed since the last call, cleared.
@@ -513,6 +504,12 @@ mod tests {
                 "minecraft:safe_fall_distance",
             ),
             (Attribute::LUCK, "minecraft:luck"),
+            (Attribute::MINING_EFFICIENCY, "minecraft:mining_efficiency"),
+            (
+                Attribute::SUBMERGED_MINING_SPEED,
+                "minecraft:submerged_mining_speed",
+            ),
+            (Attribute::BOUNCINESS, "minecraft:bounciness"),
             (Attribute::GRAVITY, "minecraft:gravity"),
             (Attribute::JUMP_STRENGTH, "minecraft:jump_strength"),
             (Attribute::OXYGEN_BONUS, "minecraft:oxygen_bonus"),

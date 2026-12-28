@@ -10,8 +10,35 @@ use soulshale_world::entity::EntityId;
 use crate::global::Global;
 use crate::survival::{WorldBlocks, WorldSurvival};
 
+/// A step plugins are asked about, and the player's input that follows it.
+#[derive(Debug)]
+pub struct Steering {
+    step: riding::SteeredStep,
+    then: VehicleInput,
+}
+
+impl Steering {
+    /// Fires the event with the whole `level`.
+    pub(super) fn ask(&mut self, level: &mut Level, hooks: &dyn soulshale_game::hooks::GameHooks) {
+        self.step.ask(level, hooks);
+    }
+
+    /// The step as the plugins left it, then the rest of the input.
+    pub(super) fn finish(
+        self,
+        level: &Level,
+        ents: &mut Entities,
+        env: &mut soulshale_game::survival::Env<'_>,
+    ) {
+        let player = self.step.player();
+        self.step.finish(level, ents);
+        after_step(ents, env, player, &self.then);
+    }
+}
+
 /// The vehicle input of a player since the last tick (`handleMoveVehicle`,
-/// `handlePaddleBoat`, riding jumps, sneaking off a vehicle).
+/// `handlePaddleBoat`, riding jumps, sneaking off a vehicle). It stops at a step plugins want to
+/// be asked about, which comes back.
 pub fn player_vehicle_input(
     level: &Level,
     ents: &mut Entities,
@@ -19,11 +46,25 @@ pub fn player_vehicle_input(
     cx: &mut MobContext,
     player: EntityId,
     input: VehicleInput,
-) {
-    if let Some((pos, y_rot, x_rot, on_ground)) = input.moved {
+) -> Option<Box<Steering>> {
+    if input.held && input.moved.is_some() {
+        riding::hold_vehicle(ents, player);
+    } else if let Some((pos, y_rot, x_rot, on_ground)) = input.moved {
         let target = (pos, y_rot, x_rot, on_ground, !input.too_fast_exempt);
-        riding::move_vehicle(level, ents, env, cx, player, target);
+        if let Some(step) = riding::move_vehicle(level, ents, env, cx, player, target) {
+            return Some(Box::new(Steering { step, then: input }));
+        }
     }
+    after_step(ents, env, player, &input);
+    None
+}
+
+fn after_step(
+    ents: &mut Entities,
+    env: &mut soulshale_game::survival::Env<'_>,
+    player: EntityId,
+    input: &VehicleInput,
+) {
     riding::paddle_boat(ents, player, input.paddles.0, input.paddles.1);
     if let Some(strength) = input.jump {
         riding::riding_jump(ents, env, player, strength);
@@ -76,7 +117,6 @@ pub(super) fn stop_riding_in_walk(
             entities: None,
             player: None,
             attributes: None,
-            held: None,
         };
         riding::stop_riding(ents, &mut env, id);
     }

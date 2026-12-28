@@ -67,13 +67,18 @@ fn on_entity(
 ) -> bool {
     let global = env.global;
     let dimension = global.world.dimensions.name_or_overworld(target.world);
-    if let Some((mut level, id)) = env.target_level(target) {
-        f(&mut level.entities, id, global, dimension);
+    let mut f = Some(f);
+    let now = env.in_target(target, |level, id| {
+        if let Some(f) = f.take() {
+            f(&mut level.entities, id, global, dimension);
+        }
+    });
+    let (None, Some(f)) = (now, f) else {
         return true;
-    }
+    };
     let uuid = target.uuid;
     let dimension = dimension.to_owned();
-    env.frame.run_in_world(target.world, move |w| {
+    env.frame.change_in_world(target.world, uuid, move |w| {
         let (level, frame) = w.level_and_frame();
         let entities = &mut level.entities;
         if let Some(id) = select::find_uuid(entities, uuid) {
@@ -136,7 +141,7 @@ pub fn run(
         }
         CommandId::RideDismount => {
             let target = select::single(env, source, selector(args, "target")?)?;
-            ride_dismount(source, env, &target)
+            env.at_target(&target, |env, target| ride_dismount(source, env, target))
         }
         CommandId::Rotate => rotate(args, source, env),
         CommandId::Damage => damage(args, source, env),
@@ -268,33 +273,39 @@ fn effect_give(
             // The source's entity id only holds in its own world.
             let by = by.filter(|_| target.world == home);
             for instance in &instances {
-                let changed = if let Some((mut level, id)) = env.target_level(target) {
-                    add_queued_from(
-                        level_data.as_deref(),
-                        &mut level.entities,
-                        id,
-                        instance.clone(),
-                        by,
-                    )
-                } else {
+                let here = env.in_target(target, |level, id| {
+                    level.with_lent_entities(|level, entities| {
+                        add_queued_from(
+                            level_data.as_deref(),
+                            Some(level),
+                            entities,
+                            id,
+                            instance.clone(),
+                            by,
+                        )
+                    })
+                });
+                let changed = here.unwrap_or_else(|| {
                     // An entity of another world: applied on its world's thread; counted as
                     // added when its kind can be affected.
                     let instance = instance.clone();
                     let effect = instance.effect;
                     let job_data = level_data.clone();
-                    on_entity(env, target, move |entities, id, _, _| {
-                        add_queued(job_data.as_deref(), entities, id, instance);
+                    super::items::on_player(env, target, move |level, id| {
+                        level.with_lent_entities(|level, entities| {
+                            add_queued(job_data.as_deref(), Some(level), entities, id, instance)
+                        });
                     });
                     soulshale_game::effect::can_be_affected(
                         level_data.as_deref(),
                         target.kind,
                         effect,
                     ) && !soulshale_game::effect::refuses_all_effects(target.kind)
-                };
+                });
                 added += i32::from(changed);
             }
         }
-        tracker.track(&target.display(env.global), added);
+        tracker.track_with(|| target.display(env.global), added);
     }
     if tracker.total() == 0 {
         return Err(effect_failed(
@@ -328,24 +339,22 @@ fn effect_give(
 /// `removeEffect` (with `only`) or `removeAllEffects` on a living entity, with Bukkit's
 /// events; whether it had it.
 fn remove_effects(
-    entities: &mut soulshale_game::entities::Entities,
+    level: &mut soulshale_game::level::Level,
     id: soulshale_world::entity::EntityId,
     only: Option<MobEffect>,
 ) -> bool {
-    remove_queued(entities, id, only)
+    level.with_lent_entities(|level, entities| remove_queued(Some(level), entities, id, only))
 }
 
 /// `removeEffects`/`removeAllEffects` on one target (`only`: one effect, else all); whether it
 /// had it.
 fn clear_on(env: &mut Env<'_>, target: &Target, only: Option<MobEffect>) -> bool {
-    if let Some((mut level, id)) = env.target_level(target) {
-        remove_effects(&mut level.entities, id, only)
-    } else {
-        on_entity(env, target, move |entities, id, _, _| {
-            remove_effects(entities, id, only);
-        });
-        true
-    }
+    let here = env.in_target(target, |level, id| remove_effects(level, id, only));
+    here.unwrap_or_else(|| {
+        super::items::on_player(env, target, move |level, id| {
+            remove_effects(level, id, only);
+        })
+    })
 }
 
 /// `EffectCommands.clearEffects` and `clearEffect` (26.4).
@@ -362,7 +371,7 @@ fn effect_clear(
     if !args.has("effect") {
         for target in &targets {
             let removed = is_living(target) && clear_on(env, target, None);
-            tracker.track(&target.display(env.global), i32::from(removed));
+            tracker.track_with(|| target.display(env.global), i32::from(removed));
         }
         return tracker.messages(
             source,
@@ -393,7 +402,7 @@ fn effect_clear(
                 removed += i32::from(clear_on(env, target, Some(effect)));
             }
         }
-        tracker.track(&target.display(env.global), removed);
+        tracker.track_with(|| target.display(env.global), removed);
     }
     if tracker.total() == 0 {
         return Err(effect_failed(
@@ -465,6 +474,22 @@ fn ride_mount(
     target: &Target,
     vehicle: &Target,
 ) -> Result<i32, CommandError> {
+    if target.entity.is_none() && target.world == vehicle.world {
+        // Both in another world: mounted there when it is at hand.
+        let mounted = env.at_target(target, |env, target| {
+            let id = select::find_uuid(&env.level.entities, vehicle.uuid);
+            (target.entity.is_some() && id.is_some()).then(|| {
+                let vehicle = Target {
+                    entity: id,
+                    ..vehicle.clone()
+                };
+                ride_mount(source, env, target, &vehicle)
+            })
+        });
+        if let Some(mounted) = mounted {
+            return mounted;
+        }
+    }
     let (Some(t), Some(v)) = (target.entity, vehicle.entity) else {
         // Entities of another world: checked and mounted on their world's thread.
         if vehicle.is_player() {
@@ -588,8 +613,26 @@ pub fn dismount(
 }
 
 /// `hurtServer` of a player, a mob, a boss part, a decoration or a vehicle; other entities
-/// take no damage here.
+/// take no damage here. While plugins listen to explosions, one it sets off is over before
+/// this returns, as in Vanilla: the next would end it early, with every push before its damage
+/// and the damage without its source.
 pub fn hurt_any(
+    level: &mut soulshale_game::level::Level,
+    frame: &dyn crate::CommandFrame,
+    dimension: &str,
+    id: EntityId,
+    source: DamageSource,
+    amount: f32,
+) -> bool {
+    let hurt = hurt_one(level, frame, dimension, id, source, amount);
+    if level.explosion_walks() {
+        frame.settle_explosion(level, dimension);
+    }
+    hurt
+}
+
+/// [`hurt_any`] without the explosion it sets off.
+fn hurt_one(
     level: &mut soulshale_game::level::Level,
     frame: &dyn crate::CommandFrame,
     dimension: &str,
@@ -650,8 +693,8 @@ pub fn kill_any(
         .mob(id)
         .is_some_and(|m| m.kind == soulshale_game::mob::Kind::EnderDragon)
     {
-        frame.with_entities(level, dimension, |_, ents, _, cx| {
-            soulshale_game::mob::dragon_kill(ents, cx, id)
+        frame.with_entities(level, dimension, |level, ents, env, cx| {
+            soulshale_game::mob::dragon_kill(level, ents, env, cx, id)
         });
     } else if level.entities.mob(id).is_some() {
         let source = DamageSource::of(global.world.level.damage_types.generic_kill);
@@ -936,7 +979,13 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
     // The causing mob's kind (difficulty scaling, the death message's killer).
     let cause_kind = causing.and_then(|t| soulshale_game::mob::Kind::by_name(t.kind.name()));
     // `new DamageSource(type, direct)` makes the direct entity the cause too.
-    let cause_id = local(&cause).or(local(&entity));
+    let cause_id = causing.and_then(|t| t.entity);
+    // The direct entity's position, also in another world at hand.
+    let direct_pos = entity.as_ref().and_then(|t| {
+        let level = env.level_ref(t.world)?;
+        let id = select::find_uuid(&level.entities, t.uuid)?;
+        level.entities.store.get(id).map(|e| e.pos())
+    });
     // A causing player in another world than the target stays the cause there.
     let remote = causing.and_then(|t| remote_player(&env.level.entities, t));
     let damage_source = DamageSource {
@@ -947,7 +996,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         position: args
             .coordinates("location")
             .map(|c| resolve_position(source, c))
-            .or_else(|| entity.as_ref().and_then(|t| t.place).map(|(pos, _, _)| pos)),
+            .or(direct_pos),
         cause_is_mob: cause_kind.is_some(),
         cause_name: cause_kind.map(soulshale_game::mob::Kind::translation_key),
         disable_shield_seconds: 0.0,
@@ -959,6 +1008,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         cause_creative_player: causing
             .is_some_and(|t| t.is_player() && t.game_mode == soulshale_config::GameMode::Creative),
         event_damager: None,
+        event_block: None,
     };
     let hurt = if let Some(id) = target.entity {
         let dimension = env.global.world.dimensions.name_or_overworld(target.world);
@@ -966,7 +1016,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
     } else {
         // Entity ids of this world mean nothing in the target's world: the entities are
         // found there by UUID, a causing player elsewhere stays the cause by `remote`.
-        let (uuid, cause_uuid) = (target.uuid, causing.map(|t| t.uuid));
+        let (uuid, world, cause_uuid) = (target.uuid, target.world, causing.map(|t| t.uuid));
         let direct_uuid = entity.as_ref().map(|t| t.uuid);
         on_level(env, target.world, move |level, _, frame, dimension| {
             let Some(id) = select::find_uuid(&level.entities, uuid) else {
@@ -986,6 +1036,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
                 ..damage_source
             };
             hurt_any(level, frame, dimension, id, source, amount);
+            frame.player_changed(level, world, Some(uuid));
         });
         true
     };

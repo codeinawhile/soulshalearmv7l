@@ -415,18 +415,28 @@ pub(crate) fn is_fallback(remap: Option<&Remap>, dynamic: Option<&Dynamic>, id: 
     }
 }
 
+/// The packs of a `select_known_packs`: namespace, id, version.
+pub(crate) fn packs<'a>(r: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a str, &'a str)>> {
+    let n = io::len(r, 64, 3)?;
+    (0..n)
+        .map(|_| {
+            Ok((
+                r.string(io::MAX_STRING)?,
+                r.string(io::MAX_STRING)?,
+                r.string(io::MAX_STRING)?,
+            ))
+        })
+        .collect()
+}
+
 /// `select_known_packs`: `minecraft:core` of a release of protocol `from` becomes the core
 /// pack of every release of protocol `to` (a client answers with the one it is; releases of one
 /// protocol share their data).
 pub(crate) fn known_packs(r: &mut Reader<'_>, out: &mut Vec<u8>, from: i32, to: i32) -> Result<()> {
-    let n = io::len(r, 64, 3)?;
     let mut body = Vec::new();
     let mut count = 0usize;
     let mut core_done = false;
-    for _ in 0..n {
-        let namespace = r.string(io::MAX_STRING)?;
-        let id = r.string(io::MAX_STRING)?;
-        let version = r.string(io::MAX_STRING)?;
+    for (namespace, id, version) in packs(r)? {
         let core =
             namespace == "minecraft" && id == "core" && crate::names(from).contains(&version);
         if !core {
@@ -556,11 +566,10 @@ pub(crate) fn award_stats(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> 
     Ok(())
 }
 
-/// `commands`: argument parser ids follow the older registry; a parser the older version lacks
-/// becomes a greedy string (the client still completes the literal parts of the tree), and so
-/// does a parser that looks up a registry the older client does not have (`minecraft:timeline`
-/// fails the whole tree of a 1.20.1 client). Flags
-/// the older version does not know are cleared (`restricted`, 1.21.6).
+/// `commands`: argument parser ids follow the older registry; [`stand_in_parser`] replaces a
+/// parser the older version lacks, and one that looks up a registry the older client does not
+/// have (`minecraft:timeline` fails the whole tree of a 1.20.1 client). Flags the older version
+/// does not know are cleared (`restricted`, 1.21.6).
 pub(crate) fn commands(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
     const TYPE_MASK: u8 = 3;
     const ARGUMENT: u8 = 2;
@@ -572,6 +581,7 @@ pub(crate) fn commands(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Res
     io::write_len(out, n);
     for _ in 0..n {
         let flags = r.u8()?;
+        let flags_at = out.len();
         out.push(if t.protocol < crate::step::V1_21_6 {
             flags & !RESTRICTED
         } else {
@@ -597,10 +607,13 @@ pub(crate) fn commands(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Res
                     .ok_or(Error::Invalid("argument type"))?;
                 let mut props = Vec::new();
                 parser_properties(name, r, &mut props)?;
-                let known = looked_up_registry(name, &props).is_none_or(|registry| {
-                    t.static_registries.contains(&registry)
-                        || t.synchronized.iter().any(|(n, _)| *n == registry)
-                });
+                let known = looked_up_registry(name, &props)
+                    .is_none_or(|registry| knows_registry(t, registry));
+                // The loot parsers of 1.21.4 and others complete nothing on their own.
+                let mut ask = matches!(
+                    name,
+                    "minecraft:loot_table" | "minecraft:loot_predicate" | "minecraft:loot_modifier"
+                );
                 if let Some(old) = t
                     .older("minecraft:command_argument_type", id)
                     .filter(|_| known)
@@ -608,11 +621,12 @@ pub(crate) fn commands(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Res
                     write_varint(out, old);
                     out.extend_from_slice(&props);
                 } else {
-                    write_varint(out, t.old_string_parser);
-                    write_varint(out, 2);
+                    ask = stand_in_parser(t, name, &props, out);
                 }
                 if flags & CUSTOM_SUGGESTIONS != 0 {
                     io::string(r, out)?;
+                } else if ask {
+                    ask_server(out, flags_at);
                 }
             }
             _ => {}
@@ -622,10 +636,76 @@ pub(crate) fn commands(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Res
     Ok(())
 }
 
-/// The registry a `resource` or `resource_or_tag` parser looks up in the client's registries
-/// while the tree is read (copied properties: the registry name as a string).
+/// Whether the older client has a registry: built in, or sent to it in the configuration.
+pub(crate) fn knows_registry(t: &Tables, registry: &str) -> bool {
+    t.static_registries.contains(&registry) || t.synchronized.iter().any(|(n, _)| *n == registry)
+}
+
+/// Writes the parser an older client gets instead of `name`, which it lacks or whose registry it
+/// does not know (`props`: the parser's properties in the older form). It is the parser Vanilla
+/// had there in that version, or else one that ends at the same place of the input, so that the
+/// arguments after it still work. Returns whether the client has to be told to ask the server
+/// for the suggestions: the `*_key` parsers ask on their own for a registry the client lacks.
+pub(crate) fn stand_in_parser(t: &Tables, name: &str, props: &[u8], out: &mut Vec<u8>) -> bool {
+    // `score_holder` for a single one reads up to the next space, whatever the characters.
+    const ONE_WORD: (&str, &[u8]) = ("minecraft:score_holder", &[0]);
+    const GREEDY: (&str, &[u8]) = ("brigadier:string", &[2]);
+    let mut feature = Vec::new();
+    let has = |name: &str| t.old_command_argument_types.contains(&name);
+    let ((parser, props), ask) = match name {
+        "minecraft:resource" => (("minecraft:resource_key", props), false),
+        "minecraft:resource_or_tag" => (("minecraft:resource_or_tag_key", props), false),
+        "minecraft:feature" => {
+            // `worldgen/feature` was the registry of the feature types.
+            write_str(&mut feature, "minecraft:worldgen/configured_feature");
+            (("minecraft:resource_key", feature.as_slice()), false)
+        }
+        "minecraft:team_color" => (("minecraft:color", &[][..]), false),
+        "minecraft:style" => (("minecraft:nbt_compound_tag", &[][..]), false),
+        "minecraft:slot_source" if has("minecraft:item_slots") => {
+            (("minecraft:item_slots", &[][..]), true)
+        }
+        // An id; the values written out in place came with these parsers.
+        "minecraft:loot_table"
+        | "minecraft:loot_predicate"
+        | "minecraft:loot_modifier"
+        | "minecraft:context_float_provider"
+        | "minecraft:context_int_provider"
+        | "minecraft:dialog" => (("minecraft:resource_location", &[][..]), true),
+        "minecraft:slot_source"
+        | "minecraft:item_slots"
+        | "minecraft:resource_selector"
+        | "minecraft:swing_animation"
+        | "minecraft:hex_color" => (ONE_WORD, true),
+        _ => (GREEDY, true),
+    };
+    let id = t
+        .old_command_argument_types
+        .iter()
+        .position(|n| *n == parser);
+    write_varint(out, id.and_then(|i| i32::try_from(i).ok()).unwrap_or(0));
+    out.extend_from_slice(props);
+    ask
+}
+
+/// Gives the argument node just written, whose flags are at `flags_at`, the suggestions of the
+/// server.
+pub(crate) fn ask_server(out: &mut Vec<u8>, flags_at: usize) {
+    const CUSTOM_SUGGESTIONS: u8 = 0x10;
+    if let Some(flags) = out.get_mut(flags_at) {
+        *flags |= CUSTOM_SUGGESTIONS;
+    }
+    write_str(out, "minecraft:ask_server");
+}
+
+/// The registry a `resource`, `resource_or_tag` or `resource_selector` parser looks up in the
+/// client's registries while the tree is read (copied properties: the registry name as a
+/// string).
 fn looked_up_registry<'a>(name: &str, props: &'a [u8]) -> Option<&'a str> {
-    if !matches!(name, "minecraft:resource" | "minecraft:resource_or_tag") {
+    if !matches!(
+        name,
+        "minecraft:resource" | "minecraft:resource_or_tag" | "minecraft:resource_selector"
+    ) {
         return None;
     }
     let mut r = Reader::new(props);

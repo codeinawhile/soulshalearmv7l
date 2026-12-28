@@ -5,7 +5,8 @@
 //! 9–35 main inventory, 36–44 hotbar, 45 off hand. Inventory indices: 0–8 hotbar, 9–35 main,
 //! 36–39 armour (feet, legs, chest, head), 40 off hand.
 
-use soulshale_data::names;
+pub(crate) mod crafting;
+
 use soulshale_protocol::packets::play::clientbound::{ContainerSetSlot, SetPlayerInventory};
 use soulshale_protocol::packets::play::serverbound::{ContainerInput, HashedStack};
 
@@ -25,7 +26,12 @@ pub const OFFHAND: usize = 40;
 pub const BODY: usize = 41;
 /// Inventory index of the saddle slot.
 pub const SADDLE: usize = 42;
-pub use crate::state::inventory::{Crafted, Drop, ENDER_CHEST, PlayerInventory};
+
+/// See [`PlayerInventory::slot_marks`].
+#[derive(Clone, Copy, Debug)]
+pub struct SlotMarks([u64; 3]);
+
+pub use crate::state::inventory::{Crafted, Drop, ENDER_CHEST, PlayerInventory, Unlocked};
 
 /// Where a menu slot is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +93,11 @@ impl Default for PlayerInventory {
             prepared: None,
             result_updates: Vec::new(),
             inventory_updates: Vec::new(),
+            replaced: 0,
+            changed: 0,
+            emptied: 0,
             crafted: Vec::new(),
-            quick_crafted: false,
+            remove_count: 0,
             bundle_selection: None,
             awards: Vec::new(),
             equips: Vec::new(),
@@ -121,6 +130,96 @@ impl PlayerInventory {
             BODY => Some(&mut self.body),
             SADDLE => Some(&mut self.saddle),
             _ => None,
+        }
+    }
+
+    /// An item use reads its stacks now: only what plugins write from here on counts for
+    /// [`Self::used_mut`].
+    pub fn start_use(&mut self) {
+        self.replaced = 0;
+        self.changed = 0;
+        self.emptied = 0;
+    }
+
+    /// Notes that a plugin put another stack into the slot `index`, which `was_empty`.
+    pub fn note_replaced(&mut self, index: usize, was_empty: bool) {
+        let bit = 1 << index.min(63);
+        if was_empty && self.replaced & bit == 0 {
+            self.emptied |= bit;
+        }
+        self.replaced |= bit;
+        self.changed &= !bit;
+    }
+
+    /// What plugins did to the slot `index` since the item use started, for [`Self::note_kept`].
+    pub fn slot_marks(&self, index: usize) -> SlotMarks {
+        let bit = 1 << index.min(63);
+        SlotMarks([self.replaced, self.changed, self.emptied].map(|slots| slots & bit))
+    }
+
+    /// Takes back [`Self::note_replaced`] of a write that left the same stack in `index`, only with
+    /// other contents: `before` it the slot had these marks. `changed`: a plugin changed the stack,
+    /// else items came off it (a drop).
+    pub fn note_kept(&mut self, index: usize, before: SlotMarks, changed: bool) {
+        let bit = 1 << index.min(63);
+        let SlotMarks([was_replaced, was_changed, was_emptied]) = before;
+        self.replaced = self.replaced & !bit | was_replaced;
+        self.changed = self.changed & !bit | was_changed;
+        self.emptied = self.emptied & !bit | was_emptied;
+        if changed && was_replaced == 0 {
+            self.changed |= bit;
+        }
+    }
+
+    /// Whether nothing is left of the stack that lay in `index` when the item use started
+    /// (`/clear`, a drop, a death), also when the slot holds another one since.
+    pub fn is_used_up(&self, index: usize) -> bool {
+        self.emptied & (1 << index.min(63)) != 0
+            || !self.is_another(index) && self.get(index).is_empty()
+    }
+
+    /// [`Self::add`] of a command: a slot it fills holds another stack than before
+    /// ([`Self::note_replaced`]).
+    pub fn give(&mut self, stack: &mut ItemStack, infinite: bool) -> bool {
+        let empty: Vec<usize> = (0..=OFFHAND).filter(|&i| self.get(i).is_empty()).collect();
+        let added = self.add(None, stack, infinite);
+        for i in empty {
+            if !self.get(i).is_empty() {
+                self.note_replaced(i, true);
+            }
+        }
+        added
+    }
+
+    /// Whether a plugin replaced the stack of `index` or changed it in place since the item use
+    /// started: using the stack up changes no slot then, and what the plugin left stays.
+    pub fn is_replaced(&self, index: usize) -> bool {
+        (self.replaced | self.changed) & (1 << index.min(63)) != 0
+    }
+
+    /// Whether the stack of `index` is another one than when the item use started. Unlike
+    /// [`Self::is_replaced`], a stack that a plugin changed in place is still the used one.
+    pub fn is_another(&self, index: usize) -> bool {
+        self.replaced & (1 << index.min(63)) != 0
+    }
+
+    /// The used stack at `index`, to use it up; `None` when a plugin wrote to the slot
+    /// ([`Self::is_replaced`]).
+    pub fn used_mut(&mut self, index: usize) -> Option<&mut ItemStack> {
+        if self.is_replaced(index) {
+            None
+        } else {
+            self.get_mut(index)
+        }
+    }
+
+    /// [`Self::used_mut`] for a use that goes on with a stack a plugin changed in place
+    /// ([`Self::is_another`]).
+    pub fn kept_mut(&mut self, index: usize) -> Option<&mut ItemStack> {
+        if self.is_another(index) {
+            None
+        } else {
+            self.get_mut(index)
         }
     }
 
@@ -544,40 +643,6 @@ impl PlayerInventory {
         }
     }
 
-    /// `ResultSlot.onTake`: one of every ingredient is used up; remainders stay in the grid or
-    /// go to the inventory.
-    fn take_crafted(
-        &mut self,
-        game_data: Option<&soulshale_gamedata::GameData>,
-        taken: &ItemStack,
-        ctx: ClickContext,
-        drops: &mut Vec<Drop>,
-    ) {
-        let Some(data) = game_data else {
-            return;
-        };
-        let input = crate::recipe::CraftingInput::of(2, 2, &self.craft);
-        let recipe = data.recipes.crafting_for(&input);
-        let counted = if std::mem::take(&mut self.quick_crafted) {
-            &ItemStack::EMPTY
-        } else {
-            taken
-        };
-        self.crafted
-            .push(crafted(game_data, counted, recipe, self.craft.to_vec()));
-        let remaining = data.recipes.remainders(recipe, &input);
-        for y in 0..input.height {
-            for x in 0..input.width {
-                let slot = x + input.left + (y + input.top) * 2;
-                let replacement = remaining
-                    .get(x + y * input.width)
-                    .cloned()
-                    .unwrap_or_default();
-                take_ingredient(game_data, self, 1 + slot, replacement, ctx, drops);
-            }
-        }
-    }
-
     /// `handleSetCreativeModeSlot` for a valid menu slot (1–45).
     pub fn set_creative_slot(
         &mut self,
@@ -647,64 +712,6 @@ impl PlayerInventory {
     }
 }
 
-/// `ResultSlot.onQuickCraft` → `checkTakeAchievements`: `onCraftedBy` of the shift-clicked
-/// result with the count moved.
-pub(crate) fn quick_crafted(
-    awards: &mut Vec<crate::state::advancements::award::Award>,
-    item: u16,
-    count: i32,
-) {
-    if count > 0 && item != 0 {
-        let stat = crate::stats::Stat::of(crate::stats::StatType::Crafted, item);
-        awards.push(crate::state::advancements::award::Award::Stat(stat, count));
-    }
-}
-
-/// `ResultSlot.checkTakeAchievements` of crafting recipe `recipe` from `grid`.
-pub(crate) fn crafted(
-    data: Option<&soulshale_gamedata::GameData>,
-    taken: &ItemStack,
-    recipe: Option<usize>,
-    grid: Vec<ItemStack>,
-) -> Crafted {
-    let recipe = recipe.and_then(|i| data?.recipes.crafting.get(i).map(|r| r.id.clone()));
-    Crafted {
-        stack: taken.clone(),
-        recipe,
-        ingredients: grid,
-    }
-}
-
-/// One cell of `ResultSlot.onTake`: removes one item from crafting slot `slot` of `s` and puts
-/// the recipe's remainder for it back into the grid, the inventory or the world.
-pub(crate) fn take_ingredient<S: MenuSlots + ?Sized>(
-    data: Option<&soulshale_gamedata::GameData>,
-    s: &mut S,
-    slot: usize,
-    mut replacement: ItemStack,
-    ctx: ClickContext,
-    drops: &mut Vec<Drop>,
-) {
-    if !s.item(slot).is_empty() {
-        s.remove(data, slot, 1);
-    }
-    if replacement.is_empty() {
-        return;
-    }
-    let current = s.item(slot).clone();
-    if current.is_empty() {
-        s.set_item(data, slot, replacement);
-    } else if current.same_item_same_components(&replacement) {
-        replacement.grow(current.count);
-        s.set_item(data, slot, replacement);
-    } else if !s.inventory().add(None, &mut replacement, ctx.infinite) || !replacement.is_empty() {
-        drops.push(Drop {
-            stack: replacement,
-            thrown: false,
-        });
-    }
-}
-
 /// The plugin events of a click on the inventory menu before it runs (`INVENTORY_CLICK`,
 /// `INVENTORY_DRAG`, `CRAFT_ITEM` on the result slot). `false` when a plugin cancelled it: the
 /// caller skips the click and resends the menu. `menu` lends the inventory, with what else the
@@ -718,11 +725,11 @@ pub fn click_events<L: crate::hooks::LentMenu>(
 ) -> bool {
     let info = menu::MenuEventInfo {
         player,
-        key: names::creative_mode_tab::INVENTORY,
-        flags: 0,
+        key: menu::INVENTORY,
+        flags: u32::from(menu.may_change()) * crate::hooks::codes::menu_flag::CHANGES,
         world: crate::hooks::HookWorld::NONE,
     };
-    menu::click_event(menu, hooks, info, slot, button, input)
+    menu::click_event(game_data, menu, hooks, info, slot, button, input)
         && (slot != 0
             || menu::craft_item_event(
                 game_data,
@@ -736,7 +743,7 @@ pub fn click_events<L: crate::hooks::LentMenu>(
                 slot,
                 button,
                 input,
-            ))
+            ) && !menu.replaced())
 }
 
 impl crate::hooks::LentMenu for PlayerInventory {
@@ -866,6 +873,15 @@ impl MenuSlots for PlayerInventory {
         }
     }
 
+    fn remove(
+        &mut self,
+        data: Option<&soulshale_gamedata::GameData>,
+        slot: usize,
+        amount: i32,
+    ) -> ItemStack {
+        crafting::own_remove(data, self, slot, amount)
+    }
+
     fn on_take(
         &mut self,
         data: Option<&soulshale_gamedata::GameData>,
@@ -875,20 +891,13 @@ impl MenuSlots for PlayerInventory {
         drops: &mut Vec<Drop>,
     ) {
         if slot == 0 {
-            self.take_crafted(data, taken, ctx, drops);
+            crafting::on_take(data, self, taken, ctx, drops);
         }
     }
 
-    /// `ResultSlot.onQuickCraft`: the crafted statistic of what a shift-click moved.
-    fn on_quick_craft(
-        &mut self,
-        _data: Option<&soulshale_gamedata::GameData>,
-        slot: usize,
-        count: i32,
-    ) {
+    fn on_swap_craft(&mut self, slot: usize, count: i32) {
         if slot == 0 {
-            quick_crafted(&mut self.awards, self.craft_result.item, count);
-            self.quick_crafted = true;
+            self.remove_count += count;
         }
     }
 
@@ -899,53 +908,7 @@ impl MenuSlots for PlayerInventory {
         ctx: ClickContext,
         drops: &mut Vec<Drop>,
     ) -> ItemStack {
-        let original = self.item(index).clone();
-        if original.is_empty() {
-            return ItemStack::EMPTY;
-        }
-        let mut stack = original.clone();
-        let eq = item::equipment_slot(&original);
-        let armor_dest = match eq {
-            EquipmentSlot::Head => Some(5),
-            EquipmentSlot::Chest => Some(6),
-            EquipmentSlot::Legs => Some(7),
-            EquipmentSlot::Feet => Some(8),
-            _ => None,
-        };
-        let moved = if index == 0 {
-            let moved = menu::move_to(data, self, &mut stack, 9, 45, true);
-            if moved {
-                self.on_quick_craft(data, index, original.count - stack.count);
-            }
-            moved
-        } else if (1..9).contains(&index) {
-            menu::move_to(data, self, &mut stack, 9, 45, false)
-        } else if let Some(pos) = armor_dest.filter(|&p| self.item(p).is_empty()) {
-            menu::move_to(data, self, &mut stack, pos, pos + 1, false)
-        } else if eq == EquipmentSlot::OffHand && self.item(45).is_empty() {
-            menu::move_to(data, self, &mut stack, 45, 46, false)
-        } else if (9..36).contains(&index) {
-            menu::move_to(data, self, &mut stack, 36, 45, false)
-        } else if (36..45).contains(&index) {
-            menu::move_to(data, self, &mut stack, 9, 36, false)
-        } else {
-            menu::move_to(data, self, &mut stack, 9, 45, false)
-        };
-        if !moved {
-            return ItemStack::EMPTY;
-        }
-        let result =
-            menu::finish_quick_move(data, self, index, stack.clone(), &original, ctx, drops);
-        if index == 0 && !result.is_empty() {
-            // `player.drop(stack, false)`: what did not fit of the crafted stack.
-            if !stack.is_empty() {
-                drops.push(Drop {
-                    stack,
-                    thrown: false,
-                });
-            }
-        }
-        result
+        crafting::own_quick_move(data, self, index, ctx, drops)
     }
 
     fn can_take_for_pick_all(&self, slot: usize) -> bool {
@@ -954,6 +917,15 @@ impl MenuSlots for PlayerInventory {
 
     fn inventory(&mut self) -> &mut PlayerInventory {
         self
+    }
+
+    fn inventory_ref(&self) -> &PlayerInventory {
+        self
+    }
+
+    fn collects_from(&self, slot: usize) -> bool {
+        // The grid and its result, the storage and the hotbar.
+        !(5..9).contains(&slot) && slot != 45
     }
 }
 

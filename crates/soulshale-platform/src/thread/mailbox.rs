@@ -10,6 +10,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvError, RecvTimeoutError, SendError, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,7 @@ pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
     (
         Sender {
             tx: Some(tx),
+            sent: Arc::default(),
             event: Arc::clone(&event),
         },
         Receiver { rx, event },
@@ -33,6 +35,8 @@ pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
 pub struct Sender<T> {
     /// `None` only while dropping: the channel closes before the receiver is woken.
     tx: Option<mpsc::Sender<T>>,
+    /// The messages of all senders so far.
+    sent: Arc<AtomicU64>,
     event: Arc<Event>,
 }
 
@@ -48,6 +52,7 @@ impl<T> Sender<T> {
     /// # Errors
     /// The receiver is gone: `msg` comes back.
     pub fn send(&self, msg: T) -> Result<(), SendError<T>> {
+        self.sent.fetch_add(1, Ordering::Relaxed);
         match &self.tx {
             Some(tx) => tx.send(msg)?,
             None => return Err(SendError(msg)),
@@ -55,12 +60,20 @@ impl<T> Sender<T> {
         self.event.notify_one();
         Ok(())
     }
+
+    /// How many messages all senders sent. A receiver that counts what it took and tells it
+    /// lets a sender see whether its own messages were all taken.
+    #[must_use]
+    pub fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
 }
 
 impl<T> Clone for Sender<T> {
     fn clone(&self) -> Self {
         Sender {
             tx: self.tx.clone(),
+            sent: Arc::clone(&self.sent),
             event: Arc::clone(&self.event),
         }
     }

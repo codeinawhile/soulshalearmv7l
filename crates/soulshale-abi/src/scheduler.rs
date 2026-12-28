@@ -17,6 +17,12 @@ decl! {
             /// time is left. Only for a task that runs once at once (`delay_ticks` and
             /// `period_ticks` 0) on [`owner::GLOBAL`] or [`owner::EXCLUSIVE`].
             BETWEEN_TICKS = 1,
+            /// Since 1.3. For a `serialized` plugin: the background task runs without the
+            /// plugin's lock, on the background thread while other threads run the plugin. Its
+            /// events and commands do not wait for the task, so the task and what it touches must
+            /// be thread-safe; two such tasks run at once as well. A periodic one never overlaps
+            /// itself. No effect for a `concurrent` plugin. Only on [`owner::BACKGROUND`].
+            CONCURRENT = 2,
         }
     }
     structs {
@@ -50,12 +56,11 @@ decl! {
 
 interface! {
     /// Tasks on owners.
-    pub interface Scheduler = "soulshale.scheduler" (1, 2), export soulshale_scheduler {
+    pub interface Scheduler = "soulshale.scheduler" (1, 3), export soulshale_scheduler {
         /// Schedules a task; writes its id. From any thread. An [`owner::ENTITY`] task runs in
         /// the world its entity is in when it is due, for every kind of entity; the owner's
-        /// `world` may be [`WorldHandle::NONE`]. [`status::INVALID_ARGUMENT`] for
-        /// an unknown owner kind or flag, or [`task_flag::BETWEEN_TICKS`] on a task it does not
-        /// allow.
+        /// `world` may be [`WorldHandle::NONE`]. Such a task keeps no world from unloading. [`status::INVALID_ARGUMENT`] for
+        /// an unknown owner kind or flag, or a flag on a task it does not allow.
         fn schedule(plugin: PluginId, spec: In<TaskSpec>) -> u64 [host];
         /// Cancels a task; its `drop` runs.
         fn cancel(plugin: PluginId, task: u64) [host];

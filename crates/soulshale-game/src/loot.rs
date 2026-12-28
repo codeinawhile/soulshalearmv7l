@@ -146,12 +146,16 @@ impl LootWorld for LevelLootWorld<'_> {
         self.with(|w| w.block_matches(predicate, state, nbt, components))
     }
 
-    fn environment(
-        &self,
-        attribute: u16,
-        at: Option<Vec3>,
-    ) -> Option<soulshale_gamedata::environment::Discrete> {
-        self.with(|w| w.environment(attribute, at))
+    fn environment(&self, at: Option<Vec3>, read: ReadEnvironment<'_>) {
+        self.with(|w| w.environment(at, read));
+    }
+
+    fn named_score(&self, holder: &str, objective: &str) -> Option<i32> {
+        self.with(|w| w.named_score(holder, objective))
+    }
+
+    fn stored_number(&self, id: &str, path: &NbtPath) -> Option<soulshale_nbt::Tag> {
+        self.with(|w| w.stored_number(id, path))
     }
 }
 
@@ -228,5 +232,28 @@ impl soulshale_gamedata::enchant::ContextWorld for EnchantWorld<'_> {
         self.level
             .and_then(|level| LevelLootWorld::of(level, self.ents, Some(entity)))
             .is_some_and(|w| w.entity_matches(entity, predicate, origin))
+    }
+
+    fn loot_matches(
+        &self,
+        data: Option<&soulshale_gamedata::GameData>,
+        condition: &LootCondition,
+        eval: &mut LootEval<'_>,
+    ) -> bool {
+        let world = self
+            .level
+            .and_then(|level| LevelLootWorld::of(level, self.ents, eval.ctx.this_entity));
+        condition.test(
+            data,
+            &mut LootEval {
+                tables: eval.tables,
+                ctx: &LootContext {
+                    world: world.as_ref().map(LevelLootWorld::as_dyn),
+                    ..*eval.ctx
+                },
+                rng: &mut *eval.rng,
+                additional_cost_allowed: false,
+            },
+        )
     }
 }

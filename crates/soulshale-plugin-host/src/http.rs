@@ -163,7 +163,7 @@ impl Inner {
 }
 
 /// An event record of `kind` for `connection`.
-fn event(kind: u32, connection: u64, address: &str, data: &[u8]) -> net::HttpEvent {
+fn event(kind: u32, connection: u64, address: &str, data: &[u8], tls: bool) -> net::HttpEvent {
     net::HttpEvent {
         size: abi::size_of::<net::HttpEvent>(),
         kind,
@@ -173,6 +173,7 @@ fn event(kind: u32, connection: u64, address: &str, data: &[u8]) -> net::HttpEve
             ptr: data.as_ptr(),
             len: data.len(),
         },
+        flags: if tls { net::http_event_flag::TLS } else { 0 },
     }
 }
 
@@ -185,12 +186,13 @@ impl PluginHost {
         connection: u64,
         address: std::net::SocketAddr,
         head: &[u8],
+        tls: bool,
         ask: &mut dyn FnMut(u32),
     ) -> Option<HttpTaker> {
         let inner = &self.inner;
         let mut text = [0u8; crate::packets::ADDRESS_MAX];
         let address = crate::packets::address_text(Some(address), &mut text);
-        let event = event(net::http_event::REQUEST, connection, address, head);
+        let event = event(net::http_event::REQUEST, connection, address, head, tls);
         for handler in inner.packets.http.list().iter() {
             ask(handler.plugin);
             if inner.http_call(handler, &event) {
@@ -212,6 +214,7 @@ impl PluginHost {
         connection: u64,
         address: std::net::SocketAddr,
         data: &[u8],
+        tls: bool,
     ) {
         let inner = &self.inner;
         let list = inner.packets.http.list();
@@ -220,6 +223,34 @@ impl PluginHost {
         };
         let mut text = [0u8; crate::packets::ADDRESS_MAX];
         let address = crate::packets::address_text(Some(address), &mut text);
-        inner.http_call(handler, &event(kind, connection, address, data));
+        inner.http_call(handler, &event(kind, connection, address, data, tls));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_sets_tls_flag_only_when_encrypted() {
+        let plain = event(
+            net::http_event::REQUEST,
+            7,
+            "127.0.0.1:1234",
+            b"GET /",
+            false,
+        );
+        assert_eq!(plain.flags, 0);
+        assert_eq!(plain.size, abi::size_of::<net::HttpEvent>());
+
+        let encrypted = event(
+            net::http_event::REQUEST,
+            7,
+            "127.0.0.1:1234",
+            b"GET /",
+            true,
+        );
+        assert_eq!(encrypted.flags, net::http_event_flag::TLS);
+        assert_eq!(encrypted.size, abi::size_of::<net::HttpEvent>());
     }
 }

@@ -4,13 +4,18 @@ use super::{
     BlockEntity, BlockPos, BlockState, Compound, Level, Tag, foreign_key, foreign_of, load,
     new_block_entity, save, saved_components,
 };
+use crate::block::chest_loot::loot_mut;
 use crate::level::update;
+use crate::state::block::loot::RECORDS_KEY;
 use soulshale_item::item_nbt::{component_from_nbt, stack_from_nbt};
 use soulshale_protocol::components_nbt::type_by_name;
+use soulshale_protocol::text::Component;
 
 impl Level {
     /// Apply top-level replacements and deletions to the target block as one change.
     /// No callbacks run between the chunk write and installing the prepared entity.
+    /// `id`, `x`, `y` and `z` in `fields` are ignored. An error says which data the block would
+    /// not keep as given; nothing changed then.
     pub fn update_block_state(
         &mut self,
         pos: BlockPos,
@@ -18,20 +23,17 @@ impl Level {
         flags: u32,
         fields: &Compound,
         remove: &[&str],
-    ) -> bool {
+    ) -> Result<bool, String> {
         let Some(old) = self.loaded_block(pos) else {
-            return false;
+            return Ok(false);
         };
         if !self.in_height(pos.y) {
-            return false;
+            return Ok(false);
         }
         let replace = state.block() != old.block();
-        let data = !fields.is_empty() || !remove.is_empty();
+        let data = fields.iter().any(|(key, _)| !metadata(key)) || !remove.is_empty();
         let prepared = if data {
-            let Some(prepared) = self.prepare_entity(pos, state, replace, fields, remove) else {
-                return false;
-            };
-            Some(prepared)
+            Some(self.prepare_entity(pos, state, replace, fields, remove)?)
         } else {
             None
         };
@@ -60,15 +62,15 @@ impl Level {
             true
         };
         if old == state {
-            return install(self, old);
+            return Ok(install(self, old));
         }
-        self.change_block(
+        Ok(self.change_block(
             pos,
             state,
             flags | update::SKIP_BLOCK_ENTITY_SIDEEFFECTS,
             crate::level::UPDATE_LIMIT,
             install,
-        )
+        ))
     }
 
     fn prepare_entity(
@@ -78,24 +80,22 @@ impl Level {
         replace: bool,
         fields: &Compound,
         remove: &[&str],
-    ) -> Option<(BlockEntity, Compound)> {
+    ) -> Result<(BlockEntity, Compound), String> {
+        let no_data = || format!("{} holds no data", state.block().name());
         let mut nbt = if replace {
-            save(&new_block_entity(state)?, state, pos)
+            save(&new_block_entity(state).ok_or_else(no_data)?, state, pos)
         } else {
-            self.block_entity(pos)?;
-            self.block_entity_nbt(pos)?
+            self.block_entity(pos)
+                .and_then(|_| self.block_entity_nbt(pos))
+                .ok_or_else(no_data)?
         };
-        let metadata = |key: &str| matches!(key, "id" | "x" | "y" | "z");
         for key in remove {
             if metadata(key) || fields.get(key).is_some() {
-                return None;
+                return Err(format!("`{key}` cannot be removed"));
             }
             nbt.remove(key);
         }
-        for (key, value) in fields.iter() {
-            if metadata(key) {
-                return None;
-            }
+        for (key, value) in fields.iter().filter(|(key, _)| !metadata(key)) {
             nbt.insert(key, value.clone());
         }
         if let Some(Tag::List(entries)) = nbt.get_mut("Items") {
@@ -107,7 +107,7 @@ impl Level {
         }
         // The disk loader is tolerant: invalid slots, components and unknown fields may
         // silently disappear. Reject a lossy conversion before changing either object.
-        let entity = load(self.game_data(), state, &nbt)?;
+        let mut entity = load(self.game_data(), state, &nbt).ok_or_else(no_data)?;
         let mut saved = save(&entity, state, pos);
         self.listener_uuids(&entity, &mut saved);
         if !matches!(entity, BlockEntity::CopperGolemStatue(_))
@@ -115,26 +115,39 @@ impl Level {
         {
             saved.insert("components", c);
         }
+        let table = saved.get("LootTable").is_some();
         for (key, value) in nbt.iter() {
-            if foreign_key(key) {
+            // Saved only next to a loot table, as on Paper.
+            let unsaved = !table && matches!(key, "LootTable" | "LootTableSeed" | RECORDS_KEY);
+            if foreign_key(key) || unsaved {
                 continue;
             }
-            if let Some(actual) = saved.get(key) {
-                if !equivalent(value, actual) {
-                    return None;
-                }
-            } else if !omitted_default(key, value) {
-                return None;
+            let kept = match saved.get(key) {
+                Some(actual) => equivalent(key, value, actual),
+                None => omitted_default(key, value),
+            };
+            if !kept {
+                let block = state.block().name();
+                return Err(format!("{block} does not keep `{key}` as given"));
             }
         }
-        if remove.iter().any(|key| saved.get(key).is_some()) {
-            return None;
+        if let Some(key) = remove.iter().find(|key| saved.get(key).is_some()) {
+            return Err(format!("`{key}` cannot be removed"));
         }
         let mut bytes = Vec::new();
-        soulshale_nbt::write::write_named("", &nbt, &mut bytes).ok()?;
+        soulshale_nbt::write::write_named("", &nbt, &mut bytes)
+            .map_err(|e| format!("the data cannot be saved: {e}"))?;
         let mut budget = soulshale_nbt::Budget::input(bytes.len());
-        soulshale_nbt::read::read_named(&mut bytes.as_slice(), &mut budget).ok()?;
-        Some((entity, nbt))
+        soulshale_nbt::read::read_named(&mut bytes.as_slice(), &mut budget)
+            .map_err(|e| format!("the data cannot be saved: {e}"))?;
+        // The seed of data without a table is not saved, so `BlockState.update` loses it.
+        if !table && let Some(Some(loot)) = loot_mut(&mut entity) {
+            loot.seed = 0;
+        }
+        if !replace && let Some(live) = self.block_entity(pos) {
+            super::runtime::keep_loot(live, &mut entity);
+        }
+        Ok((entity, nbt))
     }
 
     pub(super) fn finish_removal(
@@ -184,6 +197,11 @@ impl Level {
     }
 }
 
+/// What the block and its position say already.
+fn metadata(key: &str) -> bool {
+    matches!(key, "id" | "x" | "y" | "z")
+}
+
 fn omitted_default(key: &str, value: &Tag) -> bool {
     match value {
         Tag::List(list) => key == "Items" && list.0.is_empty(),
@@ -195,23 +213,41 @@ fn omitted_default(key: &str, value: &Tag) -> bool {
     }
 }
 
-fn equivalent(a: &Tag, b: &Tag) -> bool {
-    match (a, b) {
-        (Tag::Compound(x), Tag::Compound(y)) => {
-            let equal = x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|other| equivalent(v, other)));
-            equal || same_item(x, y)
+/// Whether nothing given is lost in what is saved under `key`: the block may add defaults and
+/// write numbers and texts in its own form.
+fn equivalent(key: &str, given: &Tag, saved: &Tag) -> bool {
+    match (given, saved) {
+        (Tag::Compound(x), Tag::Compound(y))
+            if x.iter()
+                .all(|(k, v)| y.get(k).is_some_and(|other| equivalent(k, v, other)))
+                || same_item(x, y) =>
+        {
+            true
         }
         (Tag::List(x), Tag::List(y)) => {
             x.0.len() == y.0.len()
                 && x.0
                     .iter()
                     .zip(&y.0)
-                    .all(|(left, right)| equivalent(left, right))
+                    .all(|(given, saved)| equivalent(key, given, saved))
         }
-        _ => a == b,
+        _ => given == saved || same_whole_number(given, saved) || same_text(key, given, saved),
     }
+}
+
+fn same_whole_number(given: &Tag, saved: &Tag) -> bool {
+    let whole = |t: &Tag| match t {
+        Tag::Byte(_) | Tag::Short(_) | Tag::Int(_) | Tag::Long(_) => t.as_i64(),
+        _ => None,
+    };
+    whole(given).is_some() && whole(given) == whole(saved)
+}
+
+/// The same text component in another form, such as `{text:"a"}` for `"a"`.
+fn same_text(key: &str, given: &Tag, saved: &Tag) -> bool {
+    matches!(key, "messages" | "filtered_messages" | "CustomName")
+        && Component::try_from_nbt(given)
+            .is_ok_and(|given| Component::try_from_nbt(saved).is_ok_and(|saved| given == saved))
 }
 
 /// Whether an item reads back whole though its saved form spells it differently: a count of 1

@@ -26,6 +26,9 @@ pub fn set_sulfur_fuse(m: &mut MobData, ticks: i32) -> bool {
     }
     let c = cs_mut(m);
     c.fuse = ticks;
+    if ticks < 0 || !lit {
+        c.lighter = [0; 16];
+    }
     if ticks < 0 {
         c.max_fuse = -1;
         c.invulnerable = false;
@@ -43,7 +46,8 @@ pub fn ignite(t: &mut Tick<'_, '_>, imminent: bool) -> bool {
         return false;
     }
     let (level, id) = (t.level, t.id);
-    prime(level, t.ents, t.env, id, imminent)
+    let by = crate::block::tnt::Primer::of(crate::hooks::codes::tnt_cause::PLUGIN);
+    prime(level, t.ents, t.env, id, imminent, by)
 }
 
 /// `equipItem` of a sulfur cube: it swallows one of `stack`, drops the block it held and plays

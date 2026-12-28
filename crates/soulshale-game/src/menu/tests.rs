@@ -32,7 +32,7 @@ pub(super) fn item(name: &str) -> u16 {
     ITEM.id(&format!("minecraft:{name}")).expect("item")
 }
 
-pub(super) fn stack(name: &str, count: i32) -> ItemStack {
+pub(crate) fn stack(name: &str, count: i32) -> ItemStack {
     ItemStack::new(item(name), count)
 }
 
@@ -432,6 +432,10 @@ pub(super) fn open(inv: &mut PlayerInventory, level: &mut Level, request: MenuRe
         spectator: false,
         infinite: false,
         disconnected: false,
+        dead: false,
+        drops_all: false,
+        enchantment_seed: 0,
+        luck: 0.0,
     };
     let mut drops = Vec::new();
     super::container::open(inv, level, request, who, &mut drops, &sink);
@@ -621,6 +625,10 @@ fn breaking_a_chest_drops_its_contents_and_closing_returns_the_carried_stack() {
         spectator: false,
         infinite: false,
         disconnected: false,
+        dead: false,
+        drops_all: false,
+        enchantment_seed: 0,
+        luck: 0.0,
     };
     super::container::close(&mut inv, &mut level, who, &mut drops, None);
     assert_eq!(inv.items[0].count, 20);
@@ -1199,6 +1207,62 @@ fn only_the_editor_writes_signs_and_wax_locks_them() {
     assert_eq!(text(&level), "ab");
 }
 
+/// A plugin that sets the lines of a changed sign (Bukkit's `SignChangeEvent.line`), and whether
+/// it runs in a sandbox.
+struct SetSignLines(bool);
+
+impl crate::hooks::GameHooks for SetSignLines {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::SignChange
+    }
+
+    fn event(&self, _: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
+        // The lines come in the style of the ones they replace.
+        let lines: serde_json::Value = serde_json::from_str(&event.text).unwrap();
+        let blue = serde_json::json!({"text": "b", "color": "blue"});
+        assert_eq!(lines, serde_json::json!([r#"{"text":"x"}"#, blue, "", ""]));
+        event.text_out = Some(crate::hooks::NewText::Json(
+            r#"["{\"text\":\"x\"}",{"text":"b","color":"red","bold":true},"\u00a7ac"]"#.to_owned(),
+        ));
+        event.text_sandboxed = self.0;
+    }
+}
+
+#[test]
+fn sign_lines_of_a_plugin_keep_their_formatting() {
+    install_data();
+    for sandboxed in [false, true] {
+        sign_lines_of_a_plugin(sandboxed);
+    }
+}
+
+fn sign_lines_of_a_plugin(sandboxed: bool) {
+    use soulshale_protocol::text::Component;
+    let pos = BlockPos::new(0, 0, 0);
+    let mut level = level_with(pos, blocks::OAK_SIGN.default_state());
+    level.set_hooks(std::sync::Arc::new(SetSignLines(sandboxed)));
+    if let Some(BlockEntity::Sign(s)) = level.block_entity_mut(pos) {
+        s.front.messages[1] =
+            Component::from_json(&serde_json::json!({"text": "old", "color": "blue"}));
+        s.editor = Some(7);
+    }
+    // A component a player writes stays text.
+    let lines = [r#"{"text":"x"}"#, "\u{a7}cb", "", ""].map(str::to_owned);
+    crate::block::sign::update_text(&mut level, pos, 7, true, &lines);
+    let Some(BlockEntity::Sign(sign)) = level.block_entity(pos) else {
+        panic!("no sign");
+    };
+    let red = serde_json::json!({"text": "b", "color": "red", "bold": true});
+    let expected = [
+        Component::text(r#"{"text":"x"}"#),
+        Component::from_json(&red),
+        Component::text("\u{a7}ac"),
+        Component::text(""),
+    ];
+    assert_eq!(sign.front.messages, expected);
+    assert_eq!(sign.sandboxed, sandboxed, "whose clicks the lines run");
+}
+
 // --- Plugin click events ---------------------------------------------------------------------
 
 /// A plugin that puts a diamond into the clicked slot (Bukkit's `setCurrentItem`) without
@@ -1355,7 +1419,7 @@ fn predicted_stacks_with_components_compare_by_hash() {
     let mut patch = soulshale_protocol::item::ComponentPatch::default();
     patch.set(DAMAGE, vec![5].into());
     patch.set(CUSTOM_NAME, name.into());
-    sword.patch = Some(Box::new(patch));
+    sword.patch = Some(patch.into());
     let predicted = |damage_hash: i32| HashedStack {
         item: Some(HashedItem {
             item: i32::from(sword.item),
@@ -1366,6 +1430,10 @@ fn predicted_stacks_with_components_compare_by_hash() {
             ],
             removed: Vec::new(),
         }),
+    };
+    let cached = |inv: &PlayerInventory| {
+        let hashes = inv.menu.hashes.lock().expect("not poisoned");
+        hashes.by_value.len()
     };
     let mut inv = PlayerInventory::default();
     inv.items[9] = sword.clone();
@@ -1381,6 +1449,8 @@ fn predicted_stacks_with_components_compare_by_hash() {
     super::broadcast_changes(&mut inv, &sink);
     assert_eq!(sink.0.into_inner(), 0, "matching hashes resend nothing");
 
+    assert_eq!(cached(&inv), 2, "each value is hashed once");
+
     super::receive_predictions(
         super::MenuSlots::state(&mut inv),
         &[(9, predicted(1))],
@@ -1389,4 +1459,5 @@ fn predicted_stacks_with_components_compare_by_hash() {
     let sink = CountSink::default();
     super::broadcast_changes(&mut inv, &sink);
     assert_eq!(sink.0.into_inner(), 1, "a wrong hash resends the slot");
+    assert_eq!(cached(&inv), 2, "each value is hashed once");
 }

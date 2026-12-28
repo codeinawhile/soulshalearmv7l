@@ -8,7 +8,7 @@ use soulshale_protocol::packets::play::serverbound::ContainerInput;
 use soulshale_world::entity::EntityId;
 
 use super::container::{MenuKind, Storage};
-use super::tests::{install_data, open, request, stack};
+use super::tests::{install_data, level_with, open, request, stack};
 use crate::inventory::PlayerInventory;
 use crate::item::ItemStack;
 use crate::level::Level;
@@ -253,6 +253,10 @@ fn closing_a_plugin_trade_lends_final_uses_and_returns_only_unspent_items() {
         spectator: false,
         infinite: false,
         disconnected: false,
+        dead: false,
+        drops_all: false,
+        enchantment_seed: 0,
+        luck: 0.0,
     };
     super::close(&mut inv, &mut level, who, &mut drops, None);
     assert_eq!(capture.0.get(), Some(&1));
@@ -266,4 +270,38 @@ fn closing_a_plugin_trade_lends_final_uses_and_returns_only_unspent_items() {
     assert_eq!(items.len(), 2);
     assert!(items.contains(&diamond));
     assert!(items.contains(&stack("emerald", 2)));
+}
+
+/// `MerchantMenu.removed` of a dead player: the payment drops, the carried stack goes into the
+/// inventory of the body.
+#[test]
+fn a_dead_player_that_closes_a_trade_drops_the_payment() {
+    super::tests::install_data();
+    let pos = BlockPos::new(0, 0, 0);
+    let mut level = level_with(pos, soulshale_data::block::ids::AIR.default_state());
+    let mut inv = PlayerInventory::default();
+    let request = request(
+        MenuKind::Merchant,
+        Storage::Local,
+        pos,
+        soulshale_data::block::ids::AIR,
+    );
+    open(&mut inv, &mut level, request);
+    let menu = inv.container.as_deref_mut().unwrap();
+    menu.state.carried = stack("diamond", 5);
+    menu.local[0] = stack("emerald", 2);
+    let who = super::Opener {
+        spectator: false,
+        infinite: false,
+        disconnected: false,
+        dead: true,
+        drops_all: false,
+        enchantment_seed: 0,
+        luck: 0.0,
+    };
+    let mut drops = Vec::new();
+    super::close(&mut inv, &mut level, who, &mut drops, None);
+    assert_eq!(inv.items[0], stack("diamond", 5));
+    let dropped: Vec<_> = drops.iter().map(|d| d.stack.clone()).collect();
+    assert_eq!(dropped, [stack("emerald", 2)]);
 }

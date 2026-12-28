@@ -8,13 +8,9 @@ use crate::hooks::EventKind;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
 
-use crate::hooks::{Event, GameHooks, HookWorld, Place, item_snbt, parse_item};
+use crate::hooks::{Event, EventItems, GameHooks, HookWorld, LentLevel, Place, event_item};
 use crate::item::ItemStack;
-
-/// A stack a handler put in place of the event's (`None`: unchanged or bad SNBT).
-fn item_out(ev: &Event) -> Option<ItemStack> {
-    ev.item_out.as_deref().and_then(parse_item)
-}
+use crate::state::Level;
 
 fn clamp_i32(v: i64) -> i32 {
     i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
@@ -79,10 +75,11 @@ pub fn vehicle_damage(
 }
 
 /// `VehicleDestroyEvent`: `vehicle` is about to break from `damage` of `damage_type` by
-/// `attacker` and `direct`, as in [`vehicle_damage`]. `false` cancels it: it stays.
+/// `attacker` and `direct`, as in [`vehicle_damage`]. `false` cancels it: it stays. The handlers
+/// may change the entities: what the vehicle holds is read again afterwards.
 pub fn vehicle_destroy(
     hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+    (level, entities): (Option<&crate::state::Level>, &mut crate::state::Entities),
     vehicle: u128,
     vehicle_type: &str,
     (attacker, direct): (u128, u128),
@@ -92,18 +89,17 @@ pub fn vehicle_destroy(
     if !hooks.wants(EventKind::VehicleDestroy) {
         return true;
     }
-    hooks.cancellable(
-        world,
-        Event {
-            entity: vehicle,
-            entity_type: vehicle_type.to_owned(),
-            other: attacker,
-            source: direct,
-            key: damage_type.to_owned(),
-            amount: f64::from(damage),
-            ..Event::new(EventKind::VehicleDestroy)
-        },
-    )
+    let mut ev = Event {
+        entity: vehicle,
+        entity_type: vehicle_type.to_owned(),
+        other: attacker,
+        source: direct,
+        key: damage_type.to_owned(),
+        amount: f64::from(damage),
+        ..Event::new(EventKind::VehicleDestroy)
+    };
+    hooks.event_entities(level, entities, &mut ev);
+    !ev.cancelled
 }
 
 /// `VehicleMoveEvent`: `vehicle` moved from `from` to `to` this tick (check
@@ -196,11 +192,16 @@ pub fn vehicle_entity_collision(
 /// `FurnaceStartSmeltEvent`, `CampfireStartEvent` or `BrewingStartEvent` (`kind`): the block
 /// `state` at `pos` starts on `input` (`recipe` empty for brewing) for `ticks`. The ticks to
 /// take.
-#[allow(clippy::too_many_arguments, reason = "one parameter per field")]
+/// The handlers get `level` lent writable: the caller looks its block entity up again
+/// afterwards.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one parameter per field of the event"
+)]
 pub fn cook_start(
     hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
-    kind: crate::hooks::EventKind,
+    level: &mut Level,
+    kind: EventKind,
     pos: BlockPos,
     state: BlockState,
     input: &ItemStack,
@@ -210,26 +211,38 @@ pub fn cook_start(
     if !hooks.wants(kind) {
         return ticks;
     }
-    let mut ev = Event {
-        pos,
-        state: Some(state),
-        item: item_snbt(input),
-        key: recipe.to_owned(),
-        value: i64::from(ticks),
-        ..Event::new(kind)
-    };
-    hooks.event(world, &mut ev);
+    let mut ev = cook_start_event(kind, pos, state, input, recipe, ticks);
+    hooks.event_level(&mut LentLevel::of(level), &mut ev);
     clamp_i32(ev.value).max(1)
 }
 
-/// `BlockCookEvent` of a campfire: it finishes cooking `input` into `result`. The result to
-/// drop, `None` when cancelled (the item stays).
-pub fn campfire_cook(
-    hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+fn cook_start_event(
+    kind: EventKind,
     pos: BlockPos,
     state: BlockState,
     input: &ItemStack,
+    recipe: &str,
+    ticks: i32,
+) -> Event {
+    Event {
+        pos,
+        state: Some(state),
+        item: event_item(input),
+        key: recipe.to_owned(),
+        value: i64::from(ticks),
+        ..Event::new(kind)
+    }
+}
+
+/// `BlockCookEvent` of a campfire: it finishes cooking `input` into `result` (`recipe`, empty
+/// without one). The result to
+/// drop, `None` when cancelled (the item stays). The handlers get `level` lent writable.
+pub fn campfire_cook(
+    hooks: &dyn GameHooks,
+    level: &mut Level,
+    (pos, state): (BlockPos, BlockState),
+    input: &ItemStack,
+    recipe: &str,
     result: ItemStack,
 ) -> Option<ItemStack> {
     if !hooks.wants(EventKind::CampfireCook) {
@@ -238,22 +251,23 @@ pub fn campfire_cook(
     let mut ev = Event {
         pos,
         state: Some(state),
-        other_item: item_snbt(input),
-        item: item_snbt(&result),
+        other_item: event_item(input),
+        item: event_item(&result),
+        key: recipe.to_owned(),
         ..Event::new(EventKind::CampfireCook)
     };
-    hooks.event(world, &mut ev);
+    hooks.event_level(&mut LentLevel::of(level), &mut ev);
     if ev.cancelled {
         return None;
     }
-    Some(item_out(&ev).unwrap_or(result))
+    Some(ev.new_item().unwrap_or(result))
 }
 
 /// `BrewingStandFuelEvent`: the brewing stand at `pos` is about to take `fuel` for `power`
 /// brews. The power and whether the fuel is used up, `None` when cancelled.
 pub fn brewing_fuel(
     hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+    level: &mut Level,
     pos: BlockPos,
     fuel: &ItemStack,
     power: i32,
@@ -263,12 +277,12 @@ pub fn brewing_fuel(
     }
     let mut ev = Event {
         pos,
-        item: item_snbt(fuel),
+        item: event_item(fuel),
         value: i64::from(power),
         flags: 1,
         ..Event::new(EventKind::BrewingFuel)
     };
-    hooks.event(world, &mut ev);
+    hooks.event_level(&mut LentLevel::of(level), &mut ev);
     (!ev.cancelled).then(|| (clamp_i32(ev.value).max(0), ev.flags & 1 != 0))
 }
 
@@ -276,33 +290,29 @@ pub fn brewing_fuel(
 /// to pick up the item entity `item_entity` holding `stack`. `false` cancels it.
 pub fn container_pickup(
     hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+    lent: &mut LentLevel<'_>,
     at: Vec3,
     minecart: u128,
     item_entity: u128,
     stack: &ItemStack,
 ) -> bool {
-    if !hooks.wants(EventKind::InventoryPickupItem) {
-        return true;
-    }
-    hooks.cancellable(
-        world,
-        Event {
-            entity: minecart,
-            other: item_entity,
-            from: Place::at(at),
-            item: item_snbt(stack),
-            ..Event::new(EventKind::InventoryPickupItem)
-        },
-    )
+    let mut ev = Event {
+        entity: minecart,
+        other: item_entity,
+        from: Place::at(at),
+        item: event_item(stack),
+        ..Event::new(EventKind::InventoryPickupItem)
+    };
+    hooks.event_level(lent, &mut ev);
+    !ev.cancelled
 }
 
 /// `HopperInventorySearchEvent`: the hopper at `hopper` looks for its source (or `destination`)
 /// container at `search`, `found` telling whether one is there. The block to use and whether
-/// a container is used at all.
+/// a container is used at all. The handlers get `level` lent writable.
 pub fn hopper_search(
     hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+    level: &mut Level,
     hopper: BlockPos,
     search: BlockPos,
     destination: bool,
@@ -323,7 +333,7 @@ pub fn hopper_search(
         flags,
         ..Event::new(EventKind::HopperSearch)
     };
-    hooks.event(world, &mut ev);
+    hooks.event_level(&mut LentLevel::of(level), &mut ev);
     #[allow(clippy::cast_possible_truncation, reason = "block coordinates")]
     let at = BlockPos::new(
         ev.to.pos[0].floor() as i32,
@@ -334,10 +344,10 @@ pub fn hopper_search(
 }
 
 /// `CrafterCraftEvent`: the crafter at `pos` is about to craft `result` by `recipe`. The result,
-/// `None` when cancelled.
+/// `None` when cancelled. The handlers get `level` lent writable.
 pub fn crafter_craft(
     hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+    level: &mut Level,
     pos: BlockPos,
     recipe: &str,
     result: ItemStack,
@@ -348,44 +358,39 @@ pub fn crafter_craft(
     let mut ev = Event {
         pos,
         key: recipe.to_owned(),
-        item: item_snbt(&result),
+        item: event_item(&result),
         ..Event::new(EventKind::CrafterCraft)
     };
-    hooks.event(world, &mut ev);
+    hooks.event_level(&mut LentLevel::of(level), &mut ev);
     if ev.cancelled {
         return None;
     }
-    Some(item_out(&ev).unwrap_or(result))
+    Some(ev.new_item().unwrap_or(result))
 }
 
 /// `PlayerTakeLecternBookEvent`, `PlayerInsertLecternBookEvent` or
 /// `PlayerLecternPageChangeEvent` (`kind`): `player` at the lectern `pos` with `book` on
 /// `page`, turning to `new_page`. The new page and the book to insert (`LECTERN_INSERT`,
-/// changed or not), `None` when cancelled.
-#[allow(clippy::too_many_arguments, reason = "one parameter per field")]
+/// changed or not), `None` when cancelled. `call` posts the event with what its site lends: the
+/// caller reads the lectern again afterwards.
 pub fn lectern(
-    hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+    call: impl FnOnce(&mut Event),
     kind: crate::hooks::EventKind,
     player: u128,
     pos: BlockPos,
     book: &ItemStack,
-    page: i32,
-    new_page: i32,
+    (page, new_page): (i32, i32),
 ) -> Option<(i32, Option<ItemStack>)> {
-    if !hooks.wants(kind) {
-        return Some((new_page, None));
-    }
     let mut ev = Event {
         entity: player,
         pos,
-        item: item_snbt(book),
+        item: event_item(book),
         extra: i64::from(page),
         value: i64::from(new_page),
         ..Event::new(kind)
     };
-    hooks.event(world, &mut ev);
-    (!ev.cancelled).then(|| (clamp_i32(ev.value), item_out(&ev)))
+    call(&mut ev);
+    (!ev.cancelled).then(|| (clamp_i32(ev.value), ev.new_item()))
 }
 
 // Menus and players.
@@ -405,11 +410,11 @@ pub fn prepare_result(
     let mut ev = Event {
         entity: player,
         key: menu_type.to_owned(),
-        item: item_snbt(result),
+        item: event_item(result),
         ..Event::new(EventKind::PrepareResult)
     };
     hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
-    item_out(&ev)
+    ev.new_item()
 }
 
 /// Paper's `TradeResultUpdateEvent`: the merchant menu (`menu_type`) computed `result`, which
@@ -426,7 +431,7 @@ pub fn trade_result_update(
     let mut ev = Event {
         entity: player,
         key: menu_type.to_owned(),
-        item: item_snbt(result),
+        item: event_item(result),
         ..Event::new(EventKind::TradeResultUpdate)
     };
     hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
@@ -436,15 +441,16 @@ pub fn trade_result_update(
 pub type EnchantOffer = (Option<String>, i32, i32);
 
 /// `PrepareItemEnchantEvent`: the enchanting table at `pos` computed `offers` for `item` with
-/// `bonus` bookshelves. `false` when cancelled (no offers); the offers as plugins changed
-/// them otherwise.
+/// `bonus` bookshelves; for an item that is not `allowed` it starts cancelled. `false` when
+/// cancelled (no offers); the offers as plugins changed them otherwise. The handlers read and write the table's menu `lent` and its world.
 pub fn enchant_prepare(
     hooks: &dyn GameHooks,
     player: u128,
     pos: BlockPos,
     item: &ItemStack,
-    bonus: i32,
+    (bonus, allowed): (i32, bool),
     offers: &mut [EnchantOffer; 3],
+    lent: &mut dyn crate::hooks::LentMenu,
 ) -> bool {
     use std::fmt::Write as _;
     if !hooks.wants(EventKind::EnchantPrepare) {
@@ -460,12 +466,13 @@ pub fn enchant_prepare(
     let mut ev = Event {
         entity: player,
         pos,
-        item: item_snbt(item),
+        item: event_item(item),
         value: i64::from(bonus),
         text,
+        cancelled: !allowed,
         ..Event::new(EventKind::EnchantPrepare)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
     if ev.cancelled {
         return false;
     }
@@ -500,59 +507,58 @@ pub fn creative_slot(
     let mut ev = Event {
         entity: player,
         value: i64::from(slot),
-        item: item_snbt(&stack),
+        item: event_item(&stack),
         ..Event::new(EventKind::InventoryCreative)
     };
     hooks.event(world, &mut ev);
     if ev.cancelled {
         return None;
     }
-    Some(item_out(&ev).unwrap_or(stack))
+    Some(ev.new_item().unwrap_or(stack))
 }
 
 /// `TradeSelectEvent`: `player` selects trade `index` of `merchant` (0 for a plugin's
-/// merchant). `false` cancels it.
-pub fn trade_select(hooks: &dyn GameHooks, player: u128, merchant: u128, index: i32) -> bool {
-    if !hooks.wants(EventKind::TradeSelect) {
-        return true;
-    }
-    hooks.cancellable(
-        HookWorld::NONE,
-        Event {
-            entity: player,
-            other: merchant,
-            value: i64::from(index),
-            ..Event::new(EventKind::TradeSelect)
-        },
-    )
-}
-
-/// Paper's `PlayerTradeEvent`: `player` is about to take trade `index` (`offer`: Vanilla's
-/// offer SNBT) of `merchant`. Whether it rewards experience and counts as a use, `None` when
-/// cancelled.
-#[allow(clippy::too_many_arguments, reason = "one parameter per field")]
-pub fn player_trade(
+/// merchant). `false` cancels it. The handlers read and write the merchant's menu `lent` and
+/// its world.
+pub fn trade_select(
     hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
-    player: u128,
+    (player, lent): (u128, &mut dyn crate::hooks::LentMenu),
     merchant: u128,
     index: i32,
-    offer: &str,
-    reward_exp: bool,
-    increase_uses: bool,
-) -> Option<(bool, bool)> {
-    if !hooks.wants(EventKind::PlayerTrade) {
-        return Some((reward_exp, increase_uses));
+) -> bool {
+    if !hooks.wants(EventKind::TradeSelect) {
+        return true;
     }
     let mut ev = Event {
         entity: player,
         other: merchant,
         value: i64::from(index),
+        ..Event::new(EventKind::TradeSelect)
+    };
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
+    !ev.cancelled
+}
+
+/// Paper's `PlayerTradeEvent`: `player` is about to take trade `index` (`offer`: Vanilla's
+/// offer SNBT) of `merchant`. Whether it rewards experience and counts as a use, `None` when
+/// cancelled.
+pub fn player_trade(
+    call: impl FnOnce(&mut Event),
+    player: u128,
+    merchant: u128,
+    index: i32,
+    offer: &str,
+    reward_exp: bool,
+) -> Option<(bool, bool)> {
+    let mut ev = Event {
+        entity: player,
+        other: merchant,
+        value: i64::from(index),
         text: offer.to_owned(),
-        flags: u32::from(reward_exp) | u32::from(increase_uses) << 1,
+        flags: 2 | u32::from(reward_exp),
         ..Event::new(EventKind::PlayerTrade)
     };
-    hooks.event(world, &mut ev);
+    call(&mut ev);
     (!ev.cancelled).then_some((ev.flags & 1 != 0, ev.flags & 2 != 0))
 }
 
@@ -579,7 +585,15 @@ pub fn villager_trade(
         ..Event::new(kind)
     };
     hooks.event(world, &mut ev);
-    (!ev.cancelled).then(|| ev.text_out.map(|t| t.as_str().to_owned()))
+    let sandboxed = ev.text_sandboxed;
+    let offer = |text: &str| match soulshale_nbt::snbt::parse_compound(text) {
+        Ok(mut offer) if sandboxed => {
+            crate::command_marks::mark_commands(&mut offer);
+            soulshale_nbt::snbt::to_string(&soulshale_nbt::Tag::Compound(offer))
+        }
+        _ => text.to_owned(),
+    };
+    (!ev.cancelled).then(|| ev.text_out.map(|t| offer(t.as_str())))
 }
 
 /// The hooks and the UUID of the player a hook point fires for, and the world its handlers read
@@ -604,8 +618,8 @@ pub fn slot_change(
     let mut ev = Event {
         entity: player,
         value: i64::from(slot),
-        other_item: item_snbt(old),
-        item: item_snbt(new),
+        other_item: event_item(old),
+        item: event_item(new),
         flags: 1,
         ..Event::new(kind)
     };
@@ -628,10 +642,8 @@ pub fn equipment_changed(
     if changes.is_empty() || !hooks.wants(EventKind::EquipmentChange) {
         return;
     }
-    let list = |pick: fn(&EquipmentChange) -> &ItemStack| {
-        let items: Vec<String> = changes.iter().map(|c| item_snbt(pick(c))).collect();
-        format!("[{}]", items.join(","))
-    };
+    let list =
+        |pick: fn(&EquipmentChange) -> &ItemStack| changes.iter().map(pick).collect::<EventItems>();
     let slots: Vec<String> = changes.iter().map(|c| c.0.to_string()).collect();
     let mut ev = Event {
         entity,
@@ -642,6 +654,16 @@ pub fn equipment_changed(
         ..Event::new(EventKind::EquipmentChange)
     };
     hooks.event(world, &mut ev);
+}
+
+/// The event of [`recipe_discover`].
+pub(crate) fn recipe_discover_event(player: u128, recipe: &str, notify: bool) -> Event {
+    Event {
+        entity: player,
+        key: recipe.to_owned(),
+        flags: u32::from(notify),
+        ..Event::new(EventKind::RecipeDiscover)
+    }
 }
 
 /// `PlayerRecipeDiscoverEvent`: `player` is about to unlock `recipe`. Whether the client shows
@@ -656,22 +678,18 @@ pub fn recipe_discover(
     if !hooks.wants(EventKind::RecipeDiscover) {
         return Some(notify);
     }
-    let mut ev = Event {
-        entity: player,
-        key: recipe.to_owned(),
-        flags: u32::from(notify),
-        ..Event::new(EventKind::RecipeDiscover)
-    };
+    let mut ev = recipe_discover_event(player, recipe, notify);
     hooks.event(world, &mut ev);
     (!ev.cancelled).then_some(ev.flags & 1 != 0)
 }
 
 /// Paper's `PlayerStonecutterRecipeSelectEvent` or `PlayerLoomPatternSelectEvent`: `player`
 /// selects `index` (`key`: the recipe or pattern) in `menu_type`. `None` when cancelled; else
-/// the recipe or pattern a plugin selected instead, if any.
+/// the recipe or pattern a plugin selected instead, if any. The handlers read and write the
+/// menu `lent` and its world.
 pub fn menu_select(
     hooks: &dyn GameHooks,
-    player: u128,
+    (player, lent): (u128, &mut dyn crate::hooks::LentMenu),
     menu_type: &str,
     index: i32,
     key: &str,
@@ -686,7 +704,7 @@ pub fn menu_select(
         text: key.to_owned(),
         ..Event::new(EventKind::MenuSelect)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
     (!ev.cancelled).then(|| ev.text_out.map(|t| t.as_str().to_owned()))
 }
 
@@ -695,9 +713,10 @@ pub type BeaconChoice = (Option<String>, Option<String>, bool);
 
 /// Paper's `PlayerChangeBeaconEffectEvent`: `player` confirms `primary` and `secondary` at the
 /// beacon `pos`. The effects to set and whether the payment is used up, `None` when cancelled.
+/// The handlers read and write the beacon's menu `lent` and its world.
 pub fn beacon_effect(
     hooks: &dyn GameHooks,
-    player: u128,
+    (player, lent): (u128, &mut dyn crate::hooks::LentMenu),
     pos: BlockPos,
     primary: Option<&str>,
     secondary: Option<&str>,
@@ -719,7 +738,7 @@ pub fn beacon_effect(
         flags: 1,
         ..Event::new(EventKind::BeaconEffect)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
     if ev.cancelled {
         return None;
     }
@@ -734,10 +753,12 @@ pub fn beacon_effect(
 }
 
 /// Paper's `PlayerBundleItemSelectEvent`: `player` selects `selected` (-1 none) in the bundle in
-/// `slot` of its open menu, `previous` selected before. The index to select.
+/// `slot` of its open menu, `previous` selected before. The index to select. `fire` calls the
+/// handlers with the world the site lends.
 pub fn bundle_select(
     hooks: &dyn GameHooks,
     player: u128,
+    fire: impl FnOnce(&mut Event),
     slot: i32,
     bundle: &ItemStack,
     previous: i32,
@@ -749,12 +770,12 @@ pub fn bundle_select(
     let mut ev = Event {
         entity: player,
         cause: u32::try_from(slot).unwrap_or(u32::MAX),
-        item: item_snbt(bundle),
+        item: event_item(bundle),
         extra: i64::from(previous),
         value: i64::from(selected),
         ..Event::new(EventKind::BundleSelect)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    fire(&mut ev);
     clamp_i32(ev.value).max(-1)
 }
 
@@ -762,16 +783,12 @@ pub fn bundle_select(
 /// `damage` (0 undamaged, 1 chipped, 2 damaged, 3 breaks). The state to set, `None` when
 /// cancelled.
 pub fn anvil_damage(
-    hooks: &dyn GameHooks,
-    world: HookWorld<'_>,
+    call: impl FnOnce(&mut Event),
     player: u128,
     pos: BlockPos,
     state: BlockState,
     damage: i32,
 ) -> Option<i32> {
-    if !hooks.wants(EventKind::AnvilDamage) {
-        return Some(damage);
-    }
     let mut ev = Event {
         entity: player,
         pos,
@@ -779,6 +796,6 @@ pub fn anvil_damage(
         value: i64::from(damage),
         ..Event::new(EventKind::AnvilDamage)
     };
-    hooks.event(world, &mut ev);
+    call(&mut ev);
     (!ev.cancelled).then(|| clamp_i32(ev.value).clamp(0, 3))
 }

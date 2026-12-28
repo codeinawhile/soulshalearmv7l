@@ -20,26 +20,26 @@ use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, Parsed};
 use soulshale_command_exec::syntax::{CommandId, SoulshaleOp};
 use soulshale_data::entity::EntityTypeId;
-use soulshale_protocol::text::style::{self, Rating};
-use soulshale_protocol::text::{Arg, ClickEvent, Component, HoverEvent};
+use soulshale_protocol::text::style;
+use soulshale_protocol::text::{Arg, ClickEvent, Component};
 
 use super::Env;
-use super::plugins_cmd::{LICENSE, THANKS, WEBSITE};
+use super::plugins_cmd::{LICENSE, WEBSITE};
 use super::source::CommandSource;
 use crate::diagnostics::{self, Detail, WorldSnapshot};
 use crate::global::Global;
 use crate::profiler::{Finished, Kind, Report, Row, WorldProfile};
 use crate::server::Server;
-use crate::tick_rate::TickWindow;
 use crate::world::WorldId;
 
 mod memory;
+mod ticks;
 use memory::memory;
 #[cfg(test)]
 use memory::memory_impl;
+pub(crate) use memory::{rest, tick_history_bytes};
+use ticks::{mspt_lines, tick_lines, tps_line, windows};
 
-/// The windows of `tps`, `mspt` and `soulshale status`: label and ticks (at 20 ticks per second).
-const WINDOWS: [(&str, usize); 3] = [("5s", 100), ("1m", 1200), ("5m", 6000)];
 /// Default length of `profile`.
 const PROFILE_SECONDS: i32 = 10;
 /// Entity types `entities` lists.
@@ -54,11 +54,6 @@ pub(super) fn plain(text: impl Into<String>) -> Arg {
 /// A value argument (white).
 pub(super) fn value(text: impl Into<String>) -> Arg {
     arg(style::value(text))
-}
-
-/// A name argument (yellow).
-pub(super) fn name(text: impl Into<String>) -> Arg {
-    arg(style::name(text))
 }
 
 /// A count argument with thousands separators.
@@ -80,6 +75,41 @@ pub(super) fn err(key: &str, fallback: &str) -> CommandError {
     )
 }
 
+/// A refusal with the way out behind it.
+pub(super) fn err_hint(refusal: Component, hint: Component) -> CommandError {
+    CommandError::new(
+        "%s",
+        vec![ErrArg::Component(Box::new(hinted(refusal, hint)))],
+    )
+}
+
+/// `refusal` in red, then what helps in grey.
+pub(super) fn hinted(refusal: Component, hint: Component) -> Component {
+    Component::empty()
+        .append(style::error(refusal))
+        .append(Component::text(" "))
+        .append(style::text(hint))
+}
+
+/// Refuses a sandboxed plugin the subcommands that decide which plugins and which server program
+/// run: with them it could start code that has no sandbox.
+fn may_run_sandboxed(op: SoulshaleOp) -> Result<(), CommandError> {
+    match op {
+        SoulshaleOp::PluginsReload
+        | SoulshaleOp::PluginsEnable
+        | SoulshaleOp::PluginsDisable
+        | SoulshaleOp::PluginsLoad => Err(err(
+            "plugins.sandboxed",
+            "A WebAssembly plugin cannot load, reload, enable or disable plugins.",
+        )),
+        SoulshaleOp::RestartUpdate | SoulshaleOp::Update | SoulshaleOp::UpdateDownload => Err(err(
+            "update.sandboxed",
+            "A WebAssembly plugin cannot update the server.",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Runs a `soulshale` subcommand.
 pub(crate) fn run(
     op: SoulshaleOp,
@@ -88,21 +118,23 @@ pub(crate) fn run(
     env: &mut Env<'_>,
     server: &crate::frame::Frame,
 ) -> Result<i32, CommandError> {
+    if source.sandboxed {
+        may_run_sandboxed(op)?;
+    }
     let global = &*server.global;
     let frame = &server.shared();
     match op {
         SoulshaleOp::Help => {
             let page = parsed.args.int("page").copied().unwrap_or(1);
             let page = usize::try_from(page).unwrap_or(1);
-            for line in super::soulshale_help::help_lines(source, page) {
-                source.send_system(&global.parts(), line);
-            }
+            source.answer(
+                &global.parts(),
+                super::soulshale_help::help_lines(source, page),
+            );
             Ok(1)
         }
         SoulshaleOp::Version => {
-            for line in version_lines(&global.edge.version) {
-                source.send_system(&global.parts(), line);
-            }
+            source.answer(&global.parts(), version_lines(&global.edge.version));
             Ok(1)
         }
         SoulshaleOp::Tps => {
@@ -175,110 +207,55 @@ pub(crate) fn run(
 
 /// `soulshale version`: the version (a click copies it), a thank-you, website and licence.
 fn version_lines(version: &str) -> Vec<Component> {
-    vec![
-        style::header(Component::text("Soulshale")),
-        style::value(version)
-            .hover(HoverEvent::ShowText(Component::text(
-                "Click to copy to clipboard",
-            )))
-            .click(ClickEvent::CopyToClipboard(version.to_owned())),
-        style::text(t("version.thanks", THANKS, vec![])),
-        style::field(
-            t("version.website", "Website", vec![]),
-            style::colored(WEBSITE, style::COMMAND)
-                .click(ClickEvent::OpenUrl(WEBSITE.to_owned()))
-                .hover(HoverEvent::ShowText(Component::text("Click to open"))),
-        ),
-        style::field(
-            t("version.license", "License", vec![]),
-            style::value(LICENSE),
-        ),
-    ]
-}
-
-/// The tick windows and the target tick rate.
-fn windows(global: &Global) -> (Vec<TickWindow>, f64) {
-    let times = global
-        .ticking
-        .tick_times
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let windows = WINDOWS
-        .iter()
-        .map(|(_, ticks)| times.window(*ticks).unwrap_or(EMPTY))
-        .collect();
-    drop(times);
-    (windows, f64::from(global.ticking.tick_rate().tick_rate()))
-}
-
-const EMPTY: TickWindow = TickWindow {
-    ticks: 0,
-    tps: 0.0,
-    mean: 0.0,
-    p50: 0.0,
-    p95: 0.0,
-    max: 0.0,
-    min: 0.0,
-};
-
-/// A TPS value like Paper's: at most the tick rate (`*` when above it), rated.
-fn tps_value(tps: f64, rate: f64) -> Component {
-    let shown = tps.min(rate);
-    let text = format!("{}{shown:.2}", if tps > rate * 1.05 { "*" } else { "" });
-    let rating = if shown >= rate * 0.9 {
-        Rating::Good
-    } else if shown >= rate * 0.75 {
-        Rating::Fair
-    } else {
-        Rating::Bad
-    };
-    style::rated(text, rating)
-}
-
-/// Milliseconds rated by the share of the tick budget.
-fn ms_value(ms: f64, rate: f64) -> Component {
-    let budget = 1000.0 / rate.max(0.1);
-    let rating = if ms < budget * 0.6 {
-        Rating::Good
-    } else if ms <= budget {
-        Rating::Fair
-    } else {
-        Rating::Bad
-    };
-    style::rated(format!("{ms:.1}"), rating)
-}
-
-/// Paper's `tps` line.
-fn tps_line(windows: &[TickWindow], rate: f64) -> Component {
-    let args = windows
-        .iter()
-        .map(|w| arg(tps_value(w.tps, rate)))
-        .collect();
-    style::text(t("tps", "TPS from last 5s, 1m, 5m: %s, %s, %s", args))
-}
-
-/// Paper's `mspt`: average, minimum and maximum per window.
-fn mspt_lines(windows: &[TickWindow], rate: f64) -> Vec<Component> {
-    let mut line = style::colored("◴ ", style::TITLE);
-    for (i, w) in windows.iter().enumerate() {
-        if i > 0 {
-            line = line.append(style::colored(", ", style::DECOR));
-        }
-        line = line
-            .append(ms_value(w.mean, rate))
-            .append(style::colored("/", style::DECOR))
-            .append(ms_value(w.min, rate))
-            .append(style::colored("/", style::DECOR))
-            .append(ms_value(w.max, rate));
-    }
-    vec![
-        style::section(t(
-            "mspt",
-            "Server tick times (avg/min/max) from last 5s, 1m, 5m:",
+    let (number, built) = version_parts(version);
+    let mut lines = vec![
+        style::title(t(
+            "version",
+            "Version %s",
+            vec![arg(copied(number, version))],
+        )),
+        style::text(t(
+            "version.thanks",
+            "Thanks to everyone in the community who helped build Soulshale.",
             vec![],
         )),
-        line,
-    ]
+        field(
+            "version.website",
+            "Website",
+            style::click(
+                Component::text(WEBSITE),
+                Component::text("Click to open"),
+                ClickEvent::OpenUrl(WEBSITE.to_owned()),
+            ),
+        ),
+        field("version.license", "License", style::value(LICENSE)),
+    ];
+    if !built.is_empty() {
+        lines.insert(1, style::joined(built.into_iter().map(style::value)));
+    }
+    lines
+}
+
+/// `0.1.0` and [`Minecraft 26.3`, `abc1234`] of `Soulshale 0.1.0 (Minecraft 26.3, abc1234)`.
+fn version_parts(version: &str) -> (&str, Vec<&str>) {
+    let version = version.strip_prefix("Soulshale ").unwrap_or(version);
+    match version.split_once(" (") {
+        Some((number, built)) => (number, built.trim_end_matches(')').split(", ").collect()),
+        None => (version, Vec::new()),
+    }
+}
+
+/// `label`, whose click copies `what`.
+pub(super) fn copied(label: &str, what: &str) -> Component {
+    style::click(
+        Component::text(label),
+        Component::text(if label == what {
+            "Click to copy".to_owned()
+        } else {
+            format!("{what}\nClick to copy")
+        }),
+        ClickEvent::CopyToClipboard(what.to_owned()),
+    )
 }
 
 /// The world of the optional `world` argument.
@@ -294,16 +271,62 @@ pub(super) fn world_arg(
 
 /// What the server adds to the worlds' snapshots.
 #[derive(Debug, Clone)]
-struct ServerFacts {
-    memory_limit: Option<u64>,
+pub(crate) struct ServerFacts {
+    pub(crate) memory_limit: Option<u64>,
     cores: f64,
-    plugins: usize,
+    pub(crate) plugins: usize,
     /// Whether the Open Bukkit Layer (a JVM inside the process) is enabled.
-    jvm: bool,
+    pub(crate) jvm: bool,
     /// What the allocator holds, as far as it tells.
-    allocator: crate::budget::AllocatorMemory,
+    pub(crate) allocator: crate::budget::AllocatorMemory,
     /// What the open connections hold; `None` without a network.
-    net: Option<soulshale_net::NetMemory>,
+    pub(crate) net: Option<soulshale_net::NetMemory>,
+}
+
+#[cfg(test)]
+impl ServerFacts {
+    pub(crate) fn for_test() -> Self {
+        ServerFacts {
+            memory_limit: Some(1 << 30),
+            cores: 2.0,
+            plugins: 3,
+            jvm: true,
+            allocator: crate::budget::AllocatorMemory::default(),
+            net: None,
+        }
+    }
+}
+
+/// Collects server-wide figures for diagnostics commands and the plugin memory report.
+pub(crate) fn server_facts(server: &Server, memory: bool) -> ServerFacts {
+    let limits = *server.limits();
+    ServerFacts {
+        memory_limit: limits.memory,
+        cores: limits.cpu,
+        plugins: server.global().plugin.plugins.list().len(),
+        jvm: server
+            .global()
+            .plugin
+            .plugins
+            .plugins()
+            .iter()
+            .any(|id| id == crate::plugins::OPENBUKKIT_ID),
+        allocator: if memory {
+            server.allocator_memory()
+        } else {
+            crate::budget::AllocatorMemory::default()
+        },
+        net: memory
+            .then(|| {
+                server
+                    .global()
+                    .edge
+                    .connections
+                    .get()
+                    .map(soulshale_net::Connections::memory)
+            })
+            .flatten(),
+    }
 }
 
 /// A byte figure, or `unknown` where the system did not tell it.
@@ -326,36 +349,8 @@ fn on_server(
     let handle = frame.handle.get().ok_or_else(not_running)?;
     let source = source.clone();
     handle.run_global(move |server: &mut Server| {
-        let limits = *server.limits();
         // Only `soulshale memory` asks the allocator and walks the connections.
-        let memory = matches!(detail, Detail::Memory);
-        let facts = ServerFacts {
-            memory_limit: limits.memory,
-            cores: limits.cpu,
-            plugins: server.global().plugin.plugins.list().len(),
-            jvm: server
-                .global()
-                .plugin
-                .plugins
-                .plugins()
-                .iter()
-                .any(|id| id == crate::plugins::OPENBUKKIT_ID),
-            allocator: if memory {
-                server.allocator_memory()
-            } else {
-                crate::budget::AllocatorMemory::default()
-            },
-            net: memory
-                .then(|| {
-                    server
-                        .global()
-                        .edge
-                        .connections
-                        .get()
-                        .map(soulshale_net::Connections::memory)
-                })
-                .flatten(),
-        };
+        let facts = server_facts(server, matches!(detail, Detail::Memory));
         let only_name =
             only.and_then(|w| server.global().world.dimensions.name(w).map(str::to_owned));
         let global = std::sync::Arc::clone(server.global_arc());
@@ -363,9 +358,10 @@ fn on_server(
             move |w| (only.is_none_or(|o| o == w.id())).then(|| diagnostics::snapshot(w, detail)),
             move |snapshots| {
                 let snapshots: Vec<WorldSnapshot> = snapshots.into_iter().flatten().collect();
-                for line in answer(&global, &facts, &snapshots, detail, only_name.as_deref()) {
-                    source.send_system(&global.parts(), line);
-                }
+                source.answer(
+                    &global.parts(),
+                    answer(&global, &facts, &snapshots, detail, only_name.as_deref()),
+                );
             },
         );
     });
@@ -373,7 +369,7 @@ fn on_server(
 }
 
 pub(super) fn not_running() -> CommandError {
-    err("not_running", "The server is not running")
+    err("not_running", "The server is not running.")
 }
 
 /// A label and its value.
@@ -386,6 +382,39 @@ fn lines_hover(c: Component, lines: &[String]) -> Component {
     style::hover(c, Component::text(lines.join("\n")))
 }
 
+/// `%s chunks · %s entities`.
+fn chunks_and_entities(chunks: usize, entities: usize) -> Component {
+    style::joined([
+        style::text(t("chunks.count", "%s chunks", vec![count(chunks as u64)])),
+        style::text(t(
+            "entities.count",
+            "%s entities",
+            vec![count(entities as u64)],
+        )),
+    ])
+}
+
+/// The required plugins that are not running (`plugins.required`), while there are any.
+fn required_line(global: &Global) -> Option<Component> {
+    let missing = global.plugin.plugins.missing_required();
+    if missing.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = missing.iter().map(|m| m.name.as_str()).collect();
+    let reasons: Vec<String> = missing
+        .iter()
+        .map(|m| format!("{}: {}", m.name, m.reason))
+        .collect();
+    Some(lines_hover(
+        style::error(t(
+            "status.required",
+            "Only operators can join, required plugins do not run: %s",
+            vec![plain(names.join(", "))],
+        )),
+        &reasons,
+    ))
+}
+
 /// `soulshale status`.
 fn status(
     global: &Global,
@@ -394,15 +423,14 @@ fn status(
     _: Detail,
     _: Option<&str>,
 ) -> Vec<Component> {
-    let (windows, rate) = windows(global);
     let process = soulshale_platform::limits::process();
-    let version = global.edge.version.as_str();
+    let (number, built) = version_parts(&global.edge.version);
     let mut lines = vec![
-        style::header(t("status", "Soulshale status", vec![])),
+        style::title(t("status", "Status", vec![])),
         field(
             "status.version",
             "Version",
-            style::value(version.strip_prefix("Soulshale ").unwrap_or(version)),
+            style::joined(std::iter::once(number).chain(built).map(style::value)),
         ),
         field(
             "status.uptime",
@@ -412,23 +440,8 @@ fn status(
             )),
         ),
     ];
-    let mut tps = style::text(Component::text("TPS: "));
-    let mut mspt = style::text(Component::text("MSPT: "));
-    let mut details = Vec::new();
-    for (i, ((label, _), w)) in WINDOWS.iter().zip(&windows).enumerate() {
-        if i > 0 {
-            tps = tps.append(style::colored(", ", style::DECOR));
-            mspt = mspt.append(style::colored(", ", style::DECOR));
-        }
-        tps = tps.append(tps_value(w.tps, rate));
-        mspt = mspt.append(ms_value(w.mean, rate));
-        details.push(format!(
-            "{label}: avg {:.1}, p50 {:.1}, p95 {:.1}, max {:.1} ms ({} ticks)",
-            w.mean, w.p50, w.p95, w.max, w.ticks
-        ));
-    }
-    lines.push(lines_hover(tps, &["Last 5s, 1m, 5m".to_owned()]));
-    lines.push(lines_hover(mspt, &details));
+    lines.extend(required_line(global));
+    lines.extend(tick_lines(global));
     let mut memory = vec![format!("Peak: {}", bytes_or_unknown(process.peak))];
     if facts.jvm {
         memory.push("Includes the Open Bukkit Layer's JVM".to_owned());
@@ -450,54 +463,77 @@ fn status(
             .threads
             .map_or_else(|| "?".to_owned(), |t| t.to_string());
         lines.push(lines_hover(
-            style::text(t(
-                "status.cpu",
-                "CPU: %s%% of one core (%s cores)",
-                vec![
-                    value(format!("{percent:.1}")),
-                    value(format!("{:.1}", facts.cores)),
-                ],
-            )),
+            style::joined([
+                style::text(t(
+                    "status.cpu",
+                    "CPU: %s%% of one core",
+                    vec![value(format!("{percent:.1}"))],
+                )),
+                style::text(t(
+                    "status.cores",
+                    "%s cores",
+                    vec![value(format!("{:.1}", facts.cores))],
+                )),
+            ]),
             &[
                 format!("Over the last {}", diagnostics::uptime(over)),
                 format!("Threads: {threads}"),
             ],
         ));
     }
-    lines.push(field(
+    lines.push(style::text(t(
         "status.players",
-        "Players",
-        style::value(format!(
-            "{} / {}",
-            global.roster.players.count(),
-            global.roster.players.max_players()
-        )),
+        "Players: %s of %s",
+        vec![
+            value(global.roster.players.count().to_string()),
+            value(global.roster.players.max_players().to_string()),
+        ],
+    )));
+    lines.extend(world_lines(worlds));
+    lines.push(field(
+        "status.plugins",
+        "Plugins",
+        style::run(
+            Component::text(facts.plugins.to_string()),
+            "/soulshale plugins",
+            Component::text("Click to list them"),
+        ),
     ));
+    lines.extend(generator_failures(global));
+    lines
+}
+
+/// The worlds of `status`, their total and the chunk work done for nothing.
+fn world_lines(worlds: &[WorldSnapshot]) -> Vec<Component> {
+    let mut lines = Vec::new();
     let mut totals = (0, 0, 0);
     for w in worlds {
         totals.0 += w.chunks;
         totals.1 += w.entities;
         totals.2 += w.block_entities;
-        lines.push(style::run(
-            style::item(style::name(short(&w.dimension)).append(style::text(t(
-                "status.world",
-                ": %s chunks, %s entities",
-                vec![count(w.chunks as u64), count(w.entities as u64)],
-            )))),
-            &format!("/soulshale chunks {}", w.dimension),
-            Component::text(format!(
-                "{}\nFull chunks: {}\nBlock entities: {} ({} ticking)\nPlayers: {}\n\
-                 Click for the top chunks",
-                w.dimension, w.full_chunks, w.block_entities, w.ticking_block_entities, w.players
-            )),
-        ));
+        lines.push(style::joined([
+            style::run(
+                Component::text(short(&w.dimension)),
+                &format!("/soulshale chunks {}", w.dimension),
+                Component::text(format!(
+                    "{}\nFull chunks: {}\nBlock entities: {}, {} ticking\nPlayers: {}\n\
+                     Click for the top chunks",
+                    w.dimension,
+                    w.full_chunks,
+                    w.block_entities,
+                    w.ticking_block_entities,
+                    w.players
+                )),
+            ),
+            chunks_and_entities(w.chunks, w.entities),
+        ]));
     }
     lines.push(lines_hover(
-        style::text(t(
+        field(
             "status.total",
-            "Total: %s chunks, %s entities",
-            vec![count(totals.0 as u64), count(totals.1 as u64)],
-        )),
+            "Total",
+            chunks_and_entities(totals.0, totals.1),
+        ),
         &[format!(
             "Block entities: {}",
             style::number(totals.2 as u64)
@@ -525,16 +561,6 @@ fn status(
             &["Work done for chunks no player got or needed any more; /soulshale profile shows it for a time window".to_owned()],
         ));
     }
-    lines.push(style::run(
-        field(
-            "status.plugins",
-            "Plugins",
-            style::value(facts.plugins.to_string()),
-        ),
-        "/soulshale plugins",
-        Component::text("Click to list them"),
-    ));
-    lines.extend(generator_failures(global));
     lines
 }
 
@@ -549,11 +575,8 @@ fn generator_failures(global: &Global) -> Vec<Component> {
             style::hover(
                 style::error(t(
                     "status.generator_failed",
-                    "World generator of %s failed in %s: no new chunks there until a restart",
-                    vec![
-                        arg(style::name(f.plugin.clone())),
-                        arg(style::name(f.world.clone())),
-                    ],
+                    "The world generator of %s failed in %s, no new chunks there until a restart.",
+                    vec![plain(f.plugin.clone()), plain(f.world.clone())],
                 )),
                 Component::text(format!(
                     "{}\nSaved chunks still load; the other worlds are not affected.\n\
@@ -570,7 +593,7 @@ fn limit_text(limit: Option<u64>) -> String {
     limit.map_or_else(|| "no limit".to_owned(), diagnostics::bytes)
 }
 
-/// A chunk of a top list as a line: teleports there on click.
+/// A chunk of a top list as a line; a click fills in the teleport there.
 pub(super) fn chunk_line(
     dimension: &str,
     pos: ChunkPos,
@@ -583,15 +606,18 @@ pub(super) fn chunk_line(
     if !hover.is_empty() {
         hover.push('\n');
     }
-    let _ = write!(hover, "{short}, blocks {x} {z}\nClick to teleport");
-    style::run(
-        style::item(
-            style::name(format!("{short} {} {}", pos.x, pos.z))
-                .append(style::text(Component::text(": ").append(text))),
+    let _ = write!(
+        hover,
+        "{short}, blocks {x} {z}\nClick to fill in the teleport there"
+    );
+    style::joined([
+        style::fill(
+            Component::text(format!("{short} {} {}", pos.x, pos.z)),
+            &format!("/execute in {dimension} run tp @s {x} ~ {z}"),
+            Component::text(hover),
         ),
-        &format!("/execute in {dimension} run tp @s {x} ~ {z}"),
-        Component::text(hover),
-    )
+        text,
+    ])
 }
 
 fn type_name(kind: EntityTypeId) -> &'static str {
@@ -626,7 +652,7 @@ fn chunks(
 }
 
 fn chunks_impl(worlds: &[WorldSnapshot], only: Option<&str>) -> Vec<Component> {
-    let mut lines = vec![style::header(t(
+    let mut lines = vec![style::title(t(
         "chunks",
         "Top chunks in %s",
         vec![plain(where_text(only))],
@@ -641,16 +667,27 @@ fn chunks_impl(worlds: &[WorldSnapshot], only: Option<&str>) -> Vec<Component> {
         lines.push(chunk_line(
             dimension,
             c.pos,
-            t(
-                "chunks.entry",
-                "%s entities, %s block entities",
-                vec![count(c.entities as u64), count(c.block_entities as u64)],
-            ),
+            style::joined([
+                style::text(t(
+                    "entities.count",
+                    "%s entities",
+                    vec![count(c.entities as u64)],
+                )),
+                style::text(t(
+                    "block_entities.count",
+                    "%s block entities",
+                    vec![count(c.block_entities as u64)],
+                )),
+            ]),
             hover,
         ));
     }
     if lines.len() == 1 {
-        lines.push(style::text(t("chunks.none", "No loaded chunks", vec![])));
+        lines.push(style::text(t(
+            "chunks.none",
+            "No chunks are loaded.",
+            vec![],
+        )));
     }
     lines
 }
@@ -678,41 +715,44 @@ fn entities_impl(worlds: &[WorldSnapshot], detail: Detail, only: Option<&str>) -
         }
     }
     types.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut lines = vec![style::header(t(
+    let mut lines = vec![style::title(t(
         "entities",
         "Entities in %s: %s",
         vec![plain(where_text(only)), plain(style::number(total as u64))],
     ))];
     let world = only.unwrap_or(names::dimension::OVERWORLD);
     for (kind, n) in types.iter().take(TYPES_SHOWN) {
-        lines.push(style::run(
-            style::item(
-                style::name(type_name(*kind))
-                    .append(style::text(Component::text(": ")))
-                    .append(style::value(style::number(*n as u64))),
+        lines.push(style::field(
+            style::run(
+                Component::text(type_name(*kind)),
+                &format!("/soulshale entities {world} {}", kind.name()),
+                Component::text("Click for the chunks with the most of them"),
             ),
-            &format!("/soulshale entities {world} {}", kind.name()),
-            Component::text("Click for the chunks with the most of them"),
+            style::value(style::number(*n as u64)),
         ));
     }
     if types.len() > TYPES_SHOWN {
         lines.push(style::text(t(
             "entities.more",
-            "... and %s more types",
-            vec![plain((types.len() - TYPES_SHOWN).to_string())],
+            "%s more types",
+            vec![value((types.len() - TYPES_SHOWN).to_string())],
         )));
     }
     if let Detail::Entities(Some(kind)) = detail {
-        lines.push(style::section(t(
+        lines.push(style::title(t(
             "entities.chunks",
-            "Chunks with the most %s:",
+            "Chunks with the most %s",
             vec![plain(type_name(kind))],
         )));
         for (dimension, c) in top_chunks(worlds) {
             lines.push(chunk_line(
                 dimension,
                 c.pos,
-                style::value(style::number(c.entities as u64)),
+                style::text(t(
+                    "entities.count",
+                    "%s entities",
+                    vec![count(c.entities as u64)],
+                )),
                 String::new(),
             ));
         }
@@ -732,22 +772,16 @@ fn profile(
         .copied()
         .unwrap_or(PROFILE_SECONDS);
     let seconds = u32::try_from(seconds).unwrap_or(1).max(1);
-    if !global
-        .diagnostics
-        .stats
-        .profiler
-        .start(source.clone(), Kind::Profile, seconds)
-    {
-        return Err(err("profile.running", "A profile is already running"));
+    if super::start_measuring(global, source.clone(), Kind::Profile, seconds).is_none() {
+        return Err(err("profile.running", "A profile is already running."));
     }
-    global.plugin.plugins.start_timings();
-    source.send_system(
+    source.answer(
         &global.parts(),
-        style::text(t(
+        [style::text(t(
             "profile.started",
-            "Profiling for %s s, the summary follows...",
+            "Profiling for %s s, the summary follows.",
             vec![value(seconds.to_string())],
-        )),
+        ))],
     );
     Ok(i32::try_from(seconds).unwrap_or(i32::MAX))
 }
@@ -759,7 +793,11 @@ pub(crate) fn profile_finished(
     finished: &Finished,
     worlds: &[(String, WorldProfile)],
 ) {
-    let report = crate::profiler::report(finished, worlds);
+    let report = std::sync::Arc::new(crate::profiler::report(finished, worlds));
+    let stats = &global.diagnostics.stats;
+    stats
+        .profile
+        .set(stats.uptime_millis(), std::sync::Arc::clone(&report));
     let text = crate::profiler::report_text(&report, &global.edge.version);
     let name = format!(
         "profile-{}.txt",
@@ -771,9 +809,10 @@ pub(crate) fn profile_finished(
     if let Err(e) = &written {
         log::warn!("Cannot write the profile {}: {e}", path.display());
     }
-    for line in profile_lines(&report, written.is_ok().then_some(path.as_path())) {
-        finished.source.send_system(&global.parts(), line);
-    }
+    finished.source.answer(
+        &global.parts(),
+        profile_lines(&report, written.is_ok().then_some(path.as_path())),
+    );
 }
 
 fn row_line(r: &Row) -> Component {
@@ -789,15 +828,17 @@ fn row_line(r: &Row) -> Component {
 
 /// A report row with `what` its count counts in the hover.
 fn row_line_of(r: &Row, what: &str) -> Component {
-    let text = style::item(
-        style::value(format!("{:>6.2} ms ", r.millis_per_tick))
-            .append(style::colored(format!("{:>5.1}% ", r.percent), style::TEXT))
-            .append(style::name(r.name.clone())),
-    );
-    text.hover(HoverEvent::ShowText(Component::text(format!(
-        "{:.3} ms per tick, {:.2}% of the tick time\n{} {what}",
-        r.millis_per_tick, r.percent, r.count,
-    ))))
+    style::hover(
+        style::joined([
+            style::text(Component::text(r.name.clone())),
+            style::value(format!("{:.2} ms", r.millis_per_tick)),
+            style::value(format!("{:.1}%", r.percent)),
+        ]),
+        Component::text(format!(
+            "{:.3} ms per tick, {:.2}% of the tick time\n{} {what}",
+            r.millis_per_tick, r.percent, r.count,
+        )),
+    )
 }
 
 /// The chat summary of a profile.
@@ -808,35 +849,35 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
         0.0
     };
     let mut lines = vec![
-        style::header(t(
+        style::title(t(
             "profile.done",
             "Profile of %s s",
             vec![plain(format!("{:.1}", report.seconds))],
         )),
-        style::text(t(
-            "profile.ticks",
-            "%s ticks, %s ms per tick, TPS %s",
-            vec![
-                count(report.ticks),
-                value(format!("{:.2}", report.mspt)),
-                value(format!("{tps:.2}")),
-            ],
-        )),
-        style::section(t("profile.phases", "Tick phases:", vec![])),
+        style::joined([
+            style::text(t("ticks.count", "%s ticks", vec![count(report.ticks)])),
+            style::text(t(
+                "ticks.time",
+                "%s ms per tick",
+                vec![value(format!("{:.2}", report.mspt))],
+            )),
+            style::text(t("ticks.tps", "TPS %s", vec![value(format!("{tps:.2}"))])),
+        ]),
+        style::title(t("profile.phases", "Tick phases", vec![])),
     ];
     lines.extend(report.phases.iter().take(8).map(row_line));
     if !report.entity_types.is_empty() {
-        lines.push(style::section(t(
+        lines.push(style::title(t(
             "profile.entities",
-            "Entities by type:",
+            "Entities by type",
             vec![],
         )));
         lines.extend(report.entity_types.iter().take(5).map(row_line));
     }
     if !report.spawning.is_empty() {
-        lines.push(style::section(t(
+        lines.push(style::title(t(
             "profile.spawning",
-            "Spawning by category:",
+            "Spawning by category",
             vec![],
         )));
         lines.extend(
@@ -847,9 +888,9 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
         );
     }
     if !report.block_work.is_empty() {
-        lines.push(style::section(t(
+        lines.push(style::title(t(
             "profile.block_work",
-            "Block work by kind:",
+            "Block work by kind",
             vec![],
         )));
         lines.extend(
@@ -861,9 +902,9 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
         );
     }
     if !report.chunks.is_empty() {
-        lines.push(style::section(t(
+        lines.push(style::title(t(
             "profile.chunks",
-            "Chunks by entity time:",
+            "Chunks by entity time",
             vec![],
         )));
         for r in report.chunks.iter().take(5) {
@@ -871,10 +912,14 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
                 Some((dimension, pos)) => lines.push(chunk_line(
                     dimension,
                     *pos,
-                    style::value(format!(
-                        "{:.2} ms, {} entity ticks",
-                        r.millis_per_tick, r.count
-                    )),
+                    style::joined([
+                        style::value(format!("{:.2} ms", r.millis_per_tick)),
+                        style::text(t(
+                            "profile.entity_ticks",
+                            "%s entity ticks",
+                            vec![count(r.count)],
+                        )),
+                    ]),
                     String::new(),
                 )),
                 None => lines.push(row_line(r)),
@@ -882,9 +927,9 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
         }
     }
     if report.sync_loads.0 > 0 {
-        lines.push(style::warning(t(
+        lines.push(style::error(t(
             "profile.sync_loads",
-            "%s synchronous chunk loads blocked the tick (%s ms)",
+            "%s synchronous chunk loads blocked the tick for %s ms.",
             vec![
                 plain(report.sync_loads.0.to_string()),
                 plain(report.sync_loads.1.as_millis().to_string()),
@@ -906,7 +951,7 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
     if w.made_full > 0 || w.steps_skipped + w.loads_cancelled + w.unloaded_unfinished > 0 {
         lines.push(style::text(t(
             "profile.chunk_waste",
-            "Chunk work for nothing: %s skipped or cancelled, %s finished unneeded, %s unloaded before full, %s full unloaded unsent, %s loaded again within %s s (of %s made full)",
+            "Chunk work for nothing: %s skipped or cancelled, %s finished unneeded, %s unloaded before full, %s full unloaded unsent, %s loaded again within %s s, of %s made full",
             vec![
                 count(w.steps_skipped + w.loads_cancelled),
                 count(w.done_unneeded),
@@ -923,15 +968,7 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
         let file_name = path
             .file_name()
             .map_or_else(|| shown.clone(), |n| n.to_string_lossy().into_owned());
-        lines.push(field(
-            "profile.file",
-            "Report",
-            style::name(file_name)
-                .hover(HoverEvent::ShowText(Component::text(format!(
-                    "{shown}\nClick to copy the path"
-                ))))
-                .click(ClickEvent::CopyToClipboard(shown)),
-        ));
+        lines.push(field("profile.file", "Report", copied(&file_name, &shown)));
     }
     lines
 }
@@ -949,11 +986,9 @@ fn reload(
         lines.extend(
             warnings
                 .into_iter()
-                .map(|w| style::warning(Component::text(w))),
+                .map(|w| style::error(Component::text(w))),
         );
-        for line in lines {
-            source.send_system(&source.global(), line);
-        }
+        source.answer(&source.global(), lines);
     });
     Ok(1)
 }
@@ -962,51 +997,67 @@ fn reload_lines(result: &Result<crate::server::ReloadReport, String>) -> Vec<Com
     let report = match result {
         Ok(report) => report,
         Err(e) => {
-            return vec![
-                style::error(t(
-                    "reload.failed",
-                    "Reloading soulshale.toml failed, the old values stay:",
-                    vec![],
-                )),
-                style::item(style::value(e.clone())),
-            ];
+            return reload_failed(e);
         }
     };
-    let mut lines = vec![style::success(t(
-        "reload.done",
-        "Reloaded soulshale.toml",
-        vec![],
-    ))];
-    if report.applied.is_empty() && report.restart.is_empty() {
-        lines.push(style::text(t(
+    if *report == crate::server::ReloadReport::default() {
+        return vec![style::text(t(
             "reload.unchanged",
-            "Nothing changed",
-            vec![],
-        )));
+            "Reloaded %s, nothing changed.",
+            vec![value("soulshale.toml")],
+        ))];
     }
-    if !report.applied.is_empty() {
-        lines.push(style::text(t("reload.applied", "Applied now:", vec![])));
-        lines.extend(
-            report
-                .applied
-                .iter()
-                .map(|k| style::item(style::name(k.clone()))),
-        );
-    }
-    if !report.restart.is_empty() {
-        lines.push(style::warning(t(
-            "reload.restart",
-            "Apply after a restart:",
+    let mut lines = vec![style::text(t(
+        "reload.done",
+        "Reloaded %s.",
+        vec![value("soulshale.toml")],
+    ))];
+    let mut keys = |key: &str, label: &str, keys: &[String]| {
+        if !keys.is_empty() {
+            lines.push(field(key, label, style::value(keys.join(", "))));
+        }
+    };
+    keys("reload.applied", "Applied now", &report.applied);
+    keys(
+        "reload.on_load",
+        "Apply when the world is loaded next",
+        &report.on_load,
+    );
+    keys("reload.restart", "Apply after a restart", &report.restart);
+    match &report.https {
+        Some(Ok(())) => lines.push(style::text(t(
+            "reload.https",
+            "The certificate for HTTPS was read again.",
             vec![],
-        )));
-        lines.extend(
-            report
-                .restart
-                .iter()
-                .map(|k| style::item(style::name(k.clone()))),
-        );
+        ))),
+        Some(Err(e)) => lines.extend(https_failed(e)),
+        None => {}
     }
     lines
+}
+
+/// The certificate for HTTPS could not be used.
+pub(super) fn https_failed(why: &str) -> Vec<Component> {
+    vec![
+        style::error(t(
+            "reload.https_failed",
+            "The certificate for HTTPS was not loaded, the old one stays.",
+            vec![],
+        )),
+        style::text(Component::text(why.to_owned())),
+    ]
+}
+
+/// `soulshale.toml` could not be read again.
+pub(super) fn reload_failed(why: &str) -> Vec<Component> {
+    vec![
+        style::error(t(
+            "reload.failed",
+            "%s was not reloaded, the old values stay.",
+            vec![plain("soulshale.toml")],
+        )),
+        style::text(Component::text(why.to_owned())),
+    ]
 }
 
 /// `soulshale session [mark [<note>]]`: the session recording, or marks its running session
@@ -1022,50 +1073,52 @@ fn session(
     let recording = &global.diagnostics.session;
     let line = match mark {
         Some(note) => match recording.mark(note) {
-            Mark::Marked(tick) => style::success(t(
+            Mark::Marked(tick) => style::text(t(
                 "session.marked",
-                "Session marked at tick %s",
+                "Session marked at tick %s.",
                 vec![value(tick.to_string())],
             )),
             Mark::NoSession => {
-                style::error(t("session.none", "No session is being recorded", vec![]))
+                style::error(t("session.none", "No session is being recorded.", vec![]))
             }
             Mark::Limited => style::error(t(
                 "session.mark_limited",
-                "Not marked: one mark per second, at most 100 per session",
+                "Not marked, a session takes one mark per second and at most 100.",
                 vec![],
             )),
         },
         None => session_line(&recording.recording_state()),
     };
-    source.send_system(&global.parts(), line);
+    source.answer(&global.parts(), [line]);
     Ok(1)
 }
 
 fn session_line(state: &crate::session_recording::RecordingState) -> Component {
-    let label = t("session", "Session recording", vec![]);
+    let shown = |parts: Vec<Component>| {
+        style::field(
+            t("session", "Session recording", vec![]),
+            style::joined(parts),
+        )
+    };
     match (&state.session, state.on) {
         (Some((name, ticks, marks)), _) => style::hover(
-            style::field(
-                label,
-                style::success(Component::text("on")).append(style::text(t(
-                    "session.running",
-                    ", %s ticks, %s marks",
-                    vec![count(*ticks), value(marks.to_string())],
-                ))),
-            ),
-            Component::text(format!("Session {name} (UTC)")),
+            shown(vec![
+                style::value("on"),
+                style::text(t("ticks.count", "%s ticks", vec![count(*ticks)])),
+                style::text(t(
+                    "session.marks",
+                    "%s marks",
+                    vec![value(marks.to_string())],
+                )),
+            ]),
+            Component::text(format!("Session {name}, UTC")),
         ),
-        (None, true) => style::field(
-            label,
-            style::success(Component::text("on")).append(style::text(t(
-                "session.waiting",
-                ", waiting for a player",
-                vec![],
-            ))),
-        ),
+        (None, true) => shown(vec![
+            style::value("on"),
+            style::text(t("session.waiting", "waiting for a player", vec![])),
+        ]),
         (None, false) => style::hover(
-            style::field(label, style::error(Component::text("off"))),
+            shown(vec![style::value("off")]),
             Component::text("debug.session-recording in soulshale.toml"),
         ),
     }
@@ -1076,6 +1129,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::tick_rate::TickWindow;
 
     fn english(c: &Component) -> String {
         c.to_string_in(&|_| None)
@@ -1100,9 +1154,9 @@ mod tests {
         assert_eq!(
             text,
             [
-                "--- Soulshale ---",
-                "Soulshale 0.1.0 (Minecraft 26.3, abc1234)",
-                "Thanks to everyone in the community who helped build Soulshale!",
+                "Version 0.1.0",
+                "Minecraft 26.3 · abc1234",
+                "Thanks to everyone in the community who helped build Soulshale.",
                 "Website: https://soulshale.org",
                 "License: Apache-2.0",
             ]
@@ -1174,14 +1228,7 @@ mod tests {
     }
 
     fn facts() -> ServerFacts {
-        ServerFacts {
-            memory_limit: Some(1 << 30),
-            cores: 2.0,
-            plugins: 3,
-            jvm: true,
-            allocator: crate::budget::AllocatorMemory::default(),
-            net: None,
-        }
+        ServerFacts::for_test()
     }
 
     #[test]
@@ -1191,10 +1238,10 @@ mod tests {
             snapshot("minecraft:the_nether"),
         ];
         let lines = chunks_impl(&worlds, None);
-        assert_eq!(english(&lines[0]), "--- Top chunks in all worlds ---");
+        assert_eq!(english(&lines[0]), "Top chunks in all worlds");
         assert_eq!(
             english(&lines[1]),
-            " • overworld 2 -1: 4 entities, 2 block entities"
+            "overworld 2 -1 · 4 entities · 2 block entities"
         );
         let json = lines[1].to_json_string();
         assert!(
@@ -1203,7 +1250,7 @@ mod tests {
         );
         assert!(json.contains("zombie: 4"), "{json}");
         assert_eq!(lines.len(), 3);
-        assert_eq!(english(&chunks_impl(&[], None)[1]), "No loaded chunks");
+        assert_eq!(english(&chunks_impl(&[], None)[1]), "No chunks are loaded.");
     }
 
     #[test]
@@ -1215,9 +1262,9 @@ mod tests {
         let texts = |lines: Vec<Component>| lines.iter().map(english).collect::<Vec<_>>();
         let zombie = EntityTypeId::by_name("minecraft:zombie").unwrap();
         let entity_lines = texts(entities_impl(&worlds, Detail::Entities(Some(zombie)), None));
-        assert_eq!(entity_lines[0], "--- Entities in all worlds: 10 ---");
-        assert_eq!(entity_lines[1], " • zombie: 10");
-        assert_eq!(entity_lines[2], "Chunks with the most zombie:");
+        assert_eq!(entity_lines[0], "Entities in all worlds: 10");
+        assert_eq!(entity_lines[1], "zombie: 10");
+        assert_eq!(entity_lines[2], "Chunks with the most zombie");
         let process = soulshale_platform::limits::ProcessStats {
             rss: Some(64 << 20),
             owned: None,
@@ -1226,14 +1273,14 @@ mod tests {
             cpu_seconds: Some(1.0),
         };
         let memory = texts(memory_impl(&facts(), &worlds, process, None));
-        assert_eq!(memory[0], "--- Soulshale memory ---");
+        assert_eq!(memory[0], "Memory");
         assert_eq!(memory[1], "Process: 64.0 MiB of 1.0 GiB");
-        assert_eq!(memory[2], " • Chunks: 2.0 MiB");
-        assert_eq!(memory[3], " • Entities: 2.0 KiB");
-        assert_eq!(memory[4], " • Block entities: 1.0 KiB");
-        assert_eq!(memory[5], " • Chunk packets: 8.0 KiB");
-        assert_eq!(memory[7], " • Chunk generation: 0 B");
-        assert!(memory[8].starts_with(" • Other: "), "{memory:?}");
+        assert_eq!(memory[2], "Chunks: 2.0 MiB");
+        assert_eq!(memory[3], "Entities: 2.0 KiB");
+        assert_eq!(memory[4], "Block entities: 1.0 KiB");
+        assert_eq!(memory[5], "Chunk packets: 8.0 KiB");
+        assert_eq!(memory[7], "Chunk generation: 0 B");
+        assert!(memory[8].starts_with("Other: "), "{memory:?}");
         let other = memory_impl(&facts(), &worlds, process, None)
             .pop()
             .map(|c| c.to_json_string());
@@ -1272,11 +1319,11 @@ mod tests {
             ..process
         };
         let split = texts(memory_impl(&known, &worlds, owned, None));
-        assert_eq!(split[8], " • Network buffers: 1.0 MiB");
-        assert_eq!(split[9], " • Program: 8.0 MiB");
-        assert_eq!(split[10], " • Allocator reserve: 4.0 MiB");
-        assert_eq!(split[11], " • Outside the heap: 12.0 MiB");
-        assert_eq!(split[12], " • Other: 36.9 MiB");
+        assert_eq!(split[8], "Network buffers: 1.0 MiB");
+        assert_eq!(split[9], "Program: 8.0 MiB");
+        assert_eq!(split[10], "Allocator reserve: 4.0 MiB");
+        assert_eq!(split[11], "Outside the heap: 12.0 MiB");
+        assert_eq!(split[12], "Other: 36.9 MiB");
     }
 
     #[test]
@@ -1284,16 +1331,17 @@ mod tests {
         let report = crate::server::ReloadReport {
             applied: vec!["performance.tick.max-relights".into()],
             restart: vec!["network.threads".into()],
+            on_load: vec!["minecraft:plots/generation.switch".into()],
+            https: None,
         };
         let lines: Vec<String> = reload_lines(&Ok(report)).iter().map(english).collect();
         assert_eq!(
             lines,
             [
-                "Reloaded soulshale.toml",
-                "Applied now:",
-                " • performance.tick.max-relights",
-                "Apply after a restart:",
-                " • network.threads",
+                "Reloaded soulshale.toml.",
+                "Applied now: performance.tick.max-relights",
+                "Apply when the world is loaded next: minecraft:plots/generation.switch",
+                "Apply after a restart: network.threads",
             ]
         );
         let failed: Vec<String> = reload_lines(&Err("bad value".into()))
@@ -1303,8 +1351,8 @@ mod tests {
         assert_eq!(
             failed,
             [
-                "Reloading soulshale.toml failed, the old values stay:",
-                " • bad value"
+                "soulshale.toml was not reloaded, the old values stay.",
+                "bad value"
             ]
         );
     }
@@ -1312,6 +1360,7 @@ mod tests {
     #[test]
     fn profile_summary_lists_phases_entities_and_the_file() {
         let report = Report {
+            number: 1,
             seconds: 10.0,
             ticks: 200,
             mspt: 4.0,
@@ -1354,14 +1403,14 @@ mod tests {
             .iter()
             .map(english)
             .collect();
-        assert_eq!(lines[0], "--- Profile of 10.0 s ---");
-        assert_eq!(lines[1], "200 ticks, 4.00 ms per tick, TPS 20.00");
-        assert_eq!(lines[2], "Tick phases:");
+        assert_eq!(lines[0], "Profile of 10.0 s");
+        assert_eq!(lines[1], "200 ticks · 4.00 ms per tick · TPS 20.00");
+        assert_eq!(lines[2], "Tick phases");
         assert!(lines[3].contains("overworld: entities"), "{lines:?}");
         assert!(lines[5].contains("zombie"), "{lines:?}");
-        assert_eq!(lines[6], "Spawning by category:");
+        assert_eq!(lines[6], "Spawning by category");
         assert!(lines[7].contains("ambient"), "{lines:?}");
-        assert_eq!(lines[9], " • overworld 1 2: 0.50 ms, 2000 entity ticks");
+        assert_eq!(lines[9], "overworld 1 2 · 0.50 ms · 2,000 entity ticks");
         assert_eq!(lines[10], "Report: p.txt");
     }
 }

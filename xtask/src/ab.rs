@@ -21,6 +21,7 @@
 mod micro;
 mod pregen;
 mod queue;
+mod ram;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -34,6 +35,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::devenv::ab_hosts;
 use crate::loadtest::{self, Lock, command_output, git};
+use crate::run_dirs;
 
 /// The default number of rounds: A B, then B A. Also the least a pair runs with `--until`.
 const ROUNDS: usize = 2;
@@ -55,6 +57,9 @@ const MARGIN: Duration = Duration::from_mins(5);
 const RECHECK: Duration = Duration::from_mins(5);
 /// How often a waiting pair looks at the queue again (pairs ahead of it may have left).
 const POLL: Duration = Duration::from_secs(15);
+/// Set to 1 by a release check: its pair goes before the others in the queue and in the line for
+/// a machine's lock (`soulshale-bench lock` knows it by its owner, "release check: ...").
+const RELEASE_CHECK: &str = "SOULSHALE_RELEASE_CHECK";
 
 /// One side of the pair: what the user named and the server binary measured for it.
 struct Side {
@@ -121,12 +126,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             micro::ROUNDS
         });
     }
-    let out_dir = root.join("target/ab").join(command_output(
-        Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]),
-    )?);
+    let stamp = command_output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
+    let out_dir = run_dirs::fresh(&root.join("target/ab"), &stamp)?;
     let [ra, rb] = o.rules.clone();
-    // Pre-generation compares the published build (release, its allocator), like the
-    // measurements it continues; the others the quick release-fast build.
+    // Pre-generation compares the published build (release), like the measurements it
+    // continues; a load test and the suite the quick release-fast build, as the nights do.
     let target = match (&pregen, &micro) {
         (Some(_), _) => Target::Server("release"),
         (_, Some(m)) => Target::Micro(m),
@@ -179,8 +183,14 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         xtask,
         pregen: pregen.zip(driver),
         micro,
+        results: out_dir.join("runs"),
     };
-    let owner = format!("xtask ab {a} vs {b} from {}", root.display());
+    let first = std::env::var(RELEASE_CHECK).is_ok_and(|v| v == "1");
+    let owner = format!(
+        "{}xtask ab {a} vs {b} from {}",
+        if first { "release check: " } else { "" },
+        root.display()
+    );
     // Pairs with the same key take about the same time (the queue's estimate).
     let key = format!(
         "{} (rounds {}{})",
@@ -191,7 +201,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             o.max_rounds
         )),
     );
-    let mut ticket = queue::Ticket::join(&owner, kind, &key, &o.hosts)?;
+    let mut ticket = queue::Ticket::join(&owner, kind, &key, &o.hosts, first)?;
     let mut need = MIN_WINDOW;
     let (host, done) = loop {
         let (host, lock) = take_host(&o.hosts, &owner, need, &mut ticket)?;
@@ -225,9 +235,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     println!("{md}\nwrote {}", out_dir.join("summary.md").display());
     if metric_names(kind, &runs).is_empty() {
         return Err(format!(
-            "ab: no run produced a result (loadtest, bench: none of them wrote a new result \
-             directory under {}): the summary has no values",
-            results_dir(root, kind).display()
+            "ab: no run produced a result (loadtest, bench: none of them wrote a result \
+             under {}): the summary has no values",
+            pair.results.display()
         ));
     }
     if after["cpu_model"] == hw["cpu_model"] {
@@ -251,6 +261,8 @@ struct Pair<'a> {
     pregen: Option<(pregen::Args, PathBuf)>,
     /// `micro`: the bench, filter and rounds.
     micro: Option<micro::Args>,
+    /// Where the result directory of every `loadtest` or `bench` run of this pair is made.
+    results: PathBuf,
 }
 
 /// A pair measured to its end on one machine.
@@ -630,9 +642,10 @@ fn check_inner(inner: &[&str]) -> Result<&'static str> {
     Ok(kind)
 }
 
-/// What a side builds from a revision: the server with a profile, or a micro bench binary.
+/// What a side builds from a revision: the server, or a micro bench binary.
 #[derive(Clone, Copy)]
 enum Target<'a> {
+    /// The profile; always with the allocator of the published builds (`release-allocator`).
     Server(&'static str),
     Micro(&'a micro::Args),
 }
@@ -674,12 +687,14 @@ fn side(
     )
     .map_err(|_| format!("{name}: neither a file nor a git revision"))?;
     let (dir, file) = match target {
-        Target::Server("release-fast") => (commit.clone(), "soulshale"),
-        Target::Server(p) => (format!("{commit}-{p}"), "soulshale"),
+        Target::Server(p @ "release") => (format!("{commit}-{p}"), "soulshale"),
+        Target::Server(p) => (format!("{commit}-{p}+release-allocator"), "soulshale"),
         Target::Micro(m) => (m.dir(&commit), "bench"),
     };
     let binary = root.join("target/ab/bin").join(dir).join(file);
-    if !binary.is_file() {
+    // Another pair may be building in the worktree, or still writing this very binary.
+    let _worktree = run_dirs::lock_worktrees(&root.join("target/ab"))?;
+    if !binary.is_file() && !kept(root, &commit, &binary, target) {
         build(root, &commit, &binary, target)?;
     }
     Ok(Side {
@@ -689,6 +704,22 @@ fn side(
         rules,
         layer: None,
     })
+}
+
+/// Takes the server of `commit` from the machine's store of finished programs, where the command
+/// `soulshale-bin` offers one: it builds each commit once for every checkout, with the same cargo
+/// arguments as [`build_args`]. False without it, or when it has none to give.
+fn kept(root: &Path, commit: &str, dest: &Path, target: Target) -> bool {
+    let Target::Server(profile) = target else {
+        return false;
+    };
+    let status = Command::new("soulshale-bin")
+        .current_dir(root)
+        .args(["get", commit, "soulshale", "--profile", profile, "--to"])
+        .arg(dest)
+        .stdin(Stdio::null())
+        .status();
+    status.is_ok_and(|status| status.success()) && dest.is_file()
 }
 
 /// Builds `commit` in the reused worktree target/ab/tree and copies the binary to `dest`: on the
@@ -743,13 +774,10 @@ fn build(root: &Path, commit: &str, dest: &Path, target: Target) -> Result<()> {
     Ok(())
 }
 
-/// The cargo arguments of a side's build: release with the allocator of the published builds
-/// (`release-allocator`), release-fast without it.
+/// The cargo arguments of a side's build.
 fn build_args(profile: &str) -> Vec<&str> {
-    let mut args = vec!["build", "--locked", "--profile", profile, "-p", "soulshale"];
-    if profile == "release" {
-        args.extend(["--features", "release-allocator"]);
-    }
+    let mut args = vec!["build", "--locked", "--profile", profile];
+    args.extend(loadtest::SERVER_BUILD);
     args
 }
 
@@ -806,12 +834,6 @@ fn set_executable(file: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Where the inner command writes its result directories: `loadtest` and `bench` write under
-/// `<root>/target`, whatever `CARGO_TARGET_DIR` says.
-fn results_dir(root: &Path, kind: &str) -> PathBuf {
-    root.join("target").join(kind)
-}
-
 /// Runs the inner command once with the side's binary as the Soulshale server, under the lock
 /// `ab` holds, and returns its result (`soulshale.json` of a load test, `results.json` of a
 /// suite).
@@ -832,12 +854,13 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
     if let Some(args) = &pair.micro {
         return micro::measure(host, args, side.label);
     }
-    let results = results_dir(root, kind);
-    let before = newest(&results);
+    // Named to the command, never searched for: other runs in this checkout write results too.
+    let results = run_dirs::fresh(&pair.results, side.label)?;
     let mut cmd = Command::new(&pair.xtask);
     cmd.current_dir(root)
         .env("SOULSHALE_BENCH_HOST", host)
         .env(loadtest::LOCK_HELD, host)
+        .env(run_dirs::RESULT_DIR, &results)
         .args(inner);
     if !inner.contains(&"--limits") {
         cmd.args(["--limits", LIMITS]);
@@ -879,14 +902,7 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
     } else {
         "results.json"
     };
-    let Some(dir) = newest(&results).filter(|d| Some(d) != before.as_ref()) else {
-        println!(
-            "   no result: no new result directory in {}",
-            results.display()
-        );
-        return Ok(Value::Null);
-    };
-    match crate::read_json(&dir.join(name)) {
+    match crate::read_json(&results.join(name)) {
         Ok(v) => Ok(v),
         Err(e) => {
             println!("   no result: {e}");
@@ -948,15 +964,6 @@ impl Drop for RunDir {
     }
 }
 
-/// The newest result directory (they are named by UTC time).
-fn newest(dir: &Path) -> Option<PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_dir())
-        .max()
-}
-
 fn machine_line(host: &str, hw: &Value) -> String {
     format!(
         "machine: {host}: {}; kernel {}; governor {}; {} ({} CPUs, {} MiB)",
@@ -977,6 +984,15 @@ const SHARE: &str = "(% share)";
 /// stay out of the stopping rule, whose interval they would keep wide.
 const TAIL: &str = "(tail)";
 
+/// The name of a load test step: steps with the same players but other movements are told apart
+/// by the movement.
+fn step_name(step: &Value) -> String {
+    match step["movement"].as_str() {
+        Some(m) if !m.is_empty() => format!("{} players {m}", step["target"]),
+        _ => format!("{} players", step["target"]),
+    }
+}
+
 /// The compared numbers of one run: name, value.
 fn metrics(kind: &str, result: &Value) -> Vec<(String, Option<f64>)> {
     let mut out = Vec::new();
@@ -988,11 +1004,7 @@ fn metrics(kind: &str, result: &Value) -> Vec<(String, Option<f64>)> {
     }
     if kind == "loadtest" {
         for s in result["steps"].as_array().into_iter().flatten() {
-            // Steps with the same players but other movements are told apart by the movement.
-            let n = match s["movement"].as_str() {
-                Some(m) if !m.is_empty() => format!("{} players {m}", s["target"]),
-                _ => format!("{} players", s["target"]),
-            };
+            let n = step_name(s);
             out.push((format!("{n}: MSPT p50"), s["mspt"]["p50"].as_f64()));
             out.push((format!("{n}: MSPT p95"), s["mspt"]["p95"].as_f64()));
             // Plugin scenarios (`--scenario plugin-writes`): the tail of the ticks and the
@@ -1102,8 +1114,12 @@ fn interval(a: &[f64], b: &[f64]) -> Option<(f64, f64)> {
     let squares = |v: &[f64], m: f64| v.iter().map(|x| (x - m).powi(2)).sum::<f64>();
     let pooled = (squares(a, ma) + squares(b, mb)) / df as f64;
     let se = (pooled * (1.0 / a.len() as f64 + 1.0 / b.len() as f64)).sqrt();
-    let t = T95.get(df - 1).copied().unwrap_or(1.96);
-    Some(((mb - ma) / ma * 100.0, t * se / ma.abs() * 100.0))
+    Some(((mb - ma) / ma * 100.0, t95(df) * se / ma.abs() * 100.0))
+}
+
+/// The two-sided 95 % quantile of Student's t for `df` (at least 1) degrees of freedom.
+fn t95(df: usize) -> f64 {
+    T95.get(df - 1).copied().unwrap_or(1.96)
 }
 
 /// The values of metric `name` of one side, run by run.
@@ -1159,8 +1175,13 @@ fn summary(
 ) -> String {
     let show = |v: Option<f64>| v.map_or("n/a".to_owned(), |v| format!("{v:.2}"));
     let pct = |v: Option<f64>| v.map_or("n/a".to_owned(), |v| format!("{v:+.1} %"));
+    let allocators = if ["loadtest", "bench"].contains(&kind) {
+        ram::allocators([0, 1].map(|i| ram::jemalloc(&sides[i].binary)))
+    } else {
+        String::new()
+    };
     let mut md = format!(
-        "# A/B: {kind}\n\n- {}\n- noise on this machine (A/A): {}\n- A: {}\n- B: {}\n- order: {}\n- {stop}\n- results only compare \
+        "# A/B: {kind}\n\n- {}\n- noise on this machine (A/A): {}\n- A: {}\n- B: {}\n{allocators}- order: {}\n- {stop}\n- results only compare \
          with runs on the same CPU model\n- B vs A (95 % CI): difference of the means with the half \
          width of its 95 % confidence interval; a difference inside ± that width is not shown to \
          be real\n\n| metric | A runs | B runs | A median | B median | B vs A | B vs A (95 % CI) | \
@@ -1200,6 +1221,9 @@ fn summary(
             spread(&va).map_or("-".to_owned(), |v| format!("{v:.1} %")),
             spread(&vb).map_or("-".to_owned(), |v| format!("{v:.1} %")),
         );
+    }
+    if kind == "loadtest" {
+        md.push_str(&ram::section(runs));
     }
     md
 }

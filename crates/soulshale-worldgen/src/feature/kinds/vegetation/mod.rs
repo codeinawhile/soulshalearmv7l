@@ -157,8 +157,7 @@ impl FeatureType for BlockColumnFeature {
             layers,
             direction: parse_direction(field(json, "direction")?)?,
             allowed_placement: parser.block_predicate(field(json, "allowed_placement")?)?,
-            prioritize_tip: field(json, "prioritize_tip")?
-                .as_bool()
+            prioritize_tip: soulshale_nbt::json::as_bool(field(json, "prioritize_tip")?)
                 .ok_or_else(|| Error::new("prioritize_tip is not a boolean"))?,
         })
     }

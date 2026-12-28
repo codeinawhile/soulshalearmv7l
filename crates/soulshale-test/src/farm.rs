@@ -201,19 +201,17 @@ pub fn vanilla_items(
     {
         return Ok(items);
     }
-    let mut last = None;
-    soak::vanilla(
-        java,
-        file,
-        None,
-        &dir.join("vanilla.log"),
-        &mut |_, frame| {
+    let log = dir.join("vanilla.log");
+    let last = soak::record_again(&scenario.name, &log, || {
+        let mut last = None;
+        soak::vanilla(java, file, None, &log, &mut |_, frame| {
             if frame.tick == scenario.ticks {
                 last = Some(items(&frame));
             }
             Ok(true)
-        },
-    )?;
+        })?;
+        Ok(last)
+    })?;
     let items = last.ok_or_else(|| format!("Vanilla ended before tick {}", scenario.ticks))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;

@@ -5,7 +5,8 @@
 //! `search <text>` finds keys. The keys come from the rule catalogue, the same one that
 //! generates `docs/configuration.md`, so new rules appear here by themselves.
 //!
-//! Secrets are never shown and only the console may change them. Everything that reads or
+//! Secrets are never shown and only the console may change them, like the folders and the
+//! storage of backups ([`may_change`]). Everything that reads or
 //! writes the configuration runs on the server thread, like `soulshale reload config`.
 
 use soulshale_command::SuggestionsBuilder;
@@ -14,11 +15,11 @@ use soulshale_command::{Arg as ErrArg, Parsed};
 use soulshale_command_exec::syntax::{CommandId, SoulshaleOp, suggest};
 use soulshale_config::edit::{self, KeyPath, Source};
 use soulshale_config::{Config, SOULSHALE_FILE, toml};
-use soulshale_protocol::text::style;
-use soulshale_protocol::text::{ClickEvent, Component};
+use soulshale_protocol::text::{Component, style};
 
-use super::soulshale_cmd::{not_running, t};
-use super::source::{CommandSource, SourceKind};
+use super::BLOCKED_LEVEL;
+use super::soulshale_cmd::{arg, count, hinted, not_running, reload_failed, t, value};
+use super::source::CommandSource;
 use crate::global::Global;
 use crate::server::Server;
 
@@ -44,50 +45,44 @@ pub(super) fn run(
     frame: &std::sync::Arc<crate::frame::Frame>,
 ) -> Result<i32, CommandError> {
     let handle = frame.handle.get().ok_or_else(not_running)?;
-    let arg = |name: &str| parsed.args.string(name).map_or("", String::as_str).trim();
+    let word = |name: &str| parsed.args.string(name).map_or("", String::as_str).trim();
     let task: Task = match op {
         SoulshaleOp::ConfigList => {
-            let (section, page) = section_and_page(arg("section"));
+            let (section, page) = section_and_page(word("section"));
             Box::new(move |s| list(s.config(), &dimensions(s), &section, page))
         }
         SoulshaleOp::ConfigGet => {
-            let path = key(arg("key"))?;
+            let path = key(word("key"))?;
             Box::new(move |s| get(s.config(), &path))
         }
         SoulshaleOp::ConfigSet => {
-            let (path, value) = setting(arg("setting"), source)?;
+            let (path, value) = setting(word("setting"), source)?;
             let source = source.clone();
             handle.run_global(move |s: &mut Server| {
-                for line in set(s, &path, &value) {
-                    source.send_system(&source.global(), line);
-                }
+                let lines = set(s, &path, &value);
+                source.answer(&source.global(), lines);
             });
             return Ok(1);
         }
         SoulshaleOp::ConfigReset => {
-            let path = key(arg("key"))?;
-            if console_only_key(&path) && !console(source) {
-                return Err(console_only(&path));
-            }
+            let path = key(word("key"))?;
+            may_change(&path, source)?;
             let source = source.clone();
             handle.run_global(move |s: &mut Server| {
-                for line in reset(s, &path) {
-                    source.send_system(&source.global(), line);
-                }
+                let lines = reset(s, &path);
+                source.answer(&source.global(), lines);
             });
             return Ok(1);
         }
         SoulshaleOp::ConfigSearch => {
-            let text = arg("text").to_ascii_lowercase();
+            let text = word("text").to_ascii_lowercase();
             Box::new(move |s| search(s.config(), &text))
         }
         _ => Box::new(|s| list(s.config(), &dimensions(s), "", 1)),
     };
     let source = source.clone();
     handle.run_global(move |s: &mut Server| {
-        for line in task(s) {
-            source.send_system(&source.global(), line);
-        }
+        source.answer(&source.global(), task(s));
     });
     Ok(1)
 }
@@ -103,62 +98,112 @@ fn dimensions(server: &Server) -> Vec<String> {
         .collect()
 }
 
-/// Whether the sender is the server console (secrets may be changed there only, not over RCON).
-fn console(source: &CommandSource) -> bool {
-    matches!(source.kind, SourceKind::Console)
+/// A failure of the configuration: what is wrong, and what is allowed or meant behind it.
+fn failure(text: Component) -> CommandError {
+    CommandError::new("%s", vec![ErrArg::Component(Box::new(text))])
 }
 
-/// A failure with a plain text.
-fn failure(text: impl Into<String>) -> CommandError {
-    CommandError::new(
-        "%s",
-        vec![ErrArg::Component(Box::new(Component::text(text)))],
-    )
+/// `why` of [`edit`] about the key: what is wrong in red, the allowed values in grey.
+fn wrong_value(path: &KeyPath, why: &str) -> CommandError {
+    let why = why.split("; allowed: ").next().unwrap_or(why);
+    failure(hinted(
+        Component::text(format!("{}: {why}.", path.display())),
+        t(
+            "config.allowed_values",
+            "Allowed: %s",
+            vec![value(edit::allowed(path))],
+        ),
+    ))
 }
 
-/// Folders the server writes into and deletes from: like secrets, changed from the console
-/// only (not in game, not over RCON).
-const FOLDER_KEYS: &[&str] = &["backup.directory", "debug.session-recording-dir"];
+/// Where the server writes to and deletes from: like secrets, changed from the console only
+/// (not in game, not over RCON).
+const TARGET_KEYS: &[&str] = &[
+    "backup.directory",
+    "backup.remote.endpoint",
+    "backup.remote.bucket",
+    "backup.remote.prefix",
+    "backup.remote.region",
+    "backup.remote.path-style",
+    "debug.session-recording-dir",
+];
 
-/// Whether a key may only be changed from the console.
-fn console_only_key(path: &KeyPath) -> bool {
-    path.secret() || FOLDER_KEYS.contains(&path.key())
-}
+/// The list that binds the console too: changed by the `admin` source of the control socket or
+/// in the file.
+const BLOCKED_KEY: &str = "commands.blocked";
 
-fn console_only(path: &KeyPath) -> CommandError {
-    let (key, fallback) = if path.secret() {
-        (
+/// Whether `source` may change a key.
+fn may_change(path: &KeyPath, source: &CommandSource) -> Result<(), CommandError> {
+    let refused = if path.key() == BLOCKED_KEY {
+        (source.level < BLOCKED_LEVEL).then_some((
+            "config.file_only",
+            "%s also binds the console, change it in soulshale.toml.",
+        ))
+    } else if source.sandboxed && path.key().starts_with("plugins.") {
+        Some((
+            "config.sandboxed",
+            "%s is about plugins, a WebAssembly plugin cannot change it.",
+        ))
+    } else if source.sandboxed && path.key().starts_with("updates.") {
+        Some((
+            "config.sandboxed_updates",
+            "%s is about updates, a WebAssembly plugin cannot change it.",
+        ))
+    } else if source.typed() {
+        None
+    } else if path.secret() {
+        Some((
             "config.console_only",
-            "%s is a secret and can only be changed from the console",
-        )
+            "%s is a secret and can only be changed from the console.",
+        ))
     } else {
-        (
-            "config.console_only_folder",
-            "%s is a folder of the server and can only be changed from the console",
-        )
+        TARGET_KEYS.contains(&path.key()).then_some((
+            "config.console_only_target",
+            "%s decides where the server writes and can only be changed from the console.",
+        ))
     };
-    CommandError::new(
-        "%s",
-        vec![ErrArg::Component(Box::new(t(
-            key,
-            fallback,
-            vec![super::soulshale_cmd::plain(path.display())],
-        )))],
-    )
+    let Some((key, fallback)) = refused else {
+        return Ok(());
+    };
+    Err(failure(t(
+        key,
+        fallback,
+        vec![super::soulshale_cmd::plain(path.display())],
+    )))
 }
 
 /// The key of a command, or an error naming similar keys.
 fn key(text: &str) -> Result<KeyPath, CommandError> {
     KeyPath::parse(text).map_err(|e| {
-        let similar: Vec<String> = matching(text.trim_end_matches('.'))
+        let similar: Vec<Component> = matching(text.trim_end_matches('.'))
             .into_iter()
             .take(3)
-            .map(|p| p.display())
+            .map(|p| {
+                let key = p.display();
+                let get = format!("{COMMAND} get {key}");
+                style::run(
+                    Component::text(key),
+                    &get,
+                    Component::text("Click to show it"),
+                )
+            })
             .collect();
+        let refusal = match e.strip_suffix(text) {
+            Some(before) if !text.is_empty() => {
+                Component::text(before.to_owned()).append(style::faulty(text))
+            }
+            _ => Component::text(e),
+        }
+        .append(Component::text("."));
         if similar.is_empty() {
-            failure(e)
+            failure(refusal)
         } else {
-            failure(format!("{e} (did you mean {}?)", similar.join(", ")))
+            let similar = t(
+                "config.similar",
+                "Similar: %s",
+                vec![arg(style::joined(similar))],
+            );
+            failure(hinted(refusal, similar))
         }
     })
 }
@@ -167,18 +212,11 @@ fn key(text: &str) -> Result<KeyPath, CommandError> {
 fn setting(text: &str, source: &CommandSource) -> Result<(KeyPath, toml::Value), CommandError> {
     let (key_text, value) = text.split_once(' ').unwrap_or((text, ""));
     let path = key(key_text)?;
-    if console_only_key(&path) && !console(source) {
-        return Err(console_only(&path));
-    }
+    may_change(&path, source)?;
     if value.trim().is_empty() {
-        return Err(failure(format!(
-            "{}: missing value; allowed: {}",
-            path.display(),
-            edit::allowed(&path)
-        )));
+        return Err(wrong_value(&path, "the value is missing"));
     }
-    let value =
-        edit::parse_value(&path, value).map_err(|e| failure(format!("{}: {e}", path.display())))?;
+    let value = edit::parse_value(&path, value).map_err(|e| wrong_value(&path, &e))?;
     Ok((path, value))
 }
 
@@ -256,20 +294,20 @@ fn source_text(config: &Config, source: &Source) -> String {
 
 /// The short tag of a source in a list line.
 fn source_tag(source: &Source) -> Component {
-    match source {
-        Source::Env(_) => style::warning(Component::text(" env")),
-        Source::File => style::colored(" file", style::DECOR),
-        Source::WorldSection => style::colored(" world", style::DECOR),
-        Source::Hardware => style::colored(" auto", style::DECOR),
-        Source::Profile => style::colored(" default", style::DECOR),
-    }
+    style::text(Component::text(match source {
+        Source::Env(_) => "env",
+        Source::File => "file",
+        Source::WorldSection => "world",
+        Source::Hardware => "auto",
+        Source::Profile => "default",
+    }))
 }
 
 /// The details of a key: value, source, default, allowed values, when it applies and its
 /// description, one per line.
 fn details(config: &Config, path: &KeyPath) -> Vec<Component> {
     let shown = |v: Option<toml::Value>| v.map_or_else(String::new, |v| edit::shown(path, &v));
-    let label = |key: &str, text: &str| style::text(t(key, text, vec![]));
+    let label = |key: &str, text: &str| t(key, text, vec![]);
     let mut lines = vec![
         style::field(
             label("config.value", "Value"),
@@ -282,7 +320,7 @@ fn details(config: &Config, path: &KeyPath) -> Vec<Component> {
         style::field(
             label("config.default", "Default"),
             style::value(format!(
-                "{} (profile {})",
+                "{}, profile {}",
                 shown(edit::profile_value(config.profile, path)),
                 config.profile
             )),
@@ -293,11 +331,13 @@ fn details(config: &Config, path: &KeyPath) -> Vec<Component> {
         ),
         style::field(
             label("config.applies", "Applies"),
-            if path.restart() {
-                style::rated("after a restart", style::Rating::Fair)
+            style::value(if path.on_load() {
+                "when the world is loaded next"
+            } else if path.restart() {
+                "after a restart"
             } else {
-                style::rated("at once", style::Rating::Good)
-            },
+                "at once"
+            }),
         ),
     ];
     if let Some(info) = path.info() {
@@ -317,18 +357,24 @@ fn entry_line(config: &Config, path: &KeyPath, prefix: &str) -> Component {
         .unwrap_or(&full)
         .to_owned();
     let value = edit::current(config, path).map_or_else(String::new, |v| edit::shown(path, &v));
-    let mut hover = style::name(full.clone());
+    let mut hover = style::value(full.clone());
     for line in details(config, path) {
         hover = hover.append(Component::text("\n")).append(line);
     }
-    let name = style::name(name)
-        .click(ClickEvent::SuggestCommand(format!("{COMMAND} set {full} ")))
-        .hover(soulshale_protocol::text::HoverEvent::ShowText(hover));
-    style::item(
-        name.append(style::colored(": ", style::TEXT))
-            .append(style::value(short_value(&value)))
-            .append(source_tag(&edit::source(config, path))),
-    )
+    let hover = Component::empty()
+        .append(hover)
+        .append(Component::text("\nClick to fill in a change"));
+    style::joined([
+        style::field(
+            style::fill(
+                Component::text(name),
+                &format!("{COMMAND} set {full} "),
+                hover,
+            ),
+            style::value(short_value(&value)),
+        ),
+        source_tag(&edit::source(config, path)),
+    ])
 }
 
 /// `config [list [<page>]]`: the sections; `config list <section> [<page>]`: its keys.
@@ -359,12 +405,12 @@ fn list(config: &Config, dimensions: &[String], section: &str, page: usize) -> V
     if keys.is_empty() {
         return vec![style::error(t(
             "config.no_section",
-            "No key starts with %s",
-            vec![super::soulshale_cmd::name(section)],
+            "No key starts with %s.",
+            vec![arg(style::faulty(section))],
         ))];
     }
     let (shown, page, pages) = style::page(&keys, page, PER_PAGE);
-    let mut lines = vec![style::header_page(
+    let mut lines = vec![style::title_page(
         Component::text(format!("{SOULSHALE_FILE}: {wanted}")),
         page,
         pages,
@@ -430,55 +476,55 @@ fn overview(config: &Config, dimensions: &[String], page: usize) -> Vec<Componen
         entry: edit::Entry::Profile,
     };
     let mut lines = vec![
-        style::header_page(Component::text(SOULSHALE_FILE), page, pages),
+        style::title_page(Component::text(SOULSHALE_FILE), page, pages),
         style::field(
-            style::text(t("config.profile", "Profile", vec![])),
-            style::name(config.profile.name())
-                .click(ClickEvent::SuggestCommand(format!(
-                    "{COMMAND} set {} ",
-                    edit::PROFILE_KEY
-                )))
-                .hover(soulshale_protocol::text::HoverEvent::ShowText(
-                    Component::text(source_text(config, &edit::source(config, &profile))),
+            t("config.profile", "Profile", vec![]),
+            style::fill(
+                Component::text(config.profile.name()),
+                &format!("{COMMAND} set {} ", edit::PROFILE_KEY),
+                Component::text(format!(
+                    "{}\nClick to fill in a change",
+                    source_text(config, &edit::source(config, &profile))
                 )),
+            ),
         ),
     ];
-    for (section, count) in shown {
+    for (section, keys) in shown {
         let command = format!("{COMMAND} list {section}");
-        lines.push(style::item(
+        lines.push(style::joined([
             style::run(
-                style::colored(section.clone(), style::COMMAND),
+                Component::text(section.clone()),
                 &command,
-                Component::text(command.clone()),
-            )
-            .append(style::colored(format!(" ({count})"), style::DECOR)),
-        ));
+                Component::text("Click to show its keys"),
+            ),
+            style::text(t("config.keys", "%s keys", vec![value(keys.to_string())])),
+        ]));
     }
     lines.extend(style::pager(&format!("{COMMAND} list"), page, pages));
-    lines.push(
-        style::usage(&format!("{COMMAND} get"), "<key>")
-            .append(style::colored(" · ", style::DECOR))
-            .append(style::usage(&format!("{COMMAND} search"), "<text>")),
-    );
+    lines.push(style::joined([
+        style::usage(&format!("{COMMAND} get"), "<key>"),
+        style::usage(&format!("{COMMAND} search"), "<text>"),
+    ]));
     lines
 }
 
 /// `config get <key>`.
 fn get(config: &Config, path: &KeyPath) -> Vec<Component> {
     let full = path.display();
-    let mut lines = vec![style::header(Component::text(full.clone()))];
+    let mut lines = vec![style::title(Component::text(full.clone()))];
     lines.extend(details(config, path));
-    let change = style::button(
-        Component::text("Change"),
-        Component::text(format!("{COMMAND} set {full} <value>")),
-        ClickEvent::SuggestCommand(format!("{COMMAND} set {full} ")),
-    );
-    let reset = style::button(
-        Component::text("Reset"),
-        Component::text(format!("{COMMAND} reset {full}")),
-        ClickEvent::SuggestCommand(format!("{COMMAND} reset {full}")),
-    );
-    lines.push(change.append(Component::text(" ")).append(reset));
+    lines.push(style::joined([
+        style::fill(
+            Component::text("change"),
+            &format!("{COMMAND} set {full} "),
+            Component::text("Click to fill in a change"),
+        ),
+        style::fill(
+            Component::text("reset"),
+            &format!("{COMMAND} reset {full}"),
+            Component::text("Click to fill in the reset to the default"),
+        ),
+    ]));
     lines
 }
 
@@ -488,11 +534,11 @@ fn search(config: &Config, text: &str) -> Vec<Component> {
     if found.is_empty() {
         return vec![style::error(t(
             "config.not_found",
-            "No key matches %s",
-            vec![super::soulshale_cmd::name(text)],
+            "No key matches %s.",
+            vec![arg(style::faulty(text))],
         ))];
     }
-    let mut lines = vec![style::header(Component::text(format!(
+    let mut lines = vec![style::title(Component::text(format!(
         "{SOULSHALE_FILE}: {text}"
     )))];
     lines.extend(
@@ -504,8 +550,8 @@ fn search(config: &Config, text: &str) -> Vec<Component> {
     if found.len() > SEARCH_SHOWN {
         lines.push(style::text(t(
             "config.more",
-            "%s more; search for more words",
-            vec![super::soulshale_cmd::count(
+            "%s more, a longer text finds fewer.",
+            vec![count(
                 u64::try_from(found.len().saturating_sub(SEARCH_SHOWN)).unwrap_or(0),
             )],
         )));
@@ -523,10 +569,10 @@ pub(super) fn edit_file(
         vec![
             style::error(t(
                 "config.write_failed",
-                "Could not change %s:",
-                vec![super::soulshale_cmd::name(SOULSHALE_FILE)],
+                "%s was not changed.",
+                vec![super::soulshale_cmd::plain(SOULSHALE_FILE)],
             )),
-            style::item(style::value(e)),
+            style::text(Component::text(e)),
         ]
     };
     let file = server.dir().join(SOULSHALE_FILE);
@@ -547,41 +593,51 @@ fn outcome(
     path: &KeyPath,
     reload: Result<crate::server::ReloadReport, String>,
 ) -> Vec<Component> {
-    let mut lines = Vec::new();
-    if let Err(e) = reload {
-        lines.push(style::error(t(
-            "reload.failed",
-            "Reloading soulshale.toml failed, the old values stay:",
-            vec![],
-        )));
-        lines.push(style::item(style::value(e)));
-        return lines;
+    let report = match reload {
+        Ok(report) => report,
+        Err(e) => return reload_failed(&e),
+    };
+    if path.display().starts_with("network.tls-")
+        && let Some(Err(e)) = report.https
+    {
+        return super::soulshale_cmd::https_failed(&e);
     }
-    if let Some((name, _)) = edit::env_override(path) {
-        let value = edit::current(server.config(), path)
+    let line = if let Some((name, _)) = edit::env_override(path) {
+        let now = edit::current(server.config(), path)
             .map_or_else(String::new, |v| edit::shown(path, &v));
-        lines.push(style::warning(t(
-            "config.env",
-            "The environment variable %s overrides it: the server keeps %s until it is removed",
-            vec![
-                super::soulshale_cmd::name(name),
-                super::soulshale_cmd::value(value),
-            ],
-        )));
+        env_wins(name, now)
+    } else if path.on_load() {
+        style::text(t(
+            "config.on_load",
+            "It takes effect when the world is loaded next.",
+            vec![],
+        ))
     } else if path.restart() {
-        lines.push(
-            style::rated("Takes effect after a restart ", style::Rating::Fair).append(
-                style::button(
-                    Component::text("Restart"),
-                    Component::text("/soulshale restart"),
-                    ClickEvent::SuggestCommand("/soulshale restart".to_owned()),
-                ),
+        style::joined([
+            style::text(t(
+                "config.on_restart",
+                "It takes effect after a restart",
+                vec![],
+            )),
+            style::fill(
+                Component::text("restart"),
+                "/soulshale restart",
+                Component::text("Fills in /soulshale restart"),
             ),
-        );
+        ])
     } else {
-        lines.push(style::text(t("config.applied", "Applied now", vec![])));
-    }
-    lines
+        style::text(t("config.applied", "It applies now.", vec![]))
+    };
+    vec![line]
+}
+
+/// An environment variable keeps its value whatever the file says.
+pub(super) fn env_wins(variable: String, now: String) -> Component {
+    style::text(t(
+        "config.env",
+        "The environment variable %s overrides it, the server keeps %s until it is removed.",
+        vec![value(variable), value(now)],
+    ))
 }
 
 /// `config set <key> <value>`.
@@ -593,11 +649,11 @@ fn set(server: &mut Server, path: &KeyPath, value: &toml::Value) -> Vec<Componen
         Ok(None) => return Vec::new(),
         Err(lines) => return lines,
     };
-    let mut lines = vec![style::success(t(
+    let mut lines = vec![style::text(t(
         "config.set",
-        "Set %s to %s",
+        "Set %s to %s.",
         vec![
-            super::soulshale_cmd::name(path.display()),
+            super::soulshale_cmd::value(path.display()),
             super::soulshale_cmd::value(edit::shown(path, value)),
         ],
     ))];
@@ -615,21 +671,18 @@ fn reset(server: &mut Server, path: &KeyPath) -> Vec<Component> {
         Ok(None) => {
             return vec![style::text(t(
                 "config.not_set",
-                "%s is not set in soulshale.toml",
-                vec![super::soulshale_cmd::name(path.display())],
+                "%s is not set in soulshale.toml.",
+                vec![value(path.display())],
             ))];
         }
         Err(lines) => return lines,
     };
     let now =
         edit::current(server.config(), path).map_or_else(String::new, |v| edit::shown(path, &v));
-    let mut lines = vec![style::success(t(
+    let mut lines = vec![style::text(t(
         "config.reset",
-        "Reset %s: now %s",
-        vec![
-            super::soulshale_cmd::name(path.display()),
-            super::soulshale_cmd::value(now),
-        ],
+        "%s is back to %s.",
+        vec![value(path.display()), value(now)],
     ))];
     lines.extend(outcome(server, path, reload));
     lines

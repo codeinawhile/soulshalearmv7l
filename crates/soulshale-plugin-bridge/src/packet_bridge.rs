@@ -6,7 +6,7 @@ use std::sync::Arc;
 use soulshale_abi::network as net;
 use soulshale_abi::{Status, status};
 use soulshale_plugin_host::{
-    Around, PacketInterest, PacketProtocol, PacketStage, Peer, Verdict, WeakPluginHost,
+    Around, PacketInterest, PacketProtocol, PacketStage, Peer, Sent, Verdict, WeakPluginHost,
 };
 use soulshale_protocol::tap::{self, Interceptor, Mask, PacketTap, Stage};
 use soulshale_protocol::{Direction, State};
@@ -23,7 +23,7 @@ fn state_of(state: u32) -> Option<State> {
     STATES.get(usize::try_from(state).ok()?).copied()
 }
 
-fn abi_state(state: State) -> u32 {
+pub(crate) fn abi_state(state: State) -> u32 {
     match state {
         State::Handshake => net::packet_state::HANDSHAKE,
         State::Status => net::packet_state::STATUS,
@@ -86,6 +86,32 @@ fn value_error(e: soulshale_protocol::Error) -> (Status, String) {
     }
 }
 
+/// Whether the clientbound play packet `body` is a message to some players only (`/msg`, `/w`,
+/// `/tell`, `/teammsg`), or no chat message that can be read.
+pub fn is_private_message(body: &[u8]) -> bool {
+    use soulshale_data::names::{chat_type, registry};
+    use soulshale_protocol::components_nbt::RegistryNames as _;
+    use soulshale_protocol::sets::ClientboundPlay as Packet;
+    let bound = match Packet::decode(body) {
+        Ok(Packet::PlayerChat(p)) => p.chat_type,
+        Ok(Packet::DisguisedChat(p)) => p.chat_type,
+        _ => return true,
+    };
+    let names = &soulshale_protocol::item::InstalledRegistries;
+    usize::try_from(bound.chat_type)
+        .ok()
+        .and_then(|id| names.entry_name(registry::CHAT_TYPE, id))
+        .is_none_or(|name| {
+            [
+                chat_type::MSG_COMMAND_INCOMING,
+                chat_type::MSG_COMMAND_OUTGOING,
+                chat_type::TEAM_MSG_COMMAND_INCOMING,
+                chat_type::TEAM_MSG_COMMAND_OUTGOING,
+            ]
+            .contains(&name.as_ref())
+        })
+}
+
 /// The protocol of this server, publishing the packets with listeners to its packet tap.
 pub struct TapProtocol(pub Arc<PacketTap>);
 
@@ -131,6 +157,33 @@ impl PacketProtocol for TapProtocol {
         let (state, direction) = state_direction(state, direction)?;
         let names = &soulshale_protocol::item::InstalledRegistries;
         soulshale_protocol::value::decode_body(state, direction, body, names).map_err(value_error)
+    }
+
+    fn sent(&self, body: &[u8]) -> Sent {
+        use soulshale_game::block::sent_key;
+        use soulshale_protocol::sets::ServerboundPlay as Packet;
+        // What does not read runs nothing.
+        let Ok(packet) = Packet::decode(body) else {
+            return Sent::Nothing;
+        };
+        Sent::Command(match packet {
+            Packet::ChatCommand(p) => p.command,
+            Packet::ChatCommandSigned(p) => p.command,
+            Packet::SetCommandBlock(p) => p.command,
+            Packet::SetCommandMinecart(p) => p.command,
+            Packet::SetStructureBlock(p) => sent_key(&p),
+            Packet::JigsawGenerate(p) => sent_key(&p),
+            Packet::TestInstanceBlockAction(p) => sent_key(&p),
+            Packet::SetCreativeModeSlot(mut p) => {
+                soulshale_game::command_marks::mark_item(&mut p.item);
+                return Sent::Body(Packet::SetCreativeModeSlot(p).encode_body());
+            }
+            _ => return Sent::Nothing,
+        })
+    }
+
+    fn is_private(&self, body: &[u8]) -> bool {
+        is_private_message(body)
     }
 
     fn encode_value(

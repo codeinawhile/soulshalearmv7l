@@ -144,7 +144,7 @@ pub fn mixed_color(a: u8, b: u8, random: &mut LegacyRandom) -> u8 {
         (11, 13) => Some(9),
         _ => None,
     };
-    mixed.unwrap_or(if random.next_boolean() { a } else { b })
+    mixed.unwrap_or_else(|| if random.next_boolean() { a } else { b })
 }
 
 /// Plays a sound of a mob outside its tick with explicit volume and pitch.
@@ -259,19 +259,22 @@ pub fn save_ageable(m: &MobData, out: &mut Compound) {
         out.insert("AgeLocked", m.age_locked);
     }
     out.insert("InLove", m.in_love);
-    if let Some(c) = m.love_cause {
+    if let Some(&c) = m.love_cause.as_deref() {
         out.insert("LoveCause", Tag::uuid(c));
     }
 }
 
 /// Reads the `AgeableMob` and `Animal` NBT.
 pub fn load_ageable(m: &mut MobData, tag: &Compound) {
-    m.age = int(tag, "Age").unwrap_or(0);
-    m.baby = m.age < 0;
-    m.forced_age = int(tag, "ForcedAge").unwrap_or(0);
-    m.age_locked = tag.get_bool_or("AgeLocked", false);
+    // `AgeableMob.readAdditionalSaveData`: only kinds that `canBeABaby`.
+    if m.kind != Kind::Parrot {
+        m.age = int(tag, "Age").unwrap_or(0);
+        m.baby = m.age < 0;
+        m.forced_age = int(tag, "ForcedAge").unwrap_or(0);
+        m.age_locked = tag.get_bool_or("AgeLocked", false);
+    }
     m.in_love = int(tag, "InLove").unwrap_or(0);
-    m.love_cause = tag.get_uuid("LoveCause");
+    m.love_cause = tag.get_uuid("LoveCause").map(Box::new);
 }
 
 /// The `attributes` list of the base values a kind changes (horse stats, tame wolves).
@@ -769,11 +772,11 @@ impl FamilyHooks for Hooks {
                 };
                 crate::mob::equipment::pick_up_items(t, &rules, Some(fox::pick_up), reach);
             }
-            Kind::Panda if !t.mob_ref().baby => {
-                let rules = panda::pickup_rules();
+            Kind::Panda => {
+                let rules = crate::mob::equipment::PickupRules::default();
                 crate::mob::equipment::pick_up_items(t, &rules, Some(panda::pick_up), reach);
             }
-            _ => {}
+            _ => crate::mob::equipment::pick_up_any(t),
         }
     }
 
@@ -836,15 +839,15 @@ impl FamilyHooks for Hooks {
         parent: &MobData,
         partner: &MobData,
         child: &mut MobData,
-        random: &mut LegacyRandom,
+        random: &mut crate::mob::fam::BreedRandom<'_>,
     ) {
         match parent.kind {
             Kind::Llama | Kind::TraderLlama => {
-                llama::breed_offspring(parent, partner, child, random);
+                llama::breed_offspring(parent, partner, child, random.parent);
             }
-            k if is_horse(k) => horse::breed_offspring(parent, partner, child, random),
+            k if is_horse(k) => horse::breed_offspring(parent, partner, child, random.parent),
             Kind::Wolf | Kind::Cat => {
-                child.variant = if random.next_boolean() {
+                child.variant = if random.parent.next_boolean() {
                     parent.variant
                 } else {
                     partner.variant
@@ -853,17 +856,17 @@ impl FamilyHooks for Hooks {
                     child.owner = parent.owner;
                     child.tame = true;
                     child.persistent = true;
-                    let c = mixed_color(st(parent).collar, st(partner).collar, random);
+                    let c = mixed_color(st(parent).collar, st(partner).collar, random.level);
                     st_mut(child).collar = c;
                     if child.kind == Kind::Wolf {
                         wolf::apply_taming_side_effects(child);
                     }
                 }
                 if child.kind == Kind::Wolf {
-                    st_mut(child).sound_variant = wolf::random_sound_variant(data, random);
+                    st_mut(child).sound_variant = wolf::random_sound_variant(data, random.parent);
                 }
             }
-            Kind::Fox => fox::breed_offspring(parent, partner, child, random),
+            Kind::Fox => fox::breed_offspring(parent, partner, child, random.parent),
             Kind::Panda => panda::breed_offspring(parent, partner, child, random),
             Kind::Rabbit => rabbit::breed_offspring(parent, partner, child, random),
             Kind::Ocelot | Kind::PolarBear | Kind::Parrot => {}
@@ -1096,7 +1099,7 @@ impl FamilyHooks for Hooks {
 
 /// `ClimbOnTopOfPowderSnowGoal.canUse`: in powder snow (this or the last tick), a
 /// `#powder_snow_walkable_mobs` kind, with powder snow or no collision above.
-fn climb_powder_snow_can_use(t: &Tick<'_, '_>) -> bool {
+pub(crate) fn climb_powder_snow_can_use(t: &Tick<'_, '_>) -> bool {
     let m = t.mob_ref();
     if !(m.was_in_powder_snow || m.in_powder_snow)
         || !crate::status::entity_in_tag(

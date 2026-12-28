@@ -142,6 +142,15 @@ fn tracker(c: &mut Bench) {
         2000,
         160.0,
     );
+    // A crowd in one place, as the load test's `dense` step.
+    bench(
+        c,
+        "tracker_1000_walking_players_500_mobs_vanilla",
+        Profile::Vanilla,
+        1000,
+        500,
+        96.0,
+    );
 }
 
 bench_group!(benches, tracker);

@@ -110,6 +110,11 @@ impl CappedMean {
 }
 
 impl Regulator {
+    /// Whether nothing is shed.
+    pub(crate) fn is_calm(&self) -> bool {
+        self.level == 0
+    }
+
     /// The levels in their order for `rules`, with the world's own simulation distance and
     /// whether its path finding budget and the players' chunk load rate are limited.
     fn steps(rules: &OverloadRules, simulation_distance: u8, limited: Limited) -> Vec<Step> {
@@ -423,7 +428,7 @@ impl super::ServerWorld {
             text: what,
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldOverload)
         };
-        crate::plugins::hooks_of_world(global, self.id).event(&mut ev);
+        crate::plugins::fire_in(global, self.id, &self.level, &mut ev);
     }
 
     /// The view and simulation distance of the world's settings (or the last a plugin set),

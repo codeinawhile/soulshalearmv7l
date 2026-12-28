@@ -118,20 +118,6 @@ fn snow_golem_melts(level: &crate::state::Level, pos: BlockPos) -> bool {
         .unwrap_or(level.settings.snow_golem_melts)
 }
 
-/// `ENTITY_BLOCK_FORM` (Bukkit's `EntityBlockFormEvent`) for a snow golem's snow at `pos`.
-fn snow_form_allowed(t: &Tick<'_, '_>, pos: BlockPos) -> bool {
-    let level: &crate::state::Level = t.level;
-    crate::block::hook_events::passes(level, crate::hooks::EventKind::EntityBlockForm, |base| {
-        crate::hooks::Event {
-            pos,
-            key: crate::block::hook_events::state_text(level.block(pos)),
-            state: Some(ids::SNOW.default_state()),
-            entity: t.ents.store.get(t.id).map_or(0, |e| e.uuid()),
-            ..base
-        }
-    })
-}
-
 /// `SnowGolem.aiStep`: one fire damage per tick where snow golems melt (hot biomes, the
 /// Nether), then a snow trail where it walks (with mob griefing).
 pub(super) fn snow_ai_step(t: &mut Tick<'_, '_>) {
@@ -155,7 +141,10 @@ pub(super) fn snow_ai_step(t: &mut Tick<'_, '_>) {
         let z = soulshale_base::math::floor(p.z + f64::from((i / 2 % 2 * 2 - 1) as f32 * 0.25));
         let pos = BlockPos::new(x, y, z);
         // The four positions can be the same block: a later one sees the snow placed before.
-        if t.block(pos).is_air() && t.level.can_survive(snow, pos) && snow_form_allowed(t, pos) {
+        if t.block(pos).is_air()
+            && t.level.can_survive(snow, pos)
+            && crate::block::hook_events::entity_may_form(t.level, t.ents, t.id, pos, snow)
+        {
             t.cx.actions.push(WorldAction::SetBlock(pos, snow, 3));
             let at = Vec3::new(
                 f64::from(pos.x) + 0.5,
@@ -317,7 +306,8 @@ pub(super) fn iron_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> bool {
 /// The iron golem's fling: up by 0.4 scaled by what the knockback resistance leaves.
 pub(crate) fn fling(v: Vec3, knockback_resistance: f64) -> Vec3 {
     let scale = (1.0 - knockback_resistance).max(0.0);
-    Vec3::new(v.x, v.y + f64::from(0.4_f32) * scale, v.z)
+    // Added as a vector: a -0.0 of x or z becomes 0.0 like in Java.
+    v + Vec3::new(0.0, f64::from(0.4_f32) * scale, 0.0)
 }
 
 /// `Crackiness.GOLEM.byFraction`: 0 none, 1 low, 2 medium, 3 high.

@@ -27,6 +27,7 @@ soulshale-datapack.workspace = true
 soulshale-game = { workspace = true, features = ["test-support"] }
 soulshale-light.workspace = true
 soulshale-nbt.workspace = true
+soulshale-platform.workspace = true
 soulshale-protocol.workspace = true
 soulshale-server = { workspace = true, features = ["test-support"] }
 soulshale-storage.workspace = true

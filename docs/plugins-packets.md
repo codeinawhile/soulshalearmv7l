@@ -29,6 +29,23 @@ network::listen(true, packet_state::PLAY, id).handle(|packet| {
 `network::send` sends a packet to a player, `network::receive` handles one as if the player had
 sent it.
 
+A sandboxed plugin (WebAssembly) also needs the right for what a packet does; native plugins need
+none. Without it a listener is not called with the packet, and sending, `set_body` and `insert`
+answer `DENIED`:
+
+| Packet | Right |
+|---|---|
+| Seeing private messages (`/msg`, `/teammsg`) in `player_chat` and `disguised_chat` | `commands.watch` |
+| Sending `disconnect` | `players.kick` |
+| Sending `transfer` | `players.transfer` |
+| Sending cookie packets, seeing `store_cookie` and `cookie_response` | `players.cookies` |
+| Sending `custom_payload` on a channel of BungeeCord or Velocity | `network.proxy` |
+| Sending `login_finished`, `finish_configuration` or `start_configuration` | `network.login` |
+
+`system_chat` packets carry `/tellraw` and the private messages of plugins with commands of their
+own. Nothing in the packet tells them from other messages, so listeners get them without
+`commands.watch`.
+
 ## Packet values
 
 `network::decode` turns a body into a value and `network::encode` a value into a body, with the
@@ -111,6 +128,10 @@ Messages go both ways in the play state; a configuration-state exchange uses the
 listeners and `raw::network::send_connection`, `hold_configuration` and
 `release_configuration`.
 
+Modded clients can tell which mods they have. `Player::client_mod_details` gives each mod with its
+properties, `raw::network::connection_mods` does so for a connection in configuration. The list is
+what the client claims: do not rely on it against cheats.
+
 ## Services off the tick
 
 A plugin may run its own servers next to the game: a UDP socket for voice, an HTTP server for a
@@ -120,7 +141,7 @@ web page. Start their threads in `enable` and stop them in `disable`. From those
   rotation, alive, spectator) without waiting for any world: what each world published at the
   end of its last tick. Cheap enough to call per received packet; prefer one `positions()` per
   batch of work.
-- `Player::has_permission`, `Player::name`, `Player::info`, `Player::client` (its address),
+- `Player::has_permission`, `Player::name`, `Player::info`, `Player::client_details` (its address),
   `Player::plugin_message` and the other `Player` calls work from any thread.
 - Changing game state goes through a task on its owner (see [Scheduler](plugins-scheduler.md)).
 
@@ -130,23 +151,65 @@ in Docker, e.g. `-p 24454:24454/udp`).
 ## HTTP on the game port
 
 A plugin can also answer plain HTTP requests on the Minecraft port itself, as Paper plugins do
-that serve their resource pack there (`soulshale.network` 1.5, `raw::network::subscribe_http`).
+that serve their resource pack there (`soulshale.network` 1.5, `network::on_http`).
 While a handler is there, a connection that starts with `GET `, `HEAD` or `POST` has its head read (at
 most 8 KiB within the handshake timeout, else 431 or closed) and goes to the handlers in turn as
 a `REQUEST` event; without a handler the port does not look at the first bytes at all.
 
-- The handler answers `OK` to take the connection; any other status declines it. A connection
+- The handler answers `Ok(true)` (in C: `OK`) to take the connection; `Ok(false)`, an error or any
+  other status declines it. A connection
   no handler takes goes to Bedrock's `NetherNet` signaling when Bedrock shares the port, else it
   is closed.
-- `http_write` and `http_close` work from any thread, also during the `REQUEST` call (writes of a
+- `write` and `close` of the event's `connection()` (`http_write`, `http_close`) work from any thread, also during the `REQUEST` call (writes of a
   handler that then declines are dropped). Writes are buffered up to 4 MiB per connection: then
   `LIMIT`, and a `WRITABLE` event once half of it is sent; send large files in pieces.
 - Bytes after the head, a request body and further keep-alive requests come as `DATA`; `CLOSED`
   is the last event. A connection is closed after 30 seconds without reading or writing.
 - Handlers run on network threads and may block; like a `CONCURRENT` packet listener they run
-  without a `serialized` plugin's lock, so they and what they touch must be thread-safe. Taken connections count against the server's
-  connection limit and at most 8 per address; they stay open when the handler is removed (without
+  without a `serialized` plugin's lock, so they and what they touch must be thread-safe. At most 512
+  connections are taken at once, apart from the server's own connection limit, and at most 8 per
+  address; this machine and the addresses in `proxy.trusted-proxies` are exempt from the limit per
+  address. They stay open when the handler is removed (without
   further events) and close when the plugin is unloaded.
+
+### HTTPS
+
+The server owner can put a certificate in `soulshale.toml`; without one there is no HTTPS (the
+default):
+
+```toml
+[network]
+tls-cert = "tls/fullchain.pem"
+tls-key = "tls/privkey.pem"
+```
+
+The handlers then also get the requests of `https://` addresses on the Minecraft port, decrypted.
+What they write is encrypted. Plain requests and Minecraft go on as before. Plugins need no change;
+one that builds links asks `is_tls()` of the event (`soulshale.network` 1.8):
+
+```rust
+let scheme = if e.is_tls() { "https" } else { "http" };
+```
+
+- The certificate has to be for the name in the address, such as `play.example.com` in
+  `https://play.example.com:25565/pack.zip`. The server does not get certificates itself. It speaks
+  TLS 1.2 and 1.3 with HTTP/1.1.
+- **Renewing:** `/soulshale reload config` reads both files again. When they cannot be used, the old
+  certificate stays and the command says why. At the start, the server refuses files it cannot use.
+  Both times the console warns when the certificate has ended or ends within 14 days.
+- Links are followed. Usually only `root` may read certbot's files, so copy them in a hook after
+  each renewal (`/etc/letsencrypt/renewal-hooks/deploy/soulshale.sh`, for a server that runs as the
+  user `minecraft`):
+
+  ```sh
+  #!/bin/sh
+  install -D -o minecraft -m 600 "$RENEWED_LINEAGE/fullchain.pem" /srv/minecraft/tls/fullchain.pem
+  install -D -o minecraft -m 600 "$RENEWED_LINEAGE/privkey.pem" /srv/minecraft/tls/privkey.pem
+  ```
+
+- An encrypted connection counts among the taken ones above from its first byte. The server starts
+  one handshake every 10 ms at most; more wait their turn.
+- An encrypted connection no handler takes is closed. HTTPS does not work through the tunnel.
 
 ## Anti-cheat checks
 
@@ -160,7 +223,7 @@ while no plugin uses it.
 - **Collisions**: `raw::worlds::collision_boxes`, `box_check` and `collide_move` use the server's
   own collision code (blocks, world border, stepping up).
 - **Reach and sight**: `ctx.world(world).raytrace(..)`.
-- **Client**: `Player::client` tells Java or Bedrock, the protocol and game version the client
+- **Client**: `Player::client_details` tells Java or Bedrock, the protocol and game version the client
   really speaks, its brand and, for Bedrock, the input mode.
 - **Transactions**: a transaction is a ping the client answers once it has handled every packet
   before it. `network::on_transaction` receives the answers with their round trip;
@@ -198,9 +261,10 @@ were set. A view goes when the plugin removes it, is disabled or the viewer leav
 The typed view is `PlayerView` (one player: `PlayerView::of(uuid)` or `player.view()`,
 several: `PlayerView::for_all(&uuids)`): fake blocks and signs, block entity data, block damage,
 level events, equipment per viewer, animations (`hurt`), shown effects, health and experience,
-camera, `look_at`, a border of their own (`view::Border`), hiding and showing entities, and tab
+camera, `look_at`, a border of their own (`view::Border`), map pixels and cursors (`map`), hiding and showing entities, and tab
 list entries (`TabEntry`, with `skin`, `display_name`, `order`, `latency`, `game_mode`). A view
-of nobody sends nothing; `TabEntry::show_everyone` shows an entry to every player. A
+of nobody sends nothing. `Player::server_links` and `Player::chat_completions` set a player's pause
+menu links and chat completions; `TabEntry::show_everyone` shows an entry to every player. A
 `FakeEntity` is removed when it is dropped:
 
 ```rust

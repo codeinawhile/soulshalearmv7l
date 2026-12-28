@@ -11,7 +11,7 @@ use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_base::random::LegacyRandom;
-use soulshale_base::{Aabb, BlockPos, ChunkPos, Vec3};
+use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_config::{GameMode, VanillaOr, WorldRules};
 use soulshale_data::entity::ids;
 use soulshale_game::advancements::{Event, TriggerKind};
@@ -50,6 +50,7 @@ mod entity_phase;
 mod entity_tick;
 mod environment;
 mod gravity;
+mod level_use;
 mod player_events;
 mod plugin_spawns;
 mod saved;
@@ -59,19 +60,20 @@ use settings::{settings, spawn_intervals, spawn_limits};
 mod entity_action;
 pub(crate) use entity_action::PlayerActions;
 pub use entity_action::player_entity_action;
+#[cfg(test)]
+pub(crate) use entity_action::refused;
 
 use environment::{EnvMemo, environment, environment_with};
 
-use player_events::{player_entity_event, unknown_entity_event};
+use player_events::{entity_event, player_entity_event, unknown_entity_event};
 use saved::{FightData, RaidsData, TraderSavedData};
-pub use vehicle_input::player_vehicle_input;
 use vehicle_input::stop_riding_in_walk;
+pub use vehicle_input::{Steering, player_vehicle_input};
 
 /// The mob state of one world.
 #[derive(Debug)]
 pub(crate) struct WorldMobs {
-    /// The End's dragon fight.
-    fight: Option<DragonFight>,
+    /// The saved data of the End's dragon fight ([`Level::dragon_fight`]).
     fight_data: Option<Arc<FightData>>,
     cx: MobContext,
     spawner: Spawner,
@@ -79,8 +81,6 @@ pub(crate) struct WorldMobs {
     seed: i64,
     /// The start values of the mobs that generation places with structures.
     pub(crate) structure_mobs: Option<Arc<mob::GeneratedMobs>>,
-    /// The factory of `WorldGenRegion.getRandom()` for chunk generation spawns.
-    region_random: soulshale_worldgen::random::AnyPositional,
     settings: MobSettings,
     /// [`Self::settings`] and [`Self::spawn_intervals`] of the rules, before the overload
     /// regulator's relief.
@@ -89,15 +89,10 @@ pub(crate) struct WorldMobs {
     /// What the overload regulator sheds (`performance.overload`).
     relief: crate::world::overload::Relief,
     limits: SpawnLimits,
-    /// Plugins' changes of the spawning and the bonus chest setting.
-    pub(crate) plugin: plugin_spawns::PluginSpawns,
     /// Ticks between natural spawn rounds per category (`performance.spawning.*-interval`).
     spawn_intervals: [u16; 7],
     /// The players' speeds for `performance.spawning.fast-player-speed`.
     speeds: PlayerSpeeds,
-    /// Generated chunks waiting to become live, with the ticks they waited.
-    generated: Vec<(ChunkPos, u32)>,
-    scratch: Vec<ChunkPos>,
     ticks: u64,
     /// The environment [`Self::update_environment`] computed for the next mob tick.
     env_memo: EnvMemo,
@@ -148,21 +143,14 @@ impl WorldMobs {
     }
 
     /// [`crate::world::ServerWorld::fresh_dragon_fight`].
-    pub(crate) fn fresh_dragon_fight(&mut self) {
-        if let Some(fight) = &mut self.fight {
+    pub(crate) fn fresh_dragon_fight(level: &mut Level) {
+        if let Some(fight) = level.dragon_fight.get_mut() {
             fight.fresh_player_scan();
         }
     }
 
-    /// `legacy_random`: the noise settings' `legacy_random_source` of the world's generator.
-    pub(crate) fn new(
-        table: Option<Arc<SpawnTable>>,
-        (seed, legacy_random): (i64, bool),
-        rules: &WorldRules,
-    ) -> WorldMobs {
+    pub(crate) fn new(table: Option<Arc<SpawnTable>>, seed: i64, rules: &WorldRules) -> WorldMobs {
         WorldMobs {
-            region_random: mob::region_random_factory(seed, legacy_random),
-            fight: None,
             fight_data: None,
             item_scratch: crate::blocks::ItemScratch::default(),
             ride_walk: riding::TickWalk::default(),
@@ -177,11 +165,8 @@ impl WorldMobs {
             rule_spawn_intervals: spawn_intervals(rules),
             relief: crate::world::overload::Relief::default(),
             limits: spawn_limits(rules),
-            plugin: plugin_spawns::PluginSpawns::default(),
             spawn_intervals: spawn_intervals(rules),
             speeds: PlayerSpeeds::new(rules),
-            generated: Vec::new(),
-            scratch: Vec::new(),
             ticks: 0,
             env_memo: None,
             activation: soulshale_game::mob::Activation::default(),
@@ -310,7 +295,7 @@ impl WorldMobs {
         let fight = DragonFight::new(saved.as_ref(), self.seed, &mut bar_random);
         let store = Arc::new(FightData::default());
         data.register(Arc::clone(&store) as _);
-        self.fight = Some(fight);
+        level.dragon_fight = mob::FightSlot::Here(Box::new(fight));
         self.fight_data = Some(store);
     }
 
@@ -326,7 +311,7 @@ impl WorldMobs {
     ) {
         let level_data = level.game_data_arc().cloned();
         self.flush_dragon_events(level, survival, global, frame, dimension);
-        let Some(fight) = &mut self.fight else {
+        let Some(mut fight) = level.dragon_fight.lend() else {
             self.cx.dragon_fight = None;
             return;
         };
@@ -361,7 +346,8 @@ impl WorldMobs {
         }
         fight.tick(level, &mut env, &mut self.cx);
         self.cx.dragon_fight = Some(fight.view());
-        self.store_fight();
+        self.store_fight(&mut fight);
+        level.dragon_fight = mob::FightSlot::Here(fight);
         self.apply_explosion_hurts(level, survival, global, frame, dimension);
         self.apply_actions(level, survival, global, frame, dimension);
         survival.deliver(level, global, frame);
@@ -377,7 +363,7 @@ impl WorldMobs {
     ) {
         let level_data = level.game_data_arc().cloned();
         let events = std::mem::take(&mut self.cx.dragon_events);
-        let Some(fight) = &mut self.fight else {
+        let Some(mut fight) = level.dragon_fight.lend() else {
             return;
         };
         let state = &global.world.level;
@@ -409,7 +395,8 @@ impl WorldMobs {
             fight.handle(level, &mut env, &mut self.cx, event);
         }
         self.cx.dragon_fight = Some(fight.view());
-        self.store_fight();
+        self.store_fight(&mut fight);
+        level.dragon_fight = mob::FightSlot::Here(fight);
     }
 
     /// World changes entity ticks queued and that were applied after their tick, since the
@@ -418,18 +405,38 @@ impl WorldMobs {
         self.deferred_actions
     }
 
+    /// The mob ticks so far.
+    #[cfg(test)]
+    pub(crate) fn ticks(&self) -> u64 {
+        self.ticks
+    }
+
+    /// The entity phase of a world at rest: only its tick count moves.
+    pub(crate) fn rest_tick(&mut self) {
+        self.ticks += 1;
+    }
+
     /// What the entities' tick asked of the world (tickets, gateway exits, pearl owners).
     pub(crate) fn take_travel(&mut self) -> Vec<soulshale_game::portal::TravelRequest> {
         std::mem::take(&mut self.cx.travel)
     }
 
     /// Takes over changed rules (config reload).
-    pub(crate) fn set_rules(&mut self, rules: &WorldRules) {
+    pub(crate) fn set_rules(&mut self, rules: &WorldRules, level: &Level) {
         self.rule_settings = settings(rules);
         self.limits = spawn_limits(rules);
         self.rule_spawn_intervals = spawn_intervals(rules);
         self.speeds = PlayerSpeeds::new(rules);
         self.apply_relief();
+        self.configure_spawning(level);
+    }
+
+    /// Gives the level the rules' caps and intervals ([`Level::spawning`]).
+    pub(crate) fn configure_spawning(&self, level: &Level) {
+        let max_tnt = self.rule_settings.max_tnt_per_tick;
+        level
+            .spawning()
+            .configure(self.limits.caps, self.rule_spawn_intervals, max_tnt);
     }
 
     /// Takes the overload regulator's relief: rarer natural spawn rounds, no wake-ups of
@@ -490,36 +497,11 @@ impl WorldMobs {
         };
         let values = std::sync::Arc::clone(&level.values);
         let difficulty = values.difficulty();
-        // New chunks: their animals once they are live.
-        level.chunks.take_generated(&mut self.scratch);
-        self.generated
-            .extend(self.scratch.drain(..).map(|c| (c, 0)));
-        if !self.generated.is_empty() {
-            let mut waiting = Vec::new();
-            for (chunk, waited) in std::mem::take(&mut self.generated) {
-                if !level.chunks.is_loaded_full(chunk) {
-                    // Generated chunks become live within a few ticks unless they unload.
-                    if waited < 200 {
-                        waiting.push((chunk, waited + 1));
-                    }
-                    continue;
-                }
-                if values.rules.bool(Rule::SPAWN_MOBS) {
-                    mob::spawn_for_chunk_generation(
-                        level,
-                        &table,
-                        &env,
-                        chunk,
-                        (self.seed, &self.region_random),
-                        difficulty,
-                    );
-                }
-            }
-            self.generated = waiting;
-        }
+        mob::spawn_generation_animals(level);
         let mut players: Vec<(EntityId, Vec3)> = live_players(&level.entities).collect();
         // `performance.spawning.fast-player-speed`: fast players make no chunks spawn.
         self.speeds.retain_slow(&mut players);
+        let spawning = *level.spawning();
         let input = SpawnInput {
             players: &players,
             spawn_point,
@@ -528,12 +510,12 @@ impl WorldMobs {
             spawn_enemies: values.rules.bool(Rule::SPAWN_MONSTERS),
             difficulty,
             env,
-            limits: self.plugin.limits(self.limits),
+            limits: plugin_spawns::limits(&spawning, self.limits),
             thunder: StrikeInput {
                 spawn_mobs: values.rules.bool(Rule::SPAWN_MOBS),
                 clock_time: overworld_clock_time(level),
             },
-            due: self.plugin.due(self.spawn_intervals, level.game_time()),
+            due: plugin_spawns::due(&spawning, self.spawn_intervals, level.game_time()),
         };
         match tiles {
             Some(run) => {
@@ -688,6 +670,22 @@ impl WorldMobs {
         }
     }
 
+    /// Finds the players and the crowds that decide which mobs tick fully this tick.
+    fn begin_activation(&mut self, level: &Level) {
+        self.activation_players.clear();
+        if self.settings.activation.enabled() {
+            self.activation_players
+                .extend(live_players(&level.entities));
+        }
+        self.activation.begin_tick(
+            self.settings.activation,
+            self.ticks,
+            &self.activation_players,
+        );
+        self.activation
+            .find_crowds(&level.entities, &self.activation_players);
+    }
+
     /// `entityTickList.forEach(tickNonPassenger)`: falling blocks, mobs, arrows, orbs and the
     /// players' `ServerPlayer.tick` in tick order. Mobs, arrows and orbs only tick in chunks
     /// that tick.
@@ -747,16 +745,7 @@ impl WorldMobs {
             spawn_mobs: values.rules.bool(Rule::SPAWN_MOBS),
             spawn_monsters: values.rules.bool(Rule::SPAWN_MONSTERS),
         };
-        self.activation_players.clear();
-        if self.settings.activation.enabled() {
-            self.activation_players
-                .extend(live_players(&level.entities));
-        }
-        self.activation.begin_tick(
-            self.settings.activation,
-            self.ticks,
-            &self.activation_players,
-        );
+        self.begin_activation(level);
         let mut cursor = level.entities.store.tick_cursor();
         survival.settle(level, global, frame);
         let mut run = entity_phase::PhaseRun {
@@ -771,7 +760,7 @@ impl WorldMobs {
             players,
             in_end: dimension == END_DIMENSION,
             activation: self.activation.enabled(),
-            tnt_left: self.settings.max_tnt_per_tick,
+            tnt_left: level.spawning().max_tnt_per_tick,
             profile: if self.profiling {
                 Some(self.entity_profile.take().unwrap_or_default())
             } else {
@@ -784,7 +773,9 @@ impl WorldMobs {
             match step {
                 Walk::Tick { id, .. } => {
                     let queued = self.cx.travel.len();
+                    let actions = self.cx.actions.len();
                     self.tick_one(level, &mut run, &mut ents, id);
+                    mob::settle_containers(level, &mut ents, &mut self.cx, actions);
                     // The apply point after the entity's tick: plugin writes of its events.
                     if level.plugin_safe_point_due() {
                         std::mem::swap(&mut level.entities, &mut ents);
@@ -1032,6 +1023,7 @@ impl WorldMobs {
                 &teams,
             );
             env.level = Some(level);
+            env.hook_world.level = Some(level);
             soulshale_game::mob::land_after(level, &mut ents, &mut env, &mut self.cx, pearl);
         }
         level.restore_random(random);
@@ -1081,6 +1073,7 @@ impl WorldMobs {
             );
             let mut ents = std::mem::take(&mut level.entities);
             env.level = Some(level);
+            env.hook_world.level = Some(level);
             if !falling.is_empty() {
                 soulshale_game::block::apply_falling_hurts(
                     level,
@@ -1091,78 +1084,8 @@ impl WorldMobs {
                 );
             }
             for hurt in hurts.by_ref() {
-                hurt.aim(&mut ents);
-                // `damageSources().explosion(source, indirect)`.
-                let mut source = match (hurt.source, hurt.indirect) {
-                    // `badRespawnPointExplosion(center)`.
-                    _ if hurt.bad_respawn_point => DamageSource::of(env.types.bad_respawn_point),
-                    // An enchantment's `explode` with a damage type: from the user or the centre.
-                    _ if hurt.damage.is_some() => {
-                        let (kind, by_user) = hurt.damage.unwrap_or((env.types.explosion, false));
-                        match hurt.source.filter(|_| by_user) {
-                            Some(user) => mob::entity_source(&ents, kind, user, user),
-                            None => DamageSource::of(kind),
-                        }
-                    }
-                    (Some(direct), Some(cause)) => {
-                        mob::entity_source(&ents, env.types.player_explosion, cause, direct)
-                    }
-                    (direct, _) => {
-                        let mut source = DamageSource::of(env.types.explosion);
-                        source.direct = direct;
-                        source.position = Some(
-                            direct
-                                .and_then(|d| ents.store.get(d))
-                                .map_or(hurt.center, |e| e.pos()),
-                        );
-                        source
-                    }
-                };
-                source.position.get_or_insert(hurt.center);
-                if ents.boat(hurt.target).is_some() || ents.minecart(hurt.target).is_some() {
-                    // `VehicleEntity.ignoreExplosion`: mob explosions without mob griefing.
-                    let mob_source = hurt.indirect.is_some_and(|c| ents.mob(c).is_some());
-                    if !mob_source || values.rules.bool(Rule::MOB_GRIEFING) {
-                        player::hurt_vehicle(
-                            &mut ents,
-                            &mut env,
-                            &mut self.cx,
-                            hurt.target,
-                            source,
-                            hurt.amount,
-                        );
-                    }
-                    continue;
-                }
-                // `ignoreExplosion` of the block-like entities: block-attached entities and armor
-                // stands (invisible ones always).
-                let blocklike = hurt.affects_blocklike(values.rules.bool(Rule::MOB_GRIEFING));
-                let ignores = if ents.decor(hurt.target).is_some() {
-                    !blocklike
-                } else {
-                    ents.mob(hurt.target)
-                        .filter(|m| m.kind == soulshale_game::mob::Kind::ArmorStand)
-                        .is_some_and(|_| {
-                            !blocklike
-                                || ents.store.get(hurt.target).is_some_and(|e| {
-                                    e.flags()
-                                        .contains(soulshale_world::entity::EntityFlags::INVISIBLE)
-                                })
-                        })
-                };
-                if ignores {
-                    continue;
-                }
                 let first = env.out.len();
-                mob::combat_hurt(
-                    level,
-                    &mut ents,
-                    &mut env,
-                    &mut self.cx,
-                    hurt.target,
-                    source,
-                    hurt.amount,
-                );
+                hurt.apply(level, &mut ents, &mut env, &mut self.cx);
                 // Award the orbs before the next victim draws entity seeds for its drops.
                 if env
                     .out
@@ -1176,10 +1099,13 @@ impl WorldMobs {
             }
             level.entities = ents;
             level.restore_random(random);
-            if hurts.len() == 0 {
+            if hurts.len() == 0 && !level.explosion_walks() {
                 break;
             }
             survival.settle(level, global, frame);
+            if hurts.len() == 0 {
+                hurts = self.next_explosion_hurts(level).into_iter();
+            }
         }
         // What the victims dropped (`dropAllDeathLoot`: items and experience orbs) comes
         // before the blocks' drops of `interactWithBlocks`.
@@ -1187,6 +1113,17 @@ impl WorldMobs {
         // `interactWithBlocks` after `hurtEntities`.
         level.finish_explosion();
         self.finish_removals(level);
+    }
+
+    /// While plugins listen: the push of the entity hurt last and the damage of the next one.
+    /// What the damage destroyed is gone by then.
+    fn next_explosion_hurts(
+        &mut self,
+        level: &mut Level,
+    ) -> Vec<soulshale_game::level::ExplosionHurt> {
+        self.finish_removals(level);
+        level.next_explosion_hurt();
+        std::mem::take(&mut level.output().explosion_hurts)
     }
 
     /// The magic damage block entities dealt this tick (conduits hunting mobs).
@@ -1236,6 +1173,7 @@ impl WorldMobs {
                 &teams,
             );
             env.level = Some(level);
+            env.hook_world.level = Some(level);
             soulshale_game::spear::tick_players(level, &mut ents, &mut env, &mut self.cx);
         }
         level.restore_random(random);
@@ -1284,8 +1222,9 @@ impl WorldMobs {
         );
         let mut ents = std::mem::take(&mut level.entities);
         env.level = Some(level);
-        for (target, amount) in hurts {
-            let source = DamageSource::of(env.types.magic);
+        env.hook_world.level = Some(level);
+        for (conduit, target, amount) in hurts {
+            let source = DamageSource::of_block(env.types.magic, conduit);
             mob::combat_hurt(
                 level,
                 &mut ents,
@@ -1357,6 +1296,7 @@ impl WorldMobs {
                     &teams,
                 );
                 env.level = Some(level);
+                env.hook_world.level = Some(level);
                 for &target in &hits {
                     lightning::thunder_hit(level, &mut ents, &mut env, &mut self.cx, target, id);
                 }
@@ -1370,6 +1310,7 @@ impl WorldMobs {
             }
             survival.deliver(level, global, frame);
         }
+        lightning::lost_below_world(level, id);
         self.bolt_hits = hits;
     }
 
@@ -1402,18 +1343,18 @@ pub(crate) fn dimension_facts(global: &Global, dimension: &str) -> crate::level:
 }
 
 /// Takes the difficulty, the overworld's clock and the moon over into the level's settings.
-pub(crate) fn update_level_facts(level: &mut Level, global: &Global, dimension: &str) {
+pub(crate) fn update_level_facts(level: &mut Level, facts: &crate::level::DimensionFacts) {
     level.settings.difficulty = level.values.difficulty();
     level.settings.overworld_clock_time = overworld_clock_time(level);
-    level.settings.moon_brightness = moon_brightness(level, global, dimension);
+    level.settings.moon_brightness = moon_brightness(level, facts);
 }
 
 /// `ServerLevel.getMoonBrightness`: dimensions with the `minecraft:moon` timeline follow it, the
 /// others keep the attribute's default (`MoonPhase.FULL_MOON`).
-pub(crate) fn moon_brightness(level: &Level, global: &Global, dimension: &str) -> f32 {
+fn moon_brightness(level: &Level, facts: &crate::level::DimensionFacts) -> f32 {
     /// `DimensionType.MOON_BRIGHTNESS_PER_PHASE`.
     const MOON_BRIGHTNESS: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
-    if !dimension_facts(global, dimension).timelines.moon {
+    if !facts.timelines.moon {
         return 1.0;
     }
     let moon = {

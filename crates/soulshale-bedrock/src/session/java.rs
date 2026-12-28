@@ -84,7 +84,11 @@ impl Session {
             });
         }
         match packet {
-            ClientboundPlay::Login(l) => self.java_join(&l),
+            ClientboundPlay::Login(l) => {
+                self.bundled = false;
+                self.java_join(&l);
+            }
+            ClientboundPlay::BundleDelimiter(_) => self.bundled = !self.bundled,
             ClientboundPlay::PlayerPosition(p) => self.teleport(&p),
             ClientboundPlay::KeepAlive(k) => self.java_send(&psb::KeepAlive { id: k.id }),
             ClientboundPlay::Ping(p) => self.java_send(&psb::Pong { id: p.id }),
@@ -94,7 +98,10 @@ impl Session {
                     payload: None,
                 });
             }
-            ClientboundPlay::LevelChunkWithLight(c) => self.chunk(c.x, c.z, &c.data.0),
+            ClientboundPlay::LevelChunkWithLight(c) => {
+                self.chunk(c.x, c.z, &c.data.0);
+                self.show_chunk_frames((c.x, c.z));
+            }
             ClientboundPlay::ChunkBatchFinished(_) => {
                 if let Some(w) = &mut self.world {
                     w.batch_ack_due = true;
@@ -111,6 +118,7 @@ impl Session {
             ClientboundPlay::BlockChangedAck(a) => {
                 self.predictions_ack(a.sequence);
                 self.offhand_ack(a.sequence);
+                self.block_uses_ack(a.sequence);
             }
             ClientboundPlay::PlayerLookAt(l) => self.java_look_at(&l),
             ClientboundPlay::Disconnect(d) => {

@@ -13,7 +13,7 @@ publish = false
 flate2.workspace = true
 memchr.workspace = true
 # The platform check of `cargo xtask lints` reads the sources as Rust.
-proc-macro2.workspace = true
+proc-macro2 = { workspace = true, features = ["span-locations"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha1.workspace = true
@@ -23,6 +23,7 @@ toml.workspace = true
 soulshale-datagen.workspace = true
 ureq.workspace = true
 soulshale-config.workspace = true
+soulshale-data.workspace = true
 soulshale-nbt.workspace = true
 zip.workspace = true
 

@@ -17,6 +17,7 @@ use soulshale_world::tracking::{
 };
 
 use super::*;
+use soulshale_world::entity::EntityFlags;
 
 #[derive(Default)]
 struct Recorder(Mutex<Vec<Vec<u8>>>);
@@ -86,6 +87,9 @@ fn collect(level: &mut Level, hooks: Option<&(dyn GameHooks + Send)>) {
         );
     }
     level.entities.restore_players(players);
+    for (item, picker, amount) in lists.shown_pickups {
+        show_pickup(level, item, picker, amount);
+    }
     for take in lists.taken {
         take.deliver(level);
     }
@@ -153,6 +157,7 @@ fn check_pickup(profile: Profile) {
     let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
     let spawn = |level: &mut Level, net| {
         level.entities.spawn_item(
+            None,
             NetworkId(net),
             99,
             pos,
@@ -300,6 +305,52 @@ fn pickup_handler_that_removes_the_item_still_gets_its_stack() {
     }
 }
 
+/// Paper's `setFlyAtPlayer`: a handler shows the item flying to the player though the pickup is
+/// cancelled, or hides it though the item is taken; the item is there exactly once either way.
+#[test]
+fn a_pickup_handler_decides_whether_the_item_flies_to_the_player() {
+    struct Fly(bool, u32);
+    impl GameHooks for Fly {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityPickupItem
+        }
+        fn event(&self, _: HookWorld<'_>, event: &mut Event) {
+            event.cancelled = self.0;
+            event.extra = i64::from(self.1);
+        }
+    }
+    use pickup_animation::{ALWAYS, NEVER, WITH_PICKUP};
+    for (cancel, animation, shown) in [
+        (false, WITH_PICKUP, true),
+        (false, ALWAYS, true),
+        (false, NEVER, false),
+        (true, WITH_PICKUP, false),
+        (true, ALWAYS, true),
+        (true, NEVER, false),
+    ] {
+        let hooks: Arc<dyn GameHooks + Send> = Arc::new(Fly(cancel, animation));
+        let (mut level, player, item) = player_at_item(&hooks);
+        let sink = Arc::new(Recorder::default());
+        level.entities.player_mut(player).unwrap().connection.sink = sink.clone();
+        let rules = WorldRules::for_profile(Profile::Balanced);
+        let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
+        let viewers = [Viewer {
+            entity: player,
+            view_center: ChunkPos::new(0, 0),
+            view_distance: 4,
+            sent_radius: 4,
+        }];
+        track(&mut tracker, &mut level, &viewers);
+        collect(&mut level, Some(&*hooks));
+        let name = format!("cancelled {cancel}, animation {animation}");
+        let sent = sink.0.lock().unwrap().clone();
+        assert_eq!(sent.contains(&packet(2, 1, 6)), shown, "{name}");
+        let held = level.entities.player(player).unwrap().inventory.items[0].count;
+        let lies = level.entities.item(item).map_or(0, |i| i.stack.count);
+        assert_eq!((held, lies), if cancel { (0, 6) } else { (6, 0) }, "{name}");
+    }
+}
+
 /// Paper's `playerTouch` discards the item a pickup handler removed once more when it took
 /// it all: a second `EntityRemoveEvent`, of the cause `PICKUP`, after the plugin's.
 #[test]
@@ -318,12 +369,17 @@ fn an_item_a_pickup_handler_removed_is_removed_again_by_the_pickup() {
                 self.0.lock().unwrap().push(event.cause);
             }
         }
-        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+        fn event_entities(
+            &self,
+            level: Option<&Level>,
+            entities: &mut Entities,
+            event: &mut Event,
+        ) {
             if event.kind == EventKind::EntityPickupItem {
                 let item = entities.store.by_uuid(event.other).unwrap();
                 assert!(entities.remove_by_plugin(item));
             } else {
-                self.event(HookWorld::entities(entities), event);
+                self.event(HookWorld::split(level, entities), event);
             }
         }
     }
@@ -352,6 +408,16 @@ fn check_removed_pickup(hooks: &Arc<dyn GameHooks + Send>, expected: i32) {
 /// A player and an item of six logs at the same place in a level with `hooks`, the player's
 /// items collected once: the level and the player.
 fn removed_pickup(hooks: &Arc<dyn GameHooks + Send>) -> (Level, EntityId) {
+    let (mut level, player, item) = player_at_item(hooks);
+    collect(&mut level, Some(&**hooks));
+    assert!(level.entities.item(item).is_none());
+    // The plugin's own drop of the item would be a second one: all of it went to the player.
+    assert!(level.entities.remains(99).is_some_and(|taken| taken >= 4));
+    (level, player)
+}
+
+/// A player (network id 1) and an item (2) of six logs at the same place in a level with `hooks`.
+fn player_at_item(hooks: &Arc<dyn GameHooks + Send>) -> (Level, EntityId, EntityId) {
     let mut level = Level::new(
         crate::anti_xray::tests::flat_chunks(),
         LevelSettings::default(),
@@ -369,6 +435,7 @@ fn removed_pickup(hooks: &Arc<dyn GameHooks + Send>) -> (Level, EntityId) {
         PlayerData::placeholder(),
     );
     let item = level.entities.spawn_item(
+        None,
         NetworkId(2),
         99,
         pos,
@@ -377,7 +444,212 @@ fn removed_pickup(hooks: &Arc<dyn GameHooks + Send>) -> (Level, EntityId) {
         ItemData::new(logs(6), 0, None, 0),
     );
     level.set_hooks(Arc::clone(hooks));
-    collect(&mut level, Some(&**hooks));
-    assert!(level.entities.item(item).is_none());
-    (level, player)
+    (level, player, item)
+}
+
+/// Paper takes a pickup delay below 0 for none (it saved -1 for items that found no room) and
+/// ends it once some of the item fits, also when the item then belongs to somebody else.
+#[test]
+fn an_item_with_a_negative_pickup_delay_is_picked_up() {
+    #[derive(Default)]
+    struct Quiet(std::sync::atomic::AtomicBool);
+    impl GameHooks for Quiet {
+        fn wants(&self, kind: EventKind) -> bool {
+            matches!(
+                kind,
+                EventKind::EntityPickupItem | EventKind::PlayerPickupAttempt
+            )
+        }
+        fn event_entities(&self, _: Option<&Level>, _: &mut Entities, event: &mut Event) {
+            event.cancelled = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    // Whose item it is, whether the inventory is full and the events are cancelled; the delay
+    // left of an item that stays.
+    for (foreign, full, cancel, left) in [
+        (false, false, false, None),
+        (false, false, true, Some(-1)),
+        (false, true, false, Some(-1)),
+        (true, false, false, Some(0)),
+        (true, false, true, Some(-1)),
+        (true, true, false, Some(-1)),
+    ] {
+        for listening in [false, true] {
+            if cancel && !listening {
+                continue;
+            }
+            let hooks: Arc<dyn GameHooks + Send> = Arc::new(Quiet(cancel.into()));
+            let (mut level, player, item) = player_at_item(&hooks);
+            let data = level.entities.item_mut(item).unwrap();
+            data.pickup_delay = -1;
+            data.target = foreign.then_some(77);
+            if full {
+                let dirt = ItemStack::new(soulshale_data::item::ids::DIRT.0, 64);
+                let player = level.entities.player_mut(player).unwrap();
+                player.inventory.items.fill(dirt);
+            }
+            collect(&mut level, listening.then_some(&*hooks));
+            assert_eq!(
+                level.entities.item(item).map(|item| item.pickup_delay),
+                left,
+                "foreign {foreign}, full {full}, cancel {cancel}, listening {listening}"
+            );
+            let held = level.entities.player(player).unwrap().inventory.items[0].count;
+            assert_eq!(
+                held,
+                if full {
+                    64
+                } else if left.is_none() {
+                    6
+                } else {
+                    0
+                }
+            );
+        }
+    }
+}
+
+/// An item the player cannot take (no room, or somebody else's) is an attempt, every tick and
+/// without a pickup; what the handlers do to the item and the inventory counts once.
+#[test]
+fn an_attempt_leaves_the_item_and_what_its_handler_moved() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Does {
+        Nothing,
+        Cancel,
+        Show,
+        FreeSlot,
+        Disown,
+        Remove,
+        Stow,
+    }
+    struct Attempts(Does, Mutex<Vec<(EventKind, i64, u32)>>);
+    impl GameHooks for Attempts {
+        fn wants(&self, kind: EventKind) -> bool {
+            matches!(
+                kind,
+                EventKind::EntityPickupItem | EventKind::PlayerPickupAttempt
+            )
+        }
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            let seen = (event.kind, event.value, event.flags);
+            self.1.lock().unwrap().push(seen);
+            if event.kind == EventKind::EntityPickupItem {
+                return;
+            }
+            let item = entities.store.by_uuid(event.other).unwrap();
+            let player = entities.player_by_uuid(event.entity).unwrap();
+            match self.0 {
+                Does::Nothing => {}
+                Does::Cancel => event.cancelled = true,
+                Does::Show => {
+                    event.cancelled = true;
+                    event.extra = i64::from(pickup_animation::ALWAYS);
+                }
+                Does::FreeSlot => {
+                    let player = entities.player_mut(player).unwrap();
+                    player.inventory.items[3] = ItemStack::default();
+                }
+                Does::Disown => entities.item_mut(item).unwrap().target = None,
+                Does::Remove => assert!(entities.remove_by_plugin(item)),
+                Does::Stow => {
+                    let stack = entities.item(item).unwrap().stack.clone();
+                    assert!(entities.remove_by_plugin(item));
+                    entities.player_mut(player).unwrap().inventory.items[3] = stack;
+                }
+            }
+        }
+    }
+    let attempt = |fits| (EventKind::PlayerPickupAttempt, fits, 6);
+    let pickup = (EventKind::EntityPickupItem, 6, 6);
+    // Whose item it is and whether the inventory is full, the items left in the world and held
+    // after two ticks, and the events.
+    for (foreign, full, does, left, events) in [
+        (false, true, Does::Nothing, (6, 0), vec![attempt(0); 2]),
+        (false, true, Does::Cancel, (6, 0), vec![attempt(0); 2]),
+        (false, true, Does::Show, (6, 0), vec![attempt(0); 2]),
+        // The room counts from the next tick on.
+        (
+            false,
+            true,
+            Does::FreeSlot,
+            (0, 6),
+            vec![attempt(0), pickup],
+        ),
+        (false, true, Does::Remove, (0, 0), vec![attempt(0)]),
+        (false, true, Does::Stow, (0, 6), vec![attempt(0)]),
+        (true, false, Does::Nothing, (6, 0), vec![attempt(6); 2]),
+        (true, true, Does::Nothing, (6, 0), vec![attempt(0); 2]),
+        (true, false, Does::Disown, (0, 6), vec![attempt(6), pickup]),
+        (true, false, Does::Remove, (0, 0), vec![attempt(6)]),
+    ] {
+        let hooks = Arc::new(Attempts(does, Mutex::default()));
+        let lent: Arc<dyn GameHooks + Send> = hooks.clone();
+        let (mut level, player, item) = player_at_item(&lent);
+        if foreign {
+            level.entities.item_mut(item).unwrap().target = Some(77);
+        }
+        if full {
+            let stone = ItemStack::new(soulshale_data::item::ids::STONE.0, 64);
+            let player = level.entities.player_mut(player).unwrap();
+            player.inventory.items.fill(stone);
+        }
+        for _ in 0..2 {
+            collect(&mut level, Some(&*lent));
+        }
+        let name = format!("foreign {foreign}, full {full}, {does:?}");
+        let lies = level.entities.item(item).map_or(0, |i| i.stack.count);
+        let items = &level.entities.player(player).unwrap().inventory.items;
+        let logs = items.iter().filter(|s| s.item == OAK_LOG.0);
+        assert_eq!((lies, logs.map(|s| s.count).sum()), left, "{name}");
+        assert_eq!(*hooks.1.lock().unwrap(), events, "{name}");
+    }
+}
+
+/// The handlers of an arrow's pickup read the player who takes it (`PlayerPickupArrowEvent`),
+/// and the arrow goes to that player once, or stays when they cancel it.
+#[test]
+fn the_player_is_in_the_level_while_an_arrow_is_picked_up() {
+    #[derive(Default)]
+    struct Reads {
+        cancel: bool,
+        seen: Mutex<Vec<bool>>,
+    }
+    impl GameHooks for Reads {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::PlayerPickupArrow
+        }
+        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
+            let entities = &world.level.unwrap().entities;
+            let player = entities.player_by_uuid(event.entity);
+            let found = player.is_some_and(|id| entities.player(id).is_some());
+            self.seen.lock().unwrap().push(found);
+            event.cancelled = self.cancel;
+        }
+    }
+    use soulshale_nbt::{Compound, List, Tag};
+    for cancel in [false, true] {
+        let reads = Arc::new(Reads {
+            cancel,
+            ..Reads::default()
+        });
+        let hooks: Arc<dyn GameHooks + Send> = reads.clone();
+        let (mut level, player, item) = player_at_item(&hooks);
+        assert!(level.entities.remove_by_plugin(item));
+        let arrow = Compound::new()
+            .with("id", "minecraft:arrow")
+            .with("UUID", Tag::uuid(50))
+            .with(
+                "Pos",
+                Tag::List(List([0.5, -60.0, 0.5].map(Tag::Double).to_vec())),
+            )
+            .with("inGround", true)
+            .with("pickup", 1_i8);
+        assert!(level.load_entity(arrow));
+        collect(&mut level, None);
+        assert_eq!(*reads.seen.lock().unwrap(), [true], "cancel {cancel}");
+        let held = &level.entities.player(player).unwrap().inventory.items;
+        let arrows: i32 = held.iter().map(|stack| stack.count).sum();
+        assert_eq!(arrows, i32::from(!cancel), "cancel {cancel}");
+    }
 }

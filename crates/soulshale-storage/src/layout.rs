@@ -62,6 +62,35 @@ impl WorldLayout {
     }
 }
 
+/// The folder `dimension` is in now: that of the other layout until [`adopt_layout`] moves it.
+/// Fails like it for a dimension that has data in both.
+pub fn stored_dir(
+    server_dir: &Path,
+    level_name: &str,
+    layout: WorldLayout,
+    dimension: &str,
+) -> io::Result<PathBuf> {
+    let to = layout.dimension_dir(server_dir, level_name, dimension);
+    let from = layout
+        .other()
+        .dimension_dir(server_dir, level_name, dimension);
+    if from == to || !has_entries(&from)? {
+        return Ok(to);
+    }
+    if has_entries(&to)? {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{dimension} is stored in both world layouts, {} and {}; \
+                 remove the outdated one or set storage.layout to match",
+                to.display(),
+                from.display()
+            ),
+        ));
+    }
+    Ok(from)
+}
+
 /// Moves the dimensions of the world `level_name` that are stored in the other layout into
 /// `layout`, one folder rename per dimension (atomic; a crash leaves every dimension complete in
 /// one of the two places and the next start goes on). Returns one line per moved folder.
@@ -78,24 +107,10 @@ pub fn adopt_layout(
     let mut moves = Vec::new();
     for &dimension in dimensions {
         let to = layout.dimension_dir(server_dir, level_name, dimension);
-        let from = layout
-            .other()
-            .dimension_dir(server_dir, level_name, dimension);
-        if from == to || !has_entries(&from)? {
-            continue;
+        let from = stored_dir(server_dir, level_name, layout, dimension)?;
+        if from != to {
+            moves.push((from, to));
         }
-        if has_entries(&to)? {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!(
-                    "{dimension} is stored in both world layouts, {} and {}; \
-                     remove the outdated one or set storage.layout to match",
-                    to.display(),
-                    from.display()
-                ),
-            ));
-        }
-        moves.push((from, to));
     }
     let mut report = Vec::with_capacity(moves.len());
     for (from, to) in moves {

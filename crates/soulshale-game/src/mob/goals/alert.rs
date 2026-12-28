@@ -12,6 +12,7 @@ pub(crate) fn alert_other(t: &mut Tick<'_, '_>, id: EntityId, by: EntityId) {
         .is_some_and(|m| mob_can_attack(t.ents, t.env.difficulty, (id, m), by, None));
     if valid
         && target_event(
+            t.level,
             t.ents,
             id,
             None,

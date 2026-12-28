@@ -90,6 +90,14 @@ pub struct Stat {
     pub value: u16,
 }
 
+/// Appends an id with its `:` as `.`, as [`Stat::name`] has it.
+fn push_dotted(out: &mut String, id: &str) {
+    let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    out.push_str(namespace);
+    out.push('.');
+    out.push_str(path);
+}
+
 /// `Identifier.bySeparator(s, '.')`: the first `.` separates the namespace.
 fn by_separator(s: &str) -> String {
     let (ns, path) = s.split_once('.').unwrap_or(("", s));
@@ -307,6 +315,35 @@ impl StatsCounter {
         self.scores.push((stat, ScoreChange::Add(count)));
     }
 
+    /// [`StatsCounter::award`] of an increase Vanilla awards before `later`, which was awarded
+    /// already: the plugins see it first while `later` has not fired yet.
+    pub fn award_before(&mut self, later: Stat, stat: Stat, count: i32) {
+        self.award(stat, count);
+        let mut fresh = self.scores.iter().skip(self.fired);
+        if let Some(at) = fresh.position(|&(s, _)| s == later)
+            && let Some(award) = self.scores.pop()
+        {
+            self.scores.insert(self.fired.saturating_add(at), award);
+        }
+    }
+
+    /// Takes out the changes from the first unfired one of `stat` on, so that what Vanilla awards
+    /// before them can fire first, also for another player; [`StatsCounter::release`] gives them
+    /// back. The values stay.
+    pub fn hold_from(&mut self, stat: Stat) -> Vec<(Stat, ScoreChange)> {
+        let mut fresh = self.scores.iter().skip(self.fired);
+        match fresh.position(|&(s, _)| s == stat) {
+            Some(at) => self.scores.split_off(self.fired.saturating_add(at)),
+            None => Vec::new(),
+        }
+    }
+
+    /// Puts back the changes [`StatsCounter::hold_from`] took, after those since.
+    #[inline]
+    pub fn release(&mut self, mut held: Vec<(Stat, ScoreChange)>) {
+        self.scores.append(&mut held);
+    }
+
     /// A plugin's `setStatistic`: the value, and the scores of its criterion to it.
     #[inline]
     pub fn set_by_plugin(&mut self, stat: Stat, value: i32) {
@@ -358,8 +395,11 @@ impl StatsCounter {
     #[inline]
     pub fn apply_new(&mut self, events: StatEvents) {
         let mut kept = self.apply(events);
+        // What the handlers' own actions awarded meanwhile fires with the next events.
+        let mut later = self.scores.split_off(self.fired.min(self.scores.len()));
         self.scores.append(&mut kept);
         self.fired = self.scores.len();
+        self.scores.append(&mut later);
     }
 
     /// Bukkit's `PlayerStatisticIncrementEvent` for the increases in `changes` (from
@@ -480,6 +520,23 @@ impl StatsCounter {
             soulshale_data::version::DATA_VERSION
         );
         out
+    }
+
+    /// Writes every statistic as the members of a JSON object, by its criterion name
+    /// ([`Stat::name`]), in no particular order.
+    pub fn write_members(&self, out: &mut String) {
+        let mut first = true;
+        for (stat, value) in &self.values {
+            let Some(name) = stat.kind.registry().name(stat.value) else {
+                continue;
+            };
+            out.push_str(if first { "\"" } else { ",\"" });
+            first = false;
+            push_dotted(out, stat.kind.name());
+            out.push(':');
+            push_dotted(out, name);
+            let _ = write!(out, "\":{value}");
+        }
     }
 
     /// Reads a statistics file (`parse`); entries of unknown types or values are left out.
@@ -607,6 +664,62 @@ mod tests {
     }
 
     #[test]
+    fn an_earlier_award_fires_first() {
+        let killed_by = Stat::of(StatType::KilledBy, 0);
+        let mut stats = StatsCounter::default();
+        stats.award(custom::DEATHS, 1);
+        stats.reset(custom::TIME_SINCE_DEATH);
+        stats.award_before(custom::DEATHS, killed_by, 1);
+        let mut fired = Vec::new();
+        let mut events = stats.prepare_new(true).unwrap();
+        events.fire_with(|stat, new, old| {
+            fired.push((stat, new, old));
+            false
+        });
+        assert_eq!(fired, [(killed_by, 1, 0), (custom::DEATHS, 1, 0)]);
+        stats.apply_new(events);
+        // A death that fired before keeps its place.
+        stats.award_before(custom::DEATHS, killed_by, 1);
+        assert_eq!(
+            stats.take_score_changes()[3],
+            (killed_by, ScoreChange::Add(1))
+        );
+    }
+
+    #[test]
+    fn held_awards_fire_after_their_release() {
+        let killed_by = Stat::of(StatType::KilledBy, 0);
+        let mut stats = StatsCounter::default();
+        stats.award(killed_by, 1);
+        stats.award(custom::DEATHS, 1);
+        stats.reset(custom::TIME_SINCE_DEATH);
+        let fire = |stats: &mut StatsCounter| {
+            let mut fired = Vec::new();
+            let mut events = stats.prepare_new(true).unwrap();
+            events.fire_with(|stat, new, old| {
+                fired.push((stat, new, old));
+                false
+            });
+            stats.apply_new(events);
+            fired
+        };
+        let held = stats.hold_from(custom::DEATHS);
+        assert_eq!(fire(&mut stats), [(killed_by, 1, 0)]);
+        // Nothing unfired of the statistic: nothing is held.
+        assert_eq!(stats.hold_from(killed_by).len(), 0);
+        stats.release(held);
+        assert_eq!(fire(&mut stats), [(custom::DEATHS, 1, 0)]);
+        assert_eq!(
+            stats.take_score_changes(),
+            [
+                (killed_by, ScoreChange::Add(1)),
+                (custom::DEATHS, ScoreChange::Add(1)),
+                (custom::TIME_SINCE_DEATH, ScoreChange::Reset),
+            ]
+        );
+    }
+
+    #[test]
     fn award_saturates_and_round_trips() {
         let mut stats = StatsCounter::default();
         stats.set(custom::JUMP, i32::MAX - 1);
@@ -622,6 +735,11 @@ mod tests {
         let back = StatsCounter::from_json(&json).unwrap();
         assert_eq!(back.get(custom::JUMP), i32::MAX);
         assert_eq!(back.get(custom::PLAY_TIME), 20);
+        let mut members = String::new();
+        stats.write_members(&mut members);
+        let members: serde_json::Value = serde_json::from_str(&format!("{{{members}}}")).unwrap();
+        assert_eq!(members.as_object().unwrap().len(), 3);
+        assert_eq!(members[custom::PLAY_TIME.name()], 20);
         let packet = stats.award_packet();
         assert_eq!(packet.stats.len(), 3);
         let got = &stats.award_packet().stats;

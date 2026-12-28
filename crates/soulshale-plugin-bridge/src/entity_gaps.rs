@@ -154,11 +154,7 @@ pub(super) fn number(v: &Value) -> Result<f64> {
 pub(super) fn block_of(v: &Value) -> Result<Option<BlockPos>> {
     match v.tag {
         value_tag::NONE => Ok(None),
-        value_tag::VEC3
-            if [v.v.x, v.v.y, v.v.z]
-                .iter()
-                .all(|c| c.is_finite() && c.abs() < 3.0e7) =>
-        {
+        value_tag::VEC3 if super::bounds::valid_position([v.v.x, v.v.y, v.v.z]) => {
             Ok(Some(BlockPos::containing(v.v.x, v.v.y, v.v.z)))
         }
         _ => Err(status::INVALID_ARGUMENT),
@@ -201,6 +197,11 @@ pub(super) fn get(w: &impl ReadWorld, entity: u128, p: u32) -> Option<Result<Val
 fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
     let ents = w.entities()?;
     let id = any_entity(ents, entity)?;
+    if p == prop::JUMPING
+        && let Some(player) = ents.player(id)
+    {
+        return Ok(flag(player.connection.paper.jumping));
+    }
     if let Some(f) = mob_flag(p) {
         return plugin_state::get(mob(ents, id)?, f)
             .map(flag)
@@ -454,6 +455,12 @@ fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
     if matches!(p, prop::DANCING | prop::DANCE_TICKS) {
         return allay_dance(ents, id, p, v);
     }
+    if p == prop::JUMPING
+        && let Some(player) = ents.player_mut(id)
+    {
+        player.connection.paper.jumping = boolean(v)?;
+        return Ok(());
+    }
     if let Some(f) = mob_flag(p) {
         let on = boolean(v)?;
         let m = ents.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;
@@ -697,7 +704,7 @@ fn write_distance(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> R
     use soulshale_protocol::packets::play::clientbound::{
         SetChunkCacheRadius, SetSimulationDistance,
     };
-    let world_view = w.0.view_distance();
+    let world_view = w.0.ports()?.view_distance();
     let world_simulation = w.0.level().chunks.settings().simulation_distance;
     let ents = w.0.entities_mut();
     let id = any_entity(ents, entity)?;

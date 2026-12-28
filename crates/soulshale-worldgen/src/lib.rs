@@ -25,6 +25,7 @@ pub mod interval;
 pub mod material;
 pub mod mth;
 pub mod noise;
+pub mod parts;
 pub mod place;
 pub mod proto;
 pub mod random;

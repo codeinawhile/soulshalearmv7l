@@ -605,7 +605,7 @@ impl Raids {
                 let id = raids.raids[i].0;
                 raids.raids[i]
                     .1
-                    .stop_because(&level.entities, id, raid_stop_reason::PEACE, cx.out);
+                    .stop_because(level, id, raid_stop_reason::PEACE, cx.out);
             }
             if raids.raids[i].1.is_stopped() {
                 raids.raids.remove(i);
@@ -635,6 +635,7 @@ impl Raids {
     pub fn create_or_extend_raid(
         &mut self,
         seeds: &crate::seeds::Seeds,
+        level: Option<&Level>,
         ents: &Entities,
         player: EntityId,
         pos: BlockPos,
@@ -677,7 +678,7 @@ impl Raids {
         let may = !raid.is_started() || raid.raid_omen_level < MAX_RAID_OMEN_LEVEL;
         // `RAID_TRIGGER` (Bukkit's `RaidTriggerEvent`): cancelled, the omen stays and a new raid
         // is dropped again.
-        if may && !events::trigger(ents, id, center, player) {
+        if may && !events::trigger(level, ents, id, center, player) {
             if new {
                 self.raids.retain(|r| r.0 != id);
             }
@@ -807,7 +808,7 @@ impl Raid {
             let old_active = self.active;
             self.active = level.is_loaded(self.center);
             if cx.difficulty == Difficulty::Peaceful {
-                self.stop_because(&level.entities, raid_id, raid_stop_reason::PEACE, cx.out);
+                self.stop_because(level, raid_id, raid_stop_reason::PEACE, cx.out);
                 return;
             }
             if old_active != self.active {
@@ -824,12 +825,12 @@ impl Raid {
                     self.status = RaidStatus::Loss;
                 } else {
                     let reason = raid_stop_reason::NOT_IN_VILLAGE;
-                    self.stop_because(&level.entities, raid_id, reason, cx.out);
+                    self.stop_because(level, raid_id, reason, cx.out);
                 }
             }
             self.ticks_active += 1;
             if self.ticks_active >= 48000 {
-                self.stop_because(&level.entities, raid_id, raid_stop_reason::TIMEOUT, cx.out);
+                self.stop_because(level, raid_id, raid_stop_reason::TIMEOUT, cx.out);
                 return;
             }
             let alive = self.raiders_alive;
@@ -984,7 +985,7 @@ impl Raid {
         self.wave_spawn_pos = None;
         self.groups_spawned += 1;
         self.update_bossbar(&level.entities, cx.out);
-        self.wave_event(&level.entities, raid_id, wave);
+        self.wave_event(level, raid_id, wave);
     }
 
     /// `joinRaid(level, wave, raider, pos, exists = false)` for a new raider with its yaw, head
@@ -1241,6 +1242,7 @@ pub fn rejoin_loaded(ents: &mut Entities, id: EntityId) {
 /// tick (`RaidOmenMobEffect.applyEffectTick`), after their effects ticked.
 pub fn start_pending_raids(
     seeds: &crate::seeds::Seeds,
+    level: Option<&Level>,
     ents: &mut Entities,
     raids_rule: bool,
     can_start: &dyn Fn(BlockPos) -> bool,
@@ -1257,6 +1259,7 @@ pub fn start_pending_raids(
         let mut raids = std::mem::take(&mut ents.raids);
         let started = raids.create_or_extend_raid(
             seeds,
+            level,
             ents,
             player,
             pos,

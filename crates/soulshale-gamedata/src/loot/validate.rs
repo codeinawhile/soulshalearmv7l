@@ -13,6 +13,7 @@ use super::{
 };
 use serde_json::Value;
 use soulshale_data::names;
+use soulshale_nbt::json::reading_nbt;
 
 /// A `ContextKeySet`'s allowed parameters (required and optional), as bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +98,7 @@ impl LootTables {
                 }
             }
             Validated::Table(None, Some(json)) => {
-                if let Ok(t) = parser.table(json) {
+                if let Ok(t) = reading_nbt(|| parser.table(json)) {
                     v.table(&t);
                 }
             }
@@ -108,13 +109,13 @@ impl LootTables {
             }
             Validated::Predicate(None, Some(Value::Array(list))) => {
                 for c in list {
-                    if let Ok(c) = parser.cond(c) {
+                    if let Ok(c) = reading_nbt(|| parser.cond(c)) {
                         v.cond(&c);
                     }
                 }
             }
             Validated::Predicate(None, Some(json)) => {
-                if let Ok(c) = parser.cond(json) {
+                if let Ok(c) = reading_nbt(|| parser.cond(json)) {
                     v.cond(&c);
                 }
             }
@@ -125,13 +126,13 @@ impl LootTables {
             }
             Validated::Modifier(None, Some(Value::Array(list))) => {
                 for f in list {
-                    if let Ok(f) = parser.func(f) {
+                    if let Ok(f) = reading_nbt(|| parser.func(f)) {
                         v.func(&f);
                     }
                 }
             }
             Validated::Modifier(None, Some(json)) => {
-                if let Ok(f) = parser.func(json) {
+                if let Ok(f) = reading_nbt(|| parser.func(json)) {
                     v.func(&f);
                 }
             }
@@ -141,7 +142,7 @@ impl LootTables {
                 }
             }
             Validated::Int(None, Some(json)) => {
-                if let Ok(p) = parser.int_provider(json) {
+                if let Ok(p) = reading_nbt(|| parser.int_provider(json)) {
                     v.int(&p);
                 }
             }
@@ -151,7 +152,7 @@ impl LootTables {
                 }
             }
             Validated::Float(None, Some(json)) => {
-                if let Ok(p) = parser.float_provider(json) {
+                if let Ok(p) = reading_nbt(|| parser.float_provider(json)) {
                     v.float(&p);
                 }
             }
@@ -400,6 +401,7 @@ impl Validator<'_> {
             Cond::ThisPresent => user(THIS),
             Cond::KilledByPlayer => user(LAST_DAMAGE_PLAYER),
             Cond::DamageSource(_) => user(ORIGIN | DAMAGE_SOURCE),
+            Cond::EnvironmentColor(..) => user(ORIGIN),
             Cond::EnvironmentFloat(i, _) => {
                 let positional = crate::environment::FLOAT_ATTRIBUTES
                     .get(usize::from(*i))

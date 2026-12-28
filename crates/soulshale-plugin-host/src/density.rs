@@ -3,7 +3,8 @@
 //! of a plugin generator's world sample instead of named density functions
 //! ([`slots::GenDensity`], [`GeneratorInstance::densities`]).
 //!
-//! A density function that fails fails the generator it was made for, like any of its calls.
+//! A density function that fails fails the generator it was made for, or the areas it was asked
+//! for, like any of its calls.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 use soulshale_abi::slots::{self, DensityFunctionSpec, DensityGrid, GenDensity, GenWorld};
 use soulshale_abi::{self as abi, ItemsMut, status};
 
-use crate::{GeneratorInstance, Inner, Plugin, SendPtr, Shared};
+use crate::{ForArea, GeneratorInstance, Inner, Plugin, SendPtr, Shared};
 
 /// Every axis ([`slots::density_axis`]).
 const ALL_AXES: u32 = slots::density_axis::X | slots::density_axis::Y | slots::density_axis::Z;
@@ -202,22 +203,23 @@ impl PluginDensity {
 
     /// Writes its values at the points of `grid` to `out` (one per point, in the grid's
     /// order; for one that [`Self::wraps`], `out` holds the replaced function's values on
-    /// entry); `false` when it fails (its generator then fails: the world generates nothing
-    /// more), its generator failed before, or `out` does not fit the grid.
-    pub fn sample(&self, grid: &DensityGrid, out: &mut [f32]) -> bool {
-        let sampled = self.try_sample(grid, out);
-        if !sampled {
+    /// entry); `false` when it fails (its generator then fails: the world, or `area` when the
+    /// call is for one, generates nothing more), its generator failed before, or `out` does not
+    /// fit the grid.
+    pub fn sample(&self, area: Option<&ForArea>, grid: &DensityGrid, out: &mut [f32]) -> bool {
+        let sampled = !area.is_some_and(ForArea::failed) && self.try_sample(area, grid, out);
+        if !sampled && area.is_none() {
             self.failed.store(true, Ordering::Release);
         }
         sampled
     }
 
-    /// Whether [`Self::sample`] returned `false` so far.
+    /// Whether [`Self::sample`] returned `false` for the world so far.
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
     }
 
-    fn try_sample(&self, grid: &DensityGrid, out: &mut [f32]) -> bool {
+    fn try_sample(&self, area: Option<&ForArea>, grid: &DensityGrid, out: &mut [f32]) -> bool {
         let points = [grid.count_x, grid.count_y, grid.count_z]
             .iter()
             .try_fold(1usize, |n, &c| n.checked_mul(c as usize));
@@ -245,7 +247,7 @@ impl PluginDensity {
         });
         if s != status::OK {
             if let Some(generator) = generator {
-                generator.fail(&format!("density function {}", self.function), s);
+                generator.fail_for(area, &format!("density function {}", self.function), s);
             }
             return false;
         }

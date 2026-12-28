@@ -22,6 +22,8 @@ pub(crate) mod command_block {
         pub update_last_execution: bool,
         /// `lastExecution` (-1: none).
         pub last_execution: i64,
+        /// A sandboxed plugin wrote the command: it runs with that plugin's limits.
+        pub sandboxed: bool,
     }
 
     /// `CommandBlockEntity`.
@@ -53,6 +55,8 @@ pub(crate) mod command_block {
         pub entity: Option<EntityId>,
         /// `trackOutput`: the source takes messages; else it is `CommandSource.NULL`.
         pub track_output: bool,
+        /// A sandboxed plugin wrote the command ([`BaseCommandBlock::sandboxed`]).
+        pub sandboxed: bool,
     }
 
     /// What a command run left (`withCallback` and `CloseableCommandBlockSource`).
@@ -192,6 +196,9 @@ pub(crate) mod structure_block {
         pub integrity: f32,
         /// `seed`.
         pub seed: i64,
+        /// A sandboxed plugin set what it does: the command blocks of the structure it loads run
+        /// with that plugin's limits.
+        pub sandboxed: bool,
     }
 }
 
@@ -278,5 +285,7 @@ pub(crate) mod test_instance {
         pub action: u8,
         /// The block's data as the player edited it.
         pub data: Data,
+        /// A sandboxed plugin sent it in the player's name: what it runs has that plugin's limits.
+        pub sandboxed: bool,
     }
 }

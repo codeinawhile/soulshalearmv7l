@@ -19,6 +19,7 @@ use soulshale_world::entity::{EntityFlags, EntityId};
 use super::{Kind, MobContext, kinds};
 use crate::advancements::trigger::{Event, TriggerKind};
 use crate::advancements::view;
+use crate::effect::attribute::Attribute;
 use crate::rules::Rule;
 use crate::state::Entities;
 use crate::state::Level;
@@ -33,7 +34,7 @@ mod names;
 mod reductions;
 mod rewards;
 
-pub use names::{attacker_name, custom_name_of, own_type_name_key, source_names};
+pub use names::{attacker_name, custom_name_of, own_type_name, source_names};
 pub(crate) use names::{custom_named_item, mob_name};
 mod knock;
 pub use knock::apply_knockback_by;
@@ -42,6 +43,7 @@ use knock::knockback_event;
 
 mod carried;
 mod death;
+pub(crate) mod dying;
 #[cfg(test)]
 mod pickup_tests;
 pub use death::*;
@@ -92,8 +94,32 @@ pub(crate) fn plugin_damage(
     )
 }
 
+/// [`plugin_damage`] in the tick of an item entity.
+pub(crate) fn lent_damage(
+    level: &Level,
+    ents: &mut Entities,
+    types: &crate::state::damage::DamageTypes,
+    target: EntityId,
+    source: &DamageSource,
+    amount: f32,
+) -> Option<f32> {
+    let Some(hooks) = ents.hooks_for(crate::hooks::EventKind::EntityDamage) else {
+        return Some(amount);
+    };
+    let world = crate::hooks::DamageWorld::Split(Some(level), ents);
+    damage_event(
+        world,
+        &*hooks,
+        level.game_data(),
+        types,
+        target,
+        source,
+        amount,
+    )
+}
+
 fn damage_event(
-    world: crate::hooks::DamageWorld<'_>,
+    mut world: crate::hooks::DamageWorld<'_>,
     hooks: &dyn crate::hooks::GameHooks,
     data: Option<&soulshale_gamedata::GameData>,
     types: &crate::state::damage::DamageTypes,
@@ -105,25 +131,31 @@ fn damage_event(
     let Some(e) = ents.store.get(target) else {
         return Some(amount);
     };
-    let uuid_of = |id: Option<EntityId>| id.and_then(|i| ents.store.get(i)).map(|e| e.uuid());
     let reductions = if hooks.wants(crate::hooks::EventKind::EntityDamage) {
         reductions::of(data, world.read().level, ents, types, target, source)
     } else {
         crate::hooks::DamageReductions::default()
     };
     let (uuid, name) = (e.uuid(), e.kind().name());
-    let cause = uuid_of(source.cause);
-    let direct = uuid_of(source.event_damager.or(source.direct));
-    hooks.entity_damage(
-        world,
+    let entities = (
+        ents.damager(source.cause),
+        source.event_direct().and_then(|e| ents.damager_ident(e)),
+    );
+    let level = world.read().level;
+    let by = crate::hooks::DamagedBy::of(source, entities, |at| level.map(|l| l.block(at)));
+    let taken = hooks.entity_damage(
+        world.lend(),
         uuid,
         name,
         &types.get(source.kind).id,
         amount,
         &reductions,
-        cause,
-        direct,
-    )
+        &by,
+    );
+    if taken.is_none() {
+        world.refused(uuid);
+    }
+    taken
 }
 
 /// `invulnerableTime > 10` with no more damage than the last hit (after a helmet's share): the
@@ -164,9 +196,9 @@ fn within_cooldown(
 
 /// `HANGING_BREAK` (Bukkit's `HangingBreakEvent`) of the hanging entity `id` broken by
 /// `source` (`None`: it lost its support, `obstructed`: a block took its place): whether it
-/// may break.
+/// may break. The handlers may change it (its item) at once.
 pub(crate) fn hanging_break(
-    ents: &Entities,
+    ents: &mut Entities,
     env: &Env<'_>,
     id: EntityId,
     source: Option<&DamageSource>,
@@ -180,10 +212,20 @@ pub(crate) fn hanging_break(
         Some(s) if s.cause.is_some() => hanging_cause::ENTITY,
         Some(_) => hanging_cause::DEFAULT,
     };
-    crate::gameplay_actions::allowed(ents, action::HANGING_BREAK, id, |a| {
-        a.cause(cause)
-            .other_of(ents, source.and_then(|s| s.cause.or(s.direct)))
-    })
+    let by = source.and_then(|s| s.cause.or(s.direct));
+    let direct = source.and_then(|s| s.direct);
+    crate::gameplay_actions::allowed_lent(
+        env.hook_world.level,
+        ents,
+        action::HANGING_BREAK,
+        id,
+        |a, ents| {
+            let direct = direct.and_then(|d| ents.store.get(d));
+            a.cause(cause)
+                .other_of(ents, by)
+                .holder(direct.map_or(0, |e| e.uuid()))
+        },
+    )
 }
 
 /// `hurtServer` of any living entity, decoration or vehicle: players go through the survival
@@ -233,7 +275,7 @@ pub fn hurt(
         {
             return false;
         }
-        crate::mob::tame::break_knot(ents, env, target, &mut cx.discarded);
+        crate::mob::tame::break_knot(ents, env, cx, target);
         return true;
     }
     // `VehicleEntity.hurtServer`.
@@ -251,10 +293,9 @@ pub fn hurt(
     };
     let hit = super::attack::PlayerHit::of(ents, env, target, &source);
     let attackers = if player::wants_attackers(env.hooks) {
-        let uuid_of = |id: Option<EntityId>| id.and_then(|i| ents.store.get(i)).map(|e| e.uuid());
         (
-            uuid_of(source.cause),
-            uuid_of(source.event_damager.or(source.direct)),
+            ents.damager(source.cause),
+            source.event_direct().and_then(|e| ents.damager_ident(e)),
         )
     } else {
         (None, None)
@@ -380,7 +421,7 @@ pub(super) fn after_player_hit(
         }
         // `ServerPlayer.die` → `createWitherRose(killer)`.
         if let Some(pos) = ents.store.get(target).map(|e| e.pos()) {
-            create_wither_rose(level, ents, env, cx, pos, credit);
+            create_wither_rose(level, ents, env, cx, (target, pos), credit);
         }
     }
     Game::apply_pending_teleports(ents, env, target);
@@ -685,15 +726,7 @@ fn apply_hit(
         .is_some_and(super::MobData::is_dead_or_dying);
     if dying {
         if !mob_totem(level, ents, env, cx, target, source.kind) {
-            if took_full {
-                let sound = ents
-                    .mob(target)
-                    .map(|m| kinds::death_sound(level.game_data(), m));
-                if let Some(sound) = sound {
-                    mob_sound(ents, env, target, sound);
-                }
-            }
-            die(level, ents, env, cx, target, source);
+            die(level, ents, env, cx, target, source, took_full);
         }
     } else if took_full {
         let vehicle = !ents.passengers_of(target).is_empty();
@@ -828,7 +861,16 @@ pub fn knock_mob(
     {
         return;
     }
-    apply_knockback_by(env.data, ents, target, power, xd, zd, by.map(|b| b.0));
+    apply_knockback_by(
+        env.data,
+        env.level,
+        ents,
+        target,
+        power,
+        xd,
+        zd,
+        by.map(|b| b.0),
+    );
 }
 
 /// The armour and armour toughness of a mob: its attributes with the modifiers of its
@@ -856,16 +898,21 @@ fn mob_armor_values(data: Option<&soulshale_gamedata::GameData>, m: &super::MobD
             &mut toughness,
         );
     }
-    let value = |base: f64, mods: &[_], max: f64| {
+    let value = |base: f64, mods: &[_], attribute: Attribute| {
         if mods.is_empty() {
             base
         } else {
-            crate::item::attribute_value(base, mods, 0.0, max)
+            let (min, max) = m.effects.modifiers.range(attribute);
+            crate::item::attribute_value(base, mods, min, max)
         }
     };
     (
-        value(m.attrs.armor, &armor, 30.0) as f32,
-        value(m.attrs.armor_toughness, &toughness, 20.0) as f32,
+        value(m.attrs.armor, &armor, Attribute::ARMOR) as f32,
+        value(
+            m.attrs.armor_toughness,
+            &toughness,
+            Attribute::ARMOR_TOUGHNESS,
+        ) as f32,
     )
 }
 
@@ -1147,7 +1194,8 @@ pub fn attack_damage(data: Option<&soulshale_gamedata::GameData>, m: &super::Mob
     let value = if mods.is_empty() {
         m.attrs.attack_damage
     } else {
-        crate::item::attribute_value(m.attrs.attack_damage, &mods, 0.0, 2048.0)
+        let (min, max) = m.effects.modifiers.range(Attribute::ATTACK_DAMAGE);
+        crate::item::attribute_value(m.attrs.attack_damage, &mods, min, max)
     };
 
     value as f32
@@ -1253,7 +1301,11 @@ pub fn knock_living(
     let Some((e, p)) = ents.player_entity_mut(target) else {
         return;
     };
-    let on_ground = e.as_ref().flags().contains(EntityFlags::ON_GROUND);
+    let movement = &p.connection.movement;
+    let on_ground = match movement.body_found_by(env.packet_at) {
+        Some(found) if !movement.passenger => found.on_ground,
+        _ => e.as_ref().flags().contains(EntityFlags::ON_GROUND),
+    };
     let velocity = e.as_ref().velocity();
     // `this.random`: the player's own.
     let Some(v) = knockback(
@@ -1268,7 +1320,8 @@ pub fn knock_living(
         return;
     };
     let power = power * (1.0 - resistance);
-    let Some(v) = knockback_event(ents, target, by.map(|b| b.0), power, velocity, v) else {
+    let Some(v) = knockback_event(env.level, ents, target, by.map(|b| b.0), power, velocity, v)
+    else {
         return;
     };
     // `needsSync`: the viewers get the motion; the player itself only through the
@@ -1339,9 +1392,12 @@ fn named_table_loot(
         .and_then(|c| super::attack::facts(env.data, ents, c));
     let m = ents.mob(target)?;
     let last_hurt_by_player = death::last_hurt_by_player(ents, m);
-    let attacking_player = match last_hurt_by_player {
-        Some(death::LastPlayer::Here(p)) => Some(p),
-        _ => None,
+    let (attacking_player, attacking_player_luck) = match last_hurt_by_player {
+        Some(death::LastPlayer::Here(p)) => (Some(p), super::attack::player_luck(ents, p)),
+        Some(death::LastPlayer::Elsewhere(p)) => {
+            (None, ents.elsewhere.find(p.uuid).map_or(0.0, |r| r.luck))
+        }
+        None => (None, 0.0),
     };
     let last_player = match last_hurt_by_player {
         Some(death::LastPlayer::Here(p)) => super::attack::facts(env.data, ents, p),
@@ -1372,6 +1428,7 @@ fn named_table_loot(
             attacker: source.cause,
             direct_attacker: source.direct,
             attacking_player,
+            attacking_player_luck,
         },
     };
     let origin = ents.store.get(target).map(|e| e.pos());

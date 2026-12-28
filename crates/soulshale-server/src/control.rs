@@ -24,6 +24,14 @@ pub fn clean_line(line: &str) -> String {
         .to_owned()
 }
 
+/// Whether a log record is left out of the console and the log file. What the TLS library says
+/// below an error is: anybody who connects can cause it without a login, with a text of their own
+/// of up to 64 KiB (the host name they ask for). A connection that fails gives an error to the
+/// code that uses it.
+pub fn left_out(record: &log::Metadata<'_>) -> bool {
+    record.level() > log::Level::Error && record.target().starts_with("rustls")
+}
+
 /// What an IP address in a console line becomes.
 pub const HIDDEN_IP: &str = "<ip hidden>";
 
@@ -111,6 +119,7 @@ impl ServerHandle {
                 if line.is_empty() {
                     return reply(error("empty command"));
                 }
+                self.note_stop(&line);
                 self.run_global(move |server| server.control_run(line, admin, colors, reply));
             }
             "suggest" => {
@@ -141,10 +150,9 @@ impl ServerHandle {
                     true,
                     true,
                     Some(Box::new(move |saved| {
-                        reply(if saved {
-                            json!({"ok": true})
-                        } else {
-                            error("World save failed")
+                        reply(match saved {
+                            Ok(()) => json!({"ok": true}),
+                            Err(why) => error(why.to_string()),
                         });
                     })),
                 );
@@ -179,8 +187,11 @@ fn backup_name(name: &str) -> Result<Option<String>, String> {
 
 impl Server {
     fn control_run(&mut self, line: String, admin: bool, colors: bool, reply: ControlReply) {
-        let blocked = &self.config().server.commands.blocked;
-        if !admin && let Some(entry) = crate::commands::blocked_by(&line, blocked) {
+        let systems = &self.global().systems;
+        if !admin
+            && let Some(entry) =
+                crate::commands::blocked_by(&systems.commands(), &line, &systems.blocked)
+        {
             return reply(error(format!(
                 "blocked on this server (commands.blocked: {entry:?})"
             )));
@@ -194,7 +205,8 @@ impl Server {
             let feedback: Vec<&str> = text.lines().collect();
             reply(json!({"ok": true, "feedback": feedback}));
         });
-        self.run_remote_command(line, RconOutput::control(level, colors), answer);
+        let id = self.global().systems.answers.new_id();
+        self.run_remote_command(line, RconOutput::control(level, colors, id), answer);
     }
 
     /// The state with the tick figures of the last 100 ticks and what the worlds hold
@@ -282,7 +294,8 @@ impl Server {
     }
 
     fn control_backup(&mut self, name: Option<String>, reply: ControlReply) {
-        self.start_backup_then(
+        // One that does not start answers through its callback too.
+        let _ = self.start_backup_then(
             name,
             Some(Box::new(move |archive| {
                 reply(match archive {
@@ -298,7 +311,7 @@ impl Server {
     fn control_export(&mut self, path: PathBuf, reply: ControlReply) {
         let zip = self.config().server.backup.format == soulshale_config::BackupFormat::Zip;
         let level = self.config().server.backup.compression_level;
-        self.start_backup_then(
+        let _ = self.start_backup_then(
             Some(format!("export-{}", soulshale_platform::process::id())),
             Some(Box::new(move |archive| {
                 let moved = archive.and_then(|backup| {
@@ -357,6 +370,17 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strangers_cannot_write_to_the_log_through_the_tls_library() {
+        let left_out = |level, target| {
+            let record = log::Metadata::builder().level(level).target(target).build();
+            super::left_out(&record)
+        };
+        assert!(left_out(log::Level::Warn, "rustls::msgs::handshake"));
+        assert!(!left_out(log::Level::Error, "rustls::common_state"));
+        assert!(!left_out(log::Level::Warn, "soulshale_net::http"));
+    }
 
     #[test]
     fn cleans_lines() {

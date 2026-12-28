@@ -35,7 +35,10 @@ pub(super) fn environment_with(
     level: &mut Level,
     memo: Option<(&mut EnvMemo, u64)>,
 ) -> Environment {
-    let facts = dimension_facts(global, dimension);
+    let dimensions = &global.world.dimensions;
+    let facts = dimensions
+        .facts(survival.world)
+        .unwrap_or_else(|| dimension_facts(global, dimension));
     let (day, day_count) = {
         let clocks = level.values.clocks();
         let inputs = &mut level.attribute_inputs;
@@ -50,10 +53,7 @@ pub(super) fn environment_with(
         });
         (day.map_or(6000, |d| d.0), day.map_or(0, |d| d.1))
     };
-    let world = global.world.dimensions.world(dimension);
-    let kind = world
-        .and_then(|w| global.world.dimensions.kind(w))
-        .unwrap_or(dimension);
+    let kind = dimensions.kind(survival.world).unwrap_or(dimension);
     if level.attribute_inputs.dimension_type != kind {
         kind.clone_into(&mut level.attribute_inputs.dimension_type);
     }

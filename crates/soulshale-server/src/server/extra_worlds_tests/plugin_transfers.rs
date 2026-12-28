@@ -96,6 +96,7 @@ fn plugin_transfers_recover_both_worlds_together() {
             bound: 0,
             block: soulshale_abi::BlockPos { x: 0, y: 0, z: 0 },
             offers: Str::EMPTY,
+            placeless: 0,
         };
         PluginWorld(target, &*frame).open_menu(a, &spec).unwrap();
         assert!(writer.journal().unwrap().independent(0).is_ok());
@@ -196,7 +197,11 @@ fn player_moved_while_quitting_is_saved_once_where_it_ends() {
         .unwrap()
         .leave_start(&global, 1, Leave::Kick(reason))
         .unwrap();
-    // The quit handler moves it (every world is lent, no player borrowed).
+    // The quit handler moves it (every world is lent, no player borrowed), its connection is
+    // closed already, as after a kick in a teleport event.
+    let left = worlds.world(0).unwrap().entities();
+    let id = left.player_by_uuid(1).unwrap();
+    left.player(id).unwrap().connection.sink.close();
     let to = Location {
         world: nether,
         pos: Vec3 {
@@ -240,7 +245,100 @@ fn player_moved_while_quitting_is_saved_once_where_it_ends() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Takes the item in the first inventory slot when a menu closes.
+/// What plugins set of a player between ticks, right after they moved it to another world, is
+/// what a callback of the world it left reads of it: one that reads a value and sets it again
+/// must not undo the write.
+#[test]
+fn values_set_after_a_world_change_are_read_from_other_worlds() {
+    use crate::plugins::PluginWorld;
+    use soulshale_abi::{Value, entities::prop, value_tag};
+    use soulshale_plugin_host::GlobalWorlds;
+    use soulshale_plugin_host::api::{EntitiesRead, EntitiesWrite, Owned, Subject};
+
+    let (dir, mut server) = start("values-after-move", "");
+    let _a = server.join_unread("Traveller", 1, None, 2);
+    server.step_until_held(WorldId(0), 1);
+    // Readers see what was published before their tick.
+    for _ in 0..3 {
+        server.step_once();
+    }
+    let nether = handle(&server.services(), WorldId(1));
+    let frame = server.frame.clone();
+    let a = Uuid::from_u128(1);
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    // What its world published at the end of its last tick (a listener is there).
+    let source = worlds.world(0).unwrap();
+    let id = source.entities().player_by_uuid(1).unwrap();
+    let old = soulshale_plugin_bridge::player_values(source.entities(), id, 0, 0).unwrap();
+    let presence = &source.entities().player(id).unwrap().connection.presence;
+    presence.publish_joined_values(old);
+    let to = Location {
+        world: nether,
+        pos: Vec3 {
+            x: 0.5,
+            y: 95.,
+            z: 0.5,
+        },
+        yaw: 0.,
+        pitch: 0.,
+    };
+    worlds.move_player_now(1, &to).unwrap();
+    let mut target = PluginWorld(worlds.world(1).unwrap(), &*frame);
+    let written = [
+        (prop::HEALTH, 15),
+        (prop::PLAYER_FOOD, 7),
+        (prop::PLAYER_EXHAUSTION, 1),
+        (prop::PLAYER_XP_LEVEL, 4),
+        (prop::FIRE_TICKS, 60),
+        (prop::AIR, 250),
+        (prop::PLAYER_MAY_FLY, 1),
+        (prop::PLAYER_FLYING, 1),
+        (prop::PLAYER_SELECTED_SLOT, 5),
+    ];
+    for (key, i) in written {
+        let value = Value {
+            tag: value_tag::INT,
+            i,
+            f: 0.,
+            v: Vec3 {
+                x: 0.,
+                y: 0.,
+                z: 0.,
+            },
+            uuid: Uuid::NIL,
+            key: soulshale_abi::key::NONE,
+            text: Str::EMPTY,
+        };
+        target.set(a, key, &value).unwrap();
+        target.wrote(a);
+    }
+    let left = worlds.world(0).unwrap();
+    let (values, travels) = left.entities().elsewhere.values(1).unwrap();
+    assert!(!travels);
+    assert_eq!((values.world, values.generation), (1, nether.generation));
+    assert!((values.pos.y - 95.).abs() < 1e-9);
+    let mut last_tick = 0;
+    PluginWorld(left, &*frame).last_tick(&Subject::Entity(a), &mut |player| {
+        for (key, i) in written {
+            let v = EntitiesRead::get(&*player, a, key).unwrap();
+            #[allow(clippy::cast_possible_truncation, reason = "small whole test values")]
+            let got = if v.tag == value_tag::FLOAT {
+                v.f as i64
+            } else {
+                v.i
+            };
+            assert_eq!(got, i, "property {key}");
+        }
+        last_tick += 1;
+    });
+    assert_eq!(last_tick, 1);
+    drop(worlds);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Takes all but one of the first inventory slot when a menu closes.
 #[derive(Default)]
 struct TakesOnClose(std::sync::atomic::AtomicUsize);
 
@@ -256,16 +354,17 @@ impl soulshale_game::hooks::GameHooks for TakesOnClose {
         _: u128,
         menu: &mut dyn soulshale_game::hooks::LentMenu,
     ) {
-        menu.inventory_mut().items[0] = soulshale_game::item::ItemStack::default();
+        menu.inventory_mut().items[0].count = 1;
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
 /// The close event of a menu comes before the quit event, once, and what it takes is not saved.
+/// The carried stack goes back into the inventory, and what does not fit there drops.
 #[test]
 fn an_open_menu_closes_before_its_player_quits() {
     use crate::players::Leave;
-    use soulshale_data::item::ids::OAK_LOG;
+    use soulshale_data::item::ids::{DIRT, OAK_LOG};
     use soulshale_game::{inventory::PlayerInventory, item::ItemStack, menu};
     use soulshale_plugin_host::GlobalWorlds;
     use soulshale_protocol::text::Component;
@@ -284,15 +383,20 @@ fn an_open_menu_closes_before_its_player_quits() {
     level.set_hooks(hooks.clone());
     let id = level.entities.player_by_uuid(1).unwrap();
     let items = &mut level.entities.player_mut(id).unwrap().inventory.items;
-    items[0] = ItemStack::new(OAK_LOG.0, 5);
-    items[1] = ItemStack::new(OAK_LOG.0, 3);
+    items[..36].fill(ItemStack::new(OAK_LOG.0, 64));
+    items[0] = ItemStack::new(DIRT.0, 5);
+    items[1] = ItemStack::new(OAK_LOG.0, 60);
     let kind = menu::MenuKind::Generic { rows: 1 };
     let stacks = vec![ItemStack::default(); 9];
     menu::open_plugin(level, id, kind, Component::text("shop"), stacks).unwrap();
+    menu::set_cursor(level, id, ItemStack::new(OAK_LOG.0, 7)).unwrap();
     let leaving = world.leave_start(&global, 1, Leave::Disconnected).unwrap();
     assert_eq!(hooks.0.load(Relaxed), 1, "closed before the quit event");
     world.leave_end(&global, leaving, None);
     assert_eq!(hooks.0.load(Relaxed), 1);
+    let logs = world.entities().all_items().map(|(_, item)| &item.stack);
+    let lying: i32 = logs.filter(|s| s.item == OAK_LOG.0).map(|s| s.count).sum();
+    assert_eq!(lying, 3);
     drop(worlds);
     // The server lists it as gone at the end of the tick; then a joint save writes the rest.
     server.step_once();
@@ -303,7 +407,7 @@ fn an_open_menu_closes_before_its_player_quits() {
     let data = PlayerFiles::new(&dir.join("world"));
     let saved = PlayerInventory::load(&data.read_data(1).unwrap().unwrap());
     let counts = [0, 1].map(|slot: usize| saved.items[slot].count);
-    assert_eq!(counts, [0, 3]);
+    assert_eq!(counts, [1, 64]);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -425,7 +529,7 @@ fn entities_move_to_another_world_with_their_passengers() {
         let height = |uuid| entities.store.get(id(uuid).unwrap()).unwrap().pos().y;
         assert!(height(3) > height(2) && height(2) > height(1));
         let added = hooks.0.swap(0, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(added, 3, "cart, pig and chicken");
+        assert_eq!(added, 4, "cart, pig, chicken and rider");
     }
     // A passenger alone gets off first; what rides it comes along, its lead stays.
     let entities = worlds.world(0).unwrap().entities_mut();
@@ -450,4 +554,50 @@ fn entities_move_to_another_world_with_their_passengers() {
     drop(worlds);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn exclusive_player_move_finishes_before_returning() {
+    use soulshale_plugin_host::{GlobalWorlds, api::EntitiesRead};
+
+    for (name, toml) in [
+        ("move-sequential", ""),
+        (
+            "move-parallel",
+            "[performance.tick]\nparallel-dimensions = true\n",
+        ),
+    ] {
+        let (dir, mut server) = start(name, toml);
+        let uuid = 0x1234;
+        let _inbound = server.join_unread("Traveller", uuid, None, 2);
+        for _ in 0..3 {
+            server.step_once();
+        }
+        let services = server.services();
+        let mut destination = to(&services, WorldId(1));
+        destination.pos.y = 95.0;
+        {
+            let mut worlds = lent::LentWorlds::new(&mut server);
+            worlds.lend();
+            let mut stale = destination;
+            stale.world.generation += 1;
+            assert_eq!(worlds.move_player_now(uuid, &stale), Err(status::NOT_FOUND));
+            assert_eq!(worlds.entity_world(uuid), Some(0));
+            worlds.move_player_now(uuid, &destination).unwrap();
+            assert_eq!(worlds.entity_world(uuid), Some(1));
+            let mut position = None;
+            worlds.with_world(1, &mut |world| {
+                let pos = EntitiesRead::location(&*world, Uuid::from_u128(uuid))
+                    .unwrap()
+                    .pos;
+                position = Some((pos.x, pos.y, pos.z));
+                status::OK
+            });
+            assert_eq!(position, Some((0.5, 95.0, 0.5)));
+        }
+        server.step_once();
+        assert_eq!(server.world_of(uuid), Some(WorldId(1)));
+        server.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

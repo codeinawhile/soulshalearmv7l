@@ -172,8 +172,16 @@ pub fn convert_to(
     };
     let uuid = crate::seeds::new_uuid(&t.level.seeds);
     // Paper makes the new mob before the event and adds it after: it is not added yet.
-    let id = crate::mob::spawn(t.ents, t.level.network_ids(), uuid, pos, rot, new);
-    if !t.ents.transforming_into(t.id, id, reason) {
+    let id = crate::mob::spawn(
+        Some(t.level),
+        t.ents,
+        t.level.network_ids(),
+        uuid,
+        pos,
+        rot,
+        new,
+    );
+    if !t.ents.transforming_into(t.level, t.id, id, reason) {
         t.ents.despawn_unspawned(id);
         return None;
     }
@@ -186,7 +194,7 @@ pub fn convert_to(
     }
     crate::mob::conversion::finish(t, id, flags);
     let m = t.mob();
-    m.removed = true;
+    m.remove_for(crate::gameplay_actions::remove_cause::TRANSFORMATION);
     m.dead = true;
     Some(id)
 }
@@ -204,9 +212,11 @@ impl NextSeed for LegacyRandom {
 }
 
 /// `Animal.finalizeSpawnChildFromBreeding` without the child: both parents rest, the love
-/// ends and experience drops.
-pub fn finalize_child_from_breeding(t: &mut Tick<'_, '_>, partner: EntityId) {
-    use soulshale_base::random::RandomSource;
+/// ends and experience drops. False when a plugin cancelled it.
+pub fn finalize_child_from_breeding(t: &mut Tick<'_, '_>, partner: EntityId) -> bool {
+    let Some(bred) = crate::mob::animal::egg_breeding(t, partner) else {
+        return false;
+    };
     crate::mob::animal::award_breeding(t.level.game_data(), t.ents, t.id, partner, None);
     for id in [t.id, partner] {
         if let Some(m) = t.ents.mob_mut(id) {
@@ -216,11 +226,8 @@ pub fn finalize_child_from_breeding(t: &mut Tick<'_, '_>, partner: EntityId) {
         }
     }
     entity_event(t, 18);
-    if t.env.rules.bool(crate::rules::Rule::MOB_DROPS) {
-        let xp = t.mob().random.next_int_bounded(7) + 1;
-        let pos = t.pos();
-        crate::mob::combat::award_experience(t.env, pos, xp);
-    }
+    crate::mob::animal::egg_breeding_orb(t, bred);
+    true
 }
 
 /// The family's `spawnChildFromBreeding` overrides (frogs get pregnant, sniffers lay an
@@ -400,7 +407,7 @@ impl FamilyHooks for Hooks {
         match m.kind {
             // `Axolotl.removeWhenFarAway`: wild ones despawn far from players like fish and
             // leave room in the axolotls cap.
-            Kind::Axolotl => !state(m).from_bucket && m.custom_name.is_none(),
+            Kind::Axolotl | Kind::Tadpole => !state(m).from_bucket && m.custom_name.is_none(),
             kind => Self::remove_when_far_away(kind),
         }
     }
@@ -661,10 +668,21 @@ impl FamilyHooks for Hooks {
 
     fn before_tick(t: &mut Tick<'_, '_>) {
         match t.mob_ref().kind {
-            Kind::Axolotl => axolotl::before_tick(t),
             Kind::Armadillo => armadillo::before_tick(t),
             Kind::Sniffer => sniffer::before_tick(t),
             Kind::Piglin => piglin::before_tick(t),
+            _ => {}
+        }
+    }
+
+    fn after_base_tick(t: &mut Tick<'_, '_>, pre_air: i32) {
+        match t.mob_ref().kind {
+            Kind::Axolotl => axolotl::after_base_tick(t, pre_air),
+            // `WaterAnimal.handleAirSupply`.
+            Kind::Tadpole => {
+                let (wet, drown) = (t.mob_ref().fluids.in_water(), t.env.types.drown);
+                crate::mob::living::dry_out(t, pre_air, wet, 300, drown);
+            }
             _ => {}
         }
     }
@@ -810,12 +828,12 @@ impl FamilyHooks for Hooks {
         parent: &MobData,
         partner: &MobData,
         child: &mut MobData,
-        random: &mut LegacyRandom,
+        random: &mut crate::mob::fam::BreedRandom<'_>,
     ) {
         match parent.kind {
             Kind::Hoglin => child.persistent = true,
-            Kind::Goat => goat::breed_offspring(parent, partner, child, random),
-            Kind::Axolotl => axolotl::breed_offspring(parent, partner, child, random),
+            Kind::Goat => goat::breed_offspring(parent, partner, child, random.level),
+            Kind::Axolotl => axolotl::breed_offspring(parent, partner, child, random.parent),
             _ => {}
         }
     }
@@ -855,8 +873,7 @@ impl FamilyHooks for Hooks {
                 };
                 crate::mob::equipment::pick_up_items(t, &rules, None, (1.0, 0.0, 1.0));
             }
-            // The other brain mobs do not pick up loot.
-            _ => {}
+            _ => crate::mob::equipment::pick_up_any(t),
         }
     }
 
@@ -952,10 +969,13 @@ pub fn save_ageable(m: &MobData, out: &mut Compound) {
 /// Reads `Age`, `ForcedAge`, `InLove`.
 pub fn load_ageable(m: &mut MobData, tag: &Compound) {
     let int = |k: &str| crate::mob::entity_nbt::get_int(tag, k);
-    m.age = int("Age").unwrap_or(0);
-    m.baby = m.age < 0;
-    m.forced_age = int("ForcedAge").unwrap_or(0);
-    m.age_locked = tag.get_bool_or("AgeLocked", false);
+    // `AgeableMob.readAdditionalSaveData`: only kinds that `canBeABaby`.
+    if m.kind != Kind::Frog {
+        m.age = int("Age").unwrap_or(0);
+        m.baby = m.age < 0;
+        m.forced_age = int("ForcedAge").unwrap_or(0);
+        m.age_locked = tag.get_bool_or("AgeLocked", false);
+    }
     m.in_love = int("InLove").unwrap_or(0);
 }
 

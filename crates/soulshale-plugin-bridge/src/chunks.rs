@@ -1,23 +1,20 @@
 //! `soulshale.chunks` for plugins: how far chunks are loaded, loading and keeping
 //! them, snapshots for other threads and whole-section batches.
 
-use soulshale_abi::chunks::{ChunkData, StructureRef};
-use soulshale_abi::{BlockPos as AbiPos, WorldHandle, status};
+use soulshale_abi::chunks::{ChunkData, ChunkHold, SectionMask, StructureRef, chunk_limits};
+use soulshale_abi::worldgen::AreaSpec;
+use soulshale_abi::{BlockPos as AbiPos, Bool, WorldHandle, status};
 use soulshale_chunk::LightNibbles;
+use soulshale_plugin_host::EditSource;
 use soulshale_plugin_host::api::{
-    Caller, ChunksGlobal, ChunksRead, ChunksWrite, Error, Result, chunks as host_chunks,
+    Caller, ChunksGlobal, ChunksRead, ChunksWrite, Error, Owned, Result, WorldgenRead,
+    chunks as host_chunks, write_behind::WriteBehind,
 };
 
-use super::{LevelView, PluginWorld, ReadWorld, Services, chunk_batch, chunk_state};
-
-/// Whether chunk coordinates are inside the world's coordinate limits.
-pub(super) fn valid_chunk(x: i32, z: i32) -> Result<()> {
-    if x.unsigned_abs() < 1_875_000 && z.unsigned_abs() < 1_875_000 {
-        Ok(())
-    } else {
-        Err(Error::invalid("the chunk is outside the world"))
-    }
-}
+use super::bounds::valid_chunk;
+use super::{
+    LevelView, PluginWorld, ReadWorld, Services, areas, chunk_batch, chunk_state, entity_lists,
+};
 
 /// A loaded chunk of a level; [`status::NOT_LOADED`] otherwise.
 fn loaded_chunk(
@@ -30,6 +27,32 @@ fn loaded_chunk(
         .chunks
         .chunk(soulshale_base::ChunkPos::new(x, z))
         .map(|c| &**c)
+        .ok_or_else(|| Error::new(status::NOT_LOADED, "the chunk is not loaded"))
+}
+
+/// Whether a loaded chunk is saved from now on; whether it is as asked now.
+fn set_persistent(
+    level: &mut soulshale_game::level::Level,
+    x: i32,
+    z: i32,
+    persistent: bool,
+) -> Result<bool> {
+    valid_chunk(x, z)?;
+    level
+        .chunks
+        .set_persistent(soulshale_base::ChunkPos::new(x, z), persistent)
+        .ok_or_else(|| Error::new(status::NOT_LOADED, "the chunk is not loaded"))
+}
+
+/// Leaves a loaded chunk out of the saves until its first change; whether it is so now.
+fn save_from_first_change(
+    level: &mut soulshale_game::level::Level,
+    x: i32,
+    z: i32,
+) -> Result<bool> {
+    valid_chunk(x, z)?;
+    level
+        .save_chunk_from_first_change(soulshale_base::ChunkPos::new(x, z))
         .ok_or_else(|| Error::new(status::NOT_LOADED, "the chunk is not loaded"))
 }
 
@@ -94,6 +117,83 @@ fn light(level: &soulshale_game::level::Level, x: i32, z: i32) -> Result<Vec<u8>
     Ok(out)
 }
 
+/// The chunk part of a loaded chunk's packet, as [`Level`](soulshale_game::level::Level) has
+/// it now: nothing hidden, nothing trimmed.
+fn packet_data(level: &soulshale_game::level::Level, x: i32, z: i32) -> Result<Vec<u8>> {
+    use soulshale_game::level::{add_stored_chunk_tags, chunk_tags_wire, live_chunk_tags};
+    let proto = loaded_chunk(level, x, z)?;
+    let pos = soulshale_base::ChunkPos::new(x, z);
+    let mut tags = live_chunk_tags(&level.chunks, &level.block_entities, pos);
+    add_stored_chunk_tags(&mut tags, proto);
+    let mut out = Vec::new();
+    soulshale_chunk::packet::encode_chunk_data(
+        &mut out,
+        &proto.chunk,
+        proto.chunk.sections(),
+        &chunk_tags_wire(&tags),
+        0,
+    );
+    Ok(out)
+}
+
+/// The chunks of a call with one answer in `out` for each.
+fn asked(chunks: &[i64], out: &[Bool]) -> Result<Vec<soulshale_base::ChunkPos>> {
+    if chunks.len() > chunk_limits::MAX_ON_DISK_BATCH as usize {
+        return Err(Error::new(status::LIMIT, "too many chunks for one call"));
+    }
+    if out.len() != chunks.len() {
+        return Err(Error::invalid("the call needs one answer per chunk"));
+    }
+    let mut positions = Vec::with_capacity(chunks.len());
+    for &packed in chunks {
+        let pos = soulshale_base::ChunkPos::from_long(packed);
+        valid_chunk(pos.x, pos.z)?;
+        positions.push(pos);
+    }
+    Ok(positions)
+}
+
+/// Whether each of `chunks` is on the disk as it is now; none while a plugin's write to the world
+/// waits for the end of the step.
+fn on_disk<W: ReadWorld + Owned>(w: &W, chunks: &[i64], out: &mut [Bool]) -> Result<()> {
+    let level = w.level()?;
+    let positions = asked(chunks, out)?;
+    if w.write_behind().is_some_and(WriteBehind::is_pending) {
+        out.fill(Bool::from(false));
+        return Ok(());
+    }
+    for (out, on_disk) in out.iter_mut().zip(level.chunks_on_disk(&positions)) {
+        *out = Bool::from(on_disk);
+    }
+    Ok(())
+}
+
+/// Whether each of `chunks` is on the disk as it was at `mark` or later.
+fn on_disk_since<W: ReadWorld + Owned>(
+    w: &W,
+    mark: u64,
+    chunks: &[i64],
+    out: &mut [Bool],
+) -> Result<()> {
+    let level = w.level()?;
+    let positions = asked(chunks, out)?;
+    if !level.chunks.knows_mark(mark) {
+        return Err(Error::invalid("not a save mark of this world"));
+    }
+    // A write that waits for the end of the step is newer than the disk, but not than the mark's
+    // next save.
+    if w.write_behind().is_some_and(WriteBehind::is_pending) {
+        for (out, &chunk) in out.iter_mut().zip(&positions) {
+            *out = Bool::from(level.chunks.on_disk_since(mark, chunk));
+        }
+        return Ok(());
+    }
+    for (out, on_disk) in (out.iter_mut()).zip(level.chunks_on_disk_since(mark, &positions)) {
+        *out = Bool::from(on_disk);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +225,33 @@ mod tests {
             assert_eq!((get(0), get(half)), level.light(at), "{at:?}");
         }
     }
+
+    /// The blocks of a chunk are there before its entities, and a chunk that is not loaded has
+    /// none.
+    #[test]
+    fn entities_of_a_chunk_can_come_after_its_blocks() {
+        let mut level = super::super::test_level::flat_level();
+        let near = ChunkPos::new(0, 0);
+        let ask = |level: &soulshale_game::level::Level, x: i32, z: i32| {
+            let stacks = super::super::items::Stacks::default();
+            let world = soulshale_game::hooks::HookWorld::of(level);
+            let view = LevelView::new(world, 0, 0, &stacks);
+            let handle = WorldHandle {
+                index: 0,
+                generation: 0,
+            };
+            let loaded = view.state(handle, x, z).map_err(|e| e.code)?
+                != soulshale_abi::chunks::chunk_state::UNLOADED;
+            let entities = view.entities_loaded(handle, x, z).map_err(|e| e.code)?;
+            Ok((loaded, entities))
+        };
+        level.chunks.set_entities_loaded(near, false);
+        assert_eq!(ask(&level, 0, 0), Ok((true, false)));
+        level.chunks.set_entities_loaded(near, true);
+        assert_eq!(ask(&level, 0, 0), Ok((true, true)));
+        assert_eq!(ask(&level, 100, 0), Ok((false, false)));
+        assert_eq!(ask(&level, i32::MAX, 0), Err(status::INVALID_ARGUMENT));
+    }
 }
 
 /// `CHUNKS_SAVED`: the chunks the world handed to storage with changed blocks since its last
@@ -149,12 +276,58 @@ pub fn report_saved(world: &mut dyn crate::PluginPorts, global: &dyn crate::Plug
 }
 
 impl ChunksGlobal for Services {
-    fn capture_nbt(&self, _caller: &Caller<'_>, capture: u64) -> Result<Vec<u8>> {
-        let capture = host_chunks::take_capture(capture)
+    fn capture_nbt(&self, caller: &Caller<'_>, capture: u64) -> Result<Vec<u8>> {
+        let capture = host_chunks::take_capture(caller.number(), capture)?
             .ok_or_else(|| Error::not_found("no such chunk capture"))?;
         capture
             .nbt()?
             .ok_or_else(|| Error::not_found("the chunk was never generated"))
+    }
+
+    fn capture_read(&self, caller: &Caller<'_>, capture: u64, data: &mut ChunkData) -> Result<()> {
+        if data.flags != 0 {
+            return Err(Error::invalid("a capture is read without flags"));
+        }
+        let capture = host_chunks::held_capture(caller.number(), capture)
+            .ok_or_else(|| Error::not_found("no such chunk capture of the plugin"))?;
+        let read = |read: &mut host_chunks::ChunkRead<'_>| {
+            capture
+                .read(read, caller.may_wait())
+                .map_err(|code| match code {
+                    status::NOT_FOUND => Error::not_found("the chunk was never generated"),
+                    status::WRONG_OWNER => {
+                        Error::new(code, "a stored chunk is not read inside a callback")
+                    }
+                    code => code.into(),
+                })
+        };
+        // SAFETY: the record comes from the plugin's call, its pointers valid for it.
+        unsafe { host_chunks::read_batch(data, read) }
+    }
+}
+
+/// A batch write through an event's view of a plugin's running call.
+fn write_view(w: &mut LevelView<'_>, data: &mut ChunkData, source: &EditSource<'_>) -> Result<()> {
+    // SAFETY: the record comes from the plugin's call, its pointers valid for it.
+    unsafe {
+        host_chunks::write_batch(data, |write| {
+            Ok(chunk_batch::write_loaded(w, write, source)?)
+        })
+    }
+}
+
+/// A batch write of a plugin's running call.
+fn write(w: &mut PluginWorld<'_>, data: &mut ChunkData, source: &EditSource<'_>) -> Result<()> {
+    // SAFETY: the record comes from the plugin's call, its pointers valid for it.
+    unsafe {
+        host_chunks::write_batch(data, |write| {
+            Ok(chunk_batch::write_chunk(
+                w,
+                |w| Ok(w.0.level_mut()),
+                write,
+                source,
+            )?)
+        })
     }
 }
 
@@ -198,6 +371,41 @@ macro_rules! chunks_read {
                 light(self.level()?, x, z)
             }
 
+            fn packet_data(&self, _world: WorldHandle, x: i32, z: i32) -> Result<Vec<u8>> {
+                packet_data(self.level()?, x, z)
+            }
+
+            fn on_disk(&self, _world: WorldHandle, chunks: &[i64], out: &mut [Bool]) -> Result<()> {
+                on_disk(self, chunks, out)
+            }
+
+            fn save_mark(&self, _world: WorldHandle) -> Result<u64> {
+                Ok(self.level()?.chunks.save_mark())
+            }
+
+            fn on_disk_since(
+                &self,
+                _world: WorldHandle,
+                mark: u64,
+                chunks: &[i64],
+                out: &mut [Bool],
+            ) -> Result<()> {
+                on_disk_since(self, mark, chunks, out)
+            }
+
+            fn holds(&self, _world: WorldHandle, out: &mut dyn FnMut(&ChunkHold)) -> Result<()> {
+                chunk_state::holds(self.server_world()?, out);
+                Ok(())
+            }
+
+            fn entities_loaded(&self, _world: WorldHandle, x: i32, z: i32) -> Result<bool> {
+                valid_chunk(x, z)?;
+                Ok(entity_lists::is_loaded(
+                    self.level()?,
+                    soulshale_base::ChunkPos::new(x, z),
+                ))
+            }
+
             fn loaded(&self, _world: WorldHandle, out: &mut dyn FnMut(&i64)) -> Result<()> {
                 self.level()?
                     .chunks
@@ -210,6 +418,20 @@ macro_rules! chunks_read {
 
 chunks_read!(PluginWorld<'_>);
 chunks_read!(LevelView<'_>);
+
+macro_rules! worldgen_read {
+    ($ty:ty) => {
+        impl WorldgenRead for $ty {
+            fn area_copy(&self, world: WorldHandle, spec: &AreaSpec) -> Result<u64> {
+                let level = self.level()?;
+                soulshale_plugin_host::areas::add_copy(world, spec, || areas::copy(level, spec))
+            }
+        }
+    };
+}
+
+worldgen_read!(PluginWorld<'_>);
+worldgen_read!(LevelView<'_>);
 
 impl ChunksWrite for PluginWorld<'_> {
     fn load(&mut self, _world: WorldHandle, x: i32, z: i32) -> Result<()> {
@@ -236,13 +458,17 @@ impl ChunksWrite for PluginWorld<'_> {
         Ok(())
     }
 
+    fn keep_loaded(&mut self, _world: WorldHandle, x: i32, z: i32, ticks: u32) -> Result<()> {
+        valid_chunk(x, z)?;
+        self.keep(soulshale_base::ChunkPos::new(x, z), ticks)
+    }
+
     fn unload(&mut self, _world: WorldHandle, x: i32, z: i32, save: bool) -> Result<bool> {
         valid_chunk(x, z)?;
-        Ok(self
-            .0
-            .level_mut()
-            .chunks
-            .request_unload(soulshale_base::ChunkPos::new(x, z), save))
+        // Where the world lends no tickets there is none to end.
+        let pos = soulshale_base::ChunkPos::new(x, z);
+        self.keep(pos, 0).ok();
+        Ok(self.0.level_mut().chunks.request_unload(pos, save))
     }
 
     fn set_inhabited_time(
@@ -268,6 +494,20 @@ impl ChunksWrite for PluginWorld<'_> {
         }
     }
 
+    fn set_persistent(
+        &mut self,
+        _world: WorldHandle,
+        x: i32,
+        z: i32,
+        persistent: bool,
+    ) -> Result<bool> {
+        set_persistent(self.0.level_mut(), x, z, persistent)
+    }
+
+    fn save_from_first_change(&mut self, _world: WorldHandle, x: i32, z: i32) -> Result<bool> {
+        save_from_first_change(self.0.level_mut(), x, z)
+    }
+
     fn refresh(&mut self, _world: WorldHandle, x: i32, z: i32) -> Result<bool> {
         valid_chunk(x, z)?;
         let pos = soulshale_base::ChunkPos::new(x, z);
@@ -282,10 +522,9 @@ impl ChunksWrite for PluginWorld<'_> {
 
     fn set_ticket(&mut self, _world: WorldHandle, x: i32, z: i32, held: bool) -> Result<()> {
         valid_chunk(x, z)?;
-        // The ticket is the calling plugin's: the one whose callback runs on this thread.
-        let plugin = soulshale_plugin_host::crash::current_plugin()
-            .ok_or_else(|| Error::new(status::WRONG_PHASE, "no plugin call"))?;
-        chunk_state::chunk_ticket(self, &plugin, x, z, held);
+        let plugin =
+            soulshale_plugin_host::api::calling_plugin_id().ok_or_else(Error::wrong_phase)?;
+        chunk_state::chunk_ticket(self, &plugin, x, z, held)?;
         Ok(())
     }
 
@@ -295,18 +534,88 @@ impl ChunksWrite for PluginWorld<'_> {
     }
 
     fn write(&mut self, _world: WorldHandle, data: &mut ChunkData) -> Result<()> {
+        write(self, data, &EditSource::NONE)
+    }
+
+    fn write_as(
+        &mut self,
+        _world: WorldHandle,
+        data: &mut ChunkData,
+        source: &soulshale_abi::chunks::EditSource,
+    ) -> Result<()> {
         // SAFETY: as in `read`.
-        unsafe {
-            host_chunks::write_batch(data, |write| Ok(chunk_batch::write_chunk(self, write)?))
-        }
+        write(self, data, &unsafe { EditSource::of(source) }?)
+    }
+
+    fn update_blocks(
+        &mut self,
+        _world: WorldHandle,
+        x: i32,
+        z: i32,
+        sections: &[SectionMask],
+        flags: u32,
+    ) -> Result<u64> {
+        chunk_batch::update_blocks(self, (x, z), sections, flags)
     }
 }
 
-/// A read-only view writes nothing but reads chunks that are loaded: block
-/// entities in a chunk's load event.
+/// A view reads chunks that are loaded, and writes them where its event lends the level (a
+/// chunk's load event).
 impl ChunksWrite for LevelView<'_> {
+    /// Checked at once, the ticket is taken at the end of the step.
+    fn set_ticket(&mut self, _world: WorldHandle, x: i32, z: i32, _held: bool) -> Result<()> {
+        valid_chunk(x, z)?;
+        Err(Error::wrong_owner())
+    }
+
+    /// Wherever the event lends the level, also for plugin data alone (the load event of a chunk
+    /// that a running action loads): it changes nothing the action reads.
+    fn set_persistent(
+        &mut self,
+        _world: WorldHandle,
+        x: i32,
+        z: i32,
+        persistent: bool,
+    ) -> Result<bool> {
+        set_persistent(
+            super::ChunkDataWrite::plugin_data_level(self)?,
+            x,
+            z,
+            persistent,
+        )
+    }
+
+    fn save_from_first_change(&mut self, _world: WorldHandle, x: i32, z: i32) -> Result<bool> {
+        save_from_first_change(super::ChunkDataWrite::plugin_data_level(self)?, x, z)
+    }
+
     fn read(&mut self, _world: WorldHandle, data: &mut ChunkData) -> Result<()> {
         // SAFETY: the record comes from the plugin's call, its pointers valid for it.
         unsafe { host_chunks::read_batch(data, |read| Ok(chunk_batch::read_loaded(self, read)?)) }
+    }
+
+    fn write(&mut self, _world: WorldHandle, data: &mut ChunkData) -> Result<()> {
+        write_view(self, data, &EditSource::NONE)
+    }
+
+    fn write_as(
+        &mut self,
+        _world: WorldHandle,
+        data: &mut ChunkData,
+        source: &soulshale_abi::chunks::EditSource,
+    ) -> Result<()> {
+        // SAFETY: as in `read`.
+        write_view(self, data, &unsafe { EditSource::of(source) }?)
+    }
+
+    fn update_blocks(
+        &mut self,
+        _world: WorldHandle,
+        x: i32,
+        z: i32,
+        sections: &[SectionMask],
+        flags: u32,
+    ) -> Result<u64> {
+        chunk_batch::update_blocks(self, (x, z), sections, flags)
     }
 }

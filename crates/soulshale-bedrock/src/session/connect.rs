@@ -1,10 +1,11 @@
 //! Login, the Java connection and the player input.
 
-use super::{EYE, JavaState, Link, Phase, Session, vehicle};
+use super::{EYE, JavaState, Link, PendingTeleport, Phase, Session, vehicle};
+use crate::budget::Budget;
 use crate::login::{self, field};
 use crate::packets::{self as bp, id, input, status};
 use crate::skin::Skin;
-use soulshale_platform::time::Duration;
+use soulshale_platform::time::{Duration, Instant};
 use soulshale_protocol::packets::common::ClientInfo;
 use soulshale_protocol::packets::handshake::{Intent, Intention};
 use soulshale_protocol::packets::login::Hello;
@@ -17,6 +18,55 @@ const JOINS_PER_WINDOW: u8 = 5;
 const JOIN_WINDOW: Duration = Duration::from_secs(60);
 /// Players whose recent logins are counted before old windows are pruned.
 const MAX_JOINS_TRACKED: usize = 4096;
+/// Every other Bedrock player gets a player's skin at each of its joins. Skins up to this many
+/// image bytes (128 x 128, all classic ones) always go out ...
+const SMALL_SKIN: usize = 128 * 128 * 4;
+/// ... of larger ones a player brings this many bytes per [`JOIN_WINDOW`] ...
+const LARGE_SKINS_PER_PLAYER: usize = 512 * 512 * 4;
+/// ... and all players together this many at once and per second.
+const LARGE_SKINS: (usize, usize) = (32 << 20, 128 << 10);
+
+/// Client ticks after which a client near a teleport's target counts as there: twice the time
+/// after which Java sends the teleport again.
+const TELEPORT_PATIENCE: u32 = 40;
+
+/// Input flags that say what the client starts and stops: a start or stop that comes while a
+/// teleport is on its way still counts.
+const SWITCHES: [(u32, u32); 4] = [
+    (input::START_SPRINTING, input::STOP_SPRINTING),
+    (input::START_SWIMMING, input::STOP_SWIMMING),
+    (input::START_SNEAKING, input::STOP_SNEAKING),
+    (input::START_FLYING, input::STOP_FLYING),
+];
+
+/// `newer` flags with the switches of `older` they do not change again.
+fn with_switches(older: u128, newer: u128) -> u128 {
+    let bit = |b: u32| 1u128.wrapping_shl(b);
+    SWITCHES.iter().fold(newer, |flags, &(start, stop)| {
+        let both = bit(start) | bit(stop);
+        if newer & both == 0 {
+            flags | older & both
+        } else {
+            flags
+        }
+    })
+}
+
+/// Recent logins of a player.
+#[derive(Debug)]
+pub(crate) struct Joins {
+    start: Instant,
+    count: u8,
+    /// Bytes of large skins brought.
+    skins: usize,
+}
+
+/// The large skins all players may bring ([`Shared::skin_bytes`]).
+///
+/// [`Shared::skin_bytes`]: super::Shared::skin_bytes
+pub(crate) fn skin_budget() -> Budget {
+    Budget::new(LARGE_SKINS, soulshale_platform::time::now())
+}
 
 impl Session {
     pub(super) fn login(&mut self, request: &[u8]) {
@@ -60,6 +110,7 @@ impl Session {
             verified.identity.xuid.clear();
         }
         let (uuid, name) = login::java_profile(&verified.identity, &self.shared.config.name_prefix);
+        verified.identity.keep_proven();
         if !self.join_allowed(uuid) {
             log::info!(
                 "Bedrock login from {} refused: {name} reconnects too often",
@@ -163,17 +214,41 @@ impl Session {
             return true;
         };
         if joins.len() >= MAX_JOINS_TRACKED {
-            joins.retain(|_, (start, _)| now.saturating_duration_since(*start) < JOIN_WINDOW);
+            joins.retain(|_, j| now.saturating_duration_since(j.start) < JOIN_WINDOW);
             if joins.len() >= MAX_JOINS_TRACKED && !joins.contains_key(&uuid) {
                 return true;
             }
         }
-        let entry = joins.entry(uuid).or_insert((now, 0));
-        if now.saturating_duration_since(entry.0) >= JOIN_WINDOW {
-            *entry = (now, 0);
+        let fresh = || Joins {
+            start: now,
+            count: 0,
+            skins: 0,
+        };
+        let entry = joins.entry(uuid).or_insert_with(fresh);
+        if now.saturating_duration_since(entry.start) >= JOIN_WINDOW {
+            *entry = fresh();
         }
-        entry.1 = entry.1.saturating_add(1);
-        entry.1 <= JOINS_PER_WINDOW
+        entry.count = entry.count.saturating_add(1);
+        entry.count <= JOINS_PER_WINDOW
+    }
+
+    /// Whether the others get the skin the player brings now, or the default one of its UUID
+    /// because it or all players brought too many large ones lately.
+    fn skin_allowed(&self) -> bool {
+        let bytes = self.skin.data.len();
+        if bytes <= SMALL_SKIN {
+            return true;
+        }
+        let own = self.shared.joins.lock().is_ok_and(|mut joins| {
+            joins.get_mut(&self.uuid).is_none_or(|j| {
+                j.skins = j.skins.saturating_add(bytes);
+                j.skins <= LARGE_SKINS_PER_PLAYER
+            })
+        });
+        own && self.shared.skin_bytes.lock().is_ok_and(|mut all| {
+            all.refill(soulshale_platform::time::now());
+            all.take(bytes)
+        })
     }
 
     fn log_login(&self, gamertag: &str) {
@@ -225,7 +300,9 @@ impl Session {
         self.java_rx = Some(conn.from_server);
         self.java = JavaState::Login;
         self.phase = Phase::Joining;
-        if let Ok(mut skins) = self.shared.skins.lock() {
+        if self.skin_allowed()
+            && let Ok(mut skins) = self.shared.skins.lock()
+        {
             skins.insert(self.uuid, Arc::clone(&self.skin));
         }
         if let Ok(mut forms) = self.shared.forms.sessions.lock() {
@@ -246,46 +323,66 @@ impl Session {
         });
     }
 
+    /// Confirms the pending teleport once the client is there and returns the position of the
+    /// input, whose flags then hold the switches of the inputs before it; `None` while the
+    /// client still has to follow.
+    fn confirm_teleport(&mut self, i: &mut bp::AuthInput, feet: [f64; 3]) -> Option<[f64; 3]> {
+        let w = self.world.as_mut()?;
+        let Some(t) = &mut w.pending_teleport else {
+            return Some(feet);
+        };
+        t.waited = t.waited.saturating_add(1);
+        t.flags = with_switches(t.flags, i.flags);
+        let PendingTeleport {
+            id,
+            target,
+            waited,
+            flags,
+        } = *t;
+        // Only a position at the target confirms: a looser match takes a client that has not
+        // seen a small correction yet as arrived, and its next move fails again. A client that
+        // still says nothing after [`TELEPORT_PATIENCE`] has seen it: near is enough then.
+        let arrived = super::footing::arrived(feet, target);
+        let near =
+            waited > TELEPORT_PATIENCE && feet.iter().zip(target).all(|(a, b)| (a - b).abs() < 0.1);
+        if !(arrived || near || i.has(input::HANDLED_TELEPORT)) {
+            return None;
+        }
+        i.flags = with_switches(flags, i.flags);
+        w.pending_teleport = None;
+        w.pos = target;
+        let (yaw, pitch) = (w.yaw, w.pitch);
+        self.java_send(&psb::AcceptTeleportation {
+            id,
+            x: target[0],
+            y: target[1],
+            z: target[2],
+            y_rot: yaw,
+            x_rot: pitch,
+        });
+        Some(if arrived { target } else { feet })
+    }
+
     pub(super) fn auth_input(&mut self, i: &bp::AuthInput, vehicle_rotation: Option<[f32; 2]>) {
         self.draw_border();
         self.piston_tick();
         self.ask_suggestions();
-        let Some(w) = &mut self.world else {
+        let i = &mut { *i };
+        let eye = i.position.map(f64::from);
+        let Some(feet) = self.confirm_teleport(i, [eye[0], eye[1] - EYE, eye[2]]) else {
+            self.java_send(&psb::ClientTickEnd);
             return;
         };
-        let eye = i.position.map(f64::from);
-        let feet = [eye[0], eye[1] - EYE, eye[2]];
-        if let Some((tid, target)) = w.pending_teleport {
-            // Only a position at the target confirms: a looser match takes a client that has
-            // not seen a small correction yet as arrived, and its next move fails again. Java
-            // sends an unconfirmed teleport again after 20 ticks.
-            let near = feet.iter().zip(target).all(|(a, b)| (a - b).abs() < 0.1);
-            if !(i.has(input::HANDLED_TELEPORT) || near) {
-                self.java_send(&psb::ClientTickEnd);
-                return;
-            }
-            w.pending_teleport = None;
-            let (yaw, pitch) = (w.yaw, w.pitch);
-            self.java_send(&psb::AcceptTeleportation {
-                id: tid,
-                x: target[0],
-                y: target[1],
-                z: target[2],
-                y_rot: yaw,
-                x_rot: pitch,
-            });
-            let Some(w) = &mut self.world else {
-                return;
-            };
-            w.pos = target;
-        }
         let Some(from) = self.world.as_ref().map(|w| w.pos) else {
             return;
         };
         let mut feet = feet;
-        if !self.riding()
-            && let Some(stop) = self.border_stop(from, feet)
-        {
+        let riding = self.riding();
+        let size = self.own_size();
+        if !riding {
+            feet = self.blocks.unrounded(feet, size);
+        }
+        if !riding && let Some(stop) = self.border_stop(from, feet) {
             // The border stops the player: correct the client, send the server the stop.
             feet = stop;
             self.send_own_position(stop);
@@ -298,28 +395,20 @@ impl Session {
         w.pitch = i.pitch;
         self.combat.motion = i.delta;
         self.combat.client_tick = i.tick;
+        // A step up collides with the ground while it moves up; so does a head with a ceiling.
+        let on_ground = i.has(input::VERTICAL_COLLISION)
+            && (i.delta[1] <= 0.0 || self.blocks.carries(feet, size.0));
+        self.mining.on_ground = on_ground;
+        let mut commands: Vec<psb::PlayerAction> = Vec::new();
+        commands.extend(self.sprint_input(i));
         let Some(w) = &mut self.world else {
             return;
         };
-        let on_ground = i.has(input::VERTICAL_COLLISION) && i.delta[1] <= 0.0;
-        self.mining.on_ground = on_ground;
-        let mut commands: Vec<psb::PlayerAction> = Vec::new();
         if i.has(input::START_SNEAKING) {
             w.sneaking = true;
         }
         if i.has(input::STOP_SNEAKING) {
             w.sneaking = false;
-        }
-        let resume = std::mem::take(&mut w.sprint_stopped) && w.sprinting;
-        // Sneaking on foot ends a sprint on Bedrock, also on its own server.
-        let swimming = w.me.flags & crate::entity::shared::SWIMMING != 0;
-        let sneaks = i.has(input::START_SNEAKING) && w.sprinting && !w.flying && !swimming;
-        if i.has(input::STOP_SPRINTING) || sneaks {
-            w.sprinting = false;
-            commands.push(psb::PlayerAction::StopSprinting);
-        } else if i.has(input::START_SPRINTING) || resume {
-            w.sprinting = true;
-            commands.push(psb::PlayerAction::StartSprinting);
         }
         let was_flying = w.flying;
         if i.has(input::START_FLYING) {
@@ -444,6 +533,51 @@ mod tests {
         assert_eq!(unnamed.uuid, Uuid::offline(".Tag").0);
         assert_eq!(unnamed.xuid, "");
         assert!(unnamed.closing.is_none());
+    }
+
+    #[test]
+    fn the_address_is_the_one_of_the_login() {
+        let mut s = session();
+        s.link = Link::Net(Box::new(crate::nethernet::tests::connection(None)));
+        let [first, second] = ["203.0.113.1:1000", "203.0.113.2:1000"].map(|a| a.parse().unwrap());
+        for phase in [Phase::NetworkSettings, Phase::Login] {
+            for from in [first, second] {
+                s.phase = phase;
+                assert!(s.plays_from(from));
+                assert_eq!(s.peer, from);
+            }
+        }
+        // Playing, the connection may move; the login may not.
+        s.phase = Phase::Playing;
+        assert!(s.plays_from(first));
+        assert_eq!(s.peer, second);
+        s.phase = Phase::Packs;
+        assert!(s.plays_from(second));
+        assert!(!s.plays_from(first));
+        assert!(s.closing.is_some());
+    }
+
+    #[test]
+    fn large_skins_have_a_budget() {
+        let mut s = session();
+        assert!((0..9).all(|_| s.skin_allowed()), "small ones always go out");
+        s.skin = std::sync::Arc::new(crate::skin::Skin {
+            data: vec![0; 512 * 512 * 4],
+            ..crate::skin::Skin::plain()
+        });
+        assert!(s.join_allowed(s.uuid));
+        assert!(s.skin_allowed());
+        assert!(!s.skin_allowed(), "once a minute");
+        let mut others = 1;
+        while others < 99 {
+            s.uuid = 1000 + others;
+            assert!(s.join_allowed(s.uuid));
+            if !s.skin_allowed() {
+                break;
+            }
+            others += 1;
+        }
+        assert_eq!(others, 32, "all players together");
     }
 
     #[test]

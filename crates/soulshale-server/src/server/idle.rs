@@ -20,9 +20,26 @@ pub(super) const START_RELEASE_TICKS: u64 = 40;
 const HINT_HOLD_TICKS: u64 = 5 * 60 * 20;
 
 impl Server {
-    /// A plugin's `Server.setPauseWhenEmptyTime`: `pause-when-empty-seconds` until restart.
+    /// As a plugin's `server.set_pause_when_empty`.
+    #[cfg(test)]
     pub(crate) fn set_pause_when_empty(&mut self, seconds: i32) {
-        self.config.properties.pause_when_empty_seconds = seconds;
+        let pause = &self.global.ticking.pause_when_empty;
+        pause.store(seconds, Ordering::Relaxed);
+    }
+
+    /// Marks the empty server as paused; the first tick of every pause saves. That is not always
+    /// the tick that reaches the threshold: a plugin may lower it below the ticks the server is
+    /// empty already, or allow the pause again later.
+    pub(super) fn begin_pause(&mut self, seconds: u64) {
+        if self.global.plugin.paused.load(Ordering::Relaxed) {
+            return;
+        }
+        log::info!("Server empty for {seconds} seconds, pausing");
+        // Vanilla's `autoSave`: the held ticks take the save round, so the server thread does not
+        // wait for the disk.
+        self.ticks_until_autosave = self.autosave_interval();
+        self.save_everything(false, false, None);
+        self.global.plugin.paused.store(true, Ordering::Relaxed);
     }
 
     /// A tick without worlds: while the server is paused (`joins`: players may still join) and
@@ -40,6 +57,7 @@ impl Server {
             // A restart scheduled while paused (an update of an empty server) still happens;
             // the empty ticks go on counting while the game time stands.
             crate::operator::restart::tick(self, self.empty_ticks);
+            self.tick_backups(true);
             self.joins_this_tick = 0;
             self.accept_joins();
         }
@@ -49,6 +67,7 @@ impl Server {
     /// Ends a tick that ran no world.
     pub(super) fn leave_held_tick(&mut self, started: u64) {
         let clock = self.global.ticking.clock;
+        self.global.ticking.tick_left.tick_ended(clock.now());
         self.step_save_rounds();
         self.commit_transfers(false);
         if self.global.diagnostics.stats.profiler.is_active() {
@@ -97,6 +116,7 @@ impl Server {
             self.empty_ticks += 1;
         } else {
             self.empty_ticks = 0;
+            self.worlds_used();
         }
     }
 
@@ -143,6 +163,7 @@ impl Server {
         log::debug!("Server empty: releasing memory");
         self.global.world.templates.trim();
         self.global.systems.game.release_advancements();
+        soulshale_datapack::files::release_index();
         self.compute.release_memory();
         let keep_generators = self.budget.keeps_rebuildable();
         for id in self.loaded_worlds() {
@@ -205,12 +226,15 @@ impl Sleep {
             log::info!("Sleep mode: off (performance.sleep.after is disabled)");
             return;
         };
+        // Plugins are turned on and off meanwhile: `sleep_when_paused` asks for them again.
+        if blocker(config, &[]).is_none() {
+            self.after = Some(u64::from(seconds) * 20);
+        }
         let plugins = global.plugin.plugins.plugins_keeping_awake();
         if let Some(why) = blocker(config, &plugins) {
             log::info!("Sleep mode: off {why}");
         } else {
             log::info!("Sleep mode: after {} without players", duration(seconds));
-            self.after = Some(u64::from(seconds) * 20);
         }
     }
 }
@@ -257,8 +281,8 @@ impl Server {
         let Some(after) = self.sleep.after else {
             return;
         };
-        // Checked once a second from the due tick on: a running backup or pregeneration job
-        // holds the sleep back until it ended.
+        // Checked once a second from the due tick on: a running backup, copy of a world or
+        // pregeneration job holds the sleep back until it ended.
         if self.empty_ticks < pause_ticks.max(after) || !self.empty_ticks.is_multiple_of(20) {
             return;
         }
@@ -268,15 +292,18 @@ impl Server {
         if self.tunnel().is_some()
             || self.frame.operator.restart.plan().is_some()
             || self.global.plugin.plugins.holds_awake()
+            || blocker(
+                &self.config,
+                &self.global.plugin.plugins.plugins_keeping_awake(),
+            )
+            .is_some()
             // Only memory holds what is not written yet.
             || self.global.world.level.writer().health().unwritten() > 0
         {
             return;
         }
-        if self
-            .backup
-            .as_ref()
-            .is_some_and(|backup| !backup.is_finished())
+        if self.backup_running()
+            || self.global.world.dimensions.copies_worlds()
             || self
                 .frame
                 .operator
@@ -304,11 +331,15 @@ impl Server {
                 .schedule
                 .wake_at(&schedule, self.frame.operator.dir());
         }
+        handover.wake_at = [handover.wake_at, self.backup_wake_at()]
+            .into_iter()
+            .flatten()
+            .min();
         log::info!(
             "Server empty for {} seconds, going to sleep until a player joins{}",
             self.empty_ticks / 20,
             if handover.wake_at.is_some() {
-                " or a scheduled task wakes it"
+                " or a scheduled task or a due backup wakes it"
             } else {
                 ""
             }

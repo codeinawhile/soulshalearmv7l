@@ -20,9 +20,8 @@ use crate::entity_data::DataWriter;
 use crate::item::{EquipmentSlot, ItemStack};
 use crate::mob::animal::Interaction;
 use crate::mob::common::{CommonGoal, TargetFilter};
-use crate::mob::equipment::PickupRules;
 use crate::mob::fam::Hurt;
-use crate::mob::goals::{flag, reduced};
+use crate::mob::goals::{flag, nearest_player_to, reduced};
 use crate::mob::kinds::Kind;
 use crate::mob::{MobData, Tick, nav};
 use crate::rules::Rule;
@@ -57,7 +56,6 @@ pub use crate::state::mob::fam::companion::panda::Goal;
 pub fn flags(g: &Goal) -> u8 {
     match g {
         Goal::Panic { .. } | Goal::Avoid(_) | Goal::Sit { .. } => flag::MOVE,
-        Goal::BreedCheck { .. } => flag::MOVE | flag::LOOK,
         Goal::Roll => flag::MOVE | flag::LOOK | flag::JUMP,
         Goal::LieOnBack { .. } | Goal::Sneeze => 0,
     }
@@ -113,6 +111,18 @@ fn set(t: &mut Tick<'_, '_>, f: u8, on: bool) {
     }
     if before != s.panda_flags {
         t.core_mut().mark_data_dirty();
+    }
+}
+
+/// `Panda.isSitting`.
+pub fn is_sitting(m: &MobData) -> bool {
+    has(m, SITTING)
+}
+
+/// `Panda.sit`: plugins hear of each call, also one that changes nothing.
+pub fn sit(t: &mut Tick<'_, '_>, on: bool) {
+    if crate::mob::tame::may_sit(t, on) {
+        set(t, SITTING, on);
     }
 }
 
@@ -192,12 +202,6 @@ pub fn register_goals(m: &mut MobData) {
     let g = &mut m.goals;
     g.add(0, G::Float);
     g.add(2, fam(FamGoal::Panda(Goal::Panic { pos: Vec3::ZERO })));
-    g.add(
-        2,
-        fam(FamGoal::Panda(Goal::BreedCheck {
-            unhappy_cooldown: 0,
-        })),
-    );
     g.add(2, G::breed(1.0));
     g.add(
         3,
@@ -277,9 +281,30 @@ pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
     })
 }
 
-/// `PandaBreedGoal.canUse` after `super.canUse()`: not unhappy and bamboo near.
-pub(crate) fn breed_allowed(t: &Tick<'_, '_>) -> bool {
-    st(t.mob_ref()).unhappy == 0 && bamboo_nearby(t)
+/// `PandaBreedGoal.canUse` after `super.canUse()`: not unhappy and bamboo near; without bamboo
+/// it gets unhappy and looks at the nearest player (`BREED_TARGETING`), at most every 600 ticks.
+pub(crate) fn breed_allowed(t: &mut Tick<'_, '_>) -> bool {
+    if st(t.mob_ref()).unhappy != 0 {
+        return false;
+    }
+    if bamboo_nearby(t) {
+        return true;
+    }
+    let now = t.mob_ref().tick_count;
+    let s = st_mut(t.mob());
+    if s.unhappy_cooldown <= now {
+        s.unhappy = 32;
+        s.unhappy_cooldown = now + 600;
+        t.core_mut().mark_data_dirty();
+        let feet = t.pos();
+        let player = nearest_player_to(t, feet, false, 8.0, true, |_, _| true);
+        for slot in &mut t.mob().goals.slots {
+            if let G::LookAtPlayer { look_at, .. } = &mut slot.goal {
+                *look_at = player;
+            }
+        }
+    }
+    false
 }
 
 /// `Panda.tick` after `super.tick()`: worry in thunder, unhappiness, sneezing, rolling and
@@ -287,10 +312,10 @@ pub(crate) fn breed_allowed(t: &Tick<'_, '_>) -> bool {
 pub fn after_tick(t: &mut Tick<'_, '_>) {
     if kind_gene(t.mob_ref()) == gene::WORRIED {
         if t.cx.env.thundering && !t.mob_ref().fluids.in_water() {
-            set(t, SITTING, true);
+            sit(t, true);
             st_mut(t.mob()).eat = 0;
         } else if !eating(t.mob_ref()) {
-            set(t, SITTING, false);
+            sit(t, false);
         }
     }
     if t.target().is_none() {
@@ -325,6 +350,12 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
         handle_roll(t);
     } else {
         st_mut(t.mob()).roll_counter = 0;
+    }
+    if has(t.mob_ref(), SITTING) {
+        let mut e = t.core_mut();
+        let mut rot = e.as_ref().rot();
+        rot.x_rot = 0.0;
+        e.set_rot(rot);
     }
     handle_eating(t);
 }
@@ -423,6 +454,12 @@ fn handle_eating(t: &mut Tick<'_, '_>) {
             (v, (r.next_float() - r.next_float()) * 0.2 + 1.0)
         };
         crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_PANDA_EAT, v, p);
+        if holding {
+            // `addEatingParticles`: six crumbs, whose velocity and position the server draws too.
+            for _ in 0..36 {
+                t.mob().random.next_float();
+            }
+        }
     }
     if counter > 80 && t.mob().random.next_int_bounded(20) == 1 {
         let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
@@ -438,7 +475,7 @@ fn handle_eating(t: &mut Tick<'_, '_>) {
             let at = t.pos();
             let eat = crate::game_events::events().eat;
             crate::mob::living::post_game_event(t, eat, at, None);
-            set(t, SITTING, false);
+            sit(t, false);
         }
         st_mut(t.mob()).eat = 0;
         t.core_mut().mark_data_dirty();
@@ -474,7 +511,9 @@ pub fn hurt_by_can_continue(t: &mut Tick<'_, '_>) -> Option<bool> {
 
 /// `hurtServer`: a hurt panda stands up.
 pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
-    if let Some(m) = h.ents.mob_mut(h.target) {
+    if crate::mob::tame::may_sit_in(Some(h.level), h.ents, h.target, false)
+        && let Some(m) = h.ents.mob_mut(h.target)
+    {
         st_mut(m).panda_flags &= !SITTING;
     }
     Some(amount)
@@ -485,13 +524,14 @@ pub fn can_mate(me: &MobData, partner: &MobData) -> bool {
     partner.kind == Kind::Panda && me.in_love > 0 && partner.in_love > 0
 }
 
-/// `setGeneFromParents`.
+/// `setGeneFromParents`, whose choice and mutations come from the child's own random.
 pub fn breed_offspring(
     parent: &MobData,
     partner: &MobData,
     child: &mut MobData,
-    r: &mut LegacyRandom,
+    random: &mut crate::mob::fam::BreedRandom<'_>,
 ) {
+    // `getOneOfGenesRandomly` draws from the random of the panda whose gene it is.
     let one = |m: &MobData, r: &mut LegacyRandom| {
         if r.next_boolean() {
             st(m).main_gene
@@ -499,20 +539,18 @@ pub fn breed_offspring(
             st(m).hidden_gene
         }
     };
-    let (main, hidden) = if r.next_boolean() {
-        let a = one(parent, r);
-        (a, one(partner, r))
+    let (mut main, mut hidden) = if child.random.next_boolean() {
+        let first = one(parent, random.parent);
+        (first, one(partner, random.partner()))
     } else {
-        let a = one(partner, r);
-        (a, one(parent, r))
+        let first = one(partner, random.partner());
+        (first, one(parent, random.parent))
     };
-    let mut main = main;
-    let mut hidden = hidden;
-    if r.next_int_bounded(32) == 0 {
-        main = random_gene(r);
+    if child.random.next_int_bounded(32) == 0 {
+        main = random_gene(&mut child.random);
     }
-    if r.next_int_bounded(32) == 0 {
-        hidden = random_gene(r);
+    if child.random.next_int_bounded(32) == 0 {
+        hidden = random_gene(&mut child.random);
     }
     let s = st_mut(child);
     s.main_gene = main;
@@ -566,7 +604,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let uuid = super::player_uuid(ix);
         if let Some(m) = ix.ents.mob_mut(ix.target) {
             m.in_love = 600;
-            m.love_cause = uuid;
+            m.love_cause = uuid.map(Box::new);
         }
         super::event(ix, 18);
         return Interaction::Success;
@@ -576,11 +614,14 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     }
     let infinite = crate::mob::animal::infinite(ix.ents, ix.player);
     let one = ix.stack.with_count(1);
+    let sits = crate::mob::tame::may_sit_in(Some(ix.level), ix.ents, ix.target, true);
     let current = ix.ents.mob_mut(ix.target).map(|m| {
         m.zza = 0.0;
         m.nav.stop();
         let s = st_mut(m);
-        s.panda_flags |= SITTING;
+        if sits {
+            s.panda_flags |= SITTING;
+        }
         s.eat = 1;
         crate::equip::mob_swap_slot(m, EquipmentSlot::MainHand, one)
     });
@@ -641,34 +682,28 @@ fn eats_from_ground(
     in_tag(data, s, soulshale_data::tags::item::PANDA_EATS_FROM_GROUND)
 }
 
-/// The panda's pickup rules.
-pub fn pickup_rules() -> PickupRules {
-    PickupRules {
-        wants: eats_from_ground,
-        preferred_weapon: None,
-    }
-}
-
-/// `Panda.pickUpItem`: the whole stack into the empty hand.
+/// `Panda.pickUpItem`: the whole stack into the empty hand. What it holds when a plugin allows
+/// another item falls down (Paper loses it).
 pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
-    if !t
-        .mob_ref()
-        .equipment
-        .get(EquipmentSlot::MainHand)
-        .is_empty()
-    {
+    use crate::mob::equipment::{PickupAnswer, pickup_event, spawn_at_location};
+    let (data, m) = (t.level.game_data(), t.mob_ref());
+    let wanted = m.equipment.get(EquipmentSlot::MainHand).is_empty()
+        && (t.ents.item(item)).is_some_and(|d| eats_from_ground(data, m, &d.stack));
+    if pickup_event(t, item, wanted) != PickupAnswer::Take {
         return false;
     }
     let Some(stack) = t.ents.item(item).map(|d| d.stack.clone()) else {
         return false;
     };
+    let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
+    spawn_at_location(t, held, 0.0);
     let count = stack.count;
     crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack);
     t.mob()
         .equipment
         .set_guaranteed_drop(EquipmentSlot::MainHand);
     crate::mob::equipment::take(t, item, count);
-    t.cx.discarded.push(item);
+    t.cx.discard_for(item, crate::gameplay_actions::remove_cause::PICKUP);
     crate::mob::equipment::broadcast(t);
     true
 }
@@ -723,7 +758,7 @@ fn try_to_sit(t: &mut Tick<'_, '_>) {
     if !t.mob_ref().fluids.in_water() {
         t.mob().zza = 0.0;
         t.nav().stop();
-        set(t, SITTING, true);
+        sit(t, true);
     }
 }
 
@@ -748,23 +783,6 @@ pub fn can_use(t: &mut Tick<'_, '_>, g: &mut Goal) -> bool {
                 }
                 None => false,
             }
-        }
-        Goal::BreedCheck { unhappy_cooldown } => {
-            // Holds the breed goal back while no bamboo is near (it never runs itself).
-            // `super.canUse()`: in love with a free partner near.
-            if t.mob_ref().in_love <= 0 || crate::mob::animal::free_partner(t).is_none() {
-                return false;
-            }
-            let m = t.mob_ref();
-            if st(m).unhappy != 0 || bamboo_nearby(t) {
-                return false;
-            }
-            if *unhappy_cooldown <= m.tick_count {
-                st_mut(t.mob()).unhappy = 32;
-                *unhappy_cooldown = t.mob_ref().tick_count + 600;
-                t.core_mut().mark_data_dirty();
-            }
-            false
         }
         Goal::Avoid(cg) => {
             kind_gene(t.mob_ref()) == gene::WORRIED
@@ -868,7 +886,6 @@ pub fn start(t: &mut Tick<'_, '_>, g: &mut Goal) {
         }
         Goal::Sneeze => set(t, SNEEZING, true),
         Goal::Roll => set(t, ROLLING, true),
-        Goal::BreedCheck { .. } => {}
     }
 }
 
@@ -891,7 +908,7 @@ pub fn stop(t: &mut Tick<'_, '_>, g: &mut Goal) {
                 };
                 *cooldown = t.mob_ref().tick_count + wait * 20;
             }
-            set(t, SITTING, false);
+            sit(t, false);
         }
         Goal::LieOnBack { cooldown } => {
             set(t, ON_BACK, false);

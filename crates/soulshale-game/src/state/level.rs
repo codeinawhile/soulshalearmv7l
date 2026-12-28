@@ -8,7 +8,7 @@ use crate::state::level::settings::LevelSettings;
 use crate::state::{Entities, block};
 use soulshale_base::hash::{FxHashMap, FxHashSet};
 use soulshale_base::random::LegacyRandom;
-use soulshale_base::{BlockPos, ChunkPos, SectionPos};
+use soulshale_base::{BlockMask, BlockPos, ChunkPos, SectionPos};
 use soulshale_data::block::BlockId;
 use soulshale_world::chunks::Chunks;
 use soulshale_world::entity::{EntityId, NetworkIds};
@@ -69,8 +69,12 @@ pub struct Sound {
 /// duplicates with a bit per block instead of a scan (a `fill` changes whole sections).
 #[derive(Debug, Default, Clone)]
 pub struct SectionChanges {
+    /// Blocks written at once before any other changed, in ascending index order.
+    pub(crate) first: Option<(SectionPos, Box<BlockMask>)>,
+    /// The other positions.
     pub(crate) positions: Vec<BlockPos>,
-    pub(crate) seen: Option<Box<[u64; 64]>>,
+    /// The places of [`Self::positions`] once they are many.
+    pub(crate) seen: Option<Box<BlockMask>>,
 }
 
 /// What the world sends after a tick: changed blocks per section, block events, level events
@@ -94,8 +98,8 @@ pub struct LevelOutput {
     pub explosion_hurts: Vec<explosion::ExplosionHurt>,
     /// The damage of the living entities falling blocks land on, for the mob system.
     pub falling_hurts: Vec<crate::state::block::falling::FallingHurt>,
-    /// Magic damage block entities deal (conduits): target and amount.
-    pub magic_hurts: Vec<(soulshale_world::entity::EntityId, f32)>,
+    /// Magic damage block entities deal (conduits): the block, target and amount.
+    pub magic_hurts: Vec<(BlockPos, soulshale_world::entity::EntityId, f32)>,
     /// The explosion damage of rockets in other worlds attached to players here.
     pub rocket_hurts: Vec<(soulshale_world::entity::EntityId, crate::output::RocketHurt)>,
     /// Experience to award at a position (`ExperienceOrb.award`; orbs are not simulated yet).
@@ -132,6 +136,31 @@ pub struct LevelOutput {
     /// The players that get sounds, level events and particles at once while the server
     /// handles packets ([`live`]).
     pub live: live::LiveReceivers,
+}
+
+impl LevelOutput {
+    /// Whether nothing waits to be sent or handed to the mob system.
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+            && self.changed.is_empty()
+            && self.block_events.is_empty()
+            && self.level_events.is_empty()
+            && self.sounds.is_empty()
+            && self.particles.is_empty()
+            && self.explosions.is_empty()
+            && self.explosion_hurts.is_empty()
+            && self.falling_hurts.is_empty()
+            && self.magic_hurts.is_empty()
+            && self.rocket_hurts.is_empty()
+            && self.experience.is_empty()
+            && self.block_entity_updates.is_empty()
+            && self.global_level_events.is_empty()
+            && self.summon_checks.is_empty()
+            && self.piglin_anger.is_empty()
+            && !self.try_dragon_respawn
+            && self.dragon_events.is_empty()
+            && self.nearby_packets.is_empty()
+    }
 }
 
 /// The kind of an event of [`LevelOutput`], for [`LevelOutput::order`].
@@ -203,6 +232,8 @@ pub struct Level {
     pub settings: LevelSettings,
     /// The world's game rules, weather, clocks and difficulty: the server's or its own.
     pub values: Arc<values::WorldValues>,
+    /// The world's natural spawning ([`Level::spawning`]); locked for one read or change.
+    pub(crate) spawning: std::sync::Mutex<spawning::Spawning>,
     pub(crate) behaviours: Arc<Behaviours>,
     /// The server's game data (loot tables, recipes, tags), replaced by `/reload`; `None`
     /// without data packs ([`Level::set_game_data`]).
@@ -219,11 +250,15 @@ pub struct Level {
     /// Players `pushEntitiesUp` moved while their data was out of the level (during packet
     /// handling) and how far up; [`crate::block::contact::push_up_deferred`] teleports them.
     pub pushed_up_players: Vec<(soulshale_world::entity::EntityId, f64)>,
+    /// The players that teleports of their vehicles took along.
+    pub carried: crate::state::ridden::Carried,
     /// Tracking effects of commands and plugins outside the world's delivery: the world
     /// sends them to the entities' trackers with its next one.
     pub tracking_effects: Vec<crate::output::Effect>,
     /// This world's own spawn, when it does not use the server spawn.
     pub own_spawn: OwnSpawn,
+    /// The End's dragon fight (`getDragonFight`).
+    pub dragon_fight: crate::state::mob::boss::dragon::fight::FightSlot,
     /// The world border (`getWorldBorder`).
     pub border: border::WorldBorder,
     /// Force-loaded chunks (`getForceLoadedChunks`).
@@ -231,6 +266,10 @@ pub struct Level {
     /// The world's noise generator, for commands that ask it (`/locate`); `None` for other
     /// generators.
     pub generation: Option<Generation>,
+    /// Plans features on copies of the world's chunks; `None` without data packs.
+    pub feature_planner: Option<std::sync::Arc<soulshale_worldgen::slot::FeaturePlanner>>,
+    /// The animals of freshly generated chunks; `None` without spawn settings.
+    pub generation_spawns: Option<crate::state::level::generation::GenerationSpawns>,
     /// Reused buffers of the piston code.
     pub(crate) pistons: crate::state::block::piston::Scratch,
     /// `ServerLevel.handlingTick`: the simulation phases of the tick run (scheduled ticks to
@@ -247,6 +286,9 @@ pub struct Level {
     pub(crate) torch_toggles: Vec<(BlockPos, i64)>,
     /// Already active during world preparation, awaiting their normal chunk load events.
     pub(crate) prepared_chunks: Vec<ChunkPos>,
+    /// Chunks that went live together and whose `CHUNK_LOAD` is still to come, while the
+    /// handlers of those before them run; `None` for the ones done.
+    pub(crate) load_events: Vec<Option<ChunkPos>>,
     /// Scratch list of [`Level::tick_chunk_runtime`].
     pub(crate) chunk_scratch: Vec<ChunkPos>,
     /// Scratch list of the visibility changes.
@@ -264,6 +306,8 @@ pub struct Level {
     /// Stored entities of kinds the game does not model, per live chunk; written back
     /// unchanged.
     pub(crate) parked_entities: FxHashMap<ChunkPos, Vec<Arc<[u8]>>>,
+    /// The entities plugins watched that left with their chunk ([`crate::level::unloaded`]).
+    pub(crate) unloaded_watched: unloaded::UnloadedWatched,
     /// The journal cut's settings and running record round ([`crate::level::cut`]).
     pub(crate) record_cut: crate::state::cut::RecordCut,
     /// Live chunks whose stored entities are not empty.
@@ -280,6 +324,8 @@ pub struct Level {
     pub(crate) next_entity_seed: Option<i64>,
     /// `randValue` of `getBlockRandomPos`.
     pub(crate) rand_value: i32,
+    /// Seeds the tiles' random streams of parallel chunk ticks ([`Level::tile_key`]).
+    pub(crate) tile_key: i64,
     /// The server's fluid shapes for clips (`FlowingFluid.shapes`): shared by the levels that
     /// tick one after another, the level's own otherwise ([`fluid_shapes`]).
     pub(crate) fluid_shapes: Arc<fluid_shapes::FluidShapes>,
@@ -292,6 +338,8 @@ pub struct Level {
     /// The block phase of the last explosion, waiting for the entities it hit to take their
     /// damage ([`Level::finish_explosion`]).
     pub(crate) pending_blast: Option<explosion::PendingBlast>,
+    /// The rest of the last explosion's entities, while plugins listen.
+    pub(crate) blast_walk: Option<Box<explosion::BlastWalk>>,
     /// Reused buffers of the explosions and their per-tick exposure cache.
     pub(crate) explosion_scratch: explosion::Scratch,
     /// The navigating mobs' path checks while a [`Level::block_batch`] runs.
@@ -325,6 +373,8 @@ pub struct Level {
     pub(crate) maps: Option<Arc<crate::state::map::Maps>>,
     /// The references exploration maps added to structure starts.
     pub(crate) structure_refs: Arc<structure_refs::StructureReferences>,
+    /// The structure searches that run beside the tick.
+    pub(crate) searches: searches::LevelSearches,
     /// The server's structure templates (`getStructureTemplateManager`, shared by all worlds).
     pub(crate) templates:
         Option<Arc<soulshale_worldgen::template::manager::StructureTemplateManager>>,
@@ -352,6 +402,11 @@ pub struct Level {
     /// ([`crate::hooks::LentLevel`]): the site compares it around the event to know whether
     /// the world changed under its running action. Only the plugin write path bumps it.
     pub(crate) plugin_writes: u64,
+    /// How many blocks dropped their items so far: a hook site compares it around an event to
+    /// know whether the block it is about was dropped in it.
+    pub(crate) blocks_dropped: u64,
+    /// Nested [`Level::while_moving_items`] calls running now.
+    pub(crate) moving_items: u32,
     /// The server's dispatcher for command blocks and command block minecarts.
     pub(crate) command_runner:
         Option<Arc<dyn crate::state::block::technical::command_block::CommandRunner>>,
@@ -377,9 +432,12 @@ pub(crate) mod live;
 
 pub(crate) mod neighbors;
 pub(crate) mod redstone_memo;
+pub(crate) mod searches;
 pub(crate) mod settings;
+pub(crate) mod spawning;
 pub(crate) mod structure_refs;
 pub(crate) mod timings;
+pub(crate) mod unloaded;
 pub(crate) mod values;
 
 /// A world's own spawn ([`Level::own_spawn`]), shared with the world's plugin hooks: their

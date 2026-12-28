@@ -129,19 +129,24 @@ pub struct BannerPattern {
 
 impl Props for BlockEntityMut<'_> {
     fn prop(&self, prop: u32) -> Result<Value> {
-        raw::blocks::prop(self.ctx, self.world, self.pos, prop).map(|v| Value::from_raw(&v))
+        // SAFETY: the host has just written the value.
+        raw::blocks::prop(self.ctx, self.world, self.pos, prop)
+            .map(|v| unsafe { Value::from_raw(&v) })
     }
 
     fn set_prop(&self, prop: u32, value: &Value) -> Result<()> {
-        raw::blocks::set_prop(self.ctx, self.world, self.pos, prop, &value.to_raw())
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::blocks::set_prop(self.ctx, self.world, self.pos, prop, &value.to_raw()) }
     }
 }
 
 impl BlockEntityMut<'_> {
     /// Does an action of the block ([`BlockAction`]'s constructors); what it writes.
     pub fn act(&self, action: &BlockAction) -> Result<Value> {
-        raw::blocks::act(self.ctx, self.world, self.pos, &action.to_raw())
-            .map(|v| Value::from_raw(&v))
+        // SAFETY: every pointer in the record is borrowed for the call.
+        unsafe { raw::blocks::act(self.ctx, self.world, self.pos, &action.to_raw()) }
+            // SAFETY: the host has just written the value.
+            .map(|v| unsafe { Value::from_raw(&v) })
     }
 
     /// Its data as an NBT tree.
@@ -175,7 +180,7 @@ impl BlockEntityMut<'_> {
         for (line, tag) in side
             .lines
             .iter_mut()
-            .zip(text.get("messages").map(Field::list).unwrap_or_default())
+            .zip(text.get("messages").map_or_default(Field::list))
         {
             *line = text_of(tag);
         }
@@ -357,7 +362,7 @@ impl BlockEntityMut<'_> {
     /// The pattern layers of a banner, bottom first.
     pub fn banner_patterns(&self) -> Result<Vec<BannerPattern>> {
         let tree = self.tree()?;
-        let layers = tree.get("patterns").map(Field::list).unwrap_or_default();
+        let layers = tree.get("patterns").map_or_default(Field::list);
         Ok(layers
             .iter()
             .filter_map(|layer| {
@@ -420,8 +425,7 @@ fn profile_of(tag: &Nbt) -> SkullProfile {
     let id = tag.get("id").and_then(Nbt::as_uuid);
     let properties = tag
         .get("properties")
-        .map(Field::list)
-        .unwrap_or_default()
+        .map_or_default(Field::list)
         .iter()
         .filter_map(|p| {
             Some(ProfileProperty {

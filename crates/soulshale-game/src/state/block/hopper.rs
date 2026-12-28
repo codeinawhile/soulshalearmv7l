@@ -9,10 +9,8 @@ pub struct Hopper {
     pub cooldown_time: i32,
     /// `tickedGameTime`: the game time of the last tick.
     pub ticked_game_time: i64,
-    /// `LootTable` not rolled yet.
-    pub loot_table: Option<String>,
-    /// `LootTableSeed`.
-    pub loot_seed: i64,
+    /// The loot table that fills it.
+    pub loot: Option<Box<super::loot::Loot>>,
     /// `lock` (`LockCode`).
     pub lock: Option<soulshale_nbt::Tag>,
     /// What the hopper waits for while it sleeps (runtime only).
@@ -45,6 +43,10 @@ pub(crate) mod sleep {
         /// The blocks in front and above, and the other halves of double chests there.
         pub(crate) watched: [Watched; 4],
         pub(crate) len: u8,
+        /// The attempt came to a move plugins are asked about.
+        pub(crate) moves: bool,
+        /// When plugins were last asked about a move that found no room, asleep or awake.
+        pub(crate) asked_at: Option<i64>,
         /// No block container in front: container entities there count.
         pub(crate) entities_front: bool,
         /// No block container above: container entities and items above count.

@@ -514,6 +514,7 @@ fn biome_filter(ctx: &PlacementContext<'_, '_>, origin: BlockPos) -> bool {
     };
     let biome = ctx.level.biome(origin);
     ctx.env
+        .parsed
         .biome_feature_sets
         .get(usize::from(biome))
         .is_some_and(|set| set.contains(&feature))
@@ -618,8 +619,7 @@ fn float(json: &Value, name: &str) -> Result<f32, Error> {
 fn bool_or(json: &Value, name: &str, default: bool) -> Result<bool, Error> {
     match json.get(name) {
         None => Ok(default),
-        Some(value) => value
-            .as_bool()
+        Some(value) => soulshale_nbt::json::as_bool(value)
             .ok_or_else(|| Error::new(format!("placement: {name} is not a boolean: {value}"))),
     }
 }

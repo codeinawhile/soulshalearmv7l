@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
-use soulshale_base::hash::FxHashMap;
-use soulshale_base::{BlockPos, ChunkPos};
+use soulshale_base::ChunkPos;
 use soulshale_chunk::light::ChunkLight;
 use soulshale_chunk::{ChunkStatus, ProtoChunk};
+use soulshale_data::block::BlockState;
 
 use super::cold::Slot;
 use super::light_change::note_light;
+use super::relight_queue::RelightQueue;
 use super::system::{Adopted, LivePort};
 use super::{Chunks, Holder, LightChange, finished};
 
@@ -64,6 +65,7 @@ impl LivePort for Chunks {
             dirty: saved.dirty,
             entities_dirty: saved.entities_dirty,
             entities_stored: saved.entities_stored,
+            full_stored: saved.full_stored,
             poi_dirty: saved.poi_dirty,
             entities_upgraded: saved.entities_upgraded,
             unload_at,
@@ -78,6 +80,13 @@ impl LivePort for Chunks {
         }
         self.ready.became_full(pos);
         self.promote(pos);
+        // Noted right before the chunk is handed over. Its own stored ticks, which `promote` marks
+        // it for, are no change.
+        if self.generated_full.last() == Some(&pos)
+            && let Some(holder) = self.holders.map_mut().get_mut(&pos)
+        {
+            holder.as_generated = true;
+        }
         if level > super::FULL_LEVEL {
             // Not accessible: no visibility change notes it.
             self.note_cold(pos);
@@ -110,7 +119,7 @@ impl LivePort for Chunks {
         // changes nothing there.
         let change = LightChange::within(&old, light);
         let noted = !change.is_empty() || !old.same_layers(light);
-        holder.touch(pos, &mut self.changed);
+        holder.touch_made_again(pos, &mut self.changed);
         if noted {
             note_light(&mut self.light_changes, &mut self.light_stamp, pos, &change);
         }
@@ -124,6 +133,13 @@ impl LivePort for Chunks {
             return;
         };
         let mut relight = Vec::new();
+        if blocks
+            .iter()
+            .any(|&(_, _, new)| BlockState(new).block().info().block_entity != u16::MAX)
+            && !holder.unpromoted
+        {
+            self.patched.push(pos);
+        }
         if finished::apply_patch(
             &mut Arc::make_mut(chunk).chunk,
             blocks,
@@ -132,9 +148,7 @@ impl LivePort for Chunks {
         ) {
             holder.touch(pos, &mut self.changed);
         }
-        if !relight.is_empty() {
-            self.relight.entry(pos).or_default().extend(relight);
-        }
+        self.relight.add(pos, relight);
     }
 
     fn set_light(&mut self, pos: ChunkPos, light: ChunkLight, change: Option<&LightChange>) {
@@ -153,24 +167,28 @@ impl LivePort for Chunks {
                     *Arc::make_mut(current).chunk.light_mut() = light;
                 }
                 if layers {
-                    holder.touch(pos, &mut self.changed);
+                    holder.touch_made_again(pos, &mut self.changed);
                     note_light(&mut self.light_changes, &mut self.light_stamp, pos, change);
                 }
             }
             Some(change) => {
                 *Arc::make_mut(current).chunk.light_mut() = light;
-                holder.touch(pos, &mut self.changed);
+                holder.touch_made_again(pos, &mut self.changed);
                 note_light(&mut self.light_changes, &mut self.light_stamp, pos, change);
             }
             None => {
                 *Arc::make_mut(current).chunk.light_mut() = light;
-                holder.touch(pos, &mut self.changed);
+                holder.touch_made_again(pos, &mut self.changed);
             }
         }
     }
 
     fn note_light(&mut self, pos: ChunkPos, change: &LightChange) {
         note_light(&mut self.light_changes, &mut self.light_stamp, pos, change);
+    }
+
+    fn touch_light(&mut self, pos: ChunkPos) {
+        self.holders.touch_light(pos, &mut self.changed);
     }
 
     fn note_changed(&mut self, pos: ChunkPos) {
@@ -189,7 +207,7 @@ impl LivePort for Chunks {
         self.save.encoding(pos)
     }
 
-    fn relight_queue(&mut self) -> &mut FxHashMap<ChunkPos, Vec<BlockPos>> {
+    fn relight_queue(&mut self) -> &mut RelightQueue {
         &mut self.relight
     }
 

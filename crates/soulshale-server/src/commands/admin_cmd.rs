@@ -8,11 +8,11 @@ use std::fmt::Write as _;
 use soulshale_command::error::CommandError;
 use soulshale_command::{Parsed, Source as _};
 use soulshale_command_exec::syntax::{CommandId, SoulshaleOp};
+use soulshale_protocol::text::Component;
 use soulshale_protocol::text::style;
-use soulshale_protocol::text::{ClickEvent, Component, HoverEvent};
 
 use super::Env;
-use super::soulshale_cmd::{arg, count, err, name, not_running, plain, short, t, value};
+use super::soulshale_cmd::{arg, copied, count, err, not_running, plain, short, t, value};
 use super::soulshale_debug::{client_short, client_text, ping_value};
 use super::source::CommandSource;
 use crate::global::Global;
@@ -56,7 +56,7 @@ pub(crate) fn run(
         | SoulshaleOp::PregenResume
         | SoulshaleOp::PregenCancel => super::pregen_cmd::run(op, parsed, source, global, frame),
         SoulshaleOp::Dump => dump(source, frame),
-        _ => Err(err("unknown", "Unknown subcommand")),
+        _ => Err(err("unknown", "There is no such subcommand.")),
     }
 }
 
@@ -72,8 +72,14 @@ pub(super) fn on_server(
     Ok(1)
 }
 
+/// Answers with one line.
 pub(super) fn reply(source: &CommandSource, line: Component) {
-    source.send_system(&source.global(), line);
+    source.answer(&source.global(), [line]);
+}
+
+/// Answers with a title and the lines below it.
+pub(super) fn reply_all(source: &CommandSource, lines: Vec<Component>) {
+    source.answer(&source.global(), lines);
 }
 
 /// Entries per page of `players` and `backup list`.
@@ -94,11 +100,7 @@ pub(super) fn file(path: &std::path::Path) -> Component {
     let file_name = path
         .file_name()
         .map_or_else(|| shown.clone(), |n| n.to_string_lossy().into_owned());
-    style::name(file_name)
-        .hover(HoverEvent::ShowText(Component::text(format!(
-            "{shown}\nClick to copy the path"
-        ))))
-        .click(ClickEvent::CopyToClipboard(shown))
+    copied(&file_name, &shown)
 }
 
 /// `soulshale players [<page>]`: the players with ping, client and world, by name; a click
@@ -109,26 +111,20 @@ fn players(source: &CommandSource, global: &Global, page: usize) -> i32 {
     // Addresses only for those who may see them in `debug` too.
     let addresses = source.permission_level() >= soulshale_command_exec::syntax::level::OWNERS;
     let (entries, page, pages) = style::page(&list, page, PER_PAGE);
-    reply(
-        source,
-        style::header_page(
-            t(
-                "players",
-                "Players online: %s/%s",
-                vec![
-                    plain(list.len().to_string()),
-                    plain(global.roster.players.max_players().to_string()),
-                ],
-            ),
-            page,
-            pages,
+    let mut lines = vec![style::title_page(
+        t(
+            "players",
+            "Players online: %s of %s",
+            vec![
+                plain(list.len().to_string()),
+                plain(global.roster.players.max_players().to_string()),
+            ],
         ),
-    );
+        page,
+        pages,
+    )];
     if list.is_empty() {
-        reply(
-            source,
-            style::text(t("players.none", "Nobody is online", vec![])),
-        );
+        lines.push(style::text(t("players.none", "Nobody is online.", vec![])));
     }
     for p in entries {
         let world = global.world.dimensions.name_or_overworld(p.world);
@@ -142,25 +138,19 @@ fn players(source: &CommandSource, global: &Global, page: usize) -> i32 {
             let _ = write!(hover, "\n{}", p.ip);
         }
         hover.push_str("\nClick for details");
-        let line = style::item(style::name(p.name.clone()))
-            .append(style::separator())
-            .append(ping_value(p.sink.latency_ms()))
-            .append(style::separator())
-            .append(style::value(client_short(p.bedrock, p.details.as_deref())))
-            .append(style::separator())
-            .append(style::colored(short(world), style::TEXT));
-        reply(
-            source,
+        lines.push(style::joined([
             style::run(
-                line,
+                Component::text(p.name.clone()),
                 &format!("/soulshale debug {}", p.name),
                 Component::text(hover),
             ),
-        );
+            ping_value(p.sink.latency_ms()),
+            style::value(client_short(p.bedrock, p.details.as_deref())),
+            style::value(short(world)),
+        ]));
     }
-    if let Some(pager) = style::pager("/soulshale players", page, pages) {
-        reply(source, pager);
-    }
+    lines.extend(style::pager("/soulshale players", page, pages));
+    reply_all(source, lines);
     i32::try_from(list.len()).unwrap_or(i32::MAX)
 }
 
@@ -181,18 +171,19 @@ fn ping(
                     level,
                     permission: Some(node),
                     node_decides: true,
+                    programs: soulshale_command::Programs::default(),
                 })
             {
                 return Err(err(
                     "ping.others",
-                    "You may not see the ping of other players",
+                    "You may not see the ping of other players.",
                 ));
             }
             target.uuid
         }
         None => source
             .uuid()
-            .ok_or_else(|| err("ping.player", "Only players have a ping"))?,
+            .ok_or_else(|| err("ping.player", "Only players have a ping."))?,
     };
     let entry = global
         .roster
@@ -207,7 +198,7 @@ fn ping(
         style::text(t(
             "ping",
             "Ping of %s: %s",
-            vec![name(entry.name), arg(ping_value(ms))],
+            vec![value(entry.name), arg(ping_value(ms))],
         )),
     );
     Ok(i32::try_from(ms).unwrap_or(i32::MAX))
@@ -268,47 +259,46 @@ fn worlds(
             let source = source.clone();
             move |facts| {
                 let global = source.global();
-                reply(
-                    &source,
-                    style::header(t(
-                        "worlds",
-                        "Worlds: %s",
-                        vec![plain(facts.len().to_string())],
-                    )),
-                );
+                let mut lines = vec![style::title(t(
+                    "worlds",
+                    "Worlds: %s",
+                    vec![plain(facts.len().to_string())],
+                ))];
                 for f in facts {
                     let kind = global.world.dimensions.kind(f.id).unwrap_or("?").to_owned();
                     let (view, simulation) =
                         global.world.dimensions.distances(f.id).unwrap_or((0, 0));
                     let hover = format!(
                         "{}\nType: {kind}\nFull chunks: {}\nView distance: {view}, simulation \
-                         distance: {simulation}\nSaving: {}\nClick to teleport to its center",
+                         distance: {simulation}\nSaving: {}\nClick to fill in the teleport to its \
+                         center",
                         f.dimension,
                         style::number(f.full_chunks as u64),
                         save_text(f.save)
                     );
-                    let line =
-                        style::item(style::name(short(&f.dimension))).append(style::text(t(
-                            "worlds.entry",
-                            ": %s chunks, %s entities, %s players",
-                            vec![
-                                count(f.chunks as u64),
-                                count(f.entities as u64),
-                                value(f.players.to_string()),
-                            ],
-                        )));
-                    reply(
-                        &source,
-                        style::run(
-                            line,
+                    lines.push(style::joined([
+                        style::fill(
+                            Component::text(short(&f.dimension)),
                             &format!(
                                 "/execute in {} run tp @s {} ~ {}",
                                 f.dimension, f.center.0, f.center.1
                             ),
                             Component::text(hover),
                         ),
-                    );
+                        style::text(t("chunks.count", "%s chunks", vec![count(f.chunks as u64)])),
+                        style::text(t(
+                            "entities.count",
+                            "%s entities",
+                            vec![count(f.entities as u64)],
+                        )),
+                        style::text(t(
+                            "players.count",
+                            "%s players",
+                            vec![value(f.players.to_string())],
+                        )),
+                    ]));
                 }
+                reply_all(&source, lines);
             }
         });
     })
@@ -329,58 +319,48 @@ fn save_status(
         let next = Duration::from_millis(
             u64::try_from(server.ticks_until_autosave().max(0)).unwrap_or(0) * 50,
         );
-        reply(source, style::header(t("save", "Save status", vec![])));
-        let autosave = t("save.autosave", "Autosave", vec![]);
-        reply(
-            source,
-            if auto {
-                style::field(
-                    autosave,
-                    style::success(Component::text("on")).append(style::text(t(
-                        "save.next",
-                        ", next round in %s",
-                        vec![value(restart::duration_text(next.as_secs()))],
-                    ))),
-                )
-            } else {
-                style::hover(
-                    style::field(autosave, style::warning(Component::text("off"))),
-                    Component::text("/save-on turns it on"),
-                )
-            },
-        );
+        let autosave = if auto {
+            style::joined([
+                style::value("on"),
+                style::text(t(
+                    "save.next",
+                    "next round in %s",
+                    vec![value(restart::duration_text(next.as_secs()))],
+                )),
+            ])
+        } else {
+            style::hover(
+                style::measured("off", true),
+                Component::text("/save-on turns it on"),
+            )
+        };
+        let mut lines = vec![
+            style::title(t("save", "Save status", vec![])),
+            style::field(t("save.autosave", "Autosave", vec![]), autosave),
+        ];
         server.gather_worlds(world_facts, {
             let source = source.clone();
             move |facts| {
                 let mut pending = false;
                 for f in &facts {
                     pending |= f.save.1.is_some() || f.save.2 > 0;
-                    reply(
-                        &source,
-                        style::item(style::name(short(&f.dimension)).append(style::colored(
-                            format!(": {}", save_text(f.save)),
-                            style::TEXT,
-                        ))),
-                    );
+                    lines.push(style::field(
+                        style::value(short(&f.dimension)),
+                        Component::text(save_text(f.save)),
+                    ));
                 }
-                reply(
-                    &source,
-                    if pending {
-                        style::hover(
-                            style::warning(t("save.pending", "Saves are being written", vec![])),
-                            Component::text("A stop waits for them"),
-                        )
-                    } else {
-                        style::hover(
-                            style::success(t(
-                                "save.idle",
-                                "Nothing is waiting for the disk",
-                                vec![],
-                            )),
-                            Component::text("Changed chunks are saved by the next round or a stop"),
-                        )
-                    },
-                );
+                lines.push(if pending {
+                    style::hover(
+                        style::text(t("save.pending", "Saves are being written.", vec![])),
+                        Component::text("A stop waits for them"),
+                    )
+                } else {
+                    style::hover(
+                        style::text(t("save.idle", "Nothing is waiting for the disk.", vec![])),
+                        Component::text("Changed chunks are saved by the next round or a stop"),
+                    )
+                });
+                reply_all(&source, lines);
             }
         });
     })
@@ -448,27 +428,28 @@ fn dump(
     on_server(frame, source, |server, source| {
         reply(
             source,
-            style::text(t("dump.writing", "Writing the dump...", vec![])),
+            style::text(t("dump.writing", "Writing the dump.", vec![])),
         );
         let source = source.clone();
         crate::operator::dump::create(server, move |result| match result {
-            Ok(path) => {
-                reply(
-                    &source,
-                    style::success(t("dump.done", "Dump written: %s", vec![arg(file(&path))])),
-                );
-                reply(
-                    &source,
-                    style::warning(t(
+            Ok(path) => reply_all(
+                &source,
+                vec![
+                    style::text(t("dump.done", "Dump written: %s", vec![arg(file(&path))])),
+                    style::text(t(
                         "dump.check",
-                        "Secrets are redacted; check it before sharing",
+                        "Secrets are taken out, but look through it before you share it.",
                         vec![],
                     )),
-                );
-            }
+                ],
+            ),
             Err(e) => reply(
                 &source,
-                style::error(t("dump.failed", "The dump failed: %s", vec![plain(e)])),
+                style::error(t(
+                    "dump.failed",
+                    "The dump was not written: %s",
+                    vec![plain(e)],
+                )),
             ),
         });
     })

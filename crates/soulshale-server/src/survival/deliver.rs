@@ -15,7 +15,7 @@ use soulshale_game::entities::Entities;
 use soulshale_game::player::PacketSink;
 use soulshale_game::survival::Effect;
 use soulshale_protocol::tap::BatchMark;
-use soulshale_world::entity::{EntityFlags, EntityId};
+use soulshale_world::entity::EntityId;
 use std::sync::Arc;
 
 impl WorldSurvival {
@@ -130,8 +130,14 @@ impl WorldSurvival {
         if self.effects.is_empty() {
             return;
         }
-        let (entities, _, _) = world.entity_parts();
         let effects = std::mem::take(&mut self.effects);
+        if world.wants_hook(soulshale_game::hooks::EventKind::PlayerTrackEntity) {
+            // Paired while the level is whole: the handlers read its blocks.
+            for (entity, ..) in effects.iter().filter_map(|e| tracking(&world.entities, e)) {
+                world.entities.pair_now(Some(world), entity);
+            }
+        }
+        let (entities, _, _) = world.entity_parts();
         self.settled = 0;
         self.build_grid(entities);
         let mut out = std::mem::take(&mut self.outgoing);
@@ -376,7 +382,7 @@ impl WorldSurvival {
         let paired = if seen.tracks(entity) {
             Some(seen.get(entity))
         } else {
-            entities.pair_now(entity)
+            entities.pair_now(None, entity)
         };
         if let Some(seen_by) = paired {
             out.extend(
@@ -388,7 +394,6 @@ impl WorldSurvival {
             return;
         }
         let range = match entities.store.get(entity) {
-            Some(e) if e.flags().contains(EntityFlags::HIDDEN_BY_DEFAULT) => return,
             Some(e) => self.tracker.range(e.kind()),
             None => self.player_range,
         };
@@ -405,6 +410,7 @@ impl WorldSurvival {
                 let d = at - pos;
                 r.view.entity != entity
                     && r.view.sees_chunk(chunk)
+                    && entities.may_see(r.view.entity, entity)
                     && d.x * d.x + d.z * d.z <= range * range
             })
         });
@@ -611,7 +617,7 @@ pub(super) fn deliver_simple(
                 let paired = if seen.tracks(entity) {
                     Some(seen.get(entity))
                 } else {
-                    entities.pair_now(entity)
+                    entities.pair_now(level, entity)
                 };
                 for (id, p) in entities.all_players() {
                     let sees = paired.map(|viewers| viewers.contains(&id));
