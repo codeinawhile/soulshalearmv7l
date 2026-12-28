@@ -1398,7 +1398,7 @@ fn main() -> std::process::ExitCode {
                 }
             }
             count_outcome(&name, &outcome, &mut tally, &mut equal);
-            let Some(sig) = verdict::finding_key(&name, &outcome) else {
+            let Some(sig) = verdict::scenario_key(&name, &json, &outcome) else {
                 continue;
             };
             if let Some(known) = found.get(&sig)

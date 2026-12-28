@@ -45,6 +45,69 @@ pub(super) fn finding_key(name: &str, outcome: &super::Outcome) -> Option<String
     }
 }
 
+/// [`finding_key`] of a generated scenario. Fluid scenarios whose chunks went and came back have
+/// a class of their own for the known order of the reloaded chunks' ticks
+/// (`scenarios/divergences/fluid_fuzz_tick_order_after_reload.toml`).
+pub(super) fn scenario_key(
+    name: &str,
+    scenario: &serde_json::Value,
+    outcome: &super::Outcome,
+) -> Option<String> {
+    match outcome {
+        super::Outcome::Diverges(tick, sig, diff)
+            if name.starts_with("fluid_")
+                && !sig.starts_with('[')
+                && reloads(scenario, *tick)
+                && matches!(&diff[..], [line] if chunks_order_difference(line)) =>
+        {
+            Some("tick order after reload".into())
+        }
+        _ => finding_key(name, outcome),
+    }
+}
+
+/// Whether chunks of `scenario` lost their ticket and got it back up to `tick`.
+fn reloads(scenario: &serde_json::Value, tick: u32) -> bool {
+    let at = |op: &str| {
+        let actions = scenario["actions"].as_array().into_iter().flatten();
+        actions
+            .filter(|a| a["op"] == op)
+            .filter_map(|a| a["tick"].as_u64())
+            .collect::<Vec<_>>()
+    };
+    let gone = at("unforce").into_iter().min();
+    gone.is_some_and(|gone| {
+        at("force")
+            .into_iter()
+            .any(|back| gone < back && back <= u64::from(tick))
+    })
+}
+
+/// Whether both sides scheduled the same ticks, each chunk's in the same order, and only the
+/// order between chunks differs.
+fn chunks_order_difference(line: &str) -> bool {
+    fn by_chunk(ticks: &str) -> Option<std::collections::BTreeMap<(i32, i32), Vec<&str>>> {
+        let mut chunks = std::collections::BTreeMap::<_, Vec<&str>>::new();
+        for tick in ticks.split("TickObs ").skip(1) {
+            let at = |axis: &str| -> Option<i32> {
+                let (_, rest) = tick.split_once(axis)?;
+                rest.split([',', ' ']).next()?.parse().ok()
+            };
+            let tick = tick.trim_end_matches([',', ' ', ']']);
+            let chunk = (at(" x: ")? >> 4, at(" z: ")? >> 4);
+            chunks.entry(chunk).or_default().push(tick);
+        }
+        Some(chunks)
+    }
+    if !line.contains(" block ticks: [") && !line.contains(" fluid ticks: [") {
+        return false;
+    }
+    let Some((actual, expected)) = line.split_once(", expected ") else {
+        return false;
+    };
+    by_chunk(actual).is_some_and(|a| a.len() > 1 && by_chunk(expected) == Some(a))
+}
+
 fn generation_difference(line: &str) -> bool {
     let Some((actual, expected)) = line
         .strip_prefix("tick 0 block ")
@@ -338,6 +401,42 @@ mod tests {
         let farm = "268,71,-435: minecraft:farmland[moisture=7], expected minecraft:dirt";
         assert!(!known(terrain, 0, farm));
         assert!(!known("session_30100_2026_12_05_20_16_51", 1079, farm));
+    }
+
+    #[test]
+    fn only_the_order_between_reloaded_chunks_is_known() {
+        let tick = |x: i32, z: i32| {
+            format!(
+                "TickObs {{ pos: BlockPos {{ x: {x}, y: 69, z: {z} }}, \
+                 kind: \"minecraft:spruce_leaves\", delay: 1, priority: 0 }}"
+            )
+        };
+        let known = |name: &str, back: u32, actual: &[(i32, i32)], expected: &[(i32, i32)]| {
+            let list = |ticks: &[(i32, i32)]| {
+                let ticks: Vec<_> = ticks.iter().map(|&(x, z)| tick(x, z)).collect();
+                ticks.join(", ")
+            };
+            let line = format!(
+                "tick 136 block ticks: [{}], expected [{}]",
+                list(actual),
+                list(expected)
+            );
+            let sig = soulshale_test::fuzz::signature(std::slice::from_ref(&line));
+            let outcome = super::super::Outcome::Diverges(136, sig, vec![line]);
+            let scenario = serde_json::json!({"actions": [
+                {"tick": 1, "op": "unforce", "chunks": [[-5, 1]]},
+                {"tick": back, "op": "force", "chunks": [[-5, 1]]},
+            ]});
+            let key = scenario_key(name, &scenario, &outcome).expect("tick divergence");
+            registered(&super::super::found_name(name, &key))
+        };
+        let (a, b, c) = ((-68, 30), (-68, 33), (-69, 29));
+        assert!(known("fluid_20816034", 136, &[a, b, c], &[b, a, c]));
+        // Within one chunk, another tick, not reloaded yet, another fuzzer.
+        assert!(!known("fluid_20816034", 136, &[a, c, b], &[c, a, b]));
+        assert!(!known("fluid_20816034", 136, &[a, b], &[b, a, c]));
+        assert!(!known("fluid_20816034", 137, &[a, b, c], &[b, a, c]));
+        assert!(!known("fuzz_20816034", 136, &[a, b, c], &[b, a, c]));
     }
 
     #[test]
