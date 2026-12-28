@@ -156,6 +156,11 @@ source = "pumpkin"
 anchor = "pub const fn name(self) -> &'static str {"
 reason = "vanilla-data"
 [[clone]]
+path = "crates/soulshale-protocol/src/recipe_display.rs"
+source = "steelmc"
+anchor = "impl Encode for RecipeDisplay {"
+reason = "vanilla-data"
+[[clone]]
 path = "crates/soulshale-protocol/src/types.rs"
 source = "steelmc"
 anchor = "9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,"
